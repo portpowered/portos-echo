@@ -30,7 +30,7 @@ runs:
       env:
         BUILD_TARGET: ${{ inputs.target }}
         WARM: ${{ inputs.warm }}
-        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'codex.release', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh') }}
+        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'codex.release', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh', '.github/actions/setup/action.yml') }}
       run: |
         make prepare-codex-embed
         source=$(realpath .cache/codex-embed)
@@ -54,9 +54,9 @@ runs:
             rust_save=true
             ;;
           *)
-            # The other gates only build xtask; they share one cache, which lint-shape saves.
+            # The other gates only build xtask; they share one cache, which the checks job saves.
             rust_group=xtask
-            if [ "$BUILD_TARGET" = lint-shape ]; then rust_save=true; fi
+            if [ "$BUILD_TARGET" = checks ]; then rust_save=true; fi
             ;;
         esac
         if [ -n "${family:-}" ]; then
@@ -72,8 +72,9 @@ runs:
     # rust-cache prunes the prepared Codex path crates under the checkout. Keep
     # the complete target and its matching sources in the two build profile caches.
     # Each is about 1.8 GB, so only main saves them; a pull request's saves evicted main's.
-    # The warm host build only checks that its cache exists; its dependents download it. On a
-    # pull request it does nothing: it could not save, so its dependents restore main's entry.
+    # Main saves one entry per commit, so a pull request starts from a build of a recent main.
+    # The warm host build skips only a rerun of a commit it already saved. On a pull request it
+    # does nothing: it could not save, so its dependents restore main's entry.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       if: >-
         inputs.warm == 'true' && inputs.target == 'build-host' && steps.codex.outputs.profile != ''
@@ -81,11 +82,12 @@ runs:
       id: embedded-lookup
       with:
         path: ${{ steps.codex.outputs.paths }}
-        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
+        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}-${{ github.sha }}
         lookup-only: true
-    # A branch whose build inputs changed starts from main's newest build of the same
-    # family and recompiles only what changed, in each job. Main always builds from scratch, so
-    # its caches never carry stale artifacts.
+    # Every job starts from the newest build with the same inputs, and a branch whose build inputs
+    # changed from main's newest build of the same family; each recompiles only what changed. Main
+    # builds from scratch when its inputs change, which include this file and so the warm commands,
+    # so its caches never carry artifacts that the next build would not replace.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       if: >-
         steps.codex.outputs.profile != '' && steps.embedded-lookup.outputs.cache-hit != 'true'
@@ -93,18 +95,29 @@ runs:
       id: embedded-cache
       with:
         path: ${{ steps.codex.outputs.paths }}
-        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
-        restore-keys: ${{ github.ref != 'refs/heads/main' && format('embedded-build-v1-{0}-{1}-{2}-', runner.os, runner.arch, steps.codex.outputs.family) || '' }}
+        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}-${{ github.sha }}
+        restore-keys: |
+          embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
+          ${{ github.ref != 'refs/heads/main' && format('embedded-build-v1-{0}-{1}-{2}-', runner.os, runner.arch, steps.codex.outputs.family) || '' }}
+    # A checkout gives every source the current time, so Cargo would rebuild every workspace crate
+    # that the restored build holds. Sources unchanged since the build's recorded commit get an
+    # old time instead; the rest keep a new one.
+    - name: Match source times to the restored build
+      if: steps.embedded-cache.outputs.cache-matched-key != ''
+      shell: sh
+      run: python3 scripts/package_cache.py source-times "${CARGO_TARGET_DIR:-target}"
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
       if: steps.codex.outputs.profile == ''
       with:
-        # The virtual workspace root is absent from rust-cache's package manifests.
-        key: ${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
         # One cache per group instead of one per job keeps the repository's cache under its
-        # limit, so the embedded build caches are not evicted.
+        # limit, so the embedded build caches are not evicted. With a shared key, rust-cache
+        # ignores its `key` input.
         shared-key: ${{ steps.codex.outputs.rust-group }}
-        # The pinned toolchain is in the key, independent of runner image rollouts.
-        add-rust-environment-hash-key: false
+        # Ends the key with a hash of the lockfile, manifests and compiler, so main saves a new
+        # entry when they change and a job restores the newest one of its group. Without it the
+        # key never changed, main never saved again, and every job rechecked all crates that had
+        # changed since the first save (lint-rust: 470 of 509).
+        add-rust-environment-hash-key: true
         save-if: ${{ steps.codex.outputs.rust-save == 'true' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
       if: steps.embedded-lookup.outputs.cache-hit != 'true' && steps.codex.outputs.idle != 'true'
@@ -132,9 +145,11 @@ runs:
       run: |
         case "$BUILD_TARGET" in
           build-host) cargo build --workspace --locked ;;
-          build-echo) make build-echo ;;
+          # CI's cheap ARMv7 profile (.cargo/config.toml); release dists build their own dist profile.
+          build-echo) ECHO_CARGO_PROFILE=ci make build-echo ;;
           *) exit 2 ;;
         esac
+        python3 scripts/package_cache.py record-source "${CARGO_TARGET_DIR:-target}"
     # A pull request still compiles the ARMv7 build, which build-echo checks, but never saves it.
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
       if: >-
@@ -145,23 +160,23 @@ runs:
         path: ${{ steps.codex.outputs.paths }}
         key: ${{ steps.embedded-cache.outputs.cache-primary-key }}
     - name: Shell tools
-      if: contains(fromJSON('["fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
+      if: contains(fromJSON('["checks","fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
       with:
         tool: shellcheck@0.11.0,shfmt@3.14.0
         fallback: none
     - name: Dependency checker
-      if: contains(fromJSON('["lint-deps","deps-fresh"]'), inputs.target)
+      if: contains(fromJSON('["checks","lint-deps","deps-fresh"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
       with:
         tool: cargo-deny@0.20.2
         fallback: none
     - name: Advisory database for offline gate
-      if: inputs.target == 'lint-deps'
+      if: contains(fromJSON('["checks","lint-deps"]'), inputs.target)
       shell: sh
       run: cargo deny fetch
     - name: Secret scanner
-      if: inputs.target == 'lint-rules'
+      if: contains(fromJSON('["checks","lint-rules"]'), inputs.target)
       shell: sh
       run: |
         directory=$(mktemp -d)
@@ -179,7 +194,7 @@ runs:
       if: contains(fromJSON('["test-unit-rust","test-unit-screen"]'), inputs.target)
       uses: ./.github/actions/screen-media
     - name: Documentation link checker
-      if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
+      if: contains(fromJSON('["checks","lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
       shell: sh
       run: |
         directory=$(mktemp -d)
@@ -188,12 +203,12 @@ runs:
         tar -xzf "$directory/lychee.tar.gz" -C "$directory" --strip-components=1 lychee-x86_64-unknown-linux-gnu/lychee
         sudo install "$directory/lychee" /usr/local/bin/lychee
     - name: Chromium sandbox user namespaces
-      if: runner.os == 'Linux' && contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
+      if: runner.os == 'Linux' && contains(fromJSON('["checks","lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
       shell: sh
       # Ubuntu AppArmor restricts the user namespaces Chromium's sandbox needs.
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - name: Documentation npm cache
-      if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
+      if: contains(fromJSON('["checks","lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
       shell: sh
       run: |
         npx --yes markdownlint-cli2@0.20.0 --version

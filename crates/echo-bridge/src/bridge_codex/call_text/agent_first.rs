@@ -84,7 +84,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// Hold a v3 text start's realtime start instead of sending it. True
     /// when held: the call is active for the agent turn, without media.
     pub(in crate::bridge_codex) fn hold_live(&mut self, options: &Options<'_>, offer: &str) -> Result<bool, Error> {
-        if options.protocol() != echo_config::LiveProtocol::Live || self.first_text.is_none() {
+        if options.protocol() != echo_config::LiveProtocol::Live || self.first_text.is_none() || self.quiet_first_text {
             return Ok(false);
         }
         if self.phase != Phase::Starting || self.thread.is_none() || offer.trim().is_empty() {

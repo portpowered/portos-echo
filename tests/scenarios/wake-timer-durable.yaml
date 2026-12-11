@@ -1,0 +1,15 @@
+id: wake-timer-durable
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - press: wake
+  - restart:
+      process: bridge
+      count: 1
+      say: ../fixtures/lab/w1-utterance.pcm
+  - expect_trace:
+      - run.started
+      - "wake.delivered {origin: timer, via: start}"
+budgets: {}
+negative: []

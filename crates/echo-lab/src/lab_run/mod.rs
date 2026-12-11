@@ -132,6 +132,7 @@ fn sim_say(value: &str, scenario: &str) -> Result<Step, String> {
             sim::session::time_answers::utterance(value)
         }
         Some(sim::session::audio::ID) => sim::session::audio::utterance(value),
+        Some(sim::session::photo_edit::ID) => sim::session::photo_edit::utterance(value),
         Some(sim::session::wake_live::ID) if value == sim::session::wake_live::QUESTION => {
             Ok(Step::SayText(value.into()))
         }
@@ -420,6 +421,9 @@ fn driver<'a>(
     if scenario["id"] == sim::session::wake_live::ID {
         return Ok(Box::new(sim::session::wake_live::RemoteLive::new(options)?));
     }
+    if scenario["id"] == sim::session::timer::ID {
+        return Ok(Box::new(sim::session::timer::DurableTimer::new(options)?));
+    }
     if scenario["id"] == "m2-live-connect" {
         return Ok(Box::new(sim::m2::M2::new(options)?));
     }
@@ -440,6 +444,9 @@ fn driver<'a>(
     }
     if scenario["id"] == sim::session::audio::ID {
         return Ok(Box::new(sim::session::audio::Clips::new(options)?));
+    }
+    if scenario["id"] == sim::session::photo_edit::ID {
+        return Ok(Box::new(sim::session::photo_edit::PhotoEdit::new(options)?));
     }
     if scenario["milestone"] == "M5" {
         return Ok(Box::new(sim::mcp::M5::new(

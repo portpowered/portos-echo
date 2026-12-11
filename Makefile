@@ -7,7 +7,7 @@ ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARG
 # Audit each shipped graph independently. On Windows only echo-setup ships.
 ECHO_DENY_TARGETS = $(or $(strip $(ECHO_DENY_TARGET)),x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-gnu x86_64-pc-windows-msvc)
 
-.PHONY: fmt-check lint-shape lint lint-rust lint-deps lint-rules lint-scripts-web lint-docs lint-docs-online lint-ci-parity lint-self-tests test-unit test-contract test-sim test-sim-suites test-sim-host test-concurrency coverage deps-fresh build-host ci
+.PHONY: fmt-check lint-shape lint lint-rust lint-deps lint-rules lint-scripts-web lint-docs lint-docs-online lint-ci-parity lint-self-tests checks checks-npm test-unit test-contract test-sim test-sim-suites test-sim-host test-concurrency coverage deps-fresh build-host ci
 .NOTPARALLEL: lint ci
 
 fmt-check:
@@ -19,6 +19,14 @@ lint-shape:
 	cargo xtask lint-shape
 
 lint: fmt-check lint-rust lint-deps lint-rules lint-shape lint-scripts-web lint-docs lint-ci-parity lint-self-tests
+
+# The short gates, which CI runs as its one `checks` job. Each runs even when another fails, side by side;
+# the two that install the page's npm packages run one after the other.
+checks:
+	$(MAKE) -k -j4 -O lint-shape lint-deps lint-rules lint-docs lint-ci-parity lint-self-tests checks-npm
+
+checks-npm:
+	status=0; $(MAKE) fmt-check || status=1; $(MAKE) lint-scripts-web || status=1; exit $$status
 
 lint-rust:
 	cargo clippy --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) -- -D warnings
@@ -245,7 +253,8 @@ build-echo:
 		sh scripts/build-echo.sh $(ECHO_PACKAGES); \
 	fi
 
-ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract test-sim-suites test-sim-host test-concurrency build-host build-echo
+# test-contract and test-concurrency are not CI gates: test-unit-rust runs every test they run.
+ci: checks lint-rust test-unit test-sim-suites test-sim-host build-host build-echo
 
 .PHONY: prepare-codex-embed
 prepare-codex-embed:

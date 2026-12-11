@@ -14,6 +14,7 @@ mod config_screen;
 mod config_settings;
 mod config_validate;
 mod config_voice;
+mod config_wakes;
 pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
@@ -35,6 +36,7 @@ pub use config_settings::{
     EffectiveConfig, SettingsLive, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools,
 };
 pub use config_voice::VoiceConfig;
+pub use config_wakes::WakesConfig;
 
 #[cfg(test)]
 mod config_rule_tests;
@@ -140,6 +142,7 @@ pub struct BridgeConfig {
     pub echo: EchoConfig,
     pub live: LiveConfig,
     pub voice: VoiceConfig,
+    pub wakes: WakesConfig,
     pub audio: AudioConfig,
     pub clock: ClockConfig,
     pub agent: AgentConfig,

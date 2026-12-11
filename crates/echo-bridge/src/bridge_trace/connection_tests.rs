@@ -20,8 +20,8 @@ fn catalog() -> Catalog {
         input_schema: json!({"type":"object"}),
     };
     Catalog::new(
-        vec![spec("test.echo"), spec("screen_render")],
-        &["test.echo".into(), "screen_render".into()],
+        vec![spec("test.echo"), spec("screen_render"), spec("update_wake")],
+        &["test.echo".into(), "screen_render".into(), "update_wake".into()],
     )
     .unwrap()
 }
@@ -160,6 +160,38 @@ fn screen_render_payloads_are_not_traced() {
     );
     assert!(row.get("namespace").is_none());
     assert!(row.get("request").is_none() && row.get("response").is_none(), "{row}");
+}
+
+#[test]
+fn wake_tool_payloads_are_not_traced() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut receipts, path) = observer(root.path());
+    let args = json!({"id":"w_1","prompt":SENTINEL,"params":{"context":SENTINEL}});
+    let call: ToolCall = serde_json::from_value(json!({"threadId":"thread","turnId":"turn","callId":"call-wake",
+        "tool":"update_wake","arguments":args}))
+    .unwrap();
+    let id = RequestId::Number(4);
+    receipts.request(&id, &call).unwrap();
+    receipts
+        .answer(
+            &id,
+            &ToolResult {
+                content_items: vec![ToolContent::InputText {
+                    text: json!({"id":"w_1"}).to_string(),
+                }],
+                success: true,
+            },
+        )
+        .unwrap();
+    end_turn(&mut receipts);
+    let (text, rows) = tool_rows(&path);
+    assert!(!text.contains(SENTINEL));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["name"], "update_wake");
+    assert_eq!(rows[0]["content_free"], true);
+    assert_eq!(rows[0]["arguments_bytes"], size(&args));
+    assert!(rows[0].get("request").is_none());
+    assert!(rows[0].get("response").is_none());
 }
 
 #[test]

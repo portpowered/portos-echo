@@ -2,21 +2,14 @@ use std::collections::BTreeSet;
 use std::fs;
 mod shards;
 mod shared;
+// `checks` runs the short gates in one job (`shards::MAKE_SPLITS` holds its recipe). test-contract and
+// test-concurrency are not gates: test-unit-rust runs every test they run.
 pub const GATES: &[(&str, &str)] = &[
-    ("format", "fmt-check"),
+    ("checks", "checks"),
     ("lint-rust", "lint-rust"),
-    ("lint-shape", "lint-shape"),
-    ("lint-deps", "lint-deps"),
-    ("lint-rules", "lint-rules"),
-    ("lint-scripts-web", "lint-scripts-web"),
-    ("lint-docs", "lint-docs"),
-    ("lint-ci-parity", "lint-ci-parity"),
-    ("lint-self-tests", "lint-self-tests"),
     ("test-unit", "test-unit"),
-    ("test-contract", "test-contract"),
     ("test-sim-suites", "test-sim-suites"),
     ("test-sim-host", "test-sim-host"),
-    ("test-concurrency", "test-concurrency"),
     ("build-host", "build-host"),
     ("build-echo", "build-echo"),
 ];
@@ -34,14 +27,14 @@ fn job(name: &str, target: &str) -> String {
     if let Some(block) = shards::single(name) {
         return block;
     }
-    let timeout = if name == "lint-self-tests" { 20 } else { 10 };
+    let timeout = if name == "checks" { 15 } else { 10 };
     let setup = if name == "build-echo" {
         [shards::CHECKOUT, shards::ARMV7_DOWNLOAD].concat()
     } else {
         shards::setup(target, false)
     };
     let environment = if name == "build-echo" {
-        "        env:\n          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt\n"
+        "        env:\n          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt\n          ECHO_CARGO_PROFILE: ci\n"
     } else {
         ""
     };
@@ -50,11 +43,11 @@ fn job(name: &str, target: &str) -> String {
         shards::deferral(name)
     );
     let step = format!("      - name: {name}\n");
-    if matches!(name, "format" | "lint-scripts-web") {
+    if name == "checks" {
         block = block.replace(&step, &format!("{}{step}", shards::SCREEN));
     }
     if name == "build-echo" {
-        block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-${{ github.sha }}\n          path: target/armv7-linux-androideabi/release/echo-bridge\n          if-no-files-found: error\n");
+        block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-ci-${{ github.sha }}\n          path: target/armv7-linux-androideabi/ci/echo-bridge\n          if-no-files-found: error\n");
     }
     block
 }

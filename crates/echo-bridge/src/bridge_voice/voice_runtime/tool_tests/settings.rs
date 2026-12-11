@@ -259,7 +259,10 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
     };
     let suffix = snapshot(
         &runner["baseInstructions"],
-        format!("saved runner\n\n\n{}", echo_config::RUNNER_SESSION_GUIDANCE),
+        format!(
+            "saved runner\n\n\n{}\nTo edit a photo you just took, call image_gen with `num_last_images_to_include: 1` and no `referenced_image_paths`, straight after the snapshot; then show the saved image with `screen_render`.",
+            echo_config::RUNNER_SESSION_GUIDANCE
+        ),
         format!("\n\n{}", echo_config::RUNNER_EMOTION_GUIDANCE),
     );
     let voice = snapshot(

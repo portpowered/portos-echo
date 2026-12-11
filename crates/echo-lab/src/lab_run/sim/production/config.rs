@@ -33,7 +33,7 @@ fn configure_at(
     mcp: &str,
 ) -> Result<(), String> {
     let directory = private.join("configured.private");
-    std::fs::create_dir(&directory).map_err(|_| "launch: cannot create private configuration")?;
+    std::fs::create_dir_all(&directory).map_err(|_| "launch: cannot create private configuration")?;
     let template = include_str!("../../../../../../examples/bridge.example.toml")
         // Shared legacy fixtures assert reply-only playback. The M2 configured
         // journey separately exercises the production default-on wake sound.

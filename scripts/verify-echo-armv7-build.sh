@@ -7,7 +7,12 @@ fail() {
 }
 [ "$#" -eq 1 ] || fail 'expected one prepared ARMv7 build directory'
 source=$1
-binary="${CARGO_TARGET_DIR:-target}/armv7-linux-androideabi/release/echo-bridge"
+# CI's producer builds the ci profile (ECHO_CARGO_PROFILE=ci); the binary keeps its profile's path.
+case "${ECHO_CARGO_PROFILE:-release}" in
+  release | dist | ci) ;;
+  *) fail 'ECHO_CARGO_PROFILE must be release, dist or ci' ;;
+esac
+binary="${CARGO_TARGET_DIR:-target}/armv7-linux-androideabi/${ECHO_CARGO_PROFILE:-release}/echo-bridge"
 rm -f -- "$binary"
 head=$(git rev-parse HEAD)
 [ "$(cat "$source/source")" = "$head" ] || fail 'prepared ARMv7 build belongs to another commit'

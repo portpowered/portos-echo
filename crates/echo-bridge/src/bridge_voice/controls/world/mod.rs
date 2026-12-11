@@ -2,12 +2,14 @@
 //! Port OS, timers and trace World.
 use echo_core_api::{
     Broken, Clock, Command, Commands, DelegationCommand, DeviceControl, DeviceEvent, DeviceState, DeviceView,
-    EntropyUnavailable, Event, Now, OsRng, PendingTrace, Rng, SeededRng, TraceDrain, TraceFailure, World,
+    EntropyUnavailable, Event, Now, OsRng, PendingTrace, Rng, SeededRng, Subsystem, TimersCommand, TimersEvent,
+    TraceDrain, TraceFailure, World,
 };
 use echo_link::LinkConnector;
 use echo_sub_device::Device;
 use echo_wyoming::{ClientOptions, Endpoint};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 mod call;
@@ -80,6 +82,8 @@ struct State {
 
 pub(crate) struct Controller {
     state: Mutex<State>,
+    pub(crate) tick_needed: Notify,
+    pub(crate) timer_due: Notify,
     witness: Option<Witness>,
     // Written under the World lock and retained for the life of the controller.
     first_violation: OnceLock<Broken>,
@@ -143,6 +147,8 @@ impl Controller {
                 tools: tools::ToolSlots::new(),
                 trace_held: false,
             }),
+            tick_needed: Notify::new(),
+            timer_due: Notify::new(),
             witness,
             first_violation: OnceLock::new(),
             #[cfg(test)]
@@ -215,9 +221,44 @@ impl Controller {
     pub(crate) fn core_tick(&self) -> bool {
         let mut out = Commands::default();
         let mut state = self.state();
+        let now = state.world.clock.now().monotonic;
+        if state
+            .world
+            .core_deadline()
+            .is_none_or(|due| state.world.timers.view().next_tick(due) > now)
+        {
+            return false;
+        }
+        let due = echo_sub_timers::Timers::next_deadline(&state.world.timers);
         state.world.tick(&mut out);
+        if due.is_some() && echo_sub_timers::Timers::next_deadline(&state.world.timers).is_none() {
+            self.timer_due.notify_one();
+        }
         self.check_step(&mut state);
         out.take_trace_wake()
+    }
+
+    pub(crate) fn set_timer_deadline(&self, deadline: Option<Instant>) {
+        let mut state = self.state();
+        let start = state.world.clock.start;
+        state
+            .world
+            .timers
+            .set_deadline(deadline.map(|deadline| deadline.saturating_duration_since(start)));
+        self.tick_needed.notify_one();
+    }
+
+    pub(crate) fn timer_event(&self, event: TimersEvent<'_>) -> Option<TimersCommand> {
+        let mut out = Commands::default();
+        let mut state = self.state();
+        state.world.step(&mut Event::Timers(event), &mut out);
+        self.check_step(&mut state);
+        out.take_timer()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn timer_ticks(&self) -> echo_core_api::TimersView {
+        self.state().world.timers.view()
     }
 
     /// When the core tick runs next: the earliest core deadline, at most once per `CORE_TICK`.

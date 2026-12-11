@@ -9,6 +9,7 @@ use crate::bridge_a2ui::A2ui;
 use crate::bridge_cloud::Cloud;
 use crate::bridge_codex::{SessionCommand, SessionRequest};
 use crate::bridge_connections::{ConnectionRequest, ConnectionTool};
+use crate::bridge_wake::cron;
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -26,10 +27,42 @@ pub(super) fn local_catalog(
     reserved.extend(crate::bridge_connections::tools::NAMES);
     reserved.extend(crate::bridge_cloud::NAMES);
     reserved.extend(super::audio::NAMES);
+    reserved.extend(cron::NAMES);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
     super::Catalog::with_local(specs, allowed, local, &reserved).map_err(|_| crate::Error::Input)
+}
+
+impl super::Tools {
+    pub(in crate::bridge_voice) async fn catalog(&mut self) -> Result<super::Catalog, crate::Error> {
+        if self.specs.is_none() {
+            let host = self.host.as_ref().ok_or(crate::Error::Unavailable)?;
+            self.specs = match self.grant() {
+                Some(grant) => self.discover_portos(host, &grant).await?,
+                None => Some(host.list_tools().await.map_err(|_| crate::Error::Unavailable)?),
+            };
+        }
+        // Link can complete through the operator endpoint before the first wake.
+        // Discovery occurs once, before thread/start, and never grants authority.
+        let mut local = session_specs().to_vec();
+        if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
+            local.extend(a2ui.specs());
+        }
+        local.extend(self.faces.iter().flat_map(|_| Faces::specs()));
+        local.extend(super::audio::specs());
+        local.extend(self.host.as_ref().ok_or(crate::Error::Unavailable)?.notes.specs());
+        local.extend(self.skills.spec());
+        local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
+        local.extend(
+            self.connections
+                .iter()
+                .flat_map(|_| crate::bridge_connections::tools::specs()),
+        );
+        local.extend(self.cloud.iter().flat_map(|_| crate::bridge_cloud::specs()));
+        local.extend(self.timers.iter().flat_map(|_| cron::runner_specs()));
+        local_catalog(self.specs.clone().unwrap_or_default(), &self.allowed, local)
+    }
 }
 
 /// Bridge-owned session tools, advertised after the discovered MCP tools.
@@ -66,6 +99,7 @@ pub(in crate::bridge_voice) struct Session<H> {
     /// The Codex Cloud tools; none outside `ChatGPT` mode.
     cloud: Option<Cloud>,
     audio: Option<super::audio::Audio>,
+    timers: Option<cron::Timers>,
 }
 
 impl<H> Session<H> {
@@ -86,6 +120,7 @@ impl<H> Session<H> {
             connections: None,
             cloud: None,
             audio: None,
+            timers: None,
         }
     }
 
@@ -106,6 +141,12 @@ impl<H> Session<H> {
         self.audio = Some(audio);
         self
     }
+
+    #[must_use]
+    pub(super) fn with_timers(mut self, timers: Option<cron::Timers>) -> Self {
+        self.timers = timers;
+        self
+    }
 }
 
 impl<H: ToolHost + Sync> ToolHost for Session<H> {
@@ -113,6 +154,11 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         self.host.list_tools().await
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
+        if let Some(timers) = &self.timers
+            && let Some(result) = timers.runner_tool(name, &args)
+        {
+            return result;
+        }
         if super::audio::NAMES.contains(&name)
             && let Some(audio) = &self.audio
             && let Some(result) = Box::pin(audio.call(name, &args)).await

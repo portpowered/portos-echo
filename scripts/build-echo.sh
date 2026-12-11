@@ -1,13 +1,14 @@
 #!/bin/sh
 # Build only with installed tools/cached dependencies. Provisioning belongs to CI setup.
 set -eu
-# Release dists build the size profile in .cargo/config.toml; every other caller keeps release.
+# Release dists build the size profile in .cargo/config.toml, and CI builds its cheap ci profile there;
+# every other caller keeps release.
 profile=${ECHO_CARGO_PROFILE:-release}
 case "$profile" in
   release) profile_arg=--release ;;
-  dist) profile_arg=--profile=dist ;;
+  dist | ci) profile_arg=--profile=$profile ;;
   *)
-    printf 'build-echo: %s\n' 'ECHO_CARGO_PROFILE must be release or dist' >&2
+    printf 'build-echo: %s\n' 'ECHO_CARGO_PROFILE must be release, dist or ci' >&2
     exit 1
     ;;
 esac

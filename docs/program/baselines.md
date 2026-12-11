@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 10
 status: active; measured facts, each with its date and source
 ---
 
@@ -703,6 +703,21 @@ resident. The shipped `bin/echo-bridge` of a main dist at the time was 215,790,7
 measured variant had no per-package overrides. The `dist` profile in `.cargo/config.toml` adds them for the
 real-time audio crates (`echo-audio`, `echo-media`, `rubato`, `opus`, `opusic-sys`), so the first dist built
 with it will measure slightly larger than the 76,470,828 bytes above.
+
+### CI ARMv7 build profile (2026-12-10)
+
+Hosted CI, `ubuntu-latest` (4 cores), run 48725593549 on an experiment branch of main `b7ebc55a`, Rust 1.100.0,
+NDK 27.3, the embedded-Codex `echo-bridge` for `armv7-linux-androideabi`. "Rebuild" is the build after a one-line
+change to `crates/echo-bridge/src/lib.rs` on a warm target directory: the final `echo-boot` and `echo-bridge`
+units only. The main push run 48713400592 spent 616 s in its warm ARMv7 job, 497 s of it in that final step.
+
+| Profile | Cold build | Rebuild | Unstripped binary |
+| --- | ---: | ---: | ---: |
+| `release` (`opt-level = 3`, 16 codegen units) | about 14 min (pe-ci, above) | 409 s | about 360 MB |
+| `ci` (`release` with `opt-level = 0`, 256 codegen units, no debug info) | 420 s | 35 s | about 540 MB |
+
+CI builds the `ci` profile since this change. It has the release cfg and features: no debug assertions, no
+overflow checks, panic unwind. CI compiles, links and inspects the binary and never runs it.
 
 ### Realtime API vision probe (2026-12-06)
 

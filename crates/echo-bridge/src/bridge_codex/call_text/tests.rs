@@ -81,14 +81,19 @@ impl echo_media::EventChannel for Channel {
 async fn a_realtime_text_start_holds_its_reply_only_when_asked() {
     let (mut io, _server) = fixture();
     let both = ["conversation.item.create", "response.create"];
-    for (hold, sent) in [(super::TextReply::Now, &both[..]), (super::TextReply::Hold, &both[..1])] {
+    for (quiet, hold, sent) in [
+        (false, super::TextReply::Now, &both[..]),
+        (false, super::TextReply::Hold, &both[..1]),
+        (true, super::TextReply::Hold, &both[..1]),
+    ] {
         let mut call = Call::new(&mut io);
         call.first_text = Some("synthetic typed question".into());
         call.text_reply = hold;
+        call.quiet_first_text = quiet;
         let channel = Channel::default();
         assert_eq!(call.realtime_text_turn(&channel).await, Ok(()));
         assert_eq!(*channel.0.lock().unwrap(), sent);
-        let held = hold == super::TextReply::Hold;
+        let held = !quiet && hold == super::TextReply::Hold;
         assert_eq!(call.text_reply == super::TextReply::Held, held);
     }
 }

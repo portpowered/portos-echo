@@ -59,17 +59,31 @@ impl World {
         idle_audio: bool,
         settings_epoch: Option<u64>,
     ) -> Result<Self, String> {
+        let root = Root::create(output)?;
+        Self::start_at(options, root, script, configure, idle_audio, settings_epoch).await
+    }
+
+    async fn start_at(
+        options: &Options,
+        root: Root,
+        script: &Value,
+        configure: impl FnOnce(&Path) -> Result<(), String>,
+        idle_audio: bool,
+        settings_epoch: Option<u64>,
+    ) -> Result<Self, String> {
         let bridge = options
             .bridge
             .as_deref()
             .filter(|path| production::selected(path))
             .ok_or("duplex: requires the prebuilt production bridge")?;
-        let root = Root::create(output)?;
         let satellite = Satellite::open(idle_audio).await?;
         let provider = Provider::start(&options.python, script).await?;
         let mut command = tokio::process::Command::new(bridge);
         crate::lab_run::sim::m3::configure(&mut command, &root.0, satellite.address.port(), &provider.origin)?;
         configure(&root.0)?;
+        if let Some(photo) = script.get("photo_edit") {
+            super::photo_edit::configure(&root.0, &provider.origin, photo)?;
+        }
         if let Some(epoch) = settings_epoch {
             command.args(["--sim-epoch", &epoch.to_string()]);
         }
@@ -234,14 +248,41 @@ impl World {
         Ok(())
     }
 
-    pub async fn close(mut self) -> Result<(Value, Trace), String> {
-        let quiet = self.provider.quiesce().await;
-        let bridge = self.bridge.close().await;
-        let satellite = self.satellite.close().await;
-        let provider = self.provider.close().await;
+    pub async fn close(self) -> Result<(Value, Trace), String> {
+        self.into_stopped().await.map(|(snapshot, trace, _)| (snapshot, trace))
+    }
+
+    pub(super) async fn restart(
+        self,
+        options: &Options,
+        script: &Value,
+        configure: impl FnOnce(&Path) -> Result<(), String>,
+        epoch: u64,
+    ) -> Result<(Self, Value, Trace), String> {
+        let (snapshot, trace, root) = self.into_stopped().await?;
+        std::fs::remove_file(root.0.join("bridge.private.jsonl")).map_err(|_| "duplex: cannot reset trace")?;
+        let world = Self::start_at(options, root, script, configure, true, Some(epoch)).await?;
+        Ok((world, snapshot, trace))
+    }
+
+    async fn into_stopped(self) -> Result<(Value, Trace, Root), String> {
+        let Self {
+            mut bridge,
+            mut satellite,
+            provider,
+            root,
+            screen,
+            ..
+        } = self;
+        let quiet = provider.quiesce().await;
+        let bridge = bridge.close().await;
+        drop(screen);
+        let satellite = satellite.close().await;
+        let provider = provider.close().await;
         let snapshot = bridge.and(satellite).and(provider)?;
         quiet?;
-        Ok((snapshot, read_trace(&self.root.0)?))
+        let trace = read_trace(&root.0)?;
+        Ok((snapshot, trace, root))
     }
 }
 

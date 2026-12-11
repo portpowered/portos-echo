@@ -5626,6 +5626,7 @@ dependencies = [
  "echo-sub-timers",
  "echo-sub-tools",
  "echo-sub-trace",
+ "echo-svc-cron",
  "echo-svc-muse",
  "echo-svc-trace",
  "echo-wyoming",
@@ -5634,6 +5635,7 @@ dependencies = [
  "hmac 0.13.0",
  "hyper",
  "hyper-util",
+ "jiff",
  "p256 0.14.0",
  "portos-device",
  "rcgen",
@@ -5994,6 +5996,17 @@ name = "echo-sub-trace"
 version = "0.1.0"
 dependencies = [
  "echo-core-api",
+]
+
+[[package]]
+name = "echo-svc-cron"
+version = "0.1.0"
+dependencies = [
+ "echo-core-api",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ import struct
 from copy import deepcopy
 from audio_tools import AUDIO_TOOLS
 from emote_tools import EMOTE_TOOLS, lower_show_emotion
+from wake_tools import WAKE_TOOLS
 # The production bridge appends its two session builtins after MCP discovery,
 # then show_emotion and the emote library: every sim world serves the screen.
 SESSION_TOOLS = [
@@ -13,7 +14,7 @@ SESSION_TOOLS = [
     {'name': 'end_session', 'description': 'End this voice session now, stopping any reply and work still in progress.',
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
 ] + EMOTE_TOOLS + AUDIO_TOOLS
-SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]
+SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS + WAKE_TOOLS]
 # Codex's own default tools, declared ahead of the bridge's catalog on a
 # conventional model (B2). Every other declaration is still compared exactly.
 CODEX_OWN = ('request_user_input', 'multi_agent_v1', 'get_goal', 'create_goal', 'update_goal')
@@ -23,18 +24,20 @@ def bridge_tools(tools):
     return [tool for tool in tools if tool.get('name') not in CODEX_OWN]
 
 
-def function_tools(tools):
-    expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
-                 # Codex closes each dynamic object schema on the wire.
-                 'parameters': {**deepcopy(tool['inputSchema']), 'additionalProperties': False},
-                 'strict': False} for tool in tools + SESSION_TOOLS]
+def function_tools(tools, after_session=()):
+    def function_tool(tool):
+        # Codex closes each dynamic object schema on the wire.
+        return {'type': 'function', 'name': tool['name'], 'description': tool['description'],
+                'parameters': {**deepcopy(tool['inputSchema']), 'additionalProperties': False}, 'strict': False}
+
+    expected = [function_tool(tool) for tool in tools + SESSION_TOOLS]
     # The same pin drops numeric bounds while lowering JSON schema to its
     # tool-schema type. Assert that measured representation exactly.
     session = {tool['name']: tool['parameters']['properties'] for tool in expected[-len(SESSION_TOOLS):]}
     session['extend_session']['seconds'].pop('minimum')
     lower_show_emotion(session['show_emotion'])
-    return expected + [{'type': 'web_search', 'external_web_access': True}]
-
+    trailing = [function_tool(tool) for tool in [*after_session, *WAKE_TOOLS]]
+    return expected + trailing + [{'type': 'web_search', 'external_web_access': True}]
 
 # A world with a home also offers the six connection tools (MCP connections
 # Task 7) after the session tools. Lowering drops their string length bounds.
@@ -75,10 +78,7 @@ CONNECTION_TOOLS = [
 def homed_tools(tools):
     """`function_tools` for a world with a home: the connection tools follow
     the session tools, ahead of web search."""
-    expected = function_tools(tools)
-    connections = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
-                    'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in CONNECTION_TOOLS]
-    return expected[:-1] + connections + expected[-1:]
+    return function_tools(tools, CONNECTION_TOOLS)
 
 
 def response_stream(identity, item):
@@ -141,7 +141,8 @@ class Delegation:
         return expected
 
     def check_tools(self, tools):
-        assert bridge_tools(tools) == self.expected_tools(), 'model exposed tools beyond exact dynamic catalog'
+        actual = bridge_tools(tools)
+        assert actual == self.expected_tools(), 'model declarations differ: ' + json.dumps(actual)
 
     def tool_call(self):
         return ('ui_show_emotion', '{"name":"happy"}') if self.emotion else ('test_echo', '{"text":"delegated echo"}')
@@ -259,8 +260,7 @@ class MuseDelegation(Delegation):
         return event
 
     def expected_tools(self):
-        tools = function_tools(self.tools)
-        return tools[1:-1] + tools[:1] + tools[-1:]
+        return function_tools([], self.tools)
 
     def check_tools(self, tools):
         assert bridge_tools(tools) == self.expected_tools(), f'Muse fixture catalog mismatch: {tools!r}'

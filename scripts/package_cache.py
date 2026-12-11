@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 
@@ -108,15 +109,68 @@ def dist_dirs(cache_dir, work, root, home):
                        reuse_armv7(cache, root))
 
 
-def main(arguments):
-    """CI's ARMv7 build: print the fixed override directory under a cache, emptied unless its inputs match.
+# CI's restored embedded builds: the commit each was made from, and the one old time its unchanged sources get.
+SOURCE_RECORD = ".echo-build-source"
+SHARED_TIME = 946_684_800  # 2000-01-01T00:00:00Z
 
-    Run from the checkout. The CI cache restores the directory and its stamp together."""
-    if len(arguments) != 2 or arguments[0] != "armv7-dir":
-        raise SystemExit("usage: package_cache.py armv7-dir <cache directory>")
-    cache = Path(arguments[1])
-    cache.mkdir(parents=True, exist_ok=True)
-    print(reuse_armv7(cache, Path.cwd()))
+
+def git(root, *arguments):
+    return subprocess.run(["git", *arguments], cwd=root, check=True, capture_output=True).stdout
+
+
+def record_source(target, root):
+    """Name the commit a CI build was made from, inside its target directory, which the cache saves."""
+    commit = git(root, "rev-parse", "HEAD").decode().strip()
+    target.mkdir(parents=True, exist_ok=True)
+    (target / SOURCE_RECORD).write_text(commit + "\n")
+    return commit
+
+
+def match_source_times(target, root):
+    """Make a restored build's unchanged sources older than it, so Cargo rebuilds only what changed.
+
+    A checkout gives every file the current time, newer than any cached build, so Cargo would rebuild every
+    workspace crate. Tracked files that are the same as in the recorded commit get one old time; files that
+    differ, in a later commit or in the working tree, get the current time, and untracked files keep theirs.
+    Without a record of a commit in this history nothing changes. Returns how many files differ, or None."""
+    record = target / SOURCE_RECORD
+    if not record.is_file():
+        return None
+    commit = record.read_text().strip()
+    known = subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=root, capture_output=True)
+    if known.returncode != 0:
+        return None
+    changed = set(git(root, "diff", "-z", "--name-only", "--no-renames", commit).decode().split("\0")) - {""}
+    for name in git(root, "ls-files", "-z").decode().split("\0"):
+        path = root / name
+        # Cargo reads through links; a tracked link's target is set itself.
+        if name and not path.is_symlink() and path.is_file():
+            os.utime(path, None if name in changed else (SHARED_TIME, SHARED_TIME))
+    return len(changed)
+
+
+def main(arguments):
+    """CI's cached builds, run from the checkout.
+
+    `armv7-dir CACHE` prints the fixed ARMv7 override directory under a cache, emptied unless its inputs
+    match; the CI cache restores the directory and its stamp together. `record-source TARGET` and
+    `source-times TARGET` record a build's commit and match a restored build's source times to it."""
+    command, path = arguments if len(arguments) == 2 else (None, None)
+    if command == "armv7-dir":
+        cache = Path(path)
+        cache.mkdir(parents=True, exist_ok=True)
+        print(reuse_armv7(cache, Path.cwd()))
+    elif command == "record-source":
+        print(f"build source: {record_source(Path(path), Path.cwd())}")
+    elif command == "source-times":
+        changed = match_source_times(Path(path), Path.cwd())
+        if changed is None:
+            print("source times: no recorded build commit in this history; Cargo rebuilds the workspace")
+        else:
+            print(f"source times: {changed} files differ from the restored build's commit")
+    else:
+        raise SystemExit("usage: package_cache.py armv7-dir <cache directory> | record-source <target> "
+                         "| source-times <target>")
 
 
 if __name__ == "__main__":

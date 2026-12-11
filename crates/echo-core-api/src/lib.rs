@@ -19,7 +19,7 @@ pub use support::backoff::Backoff;
 pub use portos_types::clock::{Clock, Now, PausedClock, SystemClock};
 pub use session::*;
 pub use support::rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
-pub use timers::{CORE_TICK, TimersView};
+pub use timers::{CORE_TICK, TimersCommand, TimersEvent, TimersView, WakeId, WakeIdRef};
 pub use trace::{PendingTrace, TraceDrain, TraceFailure, TraceRow};
 
 use std::time::Duration;
@@ -35,6 +35,7 @@ pub enum Event<'a> {
     Delegation(DelegationEvent<'a>),
     Tools(ToolsEvent),
     Portos(PortosEvent<'a>),
+    Timers(TimersEvent<'a>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub enum EventKind {
     Delegation,
     Tools,
     Portos,
+    Timers,
 }
 
 pub enum Command {
@@ -56,6 +58,7 @@ pub enum Command {
     Pacer(PacerCommand),
     Session(SessionCommand),
     Call(CallCommand),
+    Timers(TimersCommand),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,6 +91,8 @@ pub enum CommandKind {
     RunEffect,
     RecordRelink,
     RecordScopeDenial,
+    DeliverWake,
+    CancelSession,
 }
 
 #[derive(Default)]
@@ -100,6 +105,7 @@ pub struct Commands {
     delegation: DelegationCommands,
     tools: ToolsCommands,
     portos: PortosCommands,
+    timers: Option<TimersCommand>,
 }
 
 impl Commands {
@@ -165,6 +171,14 @@ impl Commands {
 
     pub fn take_portos(&mut self) -> Option<PortosCommand> {
         self.portos.command.take()
+    }
+
+    pub fn timer(&mut self, command: TimersCommand) {
+        self.timers = Some(command);
+    }
+
+    pub fn take_timer(&mut self) -> Option<TimersCommand> {
+        self.timers.take()
     }
 }
 

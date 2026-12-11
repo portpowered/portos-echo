@@ -26,6 +26,22 @@ fn wake_text_formats_params() {
     assert_eq!(wake_text(&wake), "Wake marker");
 }
 
+#[test]
+fn trusted_watch_facts_share_the_private_params_block() {
+    let mut wake = wake(WakeMode::InjectOrStart);
+    wake.params = super::text::wake_params(wake.params, Some(json!({"timedOut":true})));
+    let text = wake_text(&wake);
+    let payload = text
+        .strip_prefix("Wake marker\n\nParameters (for you, never read aloud):\n```json\n")
+        .unwrap()
+        .strip_suffix("\n```")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(payload).unwrap(),
+        json!({"kind":"synthetic alarm","fired":{"timedOut":true}}),
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn live_wake_is_injected_once() {
     let (voice, mut call, session) = live();

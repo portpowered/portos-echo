@@ -747,25 +747,27 @@ the same order. `xtask ci-parity` fails when `.github/workflows/ci.yml` and the 
 The four slowest gates run as parallel part jobs (nextest `--partition` or one job per prerequisite target), and
 the check named after the gate fails unless every part passed. A part job builds its tests once; a gate is split only
 where its tests take the time. A pull request that changes only `docs/` skips the code jobs, and a new push cancels
-the run for the superseded head (`docs/program/branch-protection.md`). Seven short
-gates start after `build-host-workspace`, whatever its result, so the first wave fits the free plan's 20 jobs.
+the run for the superseded head (`docs/program/branch-protection.md`). The short lint targets run in one
+`checks` job, side by side inside `make checks`; it fails when any of them fails, and runs them all. `make
+test-contract` and `make test-concurrency` stay for local use, but are not CI gates: `test-unit-rust` runs every
+test they run.
 
 Required on every pull request:
 
 | Check | Make target | What fails it |
 | --- | --- | --- |
-| `format` | `make fmt-check` | `cargo fmt --check`, `shfmt -d`, `prettier --check` |
+| `checks` | `make fmt-check` | `cargo fmt --check`, `shfmt -d`, `prettier --check` |
 | `lint-rust` | `make lint-rust` | clippy with the `el-f2` lint set and `-D warnings` |
-| `lint-shape` | `make lint-shape` | Undeclared crate, file over 500 lines, module directory over 10 files |
-| `lint-deps` | `make lint-deps` | A forbidden crate edge; `cargo-deny` licenses, advisories, duplicates, bans |
-| `lint-rules` | `make lint-rules` | Schema drift, a secret-shaped string, `Debug` on a secret type, an untagged network test |
-| `lint-scripts-web` | `make lint-scripts-web` | shellcheck, eslint, `tsc --noEmit` |
-| `lint-docs` | `make lint-docs` | markdownlint, lychee, Mermaid compile, frontmatter |
+| `checks` | `make lint-shape` | Undeclared crate, file over 500 lines, module directory over 10 files |
+| `checks` | `make lint-deps` | A forbidden crate edge; `cargo-deny` licenses, advisories, duplicates, bans |
+| `checks` | `make lint-rules` | Schema drift, a secret-shaped string, `Debug` on a secret type, an untagged network test |
+| `checks` | `make lint-scripts-web` | shellcheck, eslint, `tsc --noEmit` |
+| `checks` | `make lint-docs` | markdownlint, lychee, Mermaid compile, frontmatter |
 | `test-unit` | `make test-unit` | Any T1 failure. nextest runs each test once with no retries: a test that passes on retry is a failure |
-| `test-contract` | `make test-contract` | A T2 fixture, captured GPT-Live trace or captured Wyoming exchange that no longer round-trips |
+| `test-unit` | `make test-contract` | A T2 fixture, captured GPT-Live trace or captured Wyoming exchange that no longer round-trips |
 | `test-sim-suites` | `make test-sim-suites` | Any scenario in `tests/scenarios/` failing under `--driver sim` against the cached `hassmic-host`, or the `hassmic-host` smoke test or a bridge/Wyoming T3 suite failing (T3) |
 | `test-sim-host` | `make test-sim-host` | An `echo-lab` `sim_host` or binary T3 case failing. `make test-sim` runs both halves |
-| `test-concurrency` | `make test-concurrency` | loom over the refresh, audio queue and ledger paths; Miri over any `ffi` crate's tests |
+| `test-unit` | `make test-concurrency` | loom over the refresh, audio queue and ledger paths; Miri over any `ffi` crate's tests |
 
 **Coverage is suspended** (owner, 2026-11-18, `decisions.md`): CI runs no `coverage` job and no change must meet
 these floors. `make coverage` still checks them when run by hand. The floors are fixed numbers, not a ratchet file:

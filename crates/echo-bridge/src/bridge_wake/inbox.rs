@@ -1,5 +1,6 @@
 use super::{PendingWake, Wake, WakeMode, WakeOrigin, wake_text};
 use crate::{
+    bridge_endpoint::remote_start::WakeStart,
     bridge_endpoint::voice::{SCREEN_START_WINDOW, Voice},
     bridge_trace::Trace,
 };
@@ -117,12 +118,14 @@ impl WakeInbox {
             return None;
         }
         payload.initial_text = Some(wake_text(&pending.wake));
-        let reply = Box::pin(self.voice.submit(
-            payload,
-            received,
-            self.lease.clone(),
-            (window, Some(pending.wake.origin)),
-        ))
+        let started = WakeStart {
+            origin: pending.wake.origin,
+            speak: pending.wake.speak,
+        };
+        let reply = Box::pin(
+            self.voice
+                .submit(payload, received, self.lease.clone(), (window, Some(started))),
+        )
         .await;
         if !matches!(reply, Reply::StartSession(_)) {
             pending.record("wake.dropped", json!({"reason":reply.code().to_ascii_lowercase()}));

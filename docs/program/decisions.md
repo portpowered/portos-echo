@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 10
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,41 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-10 the coordinator merged CI's short gates into one job, within the owner's CI speed lane
+("merging small jobs"). The `checks` job runs `make checks`: `fmt-check`, `lint-shape`, `lint-deps`, `lint-rules`,
+`lint-scripts-web`, `lint-docs`, `lint-ci-parity` and `lint-self-tests`, side by side with `make -k -j4 -O`, so
+each runs, and prints its output whole, even when another fails. The two that run `npm ci` in `web/screen` run
+one after the other. `test-contract` and `test-concurrency` leave CI: `test-unit-rust` runs every test they
+run, with the same features, and the Make targets stay for local use. A PR run drops from 24 jobs to 15, so no gate
+waits for `build-host-workspace` any more, and each merged job no longer pays its own runner start, checkout and
+setup (30 to 60 s each, PR run 48711391816). The required check names in `branch-protection.md` change with it.
+The warm host build now runs only on main, the one branch that saves its cache; on a pull request it only
+idled, and its runner start held up every host job by about 30 s. The host jobs need `changes` and the warm build,
+and run whatever the warm build's result.
+The rust-cache groups (`xtask`, `lint-rust`) had one fixed key since 2026-12-04, so main never saved them again
+and lint-rust's clippy rechecked 470 of its 509 crates on every run. Their keys now end with rust-cache's hash of
+the lockfile, manifests and compiler, and a job restores the newest entry of its group.
+
+On 2026-12-10 the coordinator changed how CI's two embedded build caches are kept, within the owner's CI speed
+lane ("caches that actually hit"). Main now saves one entry per commit. Every job restores the newest entry with
+its build inputs, and a pull request whose inputs changed restores main's newest entry of the same family. Main's
+warm builds therefore recompile only what changed, and build from scratch only when their inputs change; the setup
+action is one of those inputs. Each build records its commit in `target/.echo-build-source`. After a restore,
+`scripts/package_cache.py source-times` gives every tracked file that is unchanged since that commit one old
+time (2000-01-01), and Cargo rebuilds only the crates whose sources changed. Before this, a checkout gave every
+file a new time, and every job rebuilt all workspace crates: about 45 s per job (probe run 48727272457: 47 s,
+and 1 s with the old times).
+
+On 2026-12-10 the owner, through the coordinator, approved a cheap ARMv7 profile for pull request and main CI,
+toward a PR CI wall clock of about 5 minutes with less compute. CI builds `echo-bridge` for ARMv7 in the `ci`
+profile of `.cargo/config.toml`: the release cfg and features without optimisation. `release.yml` and the
+targeted release bundle keep the full `dist` build, and device builds keep `dist` or `release`. CI no longer
+catches optimiser-only failures: an LLVM crash or link failure at `-O`, a miscompile, undefined behaviour that
+only shows when optimised, and optimised size or speed. `release.yml`, the weekly `Build Echo bridge ARMv7`
+workflow (release profile) and the coordinator's dist device builds still cover those. CI never ran the ARMv7
+binary, so no runtime coverage is lost. The CI artifact is renamed `echo-bridge-armv7-android-ci-<sha>`;
+nothing downloads it. Measurements are in `baselines.md`, "CI ARMv7 build profile".
 
 On 2026-12-06 at about 00:05 PST the owner removed the standing quiet-hours rule, "no audio on household
 devices before 09:00 local". Their words: "just do it now plz", then "remove that withstanding rule wherever it is
