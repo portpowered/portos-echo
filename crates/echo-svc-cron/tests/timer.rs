@@ -100,18 +100,16 @@ fn loop_ticks_every_period() {
         let deadline = instant(i64::from(tick) * 5);
         assert!(cron.take_due(instant(i64::from(tick) * 5 - 1)).is_empty());
         let due = cron.take_due(deadline);
-        let [due] = due.as_slice() else {
-            panic!("expected one occurrence at tick {tick}")
-        };
+        assert_eq!(due.len(), 1, "occurrences at tick {tick}");
+        let due = &due[0];
         assert_eq!(
             (due.at, &due.id, due.loop_id.as_ref(), due.tick, due.last_tick),
             (deadline, &id, Some(&id), Some(tick), false)
         );
     }
     let due = cron.take_due(instant(33));
-    let [due] = due.as_slice() else {
-        panic!("expected only the last occurrence")
-    };
+    assert_eq!(due.len(), 1, "delayed poll should coalesce to the last occurrence");
+    let due = &due[0];
     assert_eq!((due.at, due.tick, due.last_tick), (instant(30), Some(6), true));
     assert!(cron.take_due(instant(40)).is_empty());
     assert!(store.bytes.borrow().is_none());

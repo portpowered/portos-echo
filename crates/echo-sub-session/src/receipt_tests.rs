@@ -19,45 +19,11 @@ fn step_at(state: &mut State, event: SessionEvent, seconds: u64) -> SessionComma
 
 #[test]
 fn loop_holds_session_past_max() {
-    let (mut state, session, _) = admitted();
+    let (mut state, session, idle) = settled_loop_fixture();
     let opened = state.epoch;
-    let listen = Duration::from_secs(5);
-    let wake = |session| SessionEvent::Wake {
-        session,
-        opened,
-        listen: Some(listen),
-        max: Duration::from_secs(12),
-        response_due: opened + Duration::from_secs(4),
-        reuse_call: true,
-    };
-    step(&mut state, SessionEvent::RunReleased { session });
-    assert_eq!(
-        step(&mut state, wake(session)).outcome,
-        Some(Ok(SessionOutcome::Applied))
-    );
-    step(
-        &mut state,
-        SessionEvent::ReplyPlayed {
-            session,
-            output_stopped: true,
-        },
-    );
-    step(
-        &mut state,
-        SessionEvent::Run {
-            session,
-            change: SessionChange::Listen(listen),
-        },
-    );
-    let idle = state.view().idle_deadline.unwrap();
     let hold = Duration::from_secs(60);
-    step(
-        &mut state,
-        SessionEvent::LoopHold {
-            session,
-            until: Some(hold),
-        },
-    );
+    let hold_event = |until| SessionEvent::LoopHold { session, until };
+    step(&mut state, hold_event(Some(hold)));
     assert_eq!(state.listening_wait(idle), (Some(opened + hold), SessionWait::Listen));
     let expire = |due| SessionEvent::Run {
         session,
@@ -73,7 +39,7 @@ fn loop_holds_session_past_max() {
         Some(Ok(SessionOutcome::Applied))
     );
     assert_eq!(state.view().session, Some(session));
-    step_at(&mut state, SessionEvent::LoopHold { session, until: None }, 60);
+    step_at(&mut state, hold_event(None), 60);
     assert_eq!(
         step_at(&mut state, expire(idle), 60).outcome,
         Some(Ok(SessionOutcome::WaitExpired))
@@ -83,20 +49,52 @@ fn loop_holds_session_past_max() {
         generation: session.generation.checked_add(1).unwrap(),
         ..session
     };
-    step_at(&mut state, wake(next), 60);
+    step_at(&mut state, loop_run(next, opened + hold), 60);
     assert_eq!(
-        step_at(
-            &mut state,
-            SessionEvent::LoopHold {
-                session,
-                until: Some(hold)
-            },
-            60
-        )
-        .outcome,
+        step_at(&mut state, hold_event(Some(hold)), 60).outcome,
         Some(Err(SessionError::Control))
     );
     assert_eq!((state.view().session, state.loop_hold()), (Some(next), None));
+}
+
+fn loop_run(session: SessionHandle, opened: Instant) -> SessionEvent {
+    SessionEvent::Wake {
+        session,
+        opened,
+        listen: Some(Duration::from_secs(5)),
+        max: Duration::from_secs(12),
+        response_due: opened + Duration::from_secs(4),
+        reuse_call: true,
+    }
+}
+
+fn settled_loop_fixture() -> (State, SessionHandle, Instant) {
+    let opened = tokio::time::Instant::now().into_std();
+    let mut state = State::new(opened);
+    let session = SessionHandle {
+        index: 0,
+        generation: NonZeroU64::MIN,
+    };
+    assert_eq!(
+        step(&mut state, loop_run(session, opened)).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    step(
+        &mut state,
+        SessionEvent::ReplyPlayed {
+            session,
+            output_stopped: true,
+        },
+    );
+    step(
+        &mut state,
+        SessionEvent::Run {
+            session,
+            change: SessionChange::Listen(Duration::from_secs(5)),
+        },
+    );
+    let idle = state.view().idle_deadline.unwrap();
+    (state, session, idle)
 }
 
 fn admitted() -> (State, SessionHandle, Duration) {
