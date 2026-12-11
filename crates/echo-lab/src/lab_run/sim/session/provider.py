@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
 from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
+from photo_edit import provider as photo_edit
 
 answers = queue.Queue()
 commands = queue.Queue()
@@ -31,7 +32,6 @@ output_lock = threading.Lock()
 observed = {'calls': 0, 'sidebands': 0, 'external': 0, 'models': [], 'delegations': [], 'appends': [],
             'model_requests': 0, 'time_wire': [], 'media_time_turns': [], 'media_time_transcripts': []}
 script = None
-# Live answers time questions itself only while its prompt keeps the call-start time rule.
 TIME_RULE = ('The context is a call-start snapshot: answer time, date, and day-of-week questions '
              'yourself from it.')
 UTC_CAVEAT = "When no operator time zone is configured, UTC does not establish the user's local time zone."
@@ -48,8 +48,6 @@ def frame(connection, value):
     header = bytes([129, len(data)]) if len(data) < 126 else bytes([129, 126]) + struct.pack('!H', len(data))
     connection.sendall(header + data)
 
-
-
 def session_tools(declared):
     """The bridge's exact catalog. Only a world with a home (the seeded V1
     settings) is offered the connection tools, so their presence picks which
@@ -63,6 +61,9 @@ class Script:
     A step may carry 'heard': user speech delivered while its model request is pending."""
 
     def __init__(self, turns):
+        self.photo = photo_edit.Edit(turns['photo_edit'], observed) if isinstance(turns, dict) and 'photo_edit' in turns else None
+        if self.photo:
+            turns = [[{}, {}, {'say': photo_edit.ANSWER}]]
         self.wake = turns['remote_start'] if isinstance(turns, dict) else None
         self.turns = [] if self.wake else turns
         self.live_wake = bool(self.wake and turns.get('live'))
@@ -74,6 +75,11 @@ class Script:
         return len(observed['delegations']) - 1
 
     def respond(self, body):
+        if self.photo:
+            item = self.photo.model(body, self.step)
+            self.step += 1
+            emit({'event': 'provider.model', 'turn': 0, 'outputs': []})
+            return response_events(f'photo-response-{self.step}', item)
         if self.wake:
             return self.respond_wake(body)
         turn = self.turn()
@@ -306,10 +312,11 @@ def time_order():
 
 
 def response_events(response_id, item):
-    response = {'id': response_id, 'status': 'completed', 'output': [item] if item else []}
+    items = item if isinstance(item, list) else [item] if item else []
+    response = {'id': response_id, 'status': 'completed', 'output': items}
     events = [{'type': 'response.created', 'response': {'id': response_id, 'status': 'in_progress', 'output': []}}]
-    if item:
-        events.append({'type': 'response.output_item.done', 'output_index': 0, 'item': item})
+    for index, output in enumerate(items):
+        events.append({'type': 'response.output_item.done', 'output_index': index, 'item': output})
     events.append({'type': 'response.completed', 'response': response})
     return ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps(event) + '\n\n' for event in events).encode()
 
@@ -341,16 +348,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if script is not None and script.photo and self.path.startswith('/v1/images/'):
+            try:
+                code, data = script.photo.post(self.path, body)
+                self.respond(code, json.dumps(data).encode() if data is not None else b'')
+            except (AssertionError, KeyError, TypeError) as error:
+                emit({'event': 'provider.failure', 'failure': photo_edit.failure(error)})
+                self.respond(400, b'{}')
+            return
         if self.path == '/v1/responses' and script is not None:
             observed['model_requests'] += 1
             try:
                 self.respond(200, script.respond(body), 'text/event-stream')
-            except AssertionError as error:
-                emit({'event': 'provider.failure', 'failure': str(error)})
+            except (AssertionError, KeyError, TypeError) as error:
+                emit({'event': 'provider.failure', 'failure': photo_edit.failure(error)})
                 self.respond(400, b'{"error":{"message":"fixture contract mismatch"}}')
             return
         if not self.path.startswith('/backend-api/codex/realtime/calls?'):
             observed['external'] += 1
+            if script is not None and script.photo:
+                emit({'event': 'provider.failure', 'failure': 'unexpected photo provider POST route'})
             self.respond(403, b'{}')
             return
         session = body.get('session', {})
@@ -372,6 +389,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(201, answers.get(timeout=20).encode(), 'application/sdp', '/v1/live/rtc_local')
 
     def do_GET(self):
+        if script is not None and script.photo and (data := photo_edit.account(self.path)) is not None:
+            self.respond(200, json.dumps(data).encode())
+            return
         if self.path != '/v1/live/rtc_local':
             observed['external'] += 1
             self.respond(403, b'{}')
