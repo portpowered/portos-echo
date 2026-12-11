@@ -238,7 +238,7 @@ async fn connect_call(
     loop {
         tokio::select! {
             () = &mut connected => break,
-            () = step(&mut peer) => advance(clock_input, clock_output).await,
+            () = paced_step(&mut peer) => advance(clock_input, clock_output).await,
         }
     }
     (peer, offer)

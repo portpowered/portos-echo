@@ -91,7 +91,7 @@ async fn hear(
     let mut heard = Vec::new();
     let complete = async {
         while heard.len() < HEARD_PACKETS {
-            step(peer).await;
+            paced_step(peer).await;
             while let Some(frame) = peer.pop_audio() {
                 heard.push(frame);
             }
@@ -115,7 +115,7 @@ async fn answering(
     let mut reply = reply.into_iter();
     loop {
         tokio::select! {
-            () = step(&mut peer) => {
+            () = paced_step(&mut peer) => {
                 assert_eq!(peer.pop_audio().map(|frame| frame.payload.len()), None, "speech after end of capture");
                 let _ = ticks.try_send(());
             },

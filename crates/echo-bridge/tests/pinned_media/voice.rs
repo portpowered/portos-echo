@@ -389,7 +389,7 @@ async fn clocked_remote(
     loop {
         echo_reply(&mut peer, &mut remaining, &mut echoed).await;
         tokio::select! {
-            () = step(&mut peer) => { let _ = ticks.try_send(()); },
+            () = paced_step(&mut peer) => { let _ = ticks.try_send(()); },
             command = commands.recv() => match command {
                 Some(RemoteCommand::Begin) => { assert_eq!(remaining, 0); remaining = REPLY_PACKETS; },
                 Some(RemoteCommand::Transcript) => { assert_eq!(remaining, 0); input.write_all(b"{\"transcripts\":true}\n").await.unwrap(); },
