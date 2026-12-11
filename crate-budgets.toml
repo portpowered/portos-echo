@@ -8,8 +8,9 @@
 src = 20000
 tests = 20000
 
-# Crates over a cap when it landed, at their count then. A count may only go down: lower it as a
-# crate shrinks, and drop the entry once the crate is within the cap.
+# Crates over a cap when it landed, at their count then. Lower it as a crate shrinks, and drop the entry
+# once the crate is within the cap. A feature or fix may raise an entry by its own net lines, with the
+# delta and the reason in its PR body (ADR 0055).
 [ratchet.echo-bridge]
 src = 104175
 tests = 20191
