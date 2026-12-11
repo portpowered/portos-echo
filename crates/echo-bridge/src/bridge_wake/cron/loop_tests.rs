@@ -41,6 +41,7 @@ fn arm(timers: &Timers, port: &SessionPort, every: u64, count: Option<u32>) -> V
 async fn loop_stop_delegate_is_scoped_to_the_live_run() {
     fixture_run(async |_, timers, voice, port, inbox| {
         let token = Some(port.token());
+        let stale = std::sync::Arc::new(());
         let call = |name, args, run| timers.runner_tool(name, &args, run).unwrap().unwrap().content;
         let durable = call("set_timer", json!({"label":"Tea","in_seconds":120}), None);
         let first = arm(&timers, &port, 5, None);
@@ -48,7 +49,6 @@ async fn loop_stop_delegate_is_scoped_to_the_live_run() {
         advance(Duration::from_secs(5)).await;
         timers.poll(&voice);
         for id in [&durable["id"], &first["id"]] {
-            let stale = std::sync::Arc::new(());
             assert_eq!(call("stop_loop", json!({"id":id}), Some(&stale)), json!({"stopped":[]}));
         }
         assert_eq!(call("stop_loop", json!({"id":durable["id"]}), token), json!({"stopped":[]}));
