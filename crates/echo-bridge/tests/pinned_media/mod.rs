@@ -314,6 +314,7 @@ fn emote_and_audio_tools() -> [Value; 6] {
         json!({"name":"remove_emote","description":"Remove a saved emote and all its versions. Removing a saved built-in name brings the built-in back.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The emote's name, as list_emotes gives it."}},"required":["name"],"additionalProperties":false}}),
         json!({"name":"play_audio","description":"Play a WAV or MP3 from a local path or HTTPS URL.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"url":{"type":"string"},"volume":{"type":"number"},"loop":{"type":"boolean"}},"oneOf":[{"type":"object","properties":{},"required":["path"]},{"type":"object","properties":{},"required":["url"]}],"additionalProperties":false}}),
         json!({"name":"stop_audio","description":"Stop one clip by ID, or all clips when no ID is supplied.","inputSchema":{"type":"object","properties":{"clip_id":{"type":"string"}},"additionalProperties":false}}),
+        json!({"name":"upload_file","description":"Send a file from the configured media or workspace root to a presigned HTTPS upload URL.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"upload_url":{"type":"string","format":"uri","pattern":"^https://"},"headers":{"type":"object","additionalProperties":{"type":"string"}},"field":{"type":"string","default":"file"}},"required":["path","upload_url"],"additionalProperties":false}}),
     ]
 }
 

@@ -3,6 +3,7 @@ pub(crate) mod cron;
 mod inbox;
 mod live;
 mod text;
+pub(crate) mod upload;
 
 pub(crate) use echo_core_api::WakeId;
 pub(crate) use inbox::{Via, WakeInbox, WakeRefused};

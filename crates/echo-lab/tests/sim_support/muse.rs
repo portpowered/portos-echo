@@ -88,6 +88,7 @@ fn check_native(native: &Value, case: &Value) {
         "remove_emote",
         "play_audio",
         "stop_audio",
+        "upload_file",
         "ask_muse",
         "set_timer",
         "set_schedule",

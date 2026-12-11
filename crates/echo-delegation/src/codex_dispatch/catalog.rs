@@ -24,12 +24,13 @@ impl Catalog {
         let discovered: Vec<_> = specs.iter().map(|spec| spec.name.clone()).collect();
         let mapped = aliases(&discovered);
         let local_names: Vec<_> = local.iter().map(|spec| spec.name.clone()).collect();
+        let reserved = |name: &str| name == "upload_file" || reserved.contains(&name);
         if specs.iter().any(|spec| {
-            reserved.contains(&spec.name.as_str())
+            reserved(&spec.name)
                 || local_names.contains(&spec.name)
-                || reserved.contains(&base(&spec.name).as_str())
+                || reserved(&base(&spec.name))
                 || (allowed.contains(&spec.name) && local_names.contains(&base(&spec.name)))
-        }) || mapped.values().any(|name| reserved.contains(&name.as_str()))
+        }) || mapped.values().any(|name| reserved(name))
         {
             return Err(DispatchError::Catalog);
         }
