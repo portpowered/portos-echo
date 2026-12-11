@@ -447,7 +447,7 @@ fn failure(error: &str) -> ToolResult {
 }
 
 #[cfg(test)]
-#[path = "emotion_sequence_tests.rs"]
+#[path = "emotes/sequence_tests.rs"]
 mod sequence_tests;
 #[cfg(test)]
 #[path = "emotion_tests.rs"]

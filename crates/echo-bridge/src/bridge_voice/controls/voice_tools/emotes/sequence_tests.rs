@@ -3,7 +3,6 @@
 //! short wait, and tells her to say the words in time (owner, 2026-12-11).
 use super::tests::{World, after, angry, face, ready, rows, world};
 use super::*;
-use echo_screen_contract::UiState;
 
 #[tokio::test(start_paused = true)]
 async fn t3_show_emotion_steps_show_each_face_at_its_turn() {
@@ -189,5 +188,5 @@ async fn t3_a_voiced_sequence_without_her_voice_goes_on_after_each_wait() {
     while world.states.try_recv().is_ok() {}
     after(2000).await;
     assert!(world.states.try_recv().is_err());
-    assert!(rows(&world.trace, "emotion.shown").is_empty());
+    assert_eq!(rows(&world.trace, "emotion.shown"), Vec::<Value>::new());
 }

@@ -2,7 +2,7 @@
 //! pack draws through the presentation, skips a face the pack has no clip
 //! for, refuses what it cannot show as a tool error, clamps its duration and
 //! traces the name with the duration asked for and the one shown. A call
-//! with `steps` is tested in `emotion_sequence_tests.rs`.
+//! with `steps` is tested in `emotes/sequence_tests.rs`.
 use super::*;
 use echo_agent_api::ToolHost;
 use echo_config::{BridgeConfig, ScreenConfig};

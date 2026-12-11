@@ -1,6 +1,7 @@
 //! The bridge owns screen lifetime and publishes bounded activity updates.
 use crate::bridge_mcp::bridge_presentation::Presentation;
-use crate::bridge_runtime::bridge_pacing::reply_lips::{Lips, Spoken};
+use crate::bridge_runtime::bridge_pacing::reply_lips::Lips;
+use crate::bridge_runtime::bridge_pacing::spoken::Spoken;
 use crate::bridge_settings::openai_account::Account;
 use crate::{Error, bridge_a2ui::A2ui, bridge_input::loopback, bridge_trace::Trace};
 use echo_config::ScreenConfig;
