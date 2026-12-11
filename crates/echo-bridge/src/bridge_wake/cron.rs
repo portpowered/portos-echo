@@ -12,6 +12,8 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::quiet_timer_fixture;
 mod timer_tool;
+#[cfg(test)]
+mod watch_tests;
 
 pub(crate) use management::{NAMES, runner_specs};
 pub(crate) mod reminders;

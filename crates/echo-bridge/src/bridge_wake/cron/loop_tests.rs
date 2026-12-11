@@ -89,7 +89,7 @@ pub(crate) fn poll_fixture(timers: &Timers, voice: &Voice) -> usize {
     timers.poll(voice).len()
 }
 
-async fn fixture_with(
+pub(super) async fn fixture_with(
     conditions: impl FnOnce(&std::path::Path) -> Conditions,
     test: impl AsyncFnOnce(Trace, Timers, Voice, SessionPort, CallInbox),
 ) -> Vec<(String, String)> {
@@ -201,7 +201,7 @@ fn conditional(timers: &Timers, port: Option<&SessionPort>, until: &Value) -> Va
         .content
 }
 
-async fn read_conditions(timers: &Timers, voice: &Voice, seconds: u64) -> usize {
+pub(super) async fn read_conditions(timers: &Timers, voice: &Voice, seconds: u64) -> usize {
     advance(Duration::from_secs(seconds)).await;
     let reads = timers.start_conditions();
     let count = reads.len();
@@ -334,7 +334,7 @@ fn assert_refused(result: &Value, code: &str) {
     assert!(result["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
 }
 
-mod cloud {
+pub(super) mod cloud {
     use super::*;
     use crate::bridge_cloud::Cloud;
     use echo_codex_embed::{
@@ -343,15 +343,15 @@ mod cloud {
     };
     use std::collections::VecDeque;
 
-    enum Status {
+    pub(in super::super) enum Status {
         Read(&'static str),
         Error,
         Pending,
     }
 
-    struct Reader {
+    pub(in super::super) struct Reader {
         statuses: Mutex<VecDeque<Status>>,
-        reads: Mutex<Vec<String>>,
+        pub(in super::super) reads: Mutex<Vec<String>>,
     }
 
     impl Reader {
@@ -392,7 +392,7 @@ mod cloud {
         }
     }
 
-    fn reader(outcomes: impl IntoIterator<Item = Status>) -> (Conditions, Arc<Reader>) {
+    pub(in super::super) fn reader(outcomes: impl IntoIterator<Item = Status>) -> (Conditions, Arc<Reader>) {
         let fake = Arc::new(Reader {
             statuses: Mutex::new(outcomes.into_iter().collect()),
             reads: Mutex::default(),
