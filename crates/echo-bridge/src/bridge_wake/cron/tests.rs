@@ -87,19 +87,27 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         tokio::time::advance(Duration::from_secs(1)).await;
         let saved = private.path().join("cron/wakes.json");
         assert_live_deliveries(&mut inbox, &saved).await;
-        tokio::task::yield_now().await;
+        let mut screen = timers.screen_wakes();
+        tokio::time::timeout(Duration::from_secs(1), screen.wait_for(|wakes| wakes.timers.is_empty()))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(entries(&saved).is_empty());
-        let trace = std::fs::read_to_string(trace_path).unwrap();
-        let deliveries: Vec<_> = trace
-            .lines()
-            .map(|row| serde_json::from_str::<Value>(row).unwrap())
-            .filter(|row| row["event"] == "wake.delivered")
-            .map(|row| json!([row["origin"], row["via"]]))
-            .collect();
-        assert_eq!(deliveries, [json!(["timer", "inject"]), json!(["timer", "inject"])]);
-        assert!(!trace.contains("Synthetic durable marker"));
+        assert_live_timer_trace(&trace_path);
     })
     .await;
+}
+
+fn assert_live_timer_trace(path: &Path) {
+    let trace = std::fs::read_to_string(path).unwrap();
+    let deliveries: Vec<_> = trace
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .filter(|row| row["event"] == "wake.delivered")
+        .map(|row| json!([row["origin"], row["via"]]))
+        .collect();
+    assert_eq!(deliveries, [json!(["timer", "inject"]), json!(["timer", "inject"])]);
+    assert!(!trace.contains("Synthetic durable marker"));
 }
 
 #[tokio::test(start_paused = true)]
