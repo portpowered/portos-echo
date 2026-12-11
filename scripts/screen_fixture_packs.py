@@ -80,8 +80,8 @@ def ensure():
     if (packs / COMPLETE).is_file():
         return packs
     CACHE.mkdir(parents=True, exist_ok=True)
-    # CI runs the Python screen tests beside npm test, and both ask for the packs: one builds them
-    # while the other waits, so neither removes a set that the other is building or reading.
+    # make test-unit-python runs its suites side by side, and several ask for the packs: one builds
+    # them while the others wait, so none removes a set that another is building or reading.
     with open(CACHE / ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (packs / COMPLETE).is_file():

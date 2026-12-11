@@ -98,7 +98,7 @@ fn shards_cover_every_partition_exactly_once() {
         ),
         (
             "test-unit-screen",
-            "make -j2 test-unit-python test-unit-screen",
+            "make test-unit-python test-unit-screen",
             "make test-unit-screen",
         ),
         // One job runs all of build-host: the workspace build and the installer tests.
@@ -378,8 +378,8 @@ fn screen_provisioning_requires_exact_steps_and_unconditional_gates() {
         ("timeout-minutes: 6\n", "timeout-minutes: 60\n"),
         ("screen-chromium-${{ runner.os }}-${{", "screen-${{ runner.os }}-${{"),
         (
-            "run: make -j2 test-unit-python test-unit-screen\n",
-            "run: make -j2 test-unit-python test-unit-screen || true\n",
+            "run: make test-unit-python test-unit-screen\n",
+            "run: make test-unit-python test-unit-screen || true\n",
         ),
     ] {
         assert!(evaluate(&makefile, &workflow.replace(from, to)).is_err());
