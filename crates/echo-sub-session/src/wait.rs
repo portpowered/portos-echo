@@ -1,5 +1,7 @@
 use crate::run::Run;
-use echo_core_api::{FollowUp, SessionKnobs, SessionMark as Mark, SessionOutcome, SessionTimer, SessionWait};
+use echo_core_api::{
+    FollowUp, SessionHandle, SessionKnobs, SessionMark as Mark, SessionOutcome, SessionTimer, SessionWait,
+};
 use std::time::{Duration, Instant};
 
 /// Leave enough time for a resolved delegated turn's answer to start.
@@ -10,6 +12,27 @@ pub const HANDBACK_GRACE: Duration = Duration::from_secs(20);
 /// resolved delegation started 0.2 to 1.6 s after it (every delegation
 /// resolved in the device trace, 2026-12-04).
 pub const QUIET_HANDBACK_GRACE: Duration = Duration::from_secs(5);
+
+impl crate::State {
+    pub(crate) fn can_park(&self, session: SessionHandle) -> bool {
+        match self.parked {
+            Some((owner, _)) => owner == session && self.run.is_none(),
+            None => self.run.as_ref().is_some_and(|run| {
+                run.handle == session
+                    && !run.ending()
+                    && !run.closing()
+                    && run.loop_hold.is_none()
+                    && !run.turn.dispatch.waiting()
+                    && !run.turn.speaking()
+            }),
+        }
+    }
+
+    #[must_use]
+    pub fn parked(&self) -> Option<(SessionHandle, Instant)> {
+        self.parked
+    }
+}
 
 impl Run {
     pub(crate) fn next_deadline(&self, idle: Option<Instant>, knobs: SessionKnobs) -> Option<(Instant, SessionTimer)> {

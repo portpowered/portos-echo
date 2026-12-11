@@ -10,6 +10,7 @@ use echo_core_api::{
 use std::{fmt, future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+mod park;
 mod turn;
 
 /// The service's lease on the active run. The slot is released on all exits,

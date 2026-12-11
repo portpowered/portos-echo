@@ -27,12 +27,21 @@ pub(super) fn wake_params(mut params: Option<Map<String, Value>>, facts: Option<
 }
 
 pub(crate) fn wake_text(wake: &Wake) -> String {
+    wake_text_with_summary(wake, "")
+}
+
+pub(super) fn wake_text_with_summary(wake: &Wake, summary: &str) -> String {
+    let text = if summary.is_empty() {
+        wake.text.clone()
+    } else {
+        format!("{}\n\nStill armed:\n{summary}", wake.text)
+    };
     match &wake.params {
         Some(params) => format!(
             "{}\n\nParameters (for you, never read aloud):\n```json\n{:#}\n```",
-            wake.text,
+            text,
             serde_json::Value::Object(params.clone())
         ),
-        None => wake.text.clone(),
+        None => text,
     }
 }

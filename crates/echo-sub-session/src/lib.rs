@@ -23,6 +23,7 @@ pub struct State {
     epoch: Instant,
     run: Option<Run>,
     idle_deadline: Option<Instant>,
+    parked: Option<(SessionHandle, Instant)>,
     knobs: SessionKnobs,
 }
 
@@ -73,12 +74,20 @@ impl Subsystem for Session {
                 out.effects[0] = Some(SessionCommand::StopCapture { session });
                 Ok(SessionOutcome::Applied)
             }
+            SessionEvent::Parked { session, until } if state.can_park(session) => {
+                state.parked = Some((session, until));
+                Ok(SessionOutcome::Applied)
+            }
+            SessionEvent::Unparked { session } if state.parked.is_some_and(|(owner, _)| owner == session) => {
+                state.parked = None;
+                Ok(SessionOutcome::Applied)
+            }
             _ => state.step_run(event, now.monotonic, out),
         });
     }
 
     fn next_deadline(state: &State) -> Option<Duration> {
-        let (deadline, _) = state.view().next_deadline?;
+        let deadline = state.view().next_deadline.map(|(deadline, _)| deadline)?;
         Some(deadline.saturating_duration_since(state.epoch))
     }
 
@@ -106,6 +115,7 @@ impl State {
             epoch,
             run: None,
             idle_deadline: None,
+            parked: None,
             knobs: SessionKnobs::default(),
         }
     }

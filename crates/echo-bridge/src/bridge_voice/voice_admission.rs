@@ -204,6 +204,9 @@ where
         {
             termination.trip();
         }
+        if result.is_ok() {
+            crate::bridge_wake::park::call_closed();
+        }
         super::voice_kill::settle_admission(
             client,
             io,

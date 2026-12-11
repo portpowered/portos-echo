@@ -372,6 +372,9 @@ async fn drive<L: EchoLink>(
             observe(SessionNotice::ReplyCompleted(stats.clone()))?;
         }
         observe(SessionNotice::Completed(stats))?;
+        if crate::bridge_endpoint::voice::Voice::current().is_some_and(|voice| voice.has_park()) {
+            return Ok(completed);
+        }
         if super::prompts::changed() {
             // Retire this call so the next wake reads the new prompt.
             return Ok(completed);

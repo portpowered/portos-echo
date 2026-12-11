@@ -28,6 +28,7 @@ pub(crate) struct Start {
     reply: oneshot::Sender<Reply>,
     window: Option<Duration>,
     wake: Option<WakeStart>,
+    pub(crate) owner: Option<super::voice::RemoteEnd>,
 }
 
 #[derive(Clone, Copy)]
@@ -62,6 +63,7 @@ impl Start {
                 reply,
                 window,
                 wake,
+                owner: None,
             },
             outcome,
         )
@@ -204,6 +206,11 @@ where
         } else {
             call.open_with_context(&text);
         }
+    } else if super::voice::Voice::current().is_some_and(|voice| voice.park_opening()) {
+        let summary = crate::bridge_wake::park::armed_summary();
+        if !summary.is_empty() {
+            call.open_with_context(&format!("Still armed:\n{summary}"));
+        }
     }
     call.start(options, tools, deadline).await?;
     admit_text(call).await
@@ -224,14 +231,22 @@ where
         .ok()
         .flatten();
     let Some((turn, id, deadline)) = initial else {
+        if let Some(voice) = super::voice::Voice::current() {
+            voice.resumed()?;
+        }
         return Ok(());
     };
     if turn.reply.is_closed() || Instant::now() >= deadline {
         return Err(Error::Deadline);
     }
     call.text_turn_opened().await?;
+    let voice = super::voice::Voice::current();
+    let resuming = voice.as_ref().is_some_and(super::voice::Voice::park_opening);
+    if let Some(voice) = &voice {
+        voice.resumed()?;
+    }
     if let Some(wake) = turn.wake {
-        call.trace_wake_started(wake.origin)?;
+        call.trace_wake_started(wake.origin, resuming.then_some(id.as_str()))?;
     }
     turn.reply
         .send(Reply::StartSession(StartSessionReply::admitted(
@@ -239,7 +254,7 @@ where
             WakeStart::state(turn.wake),
         )))
         .map_err(|_| Error::Control)?;
-    if let Some(voice) = super::voice::Voice::current() {
+    if let Some(voice) = voice {
         voice.remote_admitted(&id);
     }
     Ok(())
