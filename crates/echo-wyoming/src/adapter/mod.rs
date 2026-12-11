@@ -6,6 +6,8 @@ use echo_link::{
     CutStats, EchoLink, Error, LinkConnector, LinkEvent, LinkEvents, MicFrame, MicrophoneRun, PcmFormat, PlayOutcome,
     PlaybackTimeout, ReplySink, RunFailure, RunStats, SpeakerRequest, SpeakerState,
 };
+#[cfg(test)]
+use std::time::Duration;
 use std::{net::SocketAddr, num::NonZeroUsize, sync::Arc};
 use tokio::sync::mpsc;
 
