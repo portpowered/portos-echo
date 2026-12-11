@@ -1118,7 +1118,41 @@ flowchart TD
   - `stale_revision_refused`.
 - [ ] **Step 2 to Step 5:** as in Task 5. Commit `feat(endpoint): durable timers as reminders`.
 
-### Task 17 (later, its own plan): remote viewers
+**Amended 2026-12-11 (coordinator), after a plan failure at 122c43d5.**
+
+**Why:** Task 20's interfaces need three things that Task 1 and Task 5 did not deliver:
+- reply encoding for the reminder messages;
+- a cron entry view that carries the scope and the prompt;
+- a revision-checked reschedule.
+
+Task 20 owns all three. Its file list grows to:
+
+- `crates/echo-contracts/src/endpoint/mod.rs` and `wire.rs`:
+  - one new `Reply::Reminders(Box<reminders::Reply>)` variant, which `reply_message` encodes as interface
+    `REMINDERS_PROVIDER` with name `<message>-response`;
+  - `reminders::Reply` is an enum with one success payload per message: `List`, `Created`, `Updated` and
+    `Deleted`.
+  - Refusals keep using `Reply::Error`. Add a code only if none of the existing ones fits: `STALE_REVISION`,
+    with fixed text in `wire::ERRORS`.
+- `crates/echo-bridge/src/bridge_wake/cron/` (the store, the service, and `management.rs`):
+  - **`EntryView`** gains `scope` (durable or session) and `prompt`.
+  - **`revision`:** each durable entry gains a persisted `revision: u64`. It starts at 1 and every write
+    increments it. An entry read from an older store file gets 1.
+  - **`Cron::reschedule`:** `reschedule(id, expected_revision, due: Option<Timestamp>, prompt: Option<String>) ->
+    Result<EntryView, CronError>`. It checks the revision and writes under the store's one lock, then re-arms
+    through the existing timer owner. A mismatch gives `CronError::Stale` and leaves the entry unchanged.
+  - **Due now:** a `due` at or before now fires the entry once, through the same owner, with no second timer
+    path.
+  - **`cancel`** takes an optional expected revision with the same check.
+  - The agent's existing cron tools keep their behaviour. They may show `revision`, but the tool specs must not
+    require it.
+
+**Tests:**
+- The five Task 20 tests are unchanged.
+- Add `reschedule_is_atomic_and_revision_checked` to the cron tests (two writers, one wins, the other gets `Stale`).
+- Add `older_store_file_loads_with_revision_1`.
+- Use fake clocks only.
+ (later, its own plan): remote viewers
 
 `rtc-session` `SHARED` with the frame bus and mic tap as tracks (spec 4.9). It is out of this plan; brainstorm and
 plan it once Tasks 9 and 14 have landed.
