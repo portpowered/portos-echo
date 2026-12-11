@@ -93,6 +93,7 @@ async fn reply_loop<L: EchoLink>(
             let followup = options.listen_timeout.is_some()
                 || loop_window(source, options).is_some()
                 || source.controller.ending();
+            source.loop_reply = None;
             if !settle_cut(source, receipt_owed, followup, observe)? {
                 generation_options.response_deadline = source.controller.replacement_deadline()?;
                 source.controller.set_response_due(generation_options.response_deadline);

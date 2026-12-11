@@ -7,6 +7,11 @@ use super::{
 
 pub const VOICE_STOP_ID: &str = "wake-loop-voice-stop";
 const ANSWER: &str = "I'm up";
+// eSpeak NG en-us at 170 words/minute, resampled to mono 16 kHz PCM16 LE.
+const SPOKEN_ANSWER: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/lab/wake-loop-im-up.pcm"
+));
 
 pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
     let (armed, epoch) = tokio::time::timeout(wake::PHASE_CEILING, timer::arm(options, artifacts))
@@ -95,12 +100,14 @@ async fn sequence(world: &mut World) -> Result<(), String> {
 }
 
 async fn spoken_stop(world: &mut World) -> Result<(), String> {
-    let packets = world.provider.received_media().0;
-    world.satellite.speak(false).await?;
+    if world.provider.received_media().0 == 0 || speech_packets(world) != 0 {
+        return Err("voice stop: expected only paced silence before the answer".into());
+    }
+    world.satellite.speak_in_capture(SPOKEN_ANSWER).await?;
     world
         .wait(
-            "PCM reached the loopback provider",
-            |world| world.provider.received_media().0 > packets,
+            "spoken PCM reached the loopback provider",
+            |world| speech_packets(world) > 0,
             0,
         )
         .await?;
@@ -118,6 +125,10 @@ async fn spoken_stop(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
+fn speech_packets(world: &World) -> u64 {
+    world.provider.observed.borrow()["speech_packets"].as_u64().unwrap_or(0)
+}
+
 fn verify(trace: &Trace, snapshot: &Value, requests: usize, artifacts: &mut Artifacts) -> Result<(), String> {
     let rows = &trace.records;
     let opens: Vec<_> = rows.iter().filter(|row| row["event"] == "mic.opened").collect();
@@ -131,13 +142,22 @@ fn verify(trace: &Trace, snapshot: &Value, requests: usize, artifacts: &mut Arti
         .find(|row| row["event"] == "wyoming.mic_frames" && row["run_id"] == "run-1")
         .and_then(|row| row["count"].as_u64())
         .unwrap_or(0);
+    let chunks = rows
+        .iter()
+        .find(|row| row["event"] == "mic.completed" && row["run_id"] == "run-1")
+        .and_then(|row| row["received_chunks"].as_u64())
+        .unwrap_or(0);
     let spoken_uplink = rows.iter().any(|row| {
         row["event"] == "call.uplink"
             && row["phase"] == "run"
             && row["events"]["conversation.item.input_audio_transcription.completed"] == 1
             && row["level"]["peak_dbfs"].as_f64().is_some_and(|peak| peak > -60.0)
     });
-    if snapshot["calls"] != 1 || (ticks, requests, opens.len(), stops) != (2, 2, 2, 1) || frames == 0 || !spoken_uplink
+    if snapshot["calls"] != 1
+        || (ticks, requests, opens.len(), stops) != (2, 2, 2, 1)
+        || frames == 0
+        || chunks == 0
+        || !spoken_uplink
     {
         return Err("voice stop: expected one call, two tick/capture pairs, audible uplink and one stop".into());
     }
@@ -147,7 +167,7 @@ fn verify(trace: &Trace, snapshot: &Value, requests: usize, artifacts: &mut Arti
         return Err("voice stop: unexpected loop microphone trace envelope".into());
     }
     let evidence = json!({"origin":"timer","deliveries":ticks,"capture_requests":requests,"mic_opened":opens.len(),
-        "stopped_by":"voice","mic_frames":frames,"post_stop_ticks":0,"post_stop_capture_requests":0});
+        "stopped_by":"voice","mic_frames":frames,"received_chunks":chunks,"post_stop_ticks":0,"post_stop_capture_requests":0});
     artifacts.event("sim.timer_loop_voice_stop", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("timer_loop_voice_stop".into(), true);
     Ok(())

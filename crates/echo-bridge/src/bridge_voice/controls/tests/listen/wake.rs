@@ -25,7 +25,7 @@ impl VoicePort for WakePort {
         let wake = self.inbox.take().unwrap();
         self.sent.borrow_mut().push(wake.wake.text.clone());
         wake.settle(Settlement::Delivered);
-        std::future::ready(Ok(crate::bridge_voice::WakeReply::Prompt))
+        std::future::ready(Ok(crate::bridge_voice::WakeReply::Prompt(None)))
     }
     fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
         self.media.send(frame)

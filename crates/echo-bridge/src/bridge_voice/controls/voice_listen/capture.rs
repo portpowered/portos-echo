@@ -1,17 +1,10 @@
 //! Follow-up capture at the settled reply boundary.
 use super::{Duration, EchoLink, Error, Future, Instant, LinkEvents, Notice, Options, Source};
+use crate::bridge_wake::LoopCapture;
 use echo_link::MicrophoneRun;
 
 pub(in crate::bridge_voice) fn loop_window(source: &Source, options: &Options) -> Option<Duration> {
-    options
-        .listen_timeout
-        .is_none()
-        .then(|| loop_window_for(source))
-        .flatten()
-}
-
-fn loop_window_for(source: &Source) -> Option<Duration> {
-    (source.loop_reply && source.controller.loop_hold().is_some_and(|hold| hold > Instant::now()))
+    (options.listen_timeout.is_none() && source.loop_reply.as_ref().is_some_and(LoopCapture::active))
         .then(crate::bridge_endpoint::remote_start::loop_listen)
         .flatten()
 }
@@ -28,37 +21,41 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     let Some(window) = options.listen_timeout else {
         return Ok(false);
     };
-    let for_loop = loop_window.is_some();
+    let mut owner = source.loop_reply.take().filter(|_| loop_window.is_some());
+    let for_loop = owner.is_some();
     if source.controller.dispatch_waiting() {
         return Ok(!for_loop);
     }
-    if for_loop {
+    if let Some(owner) = &owner {
         source.retire_expired_loop_capture();
-        if source.loop_capture_until.is_some() {
-            source.loop_capture_until = Instant::now().checked_add(window);
+        if !loop_capture_allowed(source, owner) {
             return Ok(false);
         }
-        if source.muted || !source.controller.microphone_finished() {
+        if let Some((current, until)) = &mut source.loop_capture
+            && current.lifetime.same_channel(&owner.lifetime)
+        {
+            *until = (Instant::now() + window).min(owner.cap);
+            return Ok(false);
+        }
+        source.retire_loop_capture();
+        if !source.controller.microphone_finished() {
             return Ok(false);
         }
     } else if !crate::bridge_endpoint::remote_start::take_followup() {
         return Ok(true);
     }
-    let mut hold_changed = source.controller.loop_hold_changed();
-    if for_loop && loop_window_for(source).is_none() {
-        return Ok(false);
-    }
     let deadline =
         (Instant::now() + Duration::from_secs(2)).min(source.controller.run_ceiling().ok_or(Error::Deadline)?);
+    let deadline = owner.as_ref().map_or(deadline, |owner| deadline.min(owner.cap));
     let request = super::super::remote_admission::followup(client, events, cancelled, deadline, |event| {
         super::super::device(event, true, source, observe)
     });
     let next = tokio::select! {
         biased;
-        _ = hold_changed.changed(), if for_loop => None,
+        () = revoked(owner.as_mut()) => None,
         result = request => result?,
     };
-    let Some(run) = next.filter(|_| !for_loop || loop_window_for(source).is_some()) else {
+    let Some(run) = next.filter(|_| owner.as_ref().is_none_or(|owner| loop_capture_allowed(source, owner))) else {
         return Ok(false);
     };
     let stats = std::mem::replace(microphone, run).stats();
@@ -66,9 +63,22 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     source.stats.dropped_chunks += stats.dropped;
     super::super::earcon::reset_capture();
     source.controller.microphone_started();
-    if for_loop {
-        source.loop_capture_until = Instant::now().checked_add(window);
+    if let Some(owner) = owner {
+        let until = (Instant::now() + window).min(owner.cap);
+        source.loop_capture = Some((owner, until));
         observe(Notice::LoopMicOpened)?;
     }
     Ok(!for_loop)
+}
+
+fn loop_capture_allowed(source: &Source, owner: &LoopCapture) -> bool {
+    owner.active() && !source.muted && !source.controller.ending() && !crate::bridge_endpoint::voice::close_requested()
+}
+
+async fn revoked(owner: Option<&mut LoopCapture>) {
+    if let Some(owner) = owner {
+        let _ = owner.lifetime.changed().await;
+    } else {
+        std::future::pending::<()>().await;
+    }
 }

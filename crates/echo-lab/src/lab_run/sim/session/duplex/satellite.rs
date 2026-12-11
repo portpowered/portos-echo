@@ -17,7 +17,7 @@ use tokio::{
     time::Instant,
 };
 
-type Input = ((bool, bool), oneshot::Sender<Result<(), String>>);
+type Input = ((bool, Option<Vec<u8>>), oneshot::Sender<Result<(), String>>);
 
 pub(in crate::lab_run::sim::session) struct Satellite {
     pub address: SocketAddr,
@@ -55,21 +55,25 @@ impl Satellite {
     }
 
     pub async fn speak(&self, wake: bool) -> Result<(), String> {
-        self.input(wake, true).await
+        self.input(wake, Some(crate::lab_run::sim::m3::fixture())).await
+    }
+
+    pub async fn speak_in_capture(&self, pcm: &[u8]) -> Result<(), String> {
+        self.input(false, Some(pcm.to_vec())).await
     }
 
     pub async fn wake(&self) -> Result<(), String> {
-        self.input(true, false).await
+        self.input(true, None).await
     }
 
     pub fn capture_requests(&self) -> usize {
         self.capture_requests.load(Ordering::Relaxed)
     }
 
-    async fn input(&self, wake: bool, speak: bool) -> Result<(), String> {
+    async fn input(&self, wake: bool, pcm: Option<Vec<u8>>) -> Result<(), String> {
         let (sent, received) = oneshot::channel();
         self.inputs
-            .send(((wake, speak), sent))
+            .send(((wake, pcm), sent))
             .await
             .map_err(|_| "duplex: Wyoming peer ended")?;
         received.await.map_err(|_| "duplex: missing capture receipt")?
@@ -185,7 +189,7 @@ async fn capture(
     write: &mut (impl AsyncWrite + Unpin),
     timing: &mut Timing,
     started: Instant,
-    (wake, speak): (bool, bool),
+    (wake, pcm): (bool, Option<Vec<u8>>),
 ) -> Result<(), String> {
     let format = json!({"rate":16000,"width":2,"channels":1});
     if wake {
@@ -201,8 +205,8 @@ async fn capture(
         timing.capture(&event, usize::MAX, started.elapsed())?;
         send(write, "audio-start", format.clone(), vec![]).await?;
     }
-    if speak {
-        for bytes in crate::lab_run::sim::m3::fixture().as_chunks::<640>().0 {
+    if let Some(pcm) = pcm {
+        for bytes in pcm.chunks(640) {
             let event = send(write, "audio-chunk", format.clone(), bytes.to_vec()).await?;
             timing.capture(&event, usize::MAX, started.elapsed())?;
         }

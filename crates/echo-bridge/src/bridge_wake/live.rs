@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::Notify;
+use tokio::{sync::watch, time::Instant};
 
 const CAPACITY: usize = 8;
 
@@ -21,8 +22,22 @@ pub(crate) enum Settlement {
 
 pub(super) type Receipt = Box<dyn FnOnce(Wake, Settlement) + Send>;
 
+/// The capture authority of one armed loop, revoked when the scheduler retires it.
+#[derive(Clone)]
+pub struct LoopCapture {
+    pub(crate) cap: Instant,
+    pub(crate) lifetime: watch::Receiver<()>,
+}
+
+impl LoopCapture {
+    pub(crate) fn active(&self) -> bool {
+        Instant::now() < self.cap && self.lifetime.has_changed().is_ok()
+    }
+}
+
 pub(crate) struct PendingWake {
     pub(crate) wake: Wake,
+    pub(super) capture: Option<LoopCapture>,
     trace: Option<Trace>,
     run: Option<String>,
     receipt: Option<Receipt>,
@@ -44,6 +59,7 @@ impl PendingWake {
         }
         Self {
             wake,
+            capture: None,
             trace,
             run,
             receipt,
@@ -227,6 +243,28 @@ impl CallInbox {
 
     pub(crate) fn take(&self) -> Option<PendingWake> {
         self.take_for(|wake| !wake.is_screen_context())
+    }
+
+    pub(crate) async fn deliver(
+        &self,
+        send: impl AsyncFnOnce(&Wake) -> Result<(), crate::Error>,
+    ) -> Result<crate::bridge_voice::WakeReply, crate::Error> {
+        use crate::{Error, bridge_voice::WakeReply};
+        let Some(mut pending) = self.take() else {
+            return Ok(WakeReply::None);
+        };
+        let reply = if pending.wake.speak {
+            WakeReply::Prompt(pending.capture.take())
+        } else {
+            WakeReply::None
+        };
+        let result = send(&pending.wake).await;
+        pending.settle(match result {
+            Ok(()) => Settlement::Delivered,
+            Err(Error::Control) => Settlement::Cancelled,
+            Err(_) => Settlement::Failed,
+        });
+        result.map(|()| reply)
     }
 
     pub(crate) fn take_screen(&self) -> Option<PendingWake> {

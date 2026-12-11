@@ -8,6 +8,7 @@ pub(crate) mod upload;
 
 pub(crate) use echo_core_api::WakeId;
 pub(crate) use inbox::{Via, WakeInbox, WakeRefused};
+pub use live::LoopCapture;
 pub(crate) use live::{CallInbox, LiveWakes, PendingWake, Settlement};
 pub(crate) use text::wake_text;
 

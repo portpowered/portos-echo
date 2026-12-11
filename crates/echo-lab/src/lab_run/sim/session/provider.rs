@@ -293,10 +293,11 @@ async fn media_step(
     question: &mut Option<&'static str>,
     observed: &watch::Sender<Value>,
 ) -> Result<Option<&'static str>, String> {
-    let packets = step(peer).await?;
+    let (packets, speech_packets) = step(peer).await?;
     if packets > 0 {
         observed.send_modify(|state| {
             state["received_audio"] = json!(state["received_audio"].as_u64().unwrap_or(0) + packets);
+            state["speech_packets"] = json!(state["speech_packets"].as_u64().unwrap_or(0) + speech_packets);
         });
     }
     while let Some(text) = peer.pop_text() {
@@ -391,7 +392,7 @@ impl Sequence {
     }
 }
 
-async fn step(peer: &mut LivePeer) -> Result<u64, String> {
+async fn step(peer: &mut LivePeer) -> Result<(u64, u64), String> {
     let next = Instant::from_std(peer.flush().await.map_err(|_| "session: media flush")?);
     tokio::select! {
         ready = peer.readable() => {
@@ -401,8 +402,12 @@ async fn step(peer: &mut LivePeer) -> Result<u64, String> {
         () = tokio::time::sleep_until(next) => peer.timeout(Instant::now().into_std()).await.map_err(|_| "session: media timeout")?,
     }
     let mut packets = 0;
-    while peer.pop_audio().is_some() {
+    let mut speech_packets = 0;
+    while let Some(frame) = peer.pop_audio() {
         packets += 1;
+        // The bridge encodes mono 20 ms with variable bitrate. Measure the
+        // speech-size packets separately from its tiny paced-silence packets.
+        speech_packets += u64::from(frame.payload.len() >= 64);
     }
-    Ok(packets)
+    Ok((packets, speech_packets))
 }

@@ -1,6 +1,9 @@
 use super::*;
 use echo_contracts::endpoint::{StartSession, WhenActive};
-use echo_link::{CutStats, Error as LinkError, MicFrame, PcmFormat, PlayOutcome, ReplySink, RunFailure, RunStats};
+use echo_link::{
+    CutStats, Error as LinkError, LinkConnector, MicFrame, PcmFormat, PlayOutcome, RunFailure, RunStats,
+    fake::{FakeConnector, FakeLink, Observer},
+};
 use std::{
     future::{pending, poll_fn, ready},
     num::NonZeroUsize,
@@ -16,31 +19,44 @@ mod loop_listen;
 #[derive(Default)]
 struct Device {
     request: Option<(Weak<str>, Instant)>,
+    requests: usize,
     current: Option<&'static str>,
     end_calls: usize,
 }
 
 #[derive(Default)]
-struct Link(Mutex<Device>);
+struct Link(Mutex<Device>, Option<FakeLink>);
 
 impl Link {
+    fn requests(&self) -> usize {
+        self.0.lock().unwrap().requests
+    }
+
+    async fn with_playback(observer: &Observer) -> Self {
+        Self(
+            Mutex::default(),
+            Some(FakeConnector::new(observer.clone()).connect().await.unwrap()),
+        )
+    }
+
     fn queue_match(&self, tx: &mpsc::Sender<LinkEvent<Mic>>) {
+        self.queue_match_with(tx, Mic::idle(""));
+    }
+
+    fn queue_match_with(&self, tx: &mpsc::Sender<LinkEvent<Mic>>, run: Mic) {
         let mut device = self.0.lock().unwrap();
         let (request, deadline) = device.request.take().expect("the bridge sent the capture request");
         assert!(Instant::now() < deadline);
         let request_id = request.upgrade().unwrap().to_string();
-        assert_eq!(device.current.replace("remote"), None);
-        tx.try_send(LinkEvent::RemoteCapture {
-            request_id,
-            run: Mic(String::new()),
-        })
-        .unwrap();
+        let previous = device.current.replace("remote");
+        assert!(previous.is_none() || self.1.is_some());
+        tx.try_send(LinkEvent::RemoteCapture { request_id, run }).unwrap();
     }
 
     fn queue_replacement_wake(&self, tx: &mpsc::Sender<LinkEvent<Mic>>) {
         // Wyoming closes the previous run as it opens the replacement.
         assert_eq!(self.0.lock().unwrap().current.replace("Computer"), Some("remote"));
-        tx.try_send(LinkEvent::Wake(Mic("Computer".into()))).unwrap();
+        tx.try_send(LinkEvent::Wake(Mic::idle("Computer"))).unwrap();
     }
 
     fn counts(&self) -> (usize, usize) {
@@ -49,14 +65,23 @@ impl Link {
     }
 }
 
-struct Mic(String);
+struct Mic(String, Option<mpsc::Receiver<MicFrame>>);
+
+impl Mic {
+    fn idle(phrase: &str) -> Self {
+        Self(phrase.into(), None)
+    }
+}
 
 impl MicrophoneRun for Mic {
     fn wake_phrase(&self) -> &str {
         &self.0
     }
     async fn recv(&mut self) -> Result<Option<MicFrame>, LinkError> {
-        pending().await
+        match &mut self.1 {
+            Some(frames) => Ok(frames.recv().await),
+            None => pending().await,
+        }
     }
     fn stats(&self) -> RunStats {
         RunStats::default()
@@ -73,24 +98,16 @@ impl LinkEvents for Events {
     }
 }
 
-struct Sink;
-
-impl ReplySink for Sink {
-    fn send(&self, _: Vec<u8>) -> impl Future<Output = Result<(), LinkError>> + Send {
-        poll_fn(|_| unreachable!("capture does not send reply frames"))
-    }
-}
-
 impl EchoLink for Link {
     type Events = Events;
-    type ReplySink = Sink;
-    type ReplySource = ();
+    type ReplySink = <FakeLink as EchoLink>::ReplySink;
+    type ReplySource = <FakeLink as EchoLink>::ReplySource;
 
     fn events(&mut self) -> Result<Events, LinkError> {
         unreachable!("the test supplies the scripted event stream")
     }
-    fn reply_channel(&self, _: NonZeroUsize) -> (Sink, ()) {
-        unreachable!("capture does not play replies")
+    fn reply_channel(&self, length: NonZeroUsize) -> (Self::ReplySink, Self::ReplySource) {
+        self.1.as_ref().unwrap().reply_channel(length)
     }
     fn enable_capture(&self, _: u32) -> impl Future<Output = Result<(), LinkError>> + Send {
         poll_fn(|_| unreachable!())
@@ -104,18 +121,20 @@ impl EchoLink for Link {
         deadline: std::time::Instant,
     ) -> impl Future<Output = Result<(), LinkError>> + Send {
         poll_fn(move |_| {
-            let previous = self.0.lock().unwrap().request.replace((id.clone(), deadline.into()));
+            let mut device = self.0.lock().unwrap();
+            let previous = device.request.replace((id.clone(), deadline.into()));
             assert!(previous.is_none());
+            device.requests += 1;
             Poll::Ready(Ok(()))
         })
     }
     fn play_with_timeout(
         &self,
-        _: PcmFormat,
-        (): (),
-        _: impl Into<echo_link::PlaybackTimeout> + Send,
+        format: PcmFormat,
+        source: Self::ReplySource,
+        budget: impl Into<echo_link::PlaybackTimeout> + Send,
     ) -> impl Future<Output = Result<PlayOutcome, LinkError>> + Send {
-        poll_fn(|_| unreachable!())
+        self.1.as_ref().unwrap().play_with_timeout(format, source, budget)
     }
     fn cut_with_stats(&self) -> impl Future<Output = Result<CutStats, LinkError>> + Send {
         poll_fn(|_| unreachable!())

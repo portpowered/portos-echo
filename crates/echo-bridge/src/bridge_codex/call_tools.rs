@@ -10,7 +10,7 @@ pub(crate) use session_parts::SessionWiring;
 pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
 use super::{Event, MediaCall, MediaEvent, RetainedCall};
-use crate::{Error, bridge_voice::VoicePort, bridge_wake::Settlement, bridge_world::DelegationPort};
+use crate::{Error, bridge_voice::VoicePort, bridge_world::DelegationPort};
 use echo_agent_api::ToolHost;
 use echo_codex::codex_protocol::RequestId;
 use echo_core_api::{DelegationCommand, DelegationEvent, ToolWork};
@@ -379,22 +379,9 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<crate::bridge_voice::WakeReply, Error> {
-        use crate::{bridge_voice::WakeReply, bridge_wake::WakeOrigin};
-        let Some(pending) = self.wakes.take() else {
-            return Ok(WakeReply::None);
-        };
-        let reply = match (pending.wake.speak, pending.wake.origin) {
-            (false, _) => WakeReply::None,
-            (true, WakeOrigin::Loop) => WakeReply::Loop,
-            (true, _) => WakeReply::Prompt,
-        };
-        let result = self.port.send_wake(&pending.wake, deadline, cancelled).await;
-        pending.settle(match result {
-            Ok(()) => Settlement::Delivered,
-            Err(Error::Control) => Settlement::Cancelled,
-            Err(_) => Settlement::Failed,
-        });
-        result.map(|()| reply)
+        self.wakes
+            .deliver(async |wake| self.port.send_wake(wake, deadline, cancelled).await)
+            .await
     }
     fn start_muse_run(&mut self, deadline: Instant) -> Result<(), Error> {
         if let Some(muse) = &mut self.muse {

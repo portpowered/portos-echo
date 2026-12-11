@@ -1,8 +1,10 @@
 use super::*;
-use crate::bridge_voice::{MediaEvent, Notice, Source, VoicePort, voice_listen::capture};
-use crate::bridge_wake::{Wake, WakeInbox, WakeMode, WakeOrigin, cron};
+use crate::bridge_codex::ClientTool;
+use crate::bridge_voice::{Event, MediaEvent, Notice, VoicePort};
+use crate::bridge_wake::{CallInbox, Wake, WakeInbox, WakeMode, WakeOrigin, cron};
+use echo_link::fake::Command;
 use serde_json::json;
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
 const WINDOW: Duration = Duration::from_secs(3);
 
@@ -17,126 +19,337 @@ async fn wake_loop_listen_timer() {
 }
 
 async fn quiet_loop(origin: WakeOrigin) {
-    let stops = cron::with_loop_fixture(async |_, timers, voice, port, inbox| {
+    let stops = cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
         let start = admit_text(origin, false).await;
-        let mut source = Source::with_controller(200, false, port).unwrap();
-        let armed = timers
-            .runner_tool(
-                "start_loop",
-                &json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic tick"}),
-                Some(source.controller.token()),
-            )
-            .await
-            .unwrap()
-            .unwrap()
-            .content;
-        assert_eq!(armed["id"], "w_1");
+        let id = arm(&timers, session.token(), 5).await;
+        let token = session.token().clone();
         let stop = timers
             .client_tools()
             .into_iter()
             .find(|tool| tool.spec()["name"] == "stop_loop")
             .unwrap();
-        let link = Link::default();
-        let (tx, rx) = mpsc::channel(2);
-        let (mut events, mut mic) = (Events(rx), Mic("quiet text start".into()));
-        let opened = Cell::new(0);
-        start
-            .with_loop_listen(Some(WINDOW))
-            .scope(async {
-                source.controller.microphone_ended();
-                assert_eq!(capture::loop_window(&source, &options(None)), None);
-                advance(Duration::from_secs(5)).await;
-                cron::poll_loop_fixture(&timers, &voice);
-                let tick = inbox.take().expect("one due loop tick");
-                assert!(matches!(tick.wake.origin, WakeOrigin::Loop));
-                source.loop_reply = true;
-                {
-                    let mut work = pin!(acquire(&link, (&mut events, &mut mic), &mut source, None, &opened));
-                    assert_pending(work.as_mut());
-                    link.queue_match(&tx);
-                    assert!(!work.await);
-                }
-                assert_eq!(opened.get(), 1);
-                assert_spoken_uplink(&mut source);
-                let answer = stop
-                    .scoped_output(r#"{"id":"w_1"}"#.into(), source.controller.token().clone())
-                    .await;
-                assert_eq!(answer, r#"{"stopped":["w_1"]}"#);
-                assert!(source.retire_expired_loop_capture());
-                assert!(!acquire(&link, (&mut events, &mut mic), &mut source, None, &opened).await);
-                advance(Duration::from_secs(5)).await;
-                cron::poll_loop_fixture(&timers, &voice);
-                assert!(inbox.take().is_none());
-                assert!(link.0.lock().unwrap().request.is_none());
-                assert_eq!(opened.get(), 1);
-            })
-            .await;
+        let (fixture, mut events) = Satellite::new().await;
+        let (input, media) = mpsc::channel(4);
+        let seen = Seen::default();
+        let mut port = TestVoice {
+            inbox,
+            media,
+            seen: &seen,
+            stop: Some((stop, token, id)),
+        };
+        let mut work = run(&fixture.link, &mut events, &mut port, (start, session), &seen);
+        settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {
+            assert_eq!(fixture.link.requests(), 0);
+        });
+        advance(Duration::from_secs(5)).await;
+        cron::poll_loop_fixture(&timers, &voice);
+        settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {
+            assert_eq!(fixture.link.requests(), 0);
+        });
+        assert_eq!((fixture.link.requests(), seen.opened.get()), (1, 0));
+        let speech = open_mic(&fixture.link, &fixture.tx);
+        pump(work.as_mut());
+        assert_eq!(seen.opened.get(), 1);
+        assert!(seen.delivered.borrow()[0].ends_with("Synthetic tick (tick 1)"));
+        speak(&speech);
+        let stats = work.await.unwrap();
+        assert!(stats.microphone_frames > 0);
+        assert_eq!(seen.stop.borrow().as_deref(), Some(r#"{"stopped":["w_1"]}"#));
+        advance(Duration::from_secs(5)).await;
+        cron::poll_loop_fixture(&timers, &voice);
+        assert_eq!(
+            (
+                fixture.link.requests(),
+                seen.opened.get(),
+                seen.delivered.borrow().len()
+            ),
+            (1, 1, 1)
+        );
     })
     .await;
     assert_eq!(stops, [("w_1".into(), "voice".into())]);
 }
 
+#[derive(Clone, Copy)]
+enum RetireAt {
+    BeforePlayed,
+    PendingCapture,
+    OpenCapture,
+}
+
 #[tokio::test(start_paused = true)]
-async fn wake_loop_listen_window_and_stale_response() {
-    for base in [None, Some(WINDOW)] {
-        let start = admit_text(WakeOrigin::Portos, base.is_some()).await;
-        start
-            .with_loop_listen(Some(WINDOW))
-            .scope(async {
-                let world = crate::bridge_world::Controller::new();
-                let mut source =
-                    crate::bridge_world::scope(world.clone(), None, async { Source::new(200, false).unwrap() }).await;
-                let session = world.loop_session(source.controller.token()).unwrap();
-                assert!(world.set_loop_hold(session, Some(Instant::now() + Duration::from_secs(30))));
-                source.controller.microphone_ended();
-                source.loop_reply = true;
-                let link = Link::default();
-                let (tx, rx) = mpsc::channel(2);
-                let (mut events, mut mic) = (Events(rx), Mic("quiet text start".into()));
-                let opened = Cell::new(0);
-                {
-                    let started = Instant::now();
-                    let mut work = pin!(acquire(&link, (&mut events, &mut mic), &mut source, base, &opened));
-                    assert_pending(work.as_mut());
-                    tx.try_send(LinkEvent::RemoteCapture {
-                        request_id: "wrong".into(),
-                        run: Mic(String::new()),
-                    })
-                    .unwrap();
-                    assert_pending(work.as_mut());
-                    advance(Duration::from_millis(1999)).await;
-                    let (reservation, deadline) = link.0.lock().unwrap().request.take().unwrap();
-                    assert_eq!(deadline, started + Duration::from_secs(2));
-                    tx.try_send(LinkEvent::RemoteCapture {
-                        request_id: reservation.upgrade().unwrap().to_string(),
-                        run: Mic(String::new()),
-                    })
-                    .unwrap();
-                    advance(Duration::from_millis(1)).await;
-                    assert!(!work.await);
+async fn wake_loop_listen_retires_only_the_owning_loop() {
+    for at in [RetireAt::BeforePlayed, RetireAt::PendingCapture, RetireAt::OpenCapture] {
+        let stops = cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
+            let token = session.token().clone();
+            let first = arm(&timers, &token, 5).await;
+            let second = arm(&timers, &token, 8).await;
+            let (fixture, mut events) = Satellite::new().await;
+            let seen = Seen::default();
+            let (input, media) = mpsc::channel(4);
+            let mut port = TestVoice {
+                inbox,
+                media,
+                seen: &seen,
+                stop: None,
+            };
+            let start = admit_text(WakeOrigin::Portos, false).await;
+            let mut work = run(&fixture.link, &mut events, &mut port, (start, session), &seen);
+            let speaker = (&fixture.tx, &fixture.observer);
+            settle_reply(&mut work, &input, speaker, || {});
+            advance(Duration::from_secs(5)).await;
+            cron::poll_loop_fixture(&timers, &voice);
+            let reply = start_reply(&mut work, &input, &fixture.observer);
+            let first_opened = matches!(at, RetireAt::OpenCapture);
+            let speech = match at {
+                RetireAt::BeforePlayed => {
+                    retire(&timers, &token, &first).await;
+                    played(&mut work, reply, speaker);
+                    None
                 }
-                assert!(source.controller.microphone_finished());
-                assert_eq!(opened.get(), 0);
-                if base.is_none() {
-                    {
-                        let mut work = pin!(acquire(&link, (&mut events, &mut mic), &mut source, base, &opened));
-                        assert_pending(work.as_mut());
-                        link.queue_match(&tx);
-                        assert!(!work.await);
+                RetireAt::PendingCapture | RetireAt::OpenCapture => {
+                    played(&mut work, reply, speaker);
+                    let speech = open_mic(&fixture.link, &fixture.tx);
+                    if first_opened {
+                        pump(work.as_mut());
+                        assert_eq!(seen.opened.get(), 1);
                     }
-                    assert_eq!(opened.get(), 1);
-                    let uplink = VoiceInput::default();
-                    advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
-                    assert!(!source.retire_expired_loop_capture());
-                    advance(Duration::from_millis(1)).await;
-                    source.capture(Some(spoken_frame()), &uplink).unwrap();
-                    assert!(source.controller.microphone_finished());
-                    assert!(uplink.0.borrow().is_empty());
+                    retire(&timers, &token, &first).await;
+                    Some(speech)
                 }
-            })
+            };
+            check_next_loop(
+                &mut work,
+                &input,
+                &fixture,
+                (&timers, &voice),
+                &seen,
+                (speech, first_opened),
+            )
             .await;
+            retire(&timers, &token, &second).await;
+            work.await.unwrap();
+        })
+        .await;
+        assert_eq!(
+            stops,
+            [("w_1".into(), "delegate".into()), ("w_2".into(), "delegate".into())]
+        );
     }
 }
+
+async fn check_next_loop(
+    work: &mut Pin<Box<impl Future<Output = Result<crate::bridge_voice::Stats, Error>>>>,
+    input: &mpsc::Sender<MediaEvent>,
+    fixture: &Satellite,
+    (timers, voice): (&cron::Timers, &Voice),
+    seen: &Seen,
+    (speech, first_opened): (Option<mpsc::Sender<MicFrame>>, bool),
+) {
+    let link = &fixture.link;
+    let speaker = (&fixture.tx, &fixture.observer);
+    let requests = usize::from(speech.is_some());
+    if let Some(speech) = &speech {
+        speak(speech);
+    }
+    pump(work.as_mut());
+    assert_eq!(
+        (link.requests(), seen.opened.get(), seen.audible.get()),
+        (requests, usize::from(first_opened), 0)
+    );
+    advance(Duration::from_secs(3)).await;
+    cron::poll_loop_fixture(timers, voice);
+    settle_reply(work, input, speaker, || assert_eq!(link.requests(), requests));
+    assert!(seen.delivered.borrow()[1].starts_with("[Loop w_2 "));
+    assert_eq!(link.requests(), requests + 1);
+    let speech = open_mic(link, speaker.0);
+    pump(work.as_mut());
+    speak(&speech);
+    pump(work.as_mut());
+    assert_eq!(seen.opened.get(), usize::from(first_opened) + 1);
+    assert!(seen.audible.get() > 0);
+}
+
+fn run<'a>(
+    link: &'a Link,
+    events: &'a mut Events,
+    port: &'a mut TestVoice<'a>,
+    (start, session): (Run, crate::bridge_world::SessionPort),
+    seen: &'a Seen,
+) -> Pin<Box<impl Future<Output = Result<crate::bridge_voice::Stats, Error>> + 'a>> {
+    Box::pin(
+        start
+            .with_loop_listen(Some(WINDOW))
+            .scope(crate::bridge_voice::run_opened(
+                link,
+                events,
+                Mic("quiet text".into(), Some(mpsc::channel(1).1)),
+                port,
+                (options(None), Instant::now(), Some(session)),
+                pending(),
+                |notice| seen.observe(notice),
+            )),
+    )
+}
+
+struct Satellite {
+    link: Link,
+    observer: Observer,
+    tx: mpsc::Sender<LinkEvent<Mic>>,
+}
+
+impl Satellite {
+    async fn new() -> (Self, Events) {
+        let observer = Observer::default();
+        let link = Link::with_playback(&observer).await;
+        link.0.lock().unwrap().current = Some("quiet");
+        let (tx, rx) = mpsc::channel(4);
+        (Self { link, observer, tx }, Events(rx))
+    }
+}
+
+async fn arm(timers: &cron::Timers, token: &Arc<()>, every: u64) -> String {
+    let args = json!({"label":"Alarm","every_seconds":every,"prompt":"Synthetic tick"});
+    let result = timers
+        .runner_tool("start_loop", &args, Some(token))
+        .await
+        .unwrap()
+        .unwrap();
+    result.content["id"].as_str().unwrap().to_owned()
+}
+
+async fn retire(timers: &cron::Timers, token: &Arc<()>, id: &str) {
+    let result = timers
+        .runner_tool("stop_loop", &json!({"id":id}), Some(token))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.content, json!({"stopped":[id]}));
+}
+
+#[derive(Default)]
+struct Seen {
+    delivered: RefCell<Vec<String>>,
+    opened: Cell<usize>,
+    audible: Cell<usize>,
+    stop: RefCell<Option<String>>,
+}
+
+impl Seen {
+    fn observe(&self, notice: Notice) -> Result<(), Error> {
+        if matches!(notice, Notice::LoopMicOpened) {
+            self.opened.set(self.opened.get() + 1);
+        }
+        Ok(())
+    }
+}
+
+struct TestVoice<'a> {
+    inbox: CallInbox,
+    media: mpsc::Receiver<MediaEvent>,
+    seen: &'a Seen,
+    stop: Option<(ClientTool, Arc<()>, String)>,
+}
+
+impl VoicePort for TestVoice<'_> {
+    fn bind_session(&mut self, run: Option<Arc<()>>) {
+        self.inbox.bind_run(run);
+    }
+    fn wake_pending(&self) -> bool {
+        self.inbox.pending()
+    }
+    fn wake_ready(&self) -> impl Future<Output = ()> + use<> {
+        self.inbox.ready()
+    }
+    async fn deliver_wake(
+        &mut self,
+        _: Instant,
+        _: impl Future<Output = ()>,
+    ) -> Result<crate::bridge_voice::WakeReply, Error> {
+        self.inbox
+            .deliver(async |wake| {
+                self.seen.delivered.borrow_mut().push(wake.text.clone());
+                Ok(())
+            })
+            .await
+    }
+    fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
+        if frame.iter().any(|sample| sample.unsigned_abs() > 1000) {
+            self.seen.audible.set(self.seen.audible.get() + 1);
+        }
+        Ok(())
+    }
+    async fn next(&mut self) -> Result<MediaEvent, Error> {
+        if self.seen.audible.get() > 0
+            && let Some((stop, token, id)) = self.stop.take()
+        {
+            let receipt = stop.scoped_output(json!({"id":id}).to_string(), token).await;
+            self.seen.stop.replace(Some(receipt));
+            return Ok(MediaEvent::control(Event::SpeechStopped));
+        }
+        self.media.recv().await.ok_or(Error::Unavailable)
+    }
+    fn ready_audio(&mut self) -> impl Future<Output = Result<Option<echo_media::PcmFrame>, Error>> {
+        ready(Ok(None))
+    }
+}
+
+fn pump<F: Future>(mut work: Pin<&mut F>) {
+    for _ in 0..32 {
+        assert_pending(work.as_mut());
+    }
+}
+
+fn start_reply<W: Future>(work: &mut Pin<Box<W>>, input: &mpsc::Sender<MediaEvent>, observer: &Observer) -> usize {
+    let stops = observer.commands().iter().filter(|cmd| **cmd == Command::Stop).count();
+    input
+        .try_send(MediaEvent::control(Event::ReplyDone {
+            text: "fixture reply".into(),
+        }))
+        .unwrap();
+    pump(work.as_mut());
+    assert_eq!(
+        observer.commands().iter().filter(|cmd| **cmd == Command::Stop).count(),
+        stops + 1
+    );
+    stops + 1
+}
+
+fn played<W: Future>(work: &mut Pin<Box<W>>, reply: usize, (tx, observer): (&mpsc::Sender<LinkEvent<Mic>>, &Observer)) {
+    assert_eq!(
+        observer.commands().iter().filter(|cmd| **cmd == Command::Stop).count(),
+        reply
+    );
+    tx.try_send(LinkEvent::Played).unwrap();
+    observer.finish(Ok(()));
+    pump(work.as_mut());
+}
+
+fn settle_reply<W: Future>(
+    work: &mut Pin<Box<W>>,
+    input: &mpsc::Sender<MediaEvent>,
+    speaker: (&mpsc::Sender<LinkEvent<Mic>>, &Observer),
+    before_played: impl FnOnce(),
+) {
+    let reply = start_reply(work, input, speaker.1);
+    before_played();
+    played(work, reply, speaker);
+}
+
+fn open_mic(link: &Link, tx: &mpsc::Sender<LinkEvent<Mic>>) -> mpsc::Sender<MicFrame> {
+    let (speech, frames) = mpsc::channel(4);
+    link.queue_match_with(tx, Mic(String::new(), Some(frames)));
+    speech
+}
+
+fn speak(mic: &mpsc::Sender<MicFrame>) {
+    for _ in 0..4 {
+        mic.try_send(spoken_frame()).unwrap();
+    }
+}
+
+#[path = "loop_listen/reservation.rs"]
+mod reservation;
 
 async fn admit_text(origin: WakeOrigin, listen: bool) -> Run {
     let voice = Voice::default();
@@ -178,7 +391,7 @@ async fn admit_text(origin: WakeOrigin, listen: bool) -> Run {
         (&Link::default(), &mut Events(mpsc::channel(1).1)),
         (&voice, start),
         &Options {
-            silent: || Mic(String::new()),
+            silent: || Mic::idle(""),
             buffered: |run, _| run,
             remote_mic: true,
         },
@@ -201,50 +414,6 @@ fn options(listen_timeout: Option<Duration>) -> crate::bridge_voice::Options {
         played_timeout: Duration::from_secs(1),
         muted: false,
     }
-}
-
-async fn acquire(
-    link: &Link,
-    input: (&mut Events, &mut Mic),
-    source: &mut Source,
-    base: Option<Duration>,
-    opened: &Cell<usize>,
-) -> bool {
-    let mut effective = options(base);
-    let window = capture::loop_window(source, &effective);
-    effective.listen_timeout = base.or(window);
-    capture::capture_after_reply(link, input, source, &effective, window, pending(), &mut |notice| {
-        if matches!(notice, Notice::LoopMicOpened) {
-            opened.set(opened.get() + 1);
-        }
-        Ok(())
-    })
-    .await
-    .unwrap()
-}
-
-#[derive(Default)]
-struct VoiceInput(RefCell<Vec<echo_media::PcmFrame>>);
-
-impl VoicePort for VoiceInput {
-    fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
-        self.0.borrow_mut().push(frame);
-        Ok(())
-    }
-    async fn next(&mut self) -> Result<MediaEvent, Error> {
-        pending().await
-    }
-    fn ready_audio(&mut self) -> impl Future<Output = Result<Option<echo_media::PcmFrame>, Error>> {
-        ready(Ok(None))
-    }
-}
-
-fn assert_spoken_uplink(source: &mut Source) {
-    let uplink = VoiceInput::default();
-    for _ in 0..4 {
-        source.capture(Some(spoken_frame()), &uplink).unwrap();
-    }
-    assert!(uplink.0.borrow().iter().flatten().any(|&sample| sample != 0));
 }
 
 fn spoken_frame() -> MicFrame {

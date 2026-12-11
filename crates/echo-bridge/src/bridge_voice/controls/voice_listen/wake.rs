@@ -3,8 +3,7 @@ use super::{Duration, Error, Future, Instant, Source, VoicePort};
 
 pub enum WakeReply {
     None,
-    Prompt,
-    Loop,
+    Prompt(Option<crate::bridge_wake::LoopCapture>),
 }
 
 pub(super) fn at_boundary(source: &Source) -> bool {
@@ -32,9 +31,9 @@ pub(super) async fn deliver(
     };
     match port.deliver_wake(deadline, stopping).await {
         Ok(WakeReply::None) => Ok(false),
-        Ok(reply) => {
+        Ok(WakeReply::Prompt(capture)) => {
             source.resume_reply(false)?;
-            source.loop_reply = matches!(reply, WakeReply::Loop);
+            source.loop_reply = capture;
             Ok(true)
         }
         Err(Error::Control) if crate::bridge_endpoint::voice::close_requested() => {
