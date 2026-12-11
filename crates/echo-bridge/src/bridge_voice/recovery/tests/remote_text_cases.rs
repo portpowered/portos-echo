@@ -92,7 +92,7 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
 
 #[tokio::test(start_paused = true)]
 async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
-    crate::bridge_mcp::bridge_clock::drive(held_wyoming_reply()).await;
+    crate::bridge_mcp::bridge_clock::drive(Box::pin(held_wyoming_reply())).await;
 }
 
 async fn held_wyoming_reply() {
@@ -165,8 +165,7 @@ async fn settle_held_playback(
     advance_loop_hold(world, handle, opened).await;
     assert_eq!(world.loop_session(token), Some(handle));
     send(tx, [turn(false), said("The loop is ready."), done()]).await;
-    assert_eq!(satellite.until("audio-stop").await, ["audio-stop"]);
-    satellite.send("played", json!({})).await;
+    satellite.acknowledge_playback().await;
     played.recv().await.ok_or(Error::Wyoming)?;
     assert_eq!(world.loop_session(token), Some(handle));
     assert!(world.set_loop_hold(handle, None));
@@ -218,6 +217,11 @@ struct Satellite {
 }
 
 impl Satellite {
+    async fn acknowledge_playback(&mut self) {
+        assert_eq!(self.until("audio-stop").await, ["audio-stop"]);
+        self.send("played", json!({})).await;
+    }
+
     async fn accept(listener: &TcpListener) -> Self {
         Self {
             wire: listener.accept().await.unwrap().0,
