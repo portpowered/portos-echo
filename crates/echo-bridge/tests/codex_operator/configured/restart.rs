@@ -143,6 +143,7 @@ async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_withou
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
     add_binary_home(fixture.root());
     let executable = fixture.root().join("echo-bridge");
+    // A copy, not staged_bridge's link: the mode change below must not reach target/debug/echo-bridge.
     std::fs::copy(env!("CARGO_BIN_EXE_echo-bridge"), &executable).unwrap();
     let mut command = fixture.command_from(&executable);
     let mut process = Process::spawn(&mut command);

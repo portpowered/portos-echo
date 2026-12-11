@@ -72,7 +72,7 @@ async fn run_in_loopback_namespace(parent_netns: &Path) {
 async fn supervisor_cli() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let hassmic = copy_bridge(root, "hassmic");
+    let hassmic = stage_bridge(root, "hassmic");
     let _capture = keep_fifo_open(&root.join("capture"));
     let _keys = keep_fifo_open(&root.join("keys"));
     fs::create_dir(root.join("state")).unwrap();
@@ -111,9 +111,9 @@ async fn supervisor_cli() {
     )
     .unwrap();
 
-    let host = copy_bridge(root, "hassmic-host");
+    let host = stage_bridge(root, "hassmic-host");
     avahi_output(&host, root, &args, port, "T3-05 hassmic-host").await;
-    let near = copy_bridge(root, "hassmic-extra");
+    let near = stage_bridge(root, "hassmic-extra");
     for binary in [&near, Path::new(BRIDGE)] {
         let help = run(binary, root, &["--help"]).await;
         assert_eq!(help.status.code(), Some(0));
@@ -220,9 +220,9 @@ async fn run(binary: &Path, root: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn copy_bridge(root: &Path, name: &str) -> PathBuf {
+fn stage_bridge(root: &Path, name: &str) -> PathBuf {
     let path = root.join(name);
-    fs::copy(BRIDGE, &path).unwrap();
+    crate::staged_bridge::stage_bridge(&path);
     let metadata = path.symlink_metadata().unwrap();
     assert!(metadata.is_file());
     assert_ne!(metadata.permissions().mode() & 0o111, 0);

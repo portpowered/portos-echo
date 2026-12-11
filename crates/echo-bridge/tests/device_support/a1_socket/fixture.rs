@@ -1,11 +1,11 @@
 use super::*;
+use crate::staged_bridge::stage_bridge;
 use std::{
     fs::{File, OpenOptions},
     os::unix::fs::PermissionsExt,
 };
 use tokio::process::{Child, ChildStderr};
 
-const BRIDGE: &str = env!("CARGO_BIN_EXE_echo-bridge");
 pub(super) const NAME: &str = "Lab-Sat";
 pub(super) const PORT: &str = "16700";
 pub(super) const TCP: &str = "127.0.0.1:16700";
@@ -31,16 +31,6 @@ pub(super) async fn isolated(case: &str, run: impl Future<Output = ()>) {
         .await
         .unwrap();
     assert!(status.success(), "isolated {case}: {status}");
-}
-
-/// A hard link, not a copy: four cases copying the debug bridge (about 780 MB) at once on a loaded
-/// runner queued behind the disk's writeback, past nextest's timeout before the role started.
-fn stage_bridge(alias: &Path) {
-    match fs::hard_link(BRIDGE, alias) {
-        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => fs::copy(BRIDGE, alias).map(drop),
-        linked => linked,
-    }
-    .unwrap();
 }
 
 pub(super) struct Fixture {
