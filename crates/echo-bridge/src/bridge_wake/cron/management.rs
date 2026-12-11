@@ -207,7 +207,7 @@ impl Timers {
         };
         tool_result(self.change(|cron, _| {
             let id = WakeId(args.id);
-            let cancelled = cron.cancel(&id)?;
+            let cancelled = cron.try_cancel(&id)?;
             Ok(success(json!({"id":id.0,"cancelled":cancelled})))
         }))
     }

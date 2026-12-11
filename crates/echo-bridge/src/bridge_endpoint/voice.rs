@@ -1,6 +1,6 @@
 //! Projection of the existing voice admission owner.
 use crate::bridge_voice::{Notice, ServeNotice, SessionNotice};
-use crate::bridge_wake::{LiveWakes, PendingWake, WakeInbox, WakeOrigin};
+use crate::bridge_wake::{LiveWakes, PendingWake, WakeInbox};
 use echo_contracts::endpoint::{
     AssistantReport, AssistantState, EndSessionReply, EndedReason, Reply, Report, SessionEnded, SessionOrigin,
     SpeakerReport, StartSessionReply,
@@ -185,12 +185,12 @@ impl Voice {
         payload: echo_contracts::endpoint::StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
-        (window, wake): (Option<Duration>, Option<WakeOrigin>),
+        options: (Option<Duration>, Option<super::remote_start::WakeStart>),
     ) -> Reply {
         if let Some(refusal) = self.start_refusal() {
             return refusal;
         }
-        let (start, reply) = super::remote_start::Start::new(payload, received, lease, (window, wake));
+        let (start, reply) = super::remote_start::Start::new(payload, received, lease, options);
         let deadline = start.reply_deadline();
         if Instant::now() >= deadline || self.starts.try_send(start).is_err() {
             return unavailable();

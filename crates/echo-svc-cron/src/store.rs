@@ -1,4 +1,4 @@
-use super::{Arm, Armed, ArmedBy, CronError, CronExpr, Entry, Kind, Scope, Snapshot};
+use super::{Arm, Armed, ArmedBy, CronError, CronExpr, Entry, Kind, Scope, Snapshot, entry::named_zone};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -107,7 +107,7 @@ impl StoredKind {
                 tz,
                 max_fires,
                 until,
-            } if tz.iana_name().is_some() && active(max_fires, until) => Ok(Kind::Cron {
+            } if named_zone(&tz) && active(max_fires, until) => Ok(Kind::Cron {
                 expr,
                 tz,
                 max_fires,

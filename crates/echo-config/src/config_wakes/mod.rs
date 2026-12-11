@@ -22,22 +22,35 @@ impl Default for WakesConfig {
     }
 }
 
-pub(super) fn decode(fields: Option<Fields<'_>>) -> Result<WakesConfig, ConfigError> {
+pub(super) fn decode(value: Option<toml::de::DeValue<'_>>) -> Result<WakesConfig, ConfigError> {
     let defaults = WakesConfig::default();
-    let Some(mut fields) = fields else { return Ok(defaults) };
+    let Some(value) = value else { return Ok(defaults) };
+    let mut fields = Fields::new(value, "wakes")?;
     let result = WakesConfig {
-        max_durable: bounded(&mut fields, "max_durable", defaults.max_durable)?,
-        max_session: bounded(&mut fields, "max_session", defaults.max_session)?,
-        min_period_seconds: bounded(&mut fields, "min_period_seconds", defaults.min_period_seconds)?,
-        loop_max_minutes: bounded(&mut fields, "loop_max_minutes", defaults.loop_max_minutes)?,
-        missed_grace_seconds: bounded(&mut fields, "missed_grace_seconds", defaults.missed_grace_seconds)?,
+        max_durable: bounded(fields.optional("max_durable")?, "max_durable", defaults.max_durable)?,
+        max_session: bounded(fields.optional("max_session")?, "max_session", defaults.max_session)?,
+        min_period_seconds: bounded(
+            fields.optional("min_period_seconds")?,
+            "min_period_seconds",
+            defaults.min_period_seconds,
+        )?,
+        loop_max_minutes: bounded(
+            fields.optional("loop_max_minutes")?,
+            "loop_max_minutes",
+            defaults.loop_max_minutes,
+        )?,
+        missed_grace_seconds: bounded(
+            fields.optional("missed_grace_seconds")?,
+            "missed_grace_seconds",
+            defaults.missed_grace_seconds,
+        )?,
     };
     fields.finish()?;
     Ok(result)
 }
 
-fn bounded(fields: &mut Fields<'_>, key: &str, default: u32) -> Result<u32, ConfigError> {
-    let value = fields.optional(key)?.unwrap_or(default);
+fn bounded(value: Option<u32>, key: &str, default: u32) -> Result<u32, ConfigError> {
+    let value = value.unwrap_or(default);
     if (1..=4 * default).contains(&value) {
         Ok(value)
     } else {

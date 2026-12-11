@@ -324,35 +324,6 @@ impl Tools {
         self.shared_grant = Some(grant);
     }
 
-    pub async fn catalog(&mut self) -> Result<Catalog, Error> {
-        if self.specs.is_none() {
-            let host = self.host.as_ref().ok_or(Error::Unavailable)?;
-            self.specs = match self.grant() {
-                Some(grant) => self.discover_portos(host, &grant).await?,
-                None => Some(host.list_tools().await.map_err(|_| Error::Unavailable)?),
-            };
-        }
-        // Link can complete through the operator endpoint before the first wake.
-        // Discovery occurs once, before thread/start, and never grants authority.
-        let mut local = session_specs().to_vec();
-        if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
-            local.extend(a2ui.specs());
-        }
-        local.extend(self.faces.iter().flat_map(|_| emotion::Faces::specs()));
-        local.extend(audio::specs());
-        local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
-        local.extend(self.skills.spec());
-        local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
-        local.extend(
-            self.connections
-                .iter()
-                .flat_map(|_| crate::bridge_connections::tools::specs()),
-        );
-        local.extend(self.cloud.iter().flat_map(|_| crate::bridge_cloud::specs()));
-        local.extend(self.timers.iter().flat_map(|_| cron::runner_specs()));
-        local_catalog(self.specs.clone().unwrap_or_default(), &self.allowed, local)
-    }
-
     /// An unlinked, revoked or unreachable Port OS never stops voice: this call
     /// advertises no server tools and the next call discovers again. No token
     /// is requested without a usable grant, so nothing is rejected on screen.

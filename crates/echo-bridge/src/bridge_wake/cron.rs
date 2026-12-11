@@ -3,6 +3,8 @@
 mod management;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::quiet_timer_fixture;
 mod timer_tool;
 
 pub(crate) use management::{NAMES, runner_specs};
@@ -29,7 +31,6 @@ struct State {
     entries: Mutex<Result<Cron<FileStore>, CronError>>,
     trace: Trace,
     zone: TimeZone,
-    missed_grace: Duration,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
 }
@@ -41,6 +42,7 @@ impl Timers {
             max_durable: config.wakes.max_durable,
             max_session: config.wakes.max_session,
             min_period: Duration::from_secs(u64::from(config.wakes.min_period_seconds)),
+            missed_grace: Duration::from_secs(u64::from(config.wakes.missed_grace_seconds)),
         };
         let zone = config
             .codex
@@ -54,7 +56,6 @@ impl Timers {
             limits,
             zone.unwrap_or_else(TimeZone::system),
             clock,
-            Duration::from_secs(u64::from(config.wakes.missed_grace_seconds)),
         ))
     }
 
@@ -64,14 +65,17 @@ impl Timers {
         limits: Limits,
         zone: TimeZone,
         clock: Option<(SystemTime, Instant)>,
-        missed_grace: Duration,
     ) -> Self {
+        let entries = timestamp(clock).map(|now| {
+            let (cron, missed) = Cron::load(FileStore::new(private), limits, now);
+            record_missed(trace.clone(), missed);
+            cron
+        });
         Self(Arc::new(State {
-            entries: Mutex::new(Cron::load(FileStore::new(private), limits)),
+            entries: Mutex::new(entries),
             trace: trace.clone(),
             zone,
             clock,
-            missed_grace,
         }))
     }
 
@@ -85,10 +89,8 @@ impl Timers {
     ) -> Result<T, CronError> {
         let mut entries = self.0.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let cron = entries.as_mut().map_err(|error| error.clone())?;
-        let time = self.0.clock.map_or_else(crate::bridge_time::now, |(epoch, start)| {
-            epoch.checked_add(start.elapsed()).unwrap_or(epoch)
-        });
-        let now = Timestamp::try_from(time).map_err(|_| CronError::Store)?;
+        cron.check_loaded()?;
+        let now = timestamp(self.0.clock)?;
         let instant = Instant::now();
         let result = operation(cron, now);
         let deadline = cron.next_due().and_then(|due| {
@@ -108,26 +110,14 @@ impl Timers {
         result
     }
 
-    fn due(&self, restart: &mut Option<Timestamp>) -> Vec<Due> {
-        let result = self.change(|cron, now| match *restart {
-            Some(restarted_at) => cron.recover(restarted_at, self.0.missed_grace),
-            None => cron.take_due(now).map(|due| (due, Vec::new())),
-        });
+    fn due(&self) -> Vec<Due> {
+        let result = self.change(Cron::try_take_due);
         let mut trace = self.0.trace.clone();
         let Ok((due, missed)) = result else {
             let _ = trace.record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
             return Vec::new();
         };
-        *restart = None;
-        for missed in missed {
-            let _ = trace.record(
-                "wake.missed",
-                None,
-                serde_json::json!({
-                    "id":missed.id.0, "origin":origin(missed.kind).name(), "late_seconds":missed.late_seconds,
-                }),
-            );
-        }
+        record_missed(trace, missed);
         due
     }
 
@@ -161,10 +151,13 @@ impl Timers {
         let inbox = WakeInbox::new(voice.clone(), receiver, Some(&self.0.trace));
         let mut ends = voice.terminal();
         let world = self.world();
-        let mut restart = self
-            .change(|cron, now| Ok(cron.next_due().filter(|due| *due <= now).map(|_| now)))
-            .ok()
-            .flatten();
+        if self.change(|_, _| Ok(())).is_err() {
+            let _ = self
+                .0
+                .trace
+                .clone()
+                .record("wake.store_failed", None, serde_json::json!({"operation":"load"}));
+        }
         let mut deliveries = FuturesUnordered::new();
         loop {
             tokio::select! {
@@ -174,13 +167,32 @@ impl Timers {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 () = world.timer_due.notified() => {
-                    for wake in self.due(&mut restart).into_iter().filter_map(|due| self.wake(due)) {
+                    for wake in self.due().into_iter().filter_map(|due| self.wake(due)) {
                         deliveries.push(inbox.post(wake));
                     }
                 }
                 Some(_) = deliveries.next() => {}
             }
         }
+    }
+}
+
+fn timestamp(clock: Option<(SystemTime, Instant)>) -> Result<Timestamp, CronError> {
+    let time = clock.map_or_else(crate::bridge_time::now, |(epoch, start)| {
+        epoch.checked_add(start.elapsed()).unwrap_or(epoch)
+    });
+    Timestamp::try_from(time).map_err(|_| CronError::Store)
+}
+
+fn record_missed(mut trace: Trace, missed: Vec<echo_svc_cron::Missed>) {
+    for missed in missed {
+        let _ = trace.record(
+            "wake.missed",
+            None,
+            serde_json::json!({
+                "id":missed.id.0, "origin":origin(missed.kind).name(), "late_seconds":missed.late_seconds,
+            }),
+        );
     }
 }
 

@@ -47,26 +47,26 @@ fn instant(seconds: i64) -> Timestamp {
 #[test]
 fn in_seconds_fires_once_at_due() {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     let id = cron
         .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
         .unwrap();
     assert_eq!(id, WakeId("w_1".into()));
     assert_eq!(cron.next_due(), Some(instant(600)));
-    assert_eq!(cron.take_due(instant(599)).unwrap().len(), 0);
-    let due = cron.take_due(instant(600)).unwrap();
+    assert_eq!(cron.take_due(instant(599)).len(), 0);
+    let due = cron.take_due(instant(600));
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].id, id);
     assert_eq!(due[0].prompt, "Synthetic timer");
     assert_eq!(due[0].at, instant(600));
-    assert_eq!(cron.take_due(instant(601)).unwrap().len(), 0);
+    assert_eq!(cron.take_due(instant(601)).len(), 0);
     assert_eq!(cron.next_due(), None);
 }
 
 #[test]
 fn period_below_5s_refused() {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     let repeating = |period| {
         entry(
             Kind::Every {
@@ -85,7 +85,7 @@ fn period_below_5s_refused() {
 
 fn capped(scope: Scope, limit: u32) {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     for index in 1..=limit {
         assert_eq!(
             cron.arm(entry(Kind::At(instant(90)), scope), instant(0)),
@@ -97,7 +97,7 @@ fn capped(scope: Scope, limit: u32) {
         Err(CronError::TooMany)
     );
     assert_eq!(cron.next_due(), Some(instant(90)));
-    assert_eq!(cron.take_due(instant(90)).unwrap().len(), limit as usize);
+    assert_eq!(cron.take_due(instant(90)).len(), limit as usize);
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn ninth_session_refused() {
 #[test]
 fn cancel_session_keeps_durable() {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     let durable = cron
         .arm(entry(Kind::At(instant(8)), Scope::Durable), instant(0))
         .unwrap();
@@ -123,13 +123,13 @@ fn cancel_session_keeps_durable() {
     assert_eq!(cron.cancel_session(), 1);
     assert_eq!((&store).read().unwrap(), before);
     assert_eq!(cron.next_due(), Some(instant(8)));
-    assert_eq!(cron.take_due(instant(8)).unwrap()[0].id, durable);
+    assert_eq!(cron.take_due(instant(8))[0].id, durable);
 }
 
 #[test]
 fn failed_write_preserves_accepted_arm_and_sequence() {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     assert_eq!(
         cron.arm(entry(Kind::At(instant(7)), Scope::Durable), instant(0)),
         Ok(WakeId("w_1".into()))
@@ -140,7 +140,7 @@ fn failed_write_preserves_accepted_arm_and_sequence() {
         cron.arm(entry(Kind::At(instant(2)), Scope::Durable), instant(0)),
         Err(CronError::Store)
     );
-    assert_eq!(cron.take_due(instant(7)).err(), Some(CronError::Store));
+    assert!(cron.take_due(instant(7)).is_empty());
     assert_eq!(cron.next_due(), Some(instant(7)));
     assert_eq!((&store).read().unwrap(), before);
     store.refused.set(false);
@@ -154,7 +154,7 @@ fn failed_write_preserves_accepted_arm_and_sequence() {
 fn restart_reloads_durable_drops_session() {
     let directory = tempfile::tempdir().unwrap();
     let store = || FileStore::new(directory.path());
-    let mut cron = Cron::load(store(), Limits::default()).unwrap();
+    let mut cron = Cron::load(store(), Limits::default(), instant(0)).0;
     let id = cron
         .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
         .unwrap();
@@ -162,56 +162,71 @@ fn restart_reloads_durable_drops_session() {
         .unwrap();
     drop(cron);
 
-    let mut restarted = Cron::load(store(), Limits::default()).unwrap();
+    let mut restarted = Cron::load(store(), Limits::default(), instant(0)).0;
     assert_eq!(restarted.next_due(), Some(instant(600)));
-    assert_eq!(restarted.take_due(instant(599)).unwrap().len(), 0);
-    let due = restarted.take_due(instant(600)).unwrap();
+    assert_eq!(restarted.take_due(instant(599)).len(), 0);
+    let due = restarted.take_due(instant(600));
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].id, id);
     assert_eq!(due[0].prompt, "Synthetic timer");
-    assert_eq!(Cron::load(store(), Limits::default()).unwrap().next_due(), None);
+    assert_eq!(Cron::load(store(), Limits::default(), instant(0)).0.next_due(), None);
 }
 
 #[test]
 fn missed_under_grace_fires_once() {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     let id = cron
         .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
         .unwrap();
-    let mut restarted = Cron::load(&store, Limits::default()).unwrap();
-    let (due, missed) = restarted.recover(instant(899), Duration::from_secs(300)).unwrap();
+    let (mut restarted, missed) = Cron::load(&store, Limits::default(), instant(899));
+    let due = restarted.take_due(instant(899));
     assert_eq!((due.len(), missed.len()), (1, 0));
     assert_eq!(
         (due[0].id.clone(), due[0].at, due[0].fired_at),
         (id, instant(600), instant(899))
     );
-    assert_eq!(restarted.take_due(instant(900)).unwrap().len(), 0);
+    assert_eq!(restarted.take_due(instant(900)).len(), 0);
 }
 
 #[test]
 fn missed_over_grace_reported() {
     for late_seconds in [300, 301] {
         let store = Memory::default();
-        let mut cron = Cron::load(&store, Limits::default()).unwrap();
+        let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
         let id = cron
             .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
             .unwrap();
-        let mut restarted = Cron::load(&store, Limits::default()).unwrap();
         let time = instant(600 + late_seconds);
-        let grace = Duration::from_secs(300);
-        let (due, missed) = restarted.recover(time, grace).unwrap();
+        let (mut restarted, missed) = Cron::load(&store, Limits::default(), time);
+        let due = restarted.take_due(time);
         assert_eq!((due.len(), missed.len()), (0, 1));
         assert_eq!(
             (&missed[0].id, missed[0].kind, missed[0].late_seconds),
             (&id, "timer", late_seconds.unsigned_abs())
         );
-        let (due, missed) = Cron::load(&store, Limits::default())
-            .unwrap()
-            .recover(time, grace)
-            .unwrap();
-        assert_eq!((due.len(), missed.len()), (0, 0));
+        let (reloaded, missed) = Cron::load(&store, Limits::default(), time);
+        assert_eq!((reloaded.next_due(), missed.len()), (None, 0));
     }
+}
+
+#[test]
+fn failed_restart_write_retries_with_the_original_grace_cutoff() {
+    let store = Memory::default();
+    let (mut cron, _) = Cron::load(&store, Limits::default(), instant(0));
+    let id = cron
+        .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
+        .unwrap();
+    store.refused.set(true);
+    let (mut restarted, missed) = Cron::load(&store, Limits::default(), instant(899));
+    assert!(missed.is_empty());
+    assert_eq!(restarted.try_take_due(instant(900)).err(), Some(CronError::Store));
+    assert_eq!(restarted.next_due(), Some(instant(600)));
+    store.refused.set(false);
+    let (due, missed) = restarted.try_take_due(instant(901)).unwrap();
+    assert_eq!((due.len(), missed.len()), (1, 0));
+    assert_eq!((&due[0].id, due[0].fired_at), (&id, instant(899)));
+    assert_eq!(restarted.next_due(), None);
 }
 
 #[test]
@@ -219,7 +234,7 @@ fn torn_store_keeps_last_good() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("cron");
     let store = || FileStore::new(directory.path());
-    let mut cron = Cron::load(store(), Limits::default()).unwrap();
+    let mut cron = Cron::load(store(), Limits::default(), instant(0)).0;
     let id = cron
         .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
         .unwrap();
@@ -232,13 +247,19 @@ fn torn_store_keeps_last_good() {
     assert_eq!(store().read().unwrap(), Some(complete.clone()));
     let published = path.join("wakes.json");
     assert_eq!(fs::metadata(&published).unwrap().permissions().mode() & 0o777, 0o600);
-    let mut restarted = Cron::load(store(), Limits::default()).unwrap();
-    let due = restarted.take_due(instant(600)).unwrap();
+    let mut restarted = Cron::load(store(), Limits::default(), instant(0)).0;
+    let due = restarted.take_due(instant(600));
     assert_eq!(due.iter().map(|entry| &entry.id).collect::<Vec<_>>(), [&id]);
 
     let torn = &complete[..complete.len() / 2];
     fs::write(published, torn).unwrap();
-    assert_eq!(Cron::load(store(), Limits::default()).err(), Some(CronError::Store));
+    let (mut broken, missed) = Cron::load(store(), Limits::default(), instant(0));
+    assert!(missed.is_empty());
+    assert_eq!(broken.check_loaded(), Err(CronError::Store));
+    assert_eq!(
+        broken.arm(entry(Kind::At(instant(60)), Scope::Durable), instant(0)),
+        Err(CronError::Store)
+    );
     assert_eq!(store().read().unwrap().as_deref(), Some(torn));
 }
 
@@ -253,8 +274,8 @@ fn next(expr: &str, from: &str) -> String {
 #[test]
 fn cron_every_weekday_7am_london() {
     assert_eq!(
-        next("0 7 * * 1-5", "2026-03-06T08:00:00+00:00[Europe/London]"),
-        "2026-03-09T07:00:00+00:00[Europe/London]"
+        next("0 7 * * 1-5", "2026-03-06T08:00:00+00:00[Europe/London]"), // lint-rules: allow-literal synthetic time fixture
+        "2026-03-09T07:00:00+00:00[Europe/London]" // lint-rules: allow-literal synthetic time fixture
     );
 }
 
@@ -278,7 +299,7 @@ fn cron_dst_gap_skips_to_next_valid() {
 fn cron_dst_repeat_fires_once() {
     let zone = TimeZone::get("America/New_York").unwrap();
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     let kind = Kind::Cron {
         expr: CronExpr::parse("30 1 * * *").unwrap(),
         tz: zone,
@@ -292,10 +313,10 @@ fn cron_dst_repeat_fires_once() {
         .arm(entry(kind, Scope::Durable), at("2026-11-01T04:00:00Z"))
         .unwrap();
     assert_eq!(cron.next_due(), Some(early));
-    let due = cron.take_due(early).unwrap();
+    let due = cron.take_due(early);
     assert_eq!(due.len(), 1);
     assert_eq!((due[0].id.clone(), due[0].at), (id, early));
-    assert!(cron.take_due(late).unwrap().is_empty());
+    assert!(cron.take_due(late).is_empty());
     assert_eq!(cron.next_due(), Some(at("2026-11-02T06:30:00Z")));
 }
 
@@ -307,9 +328,9 @@ fn cron_expr_rejects() {
     assert_eq!(
         next(
             "10,30-40/5 8 * JAN,MAR MON-FRI",
-            "2026-03-06T08:30:01+00:00[Europe/London]"
+            "2026-03-06T08:30:01+00:00[Europe/London]" // lint-rules: allow-literal synthetic time fixture
         ),
-        "2026-03-06T08:35:00+00:00[Europe/London]"
+        "2026-03-06T08:35:00+00:00[Europe/London]" // lint-rules: allow-literal synthetic time fixture
     );
 }
 
@@ -317,7 +338,7 @@ fn cron_expr_rejects() {
 fn recurring_schedule_respects_bounds_without_replaying_missed_matches() {
     for (max_fires, until) in [(Some(2), None), (None, Some(instant(240)))] {
         let store = Memory::default();
-        let mut cron = Cron::load(&store, Limits::default()).unwrap();
+        let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
         let kind = Kind::Cron {
             expr: CronExpr::parse("* * * * *").unwrap(),
             tz: TimeZone::UTC,
@@ -325,23 +346,23 @@ fn recurring_schedule_respects_bounds_without_replaying_missed_matches() {
             until,
         };
         let id = cron.arm(entry(kind, Scope::Durable), instant(0)).unwrap();
-        let due = cron.take_due(instant(195)).unwrap();
+        let due = cron.take_due(instant(195));
         assert_eq!(due.len(), 1);
         assert_eq!((&due[0].id, due[0].at), (&id, instant(60)));
         assert_eq!(cron.next_due(), Some(instant(240)));
         drop(cron);
-        let mut cron = Cron::load(&store, Limits::default()).unwrap();
+        let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
         assert_eq!(cron.next_due(), Some(instant(240)));
-        assert_eq!(cron.take_due(instant(240)).unwrap().len(), 1);
+        assert_eq!(cron.take_due(instant(240)).len(), 1);
         assert_eq!(cron.next_due(), None);
-        assert!(cron.take_due(instant(300)).unwrap().is_empty());
+        assert!(cron.take_due(instant(300)).is_empty());
     }
 }
 
 #[test]
 fn failed_edit_and_cancel_keep_the_last_good_entry() {
     let store = Memory::default();
-    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
     let id = cron
         .arm(entry(Kind::At(instant(60)), Scope::Durable), instant(0))
         .unwrap();
@@ -353,9 +374,10 @@ fn failed_edit_and_cancel_keep_the_last_good_entry() {
         params: None,
     };
     assert_eq!(cron.update(&id, edit), Err(CronError::Store));
-    assert_eq!(cron.cancel(&id), Err(CronError::Store));
+    assert!(!cron.cancel(&id));
+    assert_eq!(cron.try_cancel(&id), Err(CronError::Store));
     assert_eq!((&store).read().unwrap(), before);
     assert_eq!(cron.next_due(), Some(instant(60)));
     store.refused.set(false);
-    assert_eq!(cron.take_due(instant(60)).unwrap()[0].prompt, "Synthetic timer");
+    assert_eq!(cron.take_due(instant(60))[0].prompt, "Synthetic timer");
 }

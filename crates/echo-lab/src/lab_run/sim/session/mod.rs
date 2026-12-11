@@ -246,7 +246,6 @@ impl Driver for Persistent<'_> {
                 self.journey.trace_run(),
             )?;
         }
-        let models = self.world.snapshot["models"].as_array().cloned().unwrap_or_default();
         let observed = self.world.models.clone();
         let summary = oracle::check(
             self.journey,
@@ -258,7 +257,7 @@ impl Driver for Persistent<'_> {
                 turns: self.world.turns,
             },
         )?;
-        if models.len() != observed.len() {
+        if self.world.snapshot["model_receipts"] != json!(observed.len()) {
             return Err("session: provider snapshot and observed model requests differ".into());
         }
         artifacts.event("session.journey", None, Some(&summary.to_string()))?;

@@ -52,6 +52,7 @@ impl Kind {
                 max_fires,
                 until,
             } => (now.checked_add(*period).ok(), max_fires, until),
+            Self::Cron { tz, .. } if !named_zone(tz) => return Err(CronError::BadZone),
             Self::Cron {
                 expr,
                 tz,
@@ -67,6 +68,10 @@ impl Kind {
         next.filter(|&next| *max_fires != Some(0) && until.is_none_or(|until| next <= until))
             .ok_or(CronError::InPast)
     }
+}
+
+pub(super) fn named_zone(tz: &TimeZone) -> bool {
+    tz.iana_name().is_some_and(|name| name != "Etc/Unknown")
 }
 
 pub struct EntryView {
@@ -147,9 +152,8 @@ impl Armed {
     }
 
     pub(super) fn advance(&mut self, now: Timestamp, fired: bool) -> bool {
-        let max_fires = match &self.entry.kind {
-            Kind::Every { max_fires, .. } | Kind::Cron { max_fires, .. } => max_fires,
-            _ => return false,
+        let (Kind::Every { max_fires, .. } | Kind::Cron { max_fires, .. }) = &self.entry.kind else {
+            return false;
         };
         self.fires = self.fires.saturating_add(u32::from(fired));
         if max_fires.is_some_and(|limit| self.fires >= limit) {

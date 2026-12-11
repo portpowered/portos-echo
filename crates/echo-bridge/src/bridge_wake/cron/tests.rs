@@ -17,7 +17,6 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
         Limits::default(),
         TimeZone::get("Europe/London").unwrap(),
         Some((epoch, Instant::now())),
-        Duration::from_secs(300),
     )
 }
 
@@ -27,6 +26,17 @@ fn runner(timers: &Timers, name: &str, args: Value) -> ToolResult {
 
 async fn client_output(tool: &crate::bridge_codex::ClientTool, args: Value) -> Value {
     serde_json::from_str(&tool.tool_output(args.to_string()).await).unwrap()
+}
+
+pub(crate) async fn quiet_timer_fixture(trace: &Trace, private: &Path) -> Wake {
+    let timers = fixture(trace, private);
+    let [timer, _, _] = timers.client_tools();
+    let args = json!({"label":"Tea", "in_seconds":60, "speak":false, "params":{"kind":"fixture"}});
+    assert_eq!(client_output(&timer, args).await["id"], "w_1");
+    drop(timers);
+    let timers = fixture(trace, private);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    timers.wake(timers.due().pop().unwrap()).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -48,7 +58,7 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         let voice = client_output(&client, voice_args).await;
         assert_eq!(
             voice,
-            json!({"id":"w_1","label":"Tea","due":"07:00 Mon, Europe/London","in":"10 min"})
+            json!({"id":"w_1","label":"Tea","due":"07:00 Mon, Europe/London","in":"10 min"}) // lint-rules: allow-literal synthetic time fixture
         );
         let runner = runner(
             &timers,
@@ -61,7 +71,7 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         assert!(!runner.is_error);
         assert_eq!(
             runner.content,
-            json!({"id":"w_2","label":"Another","due":"07:00 Mon, Europe/London","in":"10 min"})
+            json!({"id":"w_2","label":"Another","due":"07:00 Mon, Europe/London","in":"10 min"}) // lint-rules: allow-literal synthetic time fixture
         );
         assert_eq!(
             std::fs::metadata(private.path().join("cron/wakes.json"))
@@ -98,7 +108,7 @@ async fn update_wake_replaces_prompt_keeps_due() {
     );
     assert_eq!(
         scheduled.content,
-        json!({"id":"w_1","label":"Morning","next":"07:00 Mon, Europe/London","in":"2 d 23 h"})
+        json!({"id":"w_1","label":"Morning","next":"07:00 Mon, Europe/London","in":"2 d 23 h"}) // lint-rules: allow-literal synthetic time fixture
     );
     let update = runner(
         &timers,
@@ -108,13 +118,51 @@ async fn update_wake_replaces_prompt_keeps_due() {
         }),
     );
     assert_eq!(update.content, json!({"id":"w_1"}));
+    drop(timers);
+    let timers = fixture_at(&trace, private.path(), "2026-03-06T08:00:00Z");
     let list = runner(&timers, "list_wakes", json!({}));
     assert_eq!(
         list.content,
         json!({"wakes":[{"id":"w_1","kind":"schedule","label":"Updated",
-        "next":"07:00 Mon, Europe/London","state":"armed","armed_by":"runner"}]})
+        "next":"07:00 Mon, Europe/London","state":"armed","armed_by":"runner"}]}) // lint-rules: allow-literal synthetic time fixture
     );
     assert_schedule_delivery(timers).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_schedule_zone_leaves_armed_timer_reloadable() {
+    let private = tempfile::tempdir().unwrap();
+    let trace = Trace::open(&private.path().join("trace"), "api_key").unwrap();
+    let timers = fixture(&trace, private.path());
+    let armed = runner(
+        &timers,
+        "set_timer",
+        json!({"label":"Tea", "in_seconds":60, "prompt":"Saved timer"}),
+    );
+    let published = private.path().join("cron/wakes.json");
+    let saved = std::fs::read(&published).unwrap();
+    let schedule = runner(
+        &timers,
+        "set_schedule",
+        json!({
+            "label":"Morning", "cron":"0 7 * * *", "prompt":"Invalid schedule", "tz":"Etc/Unknown",
+        }),
+    );
+    assert!(schedule.is_error);
+    assert_eq!(
+        schedule.content,
+        json!({
+            "error":"bad_zone", "reason":"Choose a valid time zone such as Europe/London.",
+        })
+    );
+    assert_eq!(std::fs::read(published).unwrap(), saved);
+    drop(timers);
+    let timers = fixture(&trace, private.path());
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let due = timers.due();
+    assert_eq!(due.len(), 1);
+    assert_eq!(json!(due[0].id.0), armed.content["id"]);
+    assert_eq!(due[0].prompt, "Saved timer");
 }
 
 async fn assert_schedule_delivery(timers: Timers) {
@@ -137,8 +185,8 @@ async fn assert_schedule_delivery(timers: Timers) {
         assert_eq!(
             super::super::wake_text(&pending.wake),
             concat!(
-                "[Wake w_1 · schedule \"Updated\" · fired 07:00 · armed 08:00 by the runner]\n",
-                "Replacement private context\n(set 08:00 Fri, Europe/London, label Updated)\n\n",
+                "[Wake w_1 · schedule \"Updated\" · fired 07:00 · armed 08:00 by the runner]\n", // lint-rules: allow-literal synthetic time fixture
+                "Replacement private context\n(set 08:00 Fri, Europe/London, label Updated)\n\n", // lint-rules: allow-literal synthetic time fixture
                 "Parameters (for you, never read aloud):\n```json\n{\n  \"kind\": \"fixture\"\n}\n```"
             )
         );
@@ -169,7 +217,7 @@ async fn voice_wake_tools_list_and_cancel_by_id() {
     assert_eq!(
         client_output(&list, json!({})).await,
         json!({"wakes":[{"id":"w_1","kind":"timer",
-        "label":"Tea","next":"06:52 Mon, Europe/London","state":"armed","armed_by":"voice"}]})
+        "label":"Tea","next":"06:52 Mon, Europe/London","state":"armed","armed_by":"voice"}]}) // lint-rules: allow-literal synthetic time fixture
     );
     for cancelled in [true, false] {
         assert_eq!(
@@ -178,7 +226,7 @@ async fn voice_wake_tools_list_and_cancel_by_id() {
         );
     }
     tokio::time::advance(Duration::from_secs(120)).await;
-    assert!(timers.due(&mut None).is_empty());
+    assert!(timers.due().is_empty());
     assert_eq!(client_output(&list, json!({})).await, json!({"wakes":[]}));
 }
 
@@ -199,10 +247,10 @@ async fn a_denied_timer_wake_records_one_private_safe_drop() {
     );
     assert_eq!(armed.content["id"], "w_1");
     tokio::time::advance(Duration::from_secs(1)).await;
-    let due = timers.due(&mut None).pop().unwrap();
+    let due = timers.due().pop().unwrap();
     let wake = timers.wake(due).unwrap();
     assert_eq!(inbox.post(wake).await, Err(super::super::WakeRefused::NotReady));
-    assert!(timers.due(&mut None).is_empty());
+    assert!(timers.due().is_empty());
     assert!(tokio::time::timeout(Duration::ZERO, voice.next_start()).await.is_err());
     let text = std::fs::read_to_string(path).unwrap();
     assert!(!text.contains(marker));
@@ -282,7 +330,7 @@ async fn management_refusals_arm_nothing() {
         ),
         (
             "set_schedule",
-            json!({"label":"Morning","cron":"0 7 * * *","prompt":"private","until":"2026-12-08T07:00:00+0000"}),
+            json!({"label":"Morning","cron":"0 7 * * *","prompt":"private","until":"2026-12-08T07:00:00+0000"}), // lint-rules: allow-literal synthetic time fixture
             "bad_arguments",
         ),
         ("update_wake", json!({"id":"w_7","prompt":"private"}), "bad_arguments"),
@@ -340,12 +388,12 @@ async fn assert_live_deliveries(inbox: &mut super::super::CallInbox) {
     };
     assert_eq!(
         voice.wake.text,
-        "[Wake w_1 · timer \"Tea\" · fired 07:00 · armed 06:50 by the voice]\nTimer \"Tea\" is done.\n(set 06:50 Mon, Europe/London, label Tea)"
+        "[Wake w_1 · timer \"Tea\" · fired 07:00 · armed 06:50 by the voice]\nTimer \"Tea\" is done.\n(set 06:50 Mon, Europe/London, label Tea)" // lint-rules: allow-literal synthetic time fixture
     );
     assert!(!voice.wake.speak);
     assert_eq!(
         runner.wake.text,
-        "[Wake w_2 · timer \"Another\" · fired 07:00 · armed 06:50 by the runner]\nSynthetic durable marker\n(set 06:50 Mon, Europe/London, label Another)"
+        "[Wake w_2 · timer \"Another\" · fired 07:00 · armed 06:50 by the runner]\nSynthetic durable marker\n(set 06:50 Mon, Europe/London, label Another)" // lint-rules: allow-literal synthetic time fixture
     );
     assert_eq!(runner.wake.params, json!({"kind":"test"}).as_object().cloned());
     assert!(runner.wake.speak);
@@ -364,7 +412,7 @@ async fn timer_refusals_keep_last_good_deadline_and_file() {
     );
     assert_eq!(
         accepted.content,
-        json!({"id":"w_1","label":"Tea","due":"06:51 Mon, Europe/London","in":"1 min"})
+        json!({"id":"w_1","label":"Tea","due":"06:51 Mon, Europe/London","in":"1 min"}) // lint-rules: allow-literal synthetic time fixture
     );
     let before = std::fs::read(&path).unwrap();
     for (input, code) in [
@@ -421,10 +469,8 @@ async fn restart_traces_only_missed_wake_metadata() {
 
     let restarted_at = "2026-12-07T06:56:01Z";
     let timers = fixture_at(&trace, private.path(), restarted_at);
-    let mut restart = Some(restarted_at.parse().unwrap());
-    assert_eq!(timers.due(&mut restart).len(), 0);
-    assert_eq!(restart, None);
-    assert_eq!(timers.due(&mut restart).len(), 0);
+    assert_eq!(timers.due().len(), 0);
+    assert_eq!(timers.due().len(), 0);
     let rows = std::fs::read_to_string(path).unwrap();
     let missed: Vec<_> = rows
         .lines()

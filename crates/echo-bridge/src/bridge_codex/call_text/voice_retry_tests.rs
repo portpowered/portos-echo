@@ -3,11 +3,18 @@
 use super::{
     super::super::super::{
         MediaCall,
-        call_tests::{Server, deadline, fixture, notification, options, read, write},
+        call_tests::{Server, deadline, fixture, notification, options, read, thread, write},
     },
     super::tests::answer_then_start,
     VOICE_WAIT,
 };
+use crate::{
+    bridge_endpoint::{remote_start, voice::Voice as Admission},
+    bridge_trace::Trace,
+    bridge_voice::ServeNotice,
+    bridge_wake::{Via, WakeInbox, cron::quiet_timer_fixture},
+};
+use echo_contracts::endpoint::AssistantState;
 use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
 use serde_json::{Value, json};
 use std::{future::Future, sync::Mutex, time::Duration};
@@ -66,6 +73,67 @@ impl MediaPeer for Voice {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let trace = Trace::open(&path, "api_key").unwrap();
+    let wake = quiet_timer_fixture(&trace, directory.path()).await;
+    let admission = Admission::default();
+    admission.observe(&ServeNotice::Ready).unwrap();
+    let (_lease, receiver) = watch::channel(());
+    let inbox = WakeInbox::new(admission.clone(), receiver, Some(&trace));
+    let (mut io, mut server) = fixture();
+    let (peer, _frames) = voice(None);
+    let client = async {
+        let start = admission.next_start().await;
+        assert_eq!(start.text_state(), AssistantState::Listening);
+        let run = start.admit("quiet-session", false);
+        let mut call = MediaCall::new(&mut io, peer);
+        call.call.setup_trace = Some(trace);
+        run.scope(remote_start::open(&mut call, &options(), vec![], deadline()))
+            .await?;
+        call.close(deadline()).await
+    };
+    let provider = async {
+        thread(&mut server).await;
+        let start = read(&mut server).await;
+        assert_eq!(start["method"], "thread/realtime/start");
+        write(&mut server, json!({"id":start["id"],"result":{}})).await;
+        notification(
+            &mut server,
+            "thread/realtime/sdp",
+            json!({"threadId":"thread-1","sdp":"fixture-answer"}),
+        )
+        .await;
+        let stop = read(&mut server).await;
+        assert_eq!(stop["method"], "thread/realtime/stop");
+        write(&mut server, json!({"id":stop["id"],"result":{}})).await;
+        notification(&mut server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
+        start["params"]["initialItems"].clone()
+    };
+    let (delivery, closed, items) = tokio::join!(inbox.post(wake), client, provider);
+    let delivery = delivery.unwrap();
+    assert_eq!(
+        (delivery.session_id.as_str(), delivery.via),
+        ("quiet-session", Via::Start)
+    );
+    assert_eq!(closed, Ok(()));
+    let text = concat!(
+        "[Wake w_1 · timer \"Tea\" · fired 06:51 · armed 06:50 by the voice]\n", // lint-rules: allow-literal synthetic time fixture
+        "Timer \"Tea\" is done.\n(set 06:50 Mon, Europe/London, label Tea)\n\n", // lint-rules: allow-literal synthetic time fixture
+        "Parameters (for you, never read aloud):\n```json\n{\n  \"kind\": \"fixture\"\n}\n```"
+    );
+    assert_eq!(
+        items,
+        json!([{"role":"developer","text":"Live prompt"},{"role":"user","text":text}])
+    );
+    let rows = std::fs::read_to_string(path).unwrap();
+    assert_eq!(rows.matches("wake.delivered").count(), 1);
+    assert_eq!(rows.matches("call.response_requested").count(), 0);
+    assert!(!rows.contains("Timer \"Tea\" is done."));
+}
+
 /// The voice stays silent for the wait after its media connects; the bridge
 /// stops it and starts it once more, with the same history on a fresh peer,
 /// and that voice speaks.
@@ -81,7 +149,7 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     let client = async {
         let mut call = MediaCall::new(&mut io, first);
         call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
-        call.open_with_text("synthetic typed request");
+        call.open_with_text("synthetic typed request", true);
         call.start(&options(), vec![], deadline()).await?;
         call.text_turn_opened().await?;
         let opened = Instant::now();
@@ -128,7 +196,7 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
     let client = async {
         let mut call = MediaCall::new(&mut io, first);
         call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
-        call.open_with_text("synthetic typed request");
+        call.open_with_text("synthetic typed request", true);
         call.start(&options(), vec![], deadline()).await?;
         call.text_turn_opened().await?;
         let end = Instant::now() + Duration::from_secs(60);

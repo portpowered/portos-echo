@@ -110,7 +110,7 @@ pub(super) async fn prepare<L: EchoLink>(
         return Ok(None);
     }
     if start.payload.initial_text.is_some() {
-        let id = endpoint.begin_remote(AssistantState::Thinking)?;
+        let id = endpoint.begin_remote(start.text_state())?;
         let followup = start.payload.listen && options.remote_mic;
         return Ok(Some(Admission {
             microphone: (options.silent)(),

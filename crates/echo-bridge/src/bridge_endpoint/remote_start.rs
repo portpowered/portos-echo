@@ -27,7 +27,23 @@ pub(crate) struct Start {
     lease: watch::Receiver<()>,
     reply: oneshot::Sender<Reply>,
     window: Option<Duration>,
-    wake: Option<WakeOrigin>,
+    wake: Option<WakeStart>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WakeStart {
+    pub(crate) origin: WakeOrigin,
+    pub(crate) speak: bool,
+}
+
+impl WakeStart {
+    fn state(wake: Option<Self>) -> AssistantState {
+        if wake.is_none_or(|wake| wake.speak) {
+            AssistantState::Thinking
+        } else {
+            AssistantState::Listening
+        }
+    }
 }
 
 impl Start {
@@ -35,7 +51,7 @@ impl Start {
         payload: StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
-        (window, wake): (Option<Duration>, Option<WakeOrigin>),
+        (window, wake): (Option<Duration>, Option<WakeStart>),
     ) -> (Self, oneshot::Receiver<Reply>) {
         let (reply, outcome) = oneshot::channel();
         (
@@ -66,6 +82,10 @@ impl Start {
 
     pub(crate) fn lease(&self) -> watch::Receiver<()> {
         self.lease.clone()
+    }
+
+    pub(crate) fn text_state(&self) -> AssistantState {
+        WakeStart::state(self.wake)
     }
 
     pub(crate) fn refuse(self, outcome: Reply) {
@@ -115,7 +135,7 @@ pub(crate) struct Run {
 struct TextTurn {
     text: String,
     reply: oneshot::Sender<Reply>,
-    wake: Option<WakeOrigin>,
+    wake: Option<WakeStart>,
 }
 
 tokio::task_local! { static INITIAL: Run; }
@@ -170,21 +190,22 @@ where
     W: tokio::io::AsyncWrite + Unpin,
     P: echo_media::MediaPeer,
 {
-    let text = INITIAL
+    let opening = INITIAL
         .try_with(|run| {
             let turn = run.initial.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            turn.as_ref().map(|turn| turn.text.clone())
+            turn.as_ref()
+                .map(|turn| (turn.text.clone(), turn.wake.is_none_or(|wake| wake.speak)))
         })
         .ok()
         .flatten();
-    if let Some(text) = text {
-        call.open_with_text(&text);
+    if let Some((text, speak)) = opening {
+        call.open_with_text(&text, speak);
     }
     call.start(options, tools, deadline).await?;
     admit_text(call).await
 }
 
-/// The text went with the call's creation; once it is live, answer THINKING.
+/// Acknowledge the opening text once the call has accepted it.
 async fn admit_text<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -205,13 +226,13 @@ where
         return Err(Error::Deadline);
     }
     call.text_turn_opened().await?;
-    if let Some(origin) = turn.wake {
-        call.trace_wake_started(origin)?;
+    if let Some(wake) = turn.wake {
+        call.trace_wake_started(wake.origin)?;
     }
     turn.reply
         .send(Reply::StartSession(StartSessionReply::admitted(
             &id,
-            AssistantState::Thinking,
+            WakeStart::state(turn.wake),
         )))
         .map_err(|_| Error::Control)?;
     if let Some(voice) = super::voice::Voice::current() {

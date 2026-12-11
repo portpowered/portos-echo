@@ -17,6 +17,7 @@ pub struct Limits {
     pub max_durable: u32,
     pub max_session: u32,
     pub min_period: Duration,
+    pub missed_grace: Duration,
 }
 
 impl Default for Limits {
@@ -25,6 +26,7 @@ impl Default for Limits {
             max_durable: 32,
             max_session: 8,
             min_period: Duration::from_secs(5),
+            missed_grace: Duration::from_secs(300),
         }
     }
 }
@@ -50,22 +52,39 @@ pub struct Cron<S> {
     store: S,
     limits: Limits,
     snapshot: Snapshot,
+    loaded: bool,
+    recovery_at: Option<Timestamp>,
 }
 
 impl<S: Store> Cron<S> {
-    /// # Errors
-    /// The published store is unreadable or invalid. No new writes are admitted in that case.
-    pub fn load(store: S, limits: Limits) -> Result<Self, CronError> {
-        let bytes = store.read().map_err(|_| CronError::Store)?;
-        let snapshot = bytes
-            .map(|bytes| store::decode(&bytes))
-            .transpose()?
-            .unwrap_or_default();
-        Ok(Self {
+    /// Restore durable entries and classify overdue occurrences at the supplied clock.
+    /// Fires within grace remain armed until the due poll commits their delivery.
+    #[must_use]
+    pub fn load(store: S, limits: Limits, now: Timestamp) -> (Self, Vec<Missed>) {
+        let snapshot = Self::read_snapshot(&store);
+        let mut cron = Self {
             store,
             limits,
-            snapshot,
-        })
+            loaded: snapshot.is_ok(),
+            snapshot: snapshot.unwrap_or_default(),
+            recovery_at: Some(now),
+        };
+        let missed = cron.settle(now, true).map(|(_, missed)| missed).unwrap_or_default();
+        (cron, missed)
+    }
+
+    fn read_snapshot(store: &S) -> Result<Snapshot, CronError> {
+        let bytes = store.read().map_err(|_| CronError::Store)?;
+        bytes
+            .map(|bytes| store::decode(&bytes))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
+    /// # Errors
+    /// The published store was unreadable or invalid at load time.
+    pub fn check_loaded(&self) -> Result<(), CronError> {
+        if self.loaded { Ok(()) } else { Err(CronError::Store) }
     }
 
     /// # Errors
@@ -86,6 +105,7 @@ impl<S: Store> Cron<S> {
     /// # Errors
     /// The scope is full, the deadline or period is invalid, or the store rejected the write.
     pub fn arm_with(&mut self, entry: Entry, now: Timestamp, arm: Arm) -> Result<(WakeId, Timestamp), CronError> {
+        self.check_loaded()?;
         let next = entry.kind.next_after(now, self.limits.min_period)?;
         let scope = entry.scope;
         let limit = match scope {
@@ -121,6 +141,7 @@ impl<S: Store> Cron<S> {
     /// # Errors
     /// A failed write preserves both the previous entry and its deadline.
     pub fn update(&mut self, id: &WakeId, edit: EntryEdit) -> Result<bool, CronError> {
+        self.check_loaded()?;
         let mut snapshot = self.snapshot.clone();
         let Some(armed) = snapshot.entries.get_mut(&id.0) else {
             return Ok(false);
@@ -139,9 +160,15 @@ impl<S: Store> Cron<S> {
         Ok(true)
     }
 
+    /// Return whether the entry was removed. A failed write leaves it armed.
+    pub fn cancel(&mut self, id: &WakeId) -> bool {
+        self.try_cancel(id).unwrap_or(false)
+    }
+
     /// # Errors
-    /// A failed write leaves the entry armed.
-    pub fn cancel(&mut self, id: &WakeId) -> Result<bool, CronError> {
+    /// The store could not be loaded or a failed write left the entry armed.
+    pub fn try_cancel(&mut self, id: &WakeId) -> Result<bool, CronError> {
+        self.check_loaded()?;
         let mut snapshot = self.snapshot.clone();
         let Some(armed) = snapshot.entries.remove(&id.0) else {
             return Ok(false);
@@ -171,23 +198,23 @@ impl<S: Store> Cron<S> {
     }
 
     /// Settle due entries before releasing their prompts to the caller.
-    ///
-    /// # Errors
-    /// A failed write preserves the previous deadlines and delivers no wake.
-    pub fn take_due(&mut self, now: Timestamp) -> Result<Vec<Due>, CronError> {
-        self.settle(now, None).map(|(due, _)| due)
+    /// A failed write preserves the previous deadlines for retry.
+    pub fn take_due(&mut self, now: Timestamp) -> Vec<Due> {
+        self.try_take_due(now).map(|(due, _)| due).unwrap_or_default()
     }
 
-    /// Settle occurrences that were due when the service restarted. The grace
-    /// boundary is exclusive and a skipped occurrence yields timing metadata only.
-    ///
+    /// Poll due entries and report any misses classified after a retry of
+    /// restart recovery.
     /// # Errors
-    /// A failed write leaves all prior deadlines armed for retry.
-    pub fn recover(&mut self, restarted_at: Timestamp, grace: Duration) -> Result<(Vec<Due>, Vec<Missed>), CronError> {
-        self.settle(restarted_at, Some(grace))
+    /// The store could not be loaded or a failed write preserved the previous deadlines.
+    pub fn try_take_due(&mut self, now: Timestamp) -> Result<(Vec<Due>, Vec<Missed>), CronError> {
+        self.check_loaded()?;
+        let result = self.settle(now, false)?;
+        self.recovery_at = None;
+        Ok(result)
     }
 
-    fn settle(&mut self, now: Timestamp, grace: Option<Duration>) -> Result<(Vec<Due>, Vec<Missed>), CronError> {
+    fn settle(&mut self, now: Timestamp, misses_only: bool) -> Result<(Vec<Due>, Vec<Missed>), CronError> {
         let mut due = Vec::new();
         let mut missed = Vec::new();
         let mut changed_durable = false;
@@ -200,20 +227,25 @@ impl<S: Store> Cron<S> {
                 return true;
             }
             let durable = armed.entry.scope == Scope::Durable;
+            let restarted_at = self.recovery_at.filter(|at| durable && *at >= armed.next);
+            let late = restarted_at.map(|at| at.duration_since(armed.next).unsigned_abs());
+            if misses_only && late.is_none_or(|late| late < self.limits.missed_grace) {
+                return true;
+            }
             changed_durable |= durable;
-            let late = now.duration_since(armed.next).unsigned_abs();
-            let skip = durable && grace.is_some_and(|grace| late >= grace);
             let id = WakeId(id.clone());
-            if skip {
+            let fired = if let Some(late) = late.filter(|late| *late >= self.limits.missed_grace) {
                 missed.push(Missed {
                     id,
                     kind: armed.entry.kind.name(),
                     late_seconds: late.as_secs(),
                 });
+                false
             } else {
-                due.push(Due::from_armed(id, armed, now));
-            }
-            armed.advance(now, !skip)
+                due.push(Due::from_armed(id, armed, restarted_at.unwrap_or(now)));
+                true
+            };
+            armed.advance(now, fired)
         });
         due.sort_by_key(|due| due.at);
         self.commit(snapshot, changed_durable)?;

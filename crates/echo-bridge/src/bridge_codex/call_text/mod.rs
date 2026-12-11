@@ -48,14 +48,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             return Ok(());
         }
         self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
-        self.note_turn("call.response_requested", json!({"via": "call_start"}))
+        if !self.quiet_first_text {
+            self.note_turn("call.response_requested", json!({"via": "call_start"}))?;
+        }
+        Ok(())
     }
 
     pub(super) async fn realtime_text_turn(&mut self, events: &dyn echo_media::EventChannel) -> Result<(), Error> {
         let text = self.first_text.clone().ok_or(Error::Input)?;
-        let speak = self.text_reply != TextReply::Hold;
+        let speak = !self.quiet_first_text && self.text_reply != TextReply::Hold;
         self.realtime_text(events, &text, speak).await?;
-        if !speak {
+        if !self.quiet_first_text && !speak {
             self.text_reply = TextReply::Held;
         }
         Ok(())
@@ -347,9 +350,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.queued_text.is_some()
     }
 
-    /// Open the call with a text start's text as the user's turn.
-    pub fn open_with_text(&mut self, text: &str) {
+    /// Open with the user's text, optionally requesting a reply.
+    pub fn open_with_text(&mut self, text: &str, speak: bool) {
         self.call.first_text = Some(text.to_owned());
+        self.call.quiet_first_text = !speak;
     }
 
     pub(crate) fn trace_wake_started(&mut self, origin: crate::bridge_wake::WakeOrigin) -> Result<(), Error> {
