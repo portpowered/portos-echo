@@ -330,7 +330,7 @@ impl Run {
             SessionEvent::ReplySettled { .. } => self.follow_up = FollowUp::Replied,
             SessionEvent::ExplicitEnd { .. } => self.request_end(),
             SessionEvent::LoopHold { until, .. } if !self.ending() => {
-                self.loop_hold = until.and_then(|remaining| now.checked_add(remaining));
+                self.loop_hold = until.and(None);
             }
             SessionEvent::Deadline { timer, .. } => {
                 let reached = self
