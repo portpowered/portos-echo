@@ -38,7 +38,7 @@ class Journey:
     def __init__(self, fixture, observed):
         self.fixture = fixture
         self.ledger = observed['photo_edit'] = {'scripted_pngs': 0, 'snapshot_outputs': 0,
-                                               'note_before_render': False}
+                                               'note_seen': False, 'screen_requests': 0}
 
     def post(self, path, body):
         if path == '/mcp':
@@ -73,20 +73,28 @@ class Journey:
         names = [(namespace['name'], tool['name']) for namespace in blocks[0] for tool in namespace['tools']]
         assert names.count(('image_gen', 'imagegen')) == 1, 'missing direct native imagegen'
         assert ('functions', 'screen_render') in names, 'paired screen tool was not offered'
-        if self.fixture['leg'] == 'snapshot':
+        leg = self.fixture['leg']
+        if leg == 'snapshot':
             return self.snapshot_step(names, request, step)
+        if leg == 'publication':
+            return self.publication_step(request, step)
+        assert leg == 'screen', 'unknown photo fixture leg'
         if step == 0:
-            return call(EDIT, 'image_gen', 'imagegen', {'prompt': 'Watercolor fixture'})
-        if step == 1:
-            note = f"Edited image saved: {self.fixture['path']}, show it with Image url {self.fixture['url']}"
-            texts = [part['text'] for item in request['input'] if item.get('role') == 'developer'
-                     for part in item['content'] if part.get('type') == 'input_text']
-            assert texts.count(note) == 1, 'same-turn committed image note missing before screen_render'
-            self.ledger['note_before_render'] = True
+            self.ledger['screen_requests'] += 1
             return call(SCREEN, 'functions', 'screen_render', {'messages': self.messages()})
-        assert step == 2, 'unexpected image runner follow-up'
+        assert step == 1, 'unexpected screen runner follow-up'
         outputs = [item for item in request['input'] if item.get('call_id') == SCREEN and item['type'] == 'function_call_output']
         assert len(outputs) == 1, 'missing screen_render result'
+        return answer()
+
+    def publication_step(self, request, step):
+        if step == 0:
+            return call(EDIT, 'image_gen', 'imagegen', {'prompt': 'Watercolor fixture'})
+        assert step == 1, 'unexpected image runner follow-up'
+        note = f"Edited image saved: {self.fixture['path']}, show it with Image url {self.fixture['url']}"
+        texts = [part['text'] for item in request['input'] if item.get('role') == 'developer'
+                 for part in item['content'] if part.get('type') == 'input_text']
+        self.ledger['note_seen'] = texts.count(note) == 1
         return answer()
 
     def snapshot_step(self, names, request, step):

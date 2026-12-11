@@ -63,7 +63,7 @@ class Script:
     def __init__(self, turns):
         self.photo = photo_edit.Journey(turns['photo_edit'], observed) if isinstance(turns, dict) and 'photo_edit' in turns else None
         if self.photo:
-            turns = [[{}] * (1 if turns['photo_edit']['leg'] == 'snapshot' else 2) + [{'say': photo_edit.ANSWER}]]
+            turns = [[{}, {'say': photo_edit.ANSWER}]]
         self.wake = turns['remote_start'] if isinstance(turns, dict) else None
         self.turns = [] if self.wake else turns
         self.live_wake = bool(self.wake and turns.get('live'))

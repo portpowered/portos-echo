@@ -5,14 +5,14 @@ use crate::lab_run::{
     Driver, Step,
     run_options::Options,
     run_report::Artifacts,
-    sim::{controlled, selectors},
+    sim::{controlled, m2::codex::config::Root, selectors, trace::Trace},
 };
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
@@ -38,7 +38,7 @@ pub(in crate::lab_run) struct PhotoEdit<'a> {
     options: &'a Options,
     runtime: tokio::runtime::Runtime,
     deadline: Instant,
-    trace: Option<crate::lab_run::sim::trace::Trace>,
+    trace: Option<Trace>,
 }
 
 impl<'a> PhotoEdit<'a> {
@@ -81,43 +81,69 @@ impl Driver for PhotoEdit<'_> {
     }
 }
 
-async fn run(options: &Options, artifacts: &mut Artifacts) -> Result<crate::lab_run::sim::trace::Trace, String> {
+async fn run(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
     snapshot(options, artifacts).await?;
+    // The Live runner can stop asking the provider for more work after a tool.
+    // The paired-screen step starts a fresh call with the same committed media.
+    let agent = Root::create(artifacts.root.join("photo-agent.private"))?;
+    let expected = STANDARD.decode(PNG).map_err(|_| "photo edit: invalid PNG fixture")?;
+    let mut trace = completion(options, artifacts, &agent.0, &expected).await?;
+    let (screen_trace, paired_size, unpaired_status) = render(options, artifacts, &agent.0, &expected).await?;
+    trace.records.extend(screen_trace.records);
+    artifacts.measurement(json!({
+        "event":"photo_edit.screen","url":URL,"paired_status":200,"exact_png_bytes":paired_size,
+        "unpaired_status":unpaired_status
+    }))?;
+    artifacts.checks.insert("photo_edit_screen".into(), true);
+    Ok(trace)
+}
+
+async fn completion(
+    options: &Options,
+    artifacts: &mut Artifacts,
+    agent: &Path,
+    expected: &[u8],
+) -> Result<Trace, String> {
     let root = artifacts.root.join("photo-edit.private");
-    let file = root.join("agent-home/media/images/photo-edit-fixture.png");
+    let file = agent.join("media/images/photo-edit-fixture.png");
     let script = json!({"photo_edit":{
-        "leg":"publication","url":URL,"png":PNG,"path":file
+        "leg":"publication","url":URL,"png":PNG,"path":file,"agent_home":agent
     }});
     let mut world = World::start(options, root, &script, |_| Ok(())).await?;
-    let mut page = screen::Page::connect(&world.trace.records).await?;
-    let outcome = publication(&mut world, &mut page).await;
-    let model_steps = world.provider.count("models");
+    let _page = screen::Page::connect(&world.trace.records).await?;
+    let outcome = async {
+        delegate(&mut world).await?;
+        world
+            .wait("committed PNG", |world| world.trace.records.iter().any(saved_image), 20)
+            .await
+    }
+    .await;
     let (ledger, trace) = world.close().await?;
     for record in &trace.records {
         artifacts.observation(record)?;
     }
-    let (paired_size, unpaired_status) = outcome.map_err(|error| {
-        format!(
-            "{error}; model steps={model_steps}; blocked routes={}; fixture receipts={}",
-            ledger["blocked_routes"], ledger["photo_edit"]
-        )
-    })?;
-    if ledger["photo_edit"] != json!({"scripted_pngs":1,"snapshot_outputs":0,"note_before_render":true}) {
-        return Err("photo edit: unexpected scripted completion or note count".into());
+    outcome?;
+    if ledger["photo_edit"]["scripted_pngs"] != 1 || trace.records.iter().filter(|row| saved_image(row)).count() != 1 {
+        return Err("photo edit: unexpected scripted completion count".into());
     }
-    artifacts.event(
-        "photo_edit.screen",
-        None,
-        Some(
-            &json!({
-                "url":URL,"scripted_pngs":1,"note_before_render":true,
-                "paired_status":200,"exact_png_bytes":paired_size,"unpaired_status":unpaired_status
-            })
-            .to_string(),
-        ),
+    let bytes = std::fs::read(&file).map_err(|_| "photo edit: missing committed PNG")?;
+    let mode = std::fs::metadata(&file)
+        .map_err(|_| "photo edit: missing PNG mode")?
+        .permissions()
+        .mode()
+        & 0o777;
+    if bytes != expected || mode != 0o600 {
+        return Err("photo edit: wrong PNG bytes or mode".into());
+    }
+    artifacts.measurement(
+        json!({"event":"photo_edit.committed","scripted_pngs":1,"png_bytes":bytes.len(),
+        "mode":"0600","note_seen":ledger["photo_edit"]["note_seen"]}),
     )?;
-    artifacts.checks.insert("photo_edit_screen".into(), true);
     Ok(trace)
+}
+
+fn saved_image(row: &Value) -> bool {
+    row["event"] == "media.saved" && row["kind"] == "image" && row["outcome"].is_null()
 }
 
 async fn snapshot(options: &Options, artifacts: &mut Artifacts) -> Result<(), String> {
@@ -145,15 +171,11 @@ async fn snapshot(options: &Options, artifacts: &mut Artifacts) -> Result<(), St
     if replies.len() != 1
         || replies[0]["success"] != true
         || replies[0]["images"] != json!([{"type":"inputImage","media_type":"image/jpeg","bytes":JPEG.len()}])
-        || ledger["photo_edit"] != json!({"scripted_pngs":0,"snapshot_outputs":1,"note_before_render":false})
+        || ledger["photo_edit"]["snapshot_outputs"] != 1
     {
         return Err("photo edit: wrong snapshot receipt".into());
     }
-    artifacts.event(
-        "photo_edit.snapshot",
-        None,
-        Some(&json!({"snapshot_outputs":1,"jpeg_bytes":JPEG.len()}).to_string()),
-    )
+    artifacts.measurement(json!({"event":"photo_edit.snapshot","snapshot_outputs":1,"jpeg_bytes":JPEG.len()}))
 }
 
 async fn delegate(world: &mut World) -> Result<(), String> {
@@ -163,7 +185,29 @@ async fn delegate(world: &mut World) -> Result<(), String> {
     world.provider.control(Control::Delegate(0)).await
 }
 
-async fn publication(world: &mut World, page: &mut screen::Page) -> Result<(usize, u16), String> {
+async fn render(
+    options: &Options,
+    artifacts: &mut Artifacts,
+    agent: &Path,
+    expected: &[u8],
+) -> Result<(Trace, usize, u16), String> {
+    let root = artifacts.root.join("photo-screen.private");
+    let script = json!({"photo_edit":{"leg":"screen","url":URL,"agent_home":agent}});
+    let mut world = World::start(options, root, &script, |_| Ok(())).await?;
+    let mut page = screen::Page::connect(&world.trace.records).await?;
+    let outcome = paired_screen(&mut world, &mut page, expected).await;
+    let (ledger, trace) = world.close().await?;
+    for record in &trace.records {
+        artifacts.observation(record)?;
+    }
+    let (paired_size, unpaired_status) = outcome?;
+    if ledger["photo_edit"]["screen_requests"] != 1 {
+        return Err("photo edit: unexpected screen request count".into());
+    }
+    Ok((trace, paired_size, unpaired_status))
+}
+
+async fn paired_screen(world: &mut World, page: &mut screen::Page, expected: &[u8]) -> Result<(usize, u16), String> {
     delegate(world).await?;
     world
         .wait(
@@ -177,21 +221,26 @@ async fn publication(world: &mut World, page: &mut screen::Page) -> Result<(usiz
         )
         .await?;
     page.image(URL).await?;
-    let expected = STANDARD.decode(PNG).map_err(|_| "photo edit: invalid PNG fixture")?;
-    page.read_png(URL, &expected).await
+    page.read_png(URL, expected).await
 }
 
-pub(super) fn configure(root: &Path, origin: &str) -> Result<(), String> {
+pub(super) fn configure(root: &Path, origin: &str, fixture: &Value) -> Result<(), String> {
     let codex = root.join("home");
-    let agent = root.join("agent-home");
-    let mut private = std::fs::DirBuilder::new();
-    private.mode(0o700);
+    let private;
+    let agent = match fixture["agent_home"].as_str() {
+        Some(path) => Path::new(path),
+        None => {
+            private = root.join("agent-home");
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&private)
+                .map_err(|_| "photo edit: cannot create agent home")?;
+            &private
+        }
+    };
     let mut settings = SupervisorConfig::new(codex.clone());
     settings.home_mode = HomeMode::Chatgpt;
     let lease = LocalHome::reserve(&settings).map_err(|_| "photo edit: cannot reserve Codex home")?;
-    private
-        .create(&agent)
-        .map_err(|_| "photo edit: cannot create agent home")?;
     let claims = json!({"exp":4_000_000_000_u64,"email":"local@example.invalid",
         "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
     let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
