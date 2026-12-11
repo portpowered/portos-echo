@@ -13,6 +13,7 @@ that key.
 """
 
 import argparse
+import fcntl
 import hashlib
 from pathlib import Path
 import shutil
@@ -79,17 +80,23 @@ def ensure():
     if (packs / COMPLETE).is_file():
         return packs
     CACHE.mkdir(parents=True, exist_ok=True)
-    # Sets made from other inputs are never read again.
-    for stale in CACHE.iterdir():
-        if stale.name != current and not stale.name.startswith("."):
-            shutil.rmtree(stale, ignore_errors=True)
-    shutil.rmtree(packs, ignore_errors=True)
-    with tempfile.TemporaryDirectory(prefix=".build-", dir=CACHE) as directory:
-        stage = Path(directory) / current
-        stage.mkdir()
-        build(stage)
-        (stage / COMPLETE).write_text(current + "\n", encoding="ascii")
-        stage.rename(packs)
+    # CI runs the Python screen tests beside npm test, and both ask for the packs: one builds them
+    # while the other waits, so neither removes a set that the other is building or reading.
+    with open(CACHE / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if (packs / COMPLETE).is_file():
+            return packs
+        # Sets made from other inputs are never read again.
+        for stale in CACHE.iterdir():
+            if stale.name != current and not stale.name.startswith("."):
+                shutil.rmtree(stale, ignore_errors=True)
+        shutil.rmtree(packs, ignore_errors=True)
+        with tempfile.TemporaryDirectory(prefix=".build-", dir=CACHE) as directory:
+            stage = Path(directory) / current
+            stage.mkdir()
+            build(stage)
+            (stage / COMPLETE).write_text(current + "\n", encoding="ascii")
+            stage.rename(packs)
     return packs
 
 
