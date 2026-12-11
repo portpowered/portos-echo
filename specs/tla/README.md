@@ -69,6 +69,74 @@ Paths below are under `crates/`. Planned owners refer to the
 | `cameraOn`, presence `WatchFires` | `echo-bridge/src/bridge_endpoint/snapshot/**`, `echo-svc-cron/src/**`, `echo-bridge/src/bridge_wake/**` | Current camera stream and planned presence hold (Task 19) |
 | Wake and session trace observations | `echo-bridge/src/bridge_trace.rs` | Bridge trace writer |
 
+## Run Reply
+
+From the repository root on Linux with Java 21 and Bash, use a fresh scratch
+directory with the official TLC jar.
+
+```bash
+scratch=$(mktemp -d)
+cp specs/tla/Reply.tla specs/tla/Reply.cfg specs/tla/Reply_mutant.cfg "$scratch/"
+cd "$scratch"
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --output tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+java --version
+sha256sum tla2tools.jar
+```
+
+Run each configuration separately. The base exits `0` and reports
+“Model checking completed. No error has been found.”
+
+```bash
+java -cp tla2tools.jar tlc2.TLC -workers auto -config Reply.cfg Reply.tla
+java -cp tla2tools.jar tlc2.TLC -workers auto -config Reply_mutant.cfg Reply.tla
+```
+
+The mutant exits `12` and reports
+“Error: Invariant DelayedReceiptNeverCompletesReplacement is violated.”
+It permits `CutSettled` while Listening to claim that reply playback started.
+The settlement adds cut debt without a device event. The replacement's
+`Played` consumes that debt and leaves its own receipt waiting.
+
+### Reply model and Rust owners
+
+Reply explores one duplex run, two user cut opportunities, up to three reply
+generations, a pacer queue of zero to two frames, and timers of up to four
+logical ticks. One in-flight frame can outlast a cut. The pacer checks its
+generation on admission and carries that tag through the FIFO and staging.
+A full FIFO evicts its oldest frame on an accepted push. Audible input can
+reset the barge-in quiet timer even when forwarding is held and both the
+receive slot and FIFO are full. Continued audible input lets the attempt
+expire without a cut. `PacerFramesMatchReply` checks the queued and staged
+tags, and `FullQueueCanStillObserveAudio` checks that an audible arrival can
+reset quiet at capacity while barge-in is armed.
+
+The device FIFO records which play emitted each acknowledgment. The session
+attributes acknowledgments using earcon ownership and its cut-receipt count.
+Settling a cut adds debt only when reply playback started and the session
+still awaits its acknowledgment. TLC compares the session's attribution to
+the device FIFO.
+
+The closure property assumes fair progress of reply completion, pacer drain,
+the speaker outcome and receipt consumer, timers, and capture cleanup.
+The model abstracts PCM, transport timing, and provider behavior. A base
+counterexample requires a replay against the mapped Rust owner before it can
+be classified as a runtime finding.
+
+| Model | Rust path under `crates/` | Role |
+| --- | --- | --- |
+| `ReplyStart`, `ReplyEnd`, `SpeechSign`, `SpeechEnd` | `echo-bridge/src/bridge_voice/bridge_voice.rs`, `echo-sub-session/src/turn.rs` | Apply ordered Realtime notices and hand off speech to the floor |
+| `Cut`, `CutSettled`, `DeliverPlayed` | `echo-sub-session/src/{barge,run}.rs`, `echo-bridge/src/bridge_voice/{bridge_voice.rs,voice_source.rs,controls/voice_listen.rs}` | Spend one turn's cut, report whether reply playback started, and consume delayed receipt debt |
+| `CallAudio`, `QueueFrame`, `StageFrame`, `SendFrame`, `StopOutput` | `echo-bridge/src/bridge_codex/call_audio.rs`, `echo-bridge/src/bridge_voice/voice_source.rs`, `echo-sub-pacer/src/{lib,ring}.rs` | Fence receive generations, observe audibility before queue push, evict the oldest frame at capacity, stage PCM, and drain the admitted tail |
+| `EarconStart`, `PlayStart`, `DevicePlayed`, `PlayFailed` | `echo-bridge/src/bridge_voice/{earcon/earcon.rs,bridge_voice.rs}`, `echo-wyoming/src/wyoming_session.rs` | Serialize speaker operations and deliver a single terminal outcome |
+| `BargeTick`, `BargeExpires`, `HandBack`, `WaitTick` | `echo-sub-session/src/{barge,wait}.rs` | Apply logical quiet, barge, idle, and hand-back waits |
+| `BeginClose`, `CaptureEnded`, `FinishClose` | `echo-sub-session/src/run.rs`, `echo-bridge/src/bridge_voice/voice_session.rs` | End the device run, drain capture, and record closure |
+
+The [two-turn simulation](../../tests/scenarios/session-two-turns.yaml) exercises
+one admitted run through the regular reply, pacer, and Wyoming paths. It checks
+two played replies, one explicit Wyoming end command after idle expiry, and
+zero bridge errors.
+
 ## Trace validation scenarios
 
 These are candidates for trace validation as their owners land. The Wakes
