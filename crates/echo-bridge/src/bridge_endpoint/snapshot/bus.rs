@@ -121,7 +121,7 @@ impl FrameBus {
     }
 
     pub(crate) fn newest(&self, max_age: Duration) -> Option<Arc<StreamFrame>> {
-        self.newest.fresh(max_age).map(|(frame, _)| frame)
+        self.newest.newest(max_age)
     }
 
     fn forward(&self, feed: FrameFeed, revision: u64) -> Running {
@@ -207,6 +207,10 @@ impl State {
 }
 
 impl Newest {
+    pub(in crate::bridge_endpoint::snapshot) fn newest(&self, max_age: Duration) -> Option<Arc<StreamFrame>> {
+        self.fresh(max_age).map(|(frame, _)| frame)
+    }
+
     pub(in crate::bridge_endpoint::snapshot) fn fresh(
         &self,
         max_age: Duration,

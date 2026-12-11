@@ -37,6 +37,8 @@ mod bridge_wake;
 mod bridge_world;
 #[doc(hidden)]
 pub mod device_wifi;
+#[path = "bridge_wake/media.rs"]
+mod media;
 #[doc(hidden)]
 pub use bridge_connections::witness as connections_witness;
 #[doc(hidden)]
