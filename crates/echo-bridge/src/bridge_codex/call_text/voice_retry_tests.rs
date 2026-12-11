@@ -150,7 +150,7 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     let client = async {
         let mut call = MediaCall::new(&mut io, first);
         call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
-        call.open_with_text("synthetic typed request", true);
+        call.open_with_text("synthetic typed request");
         call.start(&options(), vec![], deadline()).await?;
         call.text_turn_opened().await?;
         let opened = Instant::now();
@@ -197,7 +197,7 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
     let client = async {
         let mut call = MediaCall::new(&mut io, first);
         call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
-        call.open_with_text("synthetic typed request", true);
+        call.open_with_text("synthetic typed request");
         call.start(&options(), vec![], deadline()).await?;
         call.text_turn_opened().await?;
         let end = Instant::now() + Duration::from_secs(60);

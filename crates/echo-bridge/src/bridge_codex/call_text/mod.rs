@@ -350,10 +350,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.queued_text.is_some()
     }
 
-    /// Open with the user's text, optionally requesting a reply.
-    pub fn open_with_text(&mut self, text: &str, speak: bool) {
+    /// Open with the user's text and request a reply.
+    pub fn open_with_text(&mut self, text: &str) {
         self.call.first_text = Some(text.to_owned());
-        self.call.quiet_first_text = !speak;
+        self.call.quiet_first_text = false;
+    }
+
+    /// Supply a context item at call start.
+    pub(crate) fn open_with_context(&mut self, text: &str) {
+        self.open_with_text(text);
+        self.call.quiet_first_text = true;
     }
 
     pub(crate) fn trace_wake_started(&mut self, origin: crate::bridge_wake::WakeOrigin) -> Result<(), Error> {

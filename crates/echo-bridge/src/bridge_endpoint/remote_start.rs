@@ -199,7 +199,11 @@ where
         .ok()
         .flatten();
     if let Some((text, speak)) = opening {
-        call.open_with_text(&text, speak);
+        if speak {
+            call.open_with_text(&text);
+        } else {
+            call.open_with_context(&text);
+        }
     }
     call.start(options, tools, deadline).await?;
     admit_text(call).await
