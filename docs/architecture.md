@@ -220,11 +220,11 @@ request. Where this page says "the pin", read "the release `codex.release` names
 
 The bridge keeps the app server's protocol as its boundary. [echo-codex](../crates/echo-codex/src/lib.rs) re-exports
 portos-rs's
-[portos-codex](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-codex/src/lib.rs)
+[portos-codex](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-codex/src/lib.rs)
 and
-[portos-jsonrpc](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-jsonrpc/src/lib.rs),
+[portos-jsonrpc](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-jsonrpc/src/lib.rs),
 which exchange the same typed JSON-RPC with the in-process server as with the former child.
-[Its supervisor](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-codex/src/supervisor/mod.rs)
+[Its supervisor](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-codex/src/supervisor/mod.rs)
 owns one generation at a time with an exclusive lease on the private `CODEX_HOME`. `initialize` enables the
 experimental API; account commands use `account/read`
 and `account/login/start`. A voice call starts an ephemeral `thread/start` with the bridge's `dynamicTools`, then
@@ -634,7 +634,7 @@ the reply, drops the held audio and flushes the device with `hassmic-flush`. The
 (`reply.played` with `outcome` `cut`), call audio is discarded until the model's next utterance, and the run listens
 for that answer. A model still talking after 2 s was not interrupted: the held audio plays, late but whole. The
 times are constants in portos-rs's
-[session barge reducer](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-session/src/reducer/barge.rs).
+[session barge reducer](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-session/src/reducer/barge.rs).
 
 The transcript of the turn a reply answers arms nothing: each reply owns the first user turn transcribed since the
 reply before it, and only a later turn is the user talking over it. A reply nobody asked for, such as a delegated
@@ -711,7 +711,7 @@ sign-in and shows the active device-code challenge with a QR of its URL; matchin
 account read and voice admission in the same process, and the ready signal clears the relink latch.
 
 **Code:** [signin_codex.rs](../crates/echo-signin/src/signin_codex.rs),
-[the Codex supervisor](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-codex/src/supervisor/mod.rs)
+[the Codex supervisor](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-codex/src/supervisor/mod.rs)
 and [echo-mcp-auth](../crates/echo-mcp-auth/src/lib.rs).
 
 #### Operator sign-in recovery
@@ -855,7 +855,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-bridge-core | [The bridge's error type, clock, health listener, private files, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
 | echo-camera | [Camera shutter observation](../crates/echo-camera/src/lib.rs) | [0033](adr/0033-native-camera-shutter.md) | core |
-| echo-codex | [Codex app-server JSON-RPC client and generation supervisor](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-codex/src/lib.rs), from portos-rs; [re-exports and Echo's exec environment id](../crates/echo-codex/src/lib.rs) | [0026](adr/0026-codex-client.md) | core |
+| echo-codex | [Codex app-server JSON-RPC client and generation supervisor](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-codex/src/lib.rs), from portos-rs; [re-exports and Echo's exec environment id](../crates/echo-codex/src/lib.rs) | [0026](adr/0026-codex-client.md) | core |
 | echo-codex-embed | [In-process Codex app server, exec-server and declarations](../crates/echo-codex-embed/src/lib.rs) | [0043](adr/0043-embedded-codex.md) | core, exec role |
 | echo-config | [Synchronous validated TOML](../crates/echo-config/src/lib.rs) | [0005](adr/0005-echo-config.md) | core, offline checks |
 | echo-contracts | [IDs, secret wrapper, wire and endpoint vocabulary](../crates/echo-contracts/src/lib.rs) | [0006](adr/0006-echo-contracts.md) | shared |
@@ -876,12 +876,12 @@ otherwise; `xtask` is outside `crates/`.
 | echo-signin | [Account commands, Codex account adapter, API-key rule](../crates/echo-signin/src/lib.rs) | [0018](adr/0018-signin.md) | core |
 | echo-spoof-mcp | [Deterministic MCP library and executable](../crates/echo-spoof-mcp/src/lib.rs) | [0014](adr/0014-mcp-http.md) | tests and CI (binary) |
 | echo-sub-call | [Call phase, receive generation and uplink backlog](../crates/echo-sub-call/src/lib.rs) | [0037](adr/0037-a2-live-call.md) | core World |
-| echo-sub-delegation | [The admitted delegated turn and its pending request](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-session/src/delegation.rs), from portos-rs; [World adapter](../crates/echo-sub-delegation/src/lib.rs) | [0047](adr/0047-b1-world-delegation.md) | core World |
+| echo-sub-delegation | [The admitted delegated turn and its pending request](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-session/src/delegation.rs), from portos-rs; [World adapter](../crates/echo-sub-delegation/src/lib.rs) | [0047](adr/0047-b1-world-delegation.md) | core World |
 | echo-sub-device | [Device reducer and World invariants](../crates/echo-sub-device/src/lib.rs) | [0036](adr/0036-a1-world.md) | core World |
 | echo-sub-pacer | [Reply ring, paced playout and mouth timing](../crates/echo-sub-pacer/src/lib.rs) | [0036](adr/0036-a1-world.md) | core World |
 | echo-sub-portos | [Port OS grant owners' access fence](../crates/echo-sub-portos/src/lib.rs) | [0050](adr/0050-b2-world-portos-timers.md) | core World |
-| echo-sub-session | [Run lifetime, turn and cut policy, deadlines, session-tool grants](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-session/src/reducer.rs), from portos-rs; [World adapter](../crates/echo-sub-session/src/lib.rs) | [0036](adr/0036-a1-world.md) | core World |
-| echo-sub-timers | [The core tick's own record](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-timers/src/lib.rs), from portos-rs; [World adapter](../crates/echo-sub-timers/src/lib.rs) | [0050](adr/0050-b2-world-portos-timers.md) | core World |
+| echo-sub-session | [Run lifetime, turn and cut policy, deadlines, session-tool grants](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-session/src/reducer.rs), from portos-rs; [World adapter](../crates/echo-sub-session/src/lib.rs) | [0036](adr/0036-a1-world.md) | core World |
+| echo-sub-timers | [The core tick's own record](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-timers/src/lib.rs), from portos-rs; [World adapter](../crates/echo-sub-timers/src/lib.rs) | [0050](adr/0050-b2-world-portos-timers.md) | core World |
 | echo-sub-tools | [Daily delegated-turn budget and in-flight tool effects](../crates/echo-sub-tools/src/lib.rs) | [0047](adr/0047-b1-world-delegation.md) | core World |
 | echo-sub-trace | [Bounded trace queue and deadline](../crates/echo-sub-trace/src/lib.rs) | [0036](adr/0036-a1-world.md) | core World |
 | echo-svc-muse | [Direct Muse gadget protocol](../crates/echo-svc-muse/src/lib.rs) | [0048](adr/0048-muse-link-in-process.md) | core, optional |
@@ -1224,12 +1224,12 @@ Echo.
 
 | Sequence | Main files |
 | --- | --- |
-| (a) Boot | [boot roles](../crates/echo-bridge-install/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge/src/bridge_voice/voice_host.rs), [supervisor](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-codex/src/supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
+| (a) Boot | [boot roles](../crates/echo-bridge-install/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge/src/bridge_voice/voice_host.rs), [supervisor](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-codex/src/supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
 | (b) Wake | [Wyoming routing](../crates/echo-wyoming/src/wyoming_route.rs), [admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [earcon](../crates/echo-bridge/src/bridge_voice/earcon/earcon.rs), [view](../crates/echo-bridge/src/bridge_voice/voice_view.rs) |
 | (c) Setup | [call RPC](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs), [joint media owner](../crates/echo-bridge/src/bridge_codex/call_media.rs), [peer](../crates/echo-media/src/media_peer.rs), [signaling](../crates/echo-media/src/media_signal.rs) |
 | (d) Reply | [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [source/filler state](../crates/echo-bridge/src/bridge_voice/voice_source.rs), [audio conversion](../crates/echo-bridge/src/bridge_codex/call_audio.rs), [Wyoming playback](../crates/echo-wyoming/src/wyoming_session.rs), [page](../web/screen/src/page.ts) |
 | (e) Reuse | [session idle/run loop](../crates/echo-bridge/src/bridge_voice/voice_session.rs), [view](../crates/echo-bridge/src/bridge_voice/voice_view.rs), [call-start context](../crates/echo-bridge/src/bridge_voice/controls/voice_config.rs) |
-| (f) Barge-in | [barge reducer](https://github.com/portpowered/portos-rs/blob/77082f196cae275497729c769310f5233710ff39/crates/portos-session/src/reducer/barge.rs), [notification projection](../crates/echo-bridge/src/bridge_codex/call_events.rs), [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [cut control](../crates/echo-wyoming/src/wyoming_session.rs) |
+| (f) Barge-in | [barge reducer](https://github.com/portpowered/portos-rs/blob/ee25b0324662b05d6530d986a59e842dc0257841/crates/portos-session/src/reducer/barge.rs), [notification projection](../crates/echo-bridge/src/bridge_codex/call_events.rs), [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [cut control](../crates/echo-wyoming/src/wyoming_session.rs) |
 | (g) Tools | [call tools](../crates/echo-bridge/src/bridge_codex/call_tools.rs), [catalog/lifetime](../crates/echo-bridge/src/bridge_voice/controls/voice_tools.rs), [policy](../crates/echo-bridge/src/bridge_voice/controls/tool_policy.rs), [dispatcher](../crates/echo-delegation/src/codex_dispatch.rs) |
 | (h) Close | [session](../crates/echo-bridge/src/bridge_voice/voice_session.rs), [call stop](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs), [media close](../crates/echo-bridge/src/bridge_codex/call_media.rs), [device cleanup](../crates/echo-bridge/src/bridge_voice/voice_host.rs) |
 | (i) Recover | [voice recovery](../crates/echo-bridge/src/bridge_voice/recovery/voice_recovery.rs), [reconnect](../crates/echo-wyoming/src/wyoming_session/wyoming_reconnect.rs), [idle probe owner](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [failure view](../crates/echo-bridge/src/bridge_voice/voice_view.rs) |
