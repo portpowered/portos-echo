@@ -244,16 +244,17 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
                 )
                 .await;
                 let params = start(&mut server).await;
-                let mut expected = declared(&["web", "functions", "mcp__notion"]);
-                let more = [
-                    "mcp__codex_apps__spoof_mail",
-                    "mcp__codex_apps__team_calendar",
-                    "image_gen",
-                ];
-                let expected = expected.as_array_mut().unwrap();
-                assert_eq!(expected.pop(), Some(json!("image_gen")));
-                expected.extend(more.map(Value::from));
-                assert_eq!(namespaces(&params), &json!(expected));
+                assert_eq!(
+                    namespaces(&params),
+                    &json!([
+                        "web",
+                        "functions",
+                        "mcp__notion",
+                        "mcp__codex_apps__spoof_mail",
+                        "mcp__codex_apps__team_calendar",
+                        "image_gen"
+                    ])
+                );
                 params
             } else {
                 assert_eq!(apps, None);

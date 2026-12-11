@@ -79,7 +79,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> super::Call<'_, R, W> {
         // A cancelled poll keeps the request ID. A burst of completions still
         // uses the transport's existing request bound.
         while let Some(id) = images.notes.front() {
-            let _ = self.io.wait_reply(id).await;
+            let _ = Box::pin(self.io.wait_reply(id)).await;
             images.notes.pop_front();
         }
     }

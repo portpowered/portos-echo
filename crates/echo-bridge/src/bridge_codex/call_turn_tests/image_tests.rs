@@ -62,7 +62,7 @@ async fn saved_path_outside_codex_home_refused() {
         codex.join("../outside.png"),
         codex.join("hardlinked.png"),
     ];
-    exchange(
+    Box::pin(exchange(
         root.path(),
         paths.map(|path| {
             (
@@ -74,7 +74,7 @@ async fn saved_path_outside_codex_home_refused() {
             )
         }),
         None,
-    )
+    ))
     .await;
     assert!(!root.path().join("media/images").exists());
     assert_eq!(receipts(root.path()), vec![json!(["image", "refused"]); 5]);
@@ -101,7 +101,7 @@ async fn unusable_image_completions_publish_nothing() {
     let stale = item.clone();
     let foreign = item.clone();
     item["type"] = json!("webSearch");
-    exchange(
+    Box::pin(exchange(
         root.path(),
         [
             ("thread-1", "turn-1", failed),
@@ -112,7 +112,7 @@ async fn unusable_image_completions_publish_nothing() {
             ("thread-1", "turn-1", item),
         ],
         None,
-    )
+    ))
     .await;
     assert!(!root.path().join("media/images").exists());
     assert_eq!(receipts(root.path()), [json!(["image", "refused"])]);
@@ -183,15 +183,7 @@ async fn remote<'a>(
         .await;
     }
     if let Some(note) = note {
-        let request = read(server).await;
-        assert_eq!(request["method"], "thread/inject_items");
-        assert_eq!(
-            request["params"],
-            json!({"threadId":"thread-1","items":[{
-                "type":"message","role":"developer","content":[{"type":"input_text","text":note}]
-            }]})
-        );
-        write(server, json!({"id":request["id"],"result":{}})).await;
+        expect_note(server, note).await;
     }
     notification(
         server,
@@ -208,6 +200,18 @@ async fn remote<'a>(
     )
     .await;
     stop(server).await;
+}
+
+async fn expect_note(server: &mut Server, note: &str) {
+    let request = read(server).await;
+    assert_eq!(request["method"], "thread/inject_items");
+    assert_eq!(
+        request["params"],
+        json!({"threadId":"thread-1","items":[{
+            "type":"message","role":"developer","content":[{"type":"input_text","text":note}]
+        }]})
+    );
+    write(server, json!({"id":request["id"],"result":{}})).await;
 }
 
 fn receipts(root: &Path) -> Vec<Value> {
