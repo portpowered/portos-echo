@@ -91,6 +91,7 @@ async fn sequence(world: &mut World) -> Result<(), String> {
             .await?;
     }
     spoken_stop(world).await?;
+    play_realtime_reply(world, Outcome::TimerVoice.ticks() + 1, "Good morning.", false).await?;
     settle(world).await
 }
 
