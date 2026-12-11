@@ -306,6 +306,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.first_text = Some(text.to_owned());
     }
 
+    pub(crate) fn trace_wake_started(&mut self, origin: crate::bridge_wake::WakeOrigin) -> Result<(), Error> {
+        if let Some(trace) = &mut self.call.setup_trace {
+            let run = trace.current_run()?;
+            trace.record(
+                "wake.delivered",
+                run.as_deref(),
+                json!({"origin":origin.name(),"via":"start"}),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Trace the opened text turn once the call is live. A realtime (v2) call
     /// takes the text as the user's item and its reply request on the call's
     /// own event channel, in that order: Codex's appendText asks for no reply.
