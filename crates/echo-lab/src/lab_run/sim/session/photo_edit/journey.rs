@@ -97,8 +97,8 @@ async fn run(options: &Options, artifacts: &mut Artifacts) -> Result<crate::lab_
     }
     let (paired_size, unpaired_status) = outcome.map_err(|error| {
         format!(
-            "{error}; model steps={model_steps}; blocked routes={}; fixture receipts={}",
-            ledger["blocked_routes"], ledger["photo_edit"]
+            "{error}; model steps={model_steps}; blocked routes={}; posts={}; fixture receipts={}",
+            ledger["blocked_routes"], ledger["photo_post_routes"], ledger["photo_edit"]
         )
     })?;
     if ledger["photo_edit"]

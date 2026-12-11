@@ -6,6 +6,7 @@ engine returns them, so the driver can check the bridge's own results.
 """
 import base64
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import http.server
 import json
@@ -349,7 +350,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(403, b'{}')
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if script is not None and script.photo:
+            observed.setdefault('photo_post_routes', []).append(photo_edit.route(self.command, self.path))
+        try:
+            raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            if self.headers.get('Content-Encoding') == 'gzip':
+                raw = gzip.decompress(raw)
+            body = json.loads(raw)
+        except (OSError, ValueError):
+            if script is not None and script.photo:
+                emit({'event': 'provider.failure', 'failure': 'invalid POST body at ' + photo_edit.route(self.command, self.path)})
+            self.respond(400, b'{}')
+            return
         if script is not None and script.photo and (self.path == '/mcp' or self.path.startswith('/v1/images/')):
             try:
                 code, data = script.photo.post(self.path, body)
@@ -359,6 +371,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond(400, b'{}')
             return
         if self.path == '/v1/responses' and script is not None:
+            if script.photo:
+                self.close_connection = True
             observed['model_requests'] += 1
             try:
                 self.respond(200, script.respond(body), 'text/event-stream')
