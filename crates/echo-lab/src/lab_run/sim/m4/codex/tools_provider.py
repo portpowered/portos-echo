@@ -2,7 +2,7 @@
 import json
 import struct
 from copy import deepcopy
-from audio_tools import AUDIO_TOOLS
+from audio_tools import MEDIA_TOOLS
 # The production bridge appends its two session builtins after MCP discovery,
 # then show_emotion and the emote library: every sim world serves the screen.
 EMOTE_NAME = {'type': 'string', 'description': "The emote's name, as list_emotes gives it."}
@@ -50,7 +50,7 @@ SESSION_TOOLS = [
                     ' the built-in back.',
      'inputSchema': {'type': 'object', 'properties': {'name': EMOTE_NAME},
                      'required': ['name'], 'additionalProperties': False}},
-] + AUDIO_TOOLS
+] + MEDIA_TOOLS
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]
 # Codex's own default tools, declared ahead of the bridge's catalog on a
 # conventional model (B2). Every other declaration is still compared exactly.
