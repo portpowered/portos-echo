@@ -102,10 +102,15 @@ impl Session {
     }
 
     pub fn report(&self) -> Value {
+        // Compiled once per test process (~100 ms); later report checks in the same test reuse it.
+        static SCHEMA: std::sync::OnceLock<jsonschema::Validator> = std::sync::OnceLock::new();
         let report: Value =
             serde_json::from_slice(&fs::read(self.0.join("artifacts").join("report.json")).unwrap()).unwrap();
-        let schema: Value = serde_json::from_str(include_str!("../../../../schemas/report.schema.json")).unwrap();
-        assert!(jsonschema::validator_for(&schema).unwrap().is_valid(&report));
+        let validator = SCHEMA.get_or_init(|| {
+            let schema: Value = serde_json::from_str(include_str!("../../../../schemas/report.schema.json")).unwrap();
+            jsonschema::validator_for(&schema).unwrap()
+        });
+        assert!(validator.is_valid(&report));
         report
     }
 }
