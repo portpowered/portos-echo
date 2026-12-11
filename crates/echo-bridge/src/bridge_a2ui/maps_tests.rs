@@ -136,7 +136,10 @@ async fn without_a_key_neither_map_nor_maps_route_is_offered() {
     let world = world(None).await;
     assert!(!world.a2ui.maps_offered());
     let names: Vec<String> = world.a2ui.specs().into_iter().map(|spec| spec.name).collect();
-    assert_eq!(names, ["screen_render", "screen_close", "screen_control"]);
+    assert_eq!(
+        names,
+        ["screen_render", "screen_close", "screen_control", "show_self_view"]
+    );
     let refused = world
         .a2ui
         .call_tool(MAPS_ROUTE, &json!({ "destination": "52.5,13.4" }))

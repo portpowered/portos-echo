@@ -9,14 +9,18 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserManager;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -34,7 +38,11 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
             "document.documentElement.setAttribute('data-echo-screen-chrome','page')";
     private static final String DISABLE_CHROME =
             "document.documentElement.removeAttribute('data-echo-screen-chrome')";
+    /** The gaps between asking the page where the self-view tile is; the last one repeats. */
+    private static final long[] ASK_AFTER = {250, 750, 30000};
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** Self-view updates; separate from the load schedule, which clears all of its own callbacks. */
+    private final Handler selfViewHandler = new Handler(Looper.getMainLooper());
     private ScreenLoad load;
     private FrameLayout frame;
     private TextView message;
@@ -45,6 +53,15 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     private AndroidStillCapture camera;
     private AndroidStreamCapture streamCamera;
     private NativeCameraClient nativeCamera;
+    private TextureView selfView;
+    private Surface selfViewSurface;
+    private SelfView.Tile tile;
+    private ScreenFrames frames;
+    /** The frame's visible self-view, and the page's latest answer for where it is (null until then). */
+    private SelfView placing;
+    private String pageRect;
+    private int asks;
+    private final Runnable askPage = this::askPage;
     private boolean started;
     private boolean listeningForUnlock;
     private final BroadcastReceiver unlockReceiver = new BroadcastReceiver() {
@@ -66,6 +83,24 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
         message.setGravity(Gravity.CENTER);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         frame.addView(message, fill());
+        streamCamera = new AndroidStreamCapture(this);
+        selfView = selfView();
+        frame.addView(selfView, new FrameLayout.LayoutParams(0, 0));
+        tile = new SelfView.Tile(new SelfView.Tile.Overlay() {
+            @Override public void show(SelfView view) {
+                placing = view;
+                pageRect = null;
+                layoutSelfView();
+                askPageSoon();
+            }
+
+            @Override public void hide() {
+                placing = null;
+                pageRect = null;
+                selfViewHandler.removeCallbacks(askPage);
+                selfView.setVisibility(View.GONE);
+            }
+        }, streamCamera);
         setContentView(frame);
         frame.getViewTreeObserver().addOnGlobalLayoutListener(this::refreshChrome);
         load = new ScreenLoad(this);
@@ -148,17 +183,127 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     private void startCamera() {
         if (started && pairing != null && nativeCamera == null) {
             if (camera == null) camera = new AndroidStillCapture(this);
-            if (streamCamera == null) streamCamera = new AndroidStreamCapture(this);
             nativeCamera = new NativeCameraClient(pairing, camera, streamCamera);
             nativeCamera.start();
+            followFrames();
         }
     }
 
+    /** The self-view follows the paired page's frames under the same trust as the camera. */
+    private void followFrames() {
+        ScreenFrames[] following = new ScreenFrames[1];
+        following[0] = new ScreenFrames(pairing, view -> selfViewHandler.post(() -> {
+            if (frames == following[0]) tile.frame(view);
+        }));
+        frames = following[0];
+        frames.start();
+    }
+
     private void stopCamera() {
+        if (frames != null) {
+            frames.close();
+            frames = null;
+        }
+        if (tile != null) tile.frame(null);
         if (nativeCamera != null) {
             nativeCamera.close();
             nativeCamera = null;
         }
+    }
+
+    /** The camera preview tile, above the page and below the waiting message; hidden until a frame asks. */
+    private TextureView selfView() {
+        TextureView view = new TextureView(this);
+        view.setVisibility(View.GONE);
+        view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+                texture.setDefaultBufferSize(AndroidStreamCapture.WIDTH, AndroidStreamCapture.HEIGHT);
+                mirror(view, width);
+                selfViewSurface = new Surface(texture);
+                tile.surface(selfViewSurface);
+            }
+
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
+                // TextureView resets the buffer to the view's size; the camera's stays 4:3 640x480.
+                texture.setDefaultBufferSize(AndroidStreamCapture.WIDTH, AndroidStreamCapture.HEIGHT);
+                mirror(view, width);
+            }
+
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                Surface surface = selfViewSurface;
+                selfViewSurface = null;
+                tile.surface(null);
+                // The camera lets go of the surface first; only then is it released.
+                streamCamera.afterCamera(() -> {
+                    if (surface != null) surface.release();
+                    texture.release();
+                });
+                return false;
+            }
+
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+            }
+        });
+        return view;
+    }
+
+    /** A self-view reads like a mirror. */
+    private static void mirror(TextureView view, int width) {
+        Matrix flip = new Matrix();
+        flip.setScale(-1f, 1f, width / 2f, 0f);
+        view.setTransform(flip);
+    }
+
+    /**
+     * Asks the page where its tile frame is. The page reads the frame on its own stream and may lag
+     * this one, and the clock's words can push a bottom tile up, so it asks again after 250 ms, after
+     * another 750 ms, then every 30 s while the tile shows.
+     */
+    private void askPageSoon() {
+        asks = 0;
+        selfViewHandler.removeCallbacks(askPage);
+        askPage();
+    }
+
+    private void askPage() {
+        SelfView asked = placing;
+        if (asked == null) return;
+        WebView view = web;
+        if (view != null && trustedDocument != null) {
+            view.evaluateJavascript(SelfView.PAGE_RECT, value -> {
+                if (view != web || placing != asked) return;
+                pageRect = value;
+                layoutSelfView();
+            });
+        }
+        selfViewHandler.postDelayed(askPage, ASK_AFTER[Math.min(asks++, ASK_AFTER.length - 1)]);
+    }
+
+    /** The page's rectangle in dp (device-width viewport), inside the same padded frame as the page. */
+    private void layoutSelfView() {
+        if (placing == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        SelfView.Rect rect = SelfView.place(pageRect, placing,
+                (frame.getWidth() - frame.getPaddingLeft() - frame.getPaddingRight()) / density,
+                (frame.getHeight() - frame.getPaddingTop() - frame.getPaddingBottom()) / density);
+        if (rect == null) {
+            selfView.setVisibility(View.GONE);
+            return;
+        }
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(px(rect.width, density),
+                px(rect.height, density), Gravity.TOP | Gravity.LEFT);
+        params.leftMargin = px(rect.x, density);
+        params.topMargin = px(rect.y, density);
+        FrameLayout.LayoutParams now = (FrameLayout.LayoutParams) selfView.getLayoutParams();
+        if (now == null || now.width != params.width || now.height != params.height || now.gravity != params.gravity
+                || now.leftMargin != params.leftMargin || now.topMargin != params.topMargin) {
+            selfView.setLayoutParams(params);
+        }
+        selfView.setVisibility(View.VISIBLE);
+    }
+
+    private static int px(double dp, float density) {
+        return (int) Math.round(dp * density);
     }
 
     private FrameLayout.LayoutParams fill() {
@@ -279,6 +424,7 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
             @Override public void onPageFinished(WebView view, String location) {
                 if (view != web) return;
                 if (url.expose().equals(location)) trustedDocument = url;
+                askPageSoon();
                 load.finished(attempt);
                 refreshChrome();
             }
@@ -290,7 +436,11 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
                 return true;
             }
         });
-        frame.addView(web, fill());
+        // The page goes underneath; the self-view tile and the waiting message stay above it.
+        frame.addView(web, 0, fill());
+        web.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) askPageSoon();
+        });
         message.bringToFront();
         web.loadUrl(url.expose());
     }

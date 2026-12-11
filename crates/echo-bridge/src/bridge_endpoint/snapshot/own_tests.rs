@@ -302,7 +302,7 @@ fn own_endpoint_guidance_names_the_compact_id_only_while_paired_with_a_camera() 
     assert!(runner.contains("find it with endpoint_query and snapshot it the same way"));
     // The principal in the full id stays out of the instructions.
     assert!(!runner.contains("p-synthetic") && !voice.contains("me/ep/"));
-    assert_eq!(voice, VOICE_GUIDANCE);
+    assert_eq!(voice, format!("{VOICE_GUIDANCE} {SELF_VIEW_VOICE}"));
     // The advertised call is the one this device serves itself.
     let call = json!({"id": COMPACT, "message": "snapshot/get-snapshot",
         "payload": {"responseFormat": "BASE64"}, "waitForResult": true, "idempotencyKey": "k-1"});
@@ -338,7 +338,7 @@ fn own_endpoint_guidance_points_the_runner_at_the_hand_off_frame_only_with_a_vie
         format!(
             "This device is Port OS endpoint {COMPACT}. Its camera faces the room in front of the screen. \
              {HANDOFF_FRAME} For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it \
-             with control and its own id."
+             with control and its own id. {SELF_VIEW_RUNNER}"
         )
     );
     assert!(
@@ -347,12 +347,15 @@ fn own_endpoint_guidance_points_the_runner_at_the_hand_off_frame_only_with_a_vie
     );
     assert!(HANDOFF_FRAME.contains("each hand-off carries the newest camera frame as an image after its text"));
     assert!(HANDOFF_FRAME.contains("Never take a snapshot of this device's camera during the call"));
-    assert_eq!(voice, VISION_GUIDANCE);
+    assert_eq!(voice, format!("{VISION_GUIDANCE} {SELF_VIEW_VOICE}"));
     // The device asked the runner "How many fingers am I holding up right now?" and "What do you see?".
     assert!(voice.contains("how many fingers am I holding up"));
     assert!(voice.contains("Never delegate a look: the background agent sees only the same image."));
     let (unpaired, _) = own_camera(None);
-    assert_eq!(viewed(unpaired).guidance().unwrap().0, HANDOFF_FRAME);
+    assert_eq!(
+        viewed(unpaired).guidance().unwrap().0,
+        format!("{HANDOFF_FRAME} {SELF_VIEW_RUNNER}")
+    );
 }
 
 /// T3: while a call streams the camera, the agent's own snapshot gets the
@@ -420,4 +423,26 @@ async fn t3_own_snapshot_during_a_stream_answers_with_the_streamed_frame() {
     tokio::task::yield_now().await;
     assert!(!own.serve(COMPACT, json!({}), None).await.is_error);
     assert_eq!(camera.captures(), 2, "the stream stopped: a still capture");
+}
+
+/// Plan Task 13: with vision streaming on or off, both the runner and the
+/// voice learn they can put the live camera on the screen, and that what they
+/// see is that camera; the rules on looking stay as they were.
+#[test]
+fn self_view_guidance_reaches_runner_and_voice_with_vision_on_and_off() {
+    let (own, _) = own_camera(Some(FULL));
+    for own in [own.clone(), viewed(own)] {
+        let streams = own.vision().is_some();
+        let (runner, voice) = own.guidance().unwrap();
+        assert!(runner.ends_with(SELF_VIEW_RUNNER), "{streams}: {runner}");
+        assert!(voice.ends_with(SELF_VIEW_VOICE), "{streams}: {voice}");
+        assert_eq!(runner.matches("show_self_view").count(), 1);
+        assert_eq!(runner.matches("CameraView").count(), 1);
+        assert!(!voice.contains("show_self_view"), "the voice has no screen tools");
+        for line in [&runner, &voice] {
+            assert_eq!(line.matches("answer from the camera view as above.").count(), 1);
+        }
+        assert_eq!(voice.contains("Never delegate a look"), streams);
+        assert!(voice.contains("Never say you can't see."));
+    }
 }

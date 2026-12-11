@@ -1,5 +1,8 @@
 package org.portos.echoscreen;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -7,9 +10,14 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** The camera stream: fit to budget, ticks, max duration, stall, failures, cancellation and release order. */
+/**
+ * The camera stream: fit to budget, ticks, max duration, stall, failures, cancellation and release order;
+ * and the self-view surface sharing the stream's camera and session.
+ */
 public final class StreamCaptureTest {
     private static final List<String> RELEASED = Arrays.asList("session", "device", "preview");
+    private static final String SHOWN = "{\"seq\":2,\"state\":{\"state\":\"listening\"},"
+            + "\"self_view\":{\"visible\":true,\"corner\":\"bottom_right\",\"size\":\"small\"}}";
 
     private static void check(boolean condition) {
         if (!condition) throw new AssertionError("native camera stream policy differs");
@@ -21,8 +29,115 @@ public final class StreamCaptureTest {
         expiry();
         failures();
         cancellation();
+        previewAddedToSameSession();
+        previewOnlyOpensAndClosesCamera();
+        shutterHidesPreview();
         System.out.println("stream capture JVM: 4:3 fit steps quality then size, newest frame per tick, max duration,"
                 + " stall=" + StreamCapture.Repeating.STALL + "ms, typed failures, release session>device>preview");
+        System.out.println("self-view JVM: preview_added_to_same_session, preview_only_opens_and_closes_camera,"
+                + " shutter_hides_preview");
+    }
+
+    /** The self-view joins the stream's session: one camera, one session with both outputs. */
+    private static void previewAddedToSameSession() {
+        Object surface = new Object();
+        Fake fake = new Fake();
+        fake.start(1000, 60000);
+        fake.configure();
+        fake.camera.setPreview(surface);
+        fake.clock.run();
+        check(fake.opens == 1 && fake.closed.equals(Arrays.asList("session"))
+                && fake.sessions.equals(Arrays.asList("images", "images+surface")) && fake.surface == surface);
+        fake.sessionReady.accept(fake.session);
+        fake.images.add(fake.frame(1));
+        fake.clock.advance(1000);
+        check(fake.repeats == 2 && fake.frames.size() == 1 && fake.ended.isEmpty());
+
+        fake = new Fake();
+        fake.camera.setPreview(surface);
+        fake.start(1000, 60000);
+        fake.configure();
+        check(fake.opens == 1 && fake.sessions.equals(Arrays.asList("images+surface")) && fake.repeats == 1);
+    }
+
+    /** The self-view alone opens the camera and closes it on removal; a still holds it closed meanwhile. */
+    private static void previewOnlyOpensAndClosesCamera() {
+        Object surface = new Object();
+        Fake fake = new Fake();
+        fake.camera.setPreview(surface);
+        fake.clock.run();
+        check(fake.opens == 1);
+        fake.configure();
+        check(fake.sessions.equals(Arrays.asList("surface")) && fake.repeats == 1 && fake.closed.isEmpty());
+        fake.camera.hold(true);
+        fake.clock.run();
+        check(fake.closed.equals(Arrays.asList("session", "device")));
+        fake.camera.hold(false);
+        fake.clock.run();
+        fake.configure();
+        check(fake.opens == 2 && fake.repeats == 2);
+
+        fake.closed.clear();
+        StillCapture.Cancel stream = fake.start(1000, 60000);
+        fake.sessionReady.accept(fake.session);
+        stream.close();
+        fake.clock.run();
+        fake.sessionReady.accept(fake.session);
+        check(fake.opens == 2 && fake.closed.equals(Arrays.asList("session", "session", "preview"))
+                && fake.sessions.equals(Arrays.asList("surface", "surface", "images+surface", "surface")));
+        fake.closed.clear();
+        fake.camera.setPreview(null);
+        fake.clock.run();
+        check(fake.closed.equals(Arrays.asList("session", "device")) && fake.clock.delayed.isEmpty());
+
+        Fake denied = new Fake();
+        denied.permitted = false;
+        denied.camera.setPreview(surface);
+        denied.clock.run();
+        check(denied.opens == 0);
+    }
+
+    /** The bridge clears self_view on shutter (and mute): the tile hides and the camera closes. */
+    private static void shutterHidesPreview() {
+        Fake fake = new Fake();
+        List<String> overlay = new ArrayList<>();
+        SelfView.Tile tile = new SelfView.Tile(new SelfView.Tile.Overlay() {
+            @Override public void show(SelfView view) {
+                overlay.add((view.top ? "top_" : "bottom_") + (view.left ? "left " : "right ") + view.widthDp + "x"
+                        + view.heightDp);
+            }
+            @Override public void hide() { overlay.add("hide"); }
+        }, fake.camera);
+        Object surface = new Object();
+        tile.surface(surface);
+        fake.clock.run();
+        check(fake.opens == 0);
+        tile.frame(SelfView.of(SHOWN));
+        fake.clock.run();
+        fake.configure();
+        check(overlay.equals(Arrays.asList("bottom_right 240x180")) && fake.sessions.equals(Arrays.asList("surface")));
+        tile.frame(SelfView.of("{\"seq\":3,\"state\":{\"state\":\"listening\"}}"));
+        fake.clock.run();
+        check(overlay.equals(Arrays.asList("bottom_right 240x180", "hide"))
+                && fake.closed.equals(Arrays.asList("session", "device")));
+
+        String hidden = SHOWN.replace("true", "false").replace("bottom_right", "top_left").replace("small", "medium");
+        String medium = hidden.replace("false", "true");
+        check(SelfView.of(hidden) == null && SelfView.of(medium).top && SelfView.of(medium).left
+                && SelfView.of(medium).widthDp == 320 && SelfView.of(medium).heightDp == 240);
+        for (String refused : Arrays.asList(SHOWN.replace("small", "large"), SHOWN.replace("bottom_right", "right"),
+                SHOWN.substring(0, SHOWN.length() - 1), SHOWN.replace("\"size\"", "\"corner\""),
+                "{\"seq\":1,\"state\":{\"text\":\"\\\"self_view\\\":{\\\"visible\\\":true}\"}}")) {
+            check(SelfView.of(refused) == null);
+        }
+        List<SelfView> seen = new ArrayList<>();
+        try {
+            ScreenFrames.read(new BufferedReader(new StringReader("data: " + SHOWN + "\n\nevent: mouth\ndata: "
+                    + SHOWN + "\n\n: keep\ndata: {\"seq\":4,\"state\":{}}\n\n")), seen::add);
+        } catch (IOException unexpected) {
+            throw new AssertionError(unexpected);
+        }
+        check(seen.size() == 2 && seen.get(0).equals(SelfView.of(SHOWN)) && seen.get(1) == null);
     }
 
     /** Quality steps down before size; the next frame starts one step above the last fit. */
@@ -207,6 +322,9 @@ public final class StreamCaptureTest {
         final List<StreamCapture.Frame> images = new ArrayList<>();
         final List<StreamCapture.Frame> frames = new ArrayList<>();
         final List<StillCapture.Failure> ended = new ArrayList<>();
+        /** The outputs of each configured session. */
+        final List<String> sessions = new ArrayList<>();
+        Object surface;
         boolean permitted = true;
         boolean failRepeat;
         boolean failGrab;
@@ -228,9 +346,11 @@ public final class StreamCaptureTest {
             @Override public void close() { closed.add("preview"); }
         };
         final StreamCapture.Device device = new StreamCapture.Device() {
-            @Override public void configure(StreamCapture.Preview output, Consumer<StreamCapture.Session> ready,
-                    Consumer<StreamCapture.Session> failed) {
-                check(output == preview);
+            @Override public void configure(StreamCapture.Preview output, Object display,
+                    Consumer<StreamCapture.Session> ready, Consumer<StreamCapture.Session> failed) {
+                check(output == null || output == preview);
+                sessions.add(output == null ? "surface" : display == null ? "images" : "images+surface");
+                if (display != null) surface = display;
                 sessionReady = ready;
                 sessionFailed = failed;
             }
@@ -245,6 +365,8 @@ public final class StreamCaptureTest {
         };
 
         @Override public boolean permitted() { return permitted; }
+
+        @Override public String camera() { return "0"; }
 
         @Override public StreamCapture.Preview preview() { return preview; }
 

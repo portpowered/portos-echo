@@ -94,8 +94,7 @@ fn gallery(surface: &str) -> Value {
             {"id":"root","component":"Column","children":["p0","p1","p2","p3"]},
             {"id":"p0","component":"Image","url":PICTURE},
             {"id":"p1","component":"Image","url":PICTURE},
-            {"id":"p2","component":"Image","url":PICTURE},
-            {"id":"p3","component":"Image","url":PICTURE}
+            {"id":"p2","component":"Image","url":PICTURE}, {"id":"p3","component":"Image","url":PICTURE}
         ]}}
     ])
 }
@@ -498,3 +497,4 @@ async fn a_refused_embed_reaches_only_the_running_call() {
 mod placement;
 mod recipes;
 mod scroll;
+mod self_view;

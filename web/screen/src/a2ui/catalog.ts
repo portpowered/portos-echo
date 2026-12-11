@@ -1,5 +1,6 @@
 // Our catalog, `urn:portos:echo:a2ui:catalog:v1` (design 2026-12-02-a2ui-screen.md,
-// section 4.2): `Gallery`, `WebVideo` and `Map`, drawn by our Lit elements. The
+// section 4.2): `Gallery`, `WebVideo`, `Map` and `CameraView` (design
+// 2026-12-09-wakes-loops-media-bus.md, 4.8), drawn by our Lit elements. The
 // schemas mirror the contract's `a2ui::echo` types; web_core checks every
 // component against them, so a stray key or an unknown component is refused
 // with the component named.
@@ -7,6 +8,7 @@ import { Catalog, type ComponentApi } from "@a2ui/web_core";
 import { EchoGallery } from "./gallery";
 import { EchoMap } from "./map";
 import { EchoWebVideo } from "./webvideo";
+import { EchoCameraView } from "../selfview/camera-view";
 
 export const ECHO_CATALOG = "urn:portos:echo:a2ui:catalog:v1";
 
@@ -103,6 +105,22 @@ const DOCUMENT = {
             },
             [],
         ),
+        CameraView: component(
+            "CameraView",
+            {
+                corner: {
+                    type: "string",
+                    enum: [
+                        "top_left",
+                        "top_right",
+                        "bottom_left",
+                        "bottom_right",
+                    ],
+                },
+                size: { type: "string", enum: ["small", "medium"] },
+            },
+            ["corner", "size"],
+        ),
     },
     functions: {},
 };
@@ -118,6 +136,7 @@ const ELEMENTS: Record<string, { tagName: string } & CustomElementConstructor> =
         Gallery: EchoGallery,
         WebVideo: EchoWebVideo,
         Map: EchoMap,
+        CameraView: EchoCameraView,
     };
 
 /** Our catalog with its elements, for the page's message processor. */

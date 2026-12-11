@@ -14,6 +14,7 @@ import { a2uiEvents } from "./a2ui/wire";
 import { renderConnect, renderConnectDone } from "./connect";
 import { facer } from "./a2ui/layout/face";
 import { lay, signinSlot, theme, unlay } from "./a2ui/layout/place";
+import { mountSelfView } from "./selfview";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -50,6 +51,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let packs: ReturnType<typeof mountPacks> | undefined;
     let captions: ReturnType<typeof mountCaptions> | undefined;
     let a2ui: ReturnType<typeof mountA2ui> | undefined;
+    let selfView: ReturnType<typeof mountSelfView> | undefined;
     let failureTimer: ReturnType<typeof setTimeout> | undefined;
     // ChatGPT's sign-in card (owner 2026-12-07): laid in the side slot as an
     // A2UI side card is, the face gliding beside it (a2ui/layout).
@@ -350,6 +352,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         if (leftCard) glides(() => unlay(content), reduced());
         a2ui?.update(state);
         if (card) glides(placeCard, reduced());
+        selfView?.update(frame.self_view);
         if (card && previous !== state.state && !content.hidden) {
             if (!controls.contains(document.activeElement)) card.focus();
         } else if (leftRecovery && !content.hidden) {
@@ -385,6 +388,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
                     postAction(urls.actions, { action: "relink" }, signal),
             );
         captions = mountCaptions(root, stream);
+        selfView = mountSelfView(root, content);
     } catch {
         diagnostic.textContent = "Screen configuration is invalid";
         return () => {};
@@ -474,6 +478,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         packs?.dispose();
         captions?.dispose();
         a2ui?.dispose();
+        selfView?.dispose();
         chrome.dispose();
         build.dispose();
         window.removeEventListener("offline", offline);

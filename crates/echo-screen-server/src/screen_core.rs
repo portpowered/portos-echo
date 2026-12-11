@@ -3,7 +3,7 @@ use crate::screen_mouth::Samples;
 pub(crate) use crate::screen_stream::Publication;
 use echo_contracts::secret::Secret;
 use echo_screen_contract::mouth::MouthSample;
-use echo_screen_contract::{ScreenFrame, UiState};
+use echo_screen_contract::{ScreenFrame, SelfView, UiState};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, watch};
@@ -49,6 +49,8 @@ pub(crate) struct Core {
     state: Option<UiState>,
     /// Settings turned the clock and date off; every frame says so.
     hide_clock: bool,
+    /// Where the page shows the camera preview; every frame says so.
+    self_view: Option<SelfView>,
     /// The A2UI messages that rebuild the open surface on a new stream.
     pub(crate) a2ui_replay: Vec<Arc<str>>,
     /// The Google Maps key the page loads the Maps JavaScript API with, when
@@ -71,6 +73,7 @@ impl Core {
             current: None,
             state: None,
             hide_clock: false,
+            self_view: None,
             a2ui_replay: Vec::new(),
             maps_key: None,
             clients: Vec::new(),
@@ -175,7 +178,7 @@ impl Core {
             seq,
             state,
             hide_clock: self.hide_clock,
-            self_view: None,
+            self_view: self.self_view,
         };
         let Ok(wire) = serde_json::to_string(&frame) else {
             return false;
@@ -197,6 +200,19 @@ impl Core {
             return true;
         }
         self.hide_clock = !shown;
+        match self.state.clone() {
+            Some(state) => self.publish(state),
+            None => true,
+        }
+    }
+
+    /// Show the camera preview here, or none. Like the clock, a change shows
+    /// the current state again under the next sequence number.
+    pub fn set_self_view(&mut self, view: Option<SelfView>) -> bool {
+        if self.self_view == view {
+            return true;
+        }
+        self.self_view = view;
         match self.state.clone() {
             Some(state) => self.publish(state),
             None => true,

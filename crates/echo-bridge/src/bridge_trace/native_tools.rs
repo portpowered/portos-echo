@@ -162,8 +162,8 @@ fn wrapper(name: &str) -> bool {
 fn local_kind(name: &str) -> &'static str {
     match name {
         "prompt_read" | "prompt_write" | "ask_muse" => "agent",
-        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion"
-        | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" => "home",
+        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_self_view"
+        | "show_emotion" | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" => "home",
         _ => "mcp",
     }
 }

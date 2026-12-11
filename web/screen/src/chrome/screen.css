@@ -162,3 +162,36 @@
 .screen-bridge-status:empty {
     padding: 0;
 }
+/* The self-view's rectangle (selfview/index.ts): the screen app lays the
+   camera preview exactly over the tile's box, so the tile's own look sits
+   outside it: a thin outline and a small label above a bottom tile, below a
+   top one. Above everything the page draws, as the preview is. */
+.self-view {
+    position: fixed;
+    z-index: 11;
+    box-sizing: border-box;
+    background: #05070b;
+    outline: 1px solid rgb(255 255 255 / 0.28);
+    outline-offset: 3px;
+    pointer-events: none;
+}
+.self-view[hidden] {
+    display: none;
+}
+.self-view-label {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    font-size: 14px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    color: rgb(244 247 255 / 0.72);
+}
+.self-view:is([data-corner="top_left"], [data-corner="top_right"])
+    .self-view-label {
+    top: calc(100% + 8px);
+    bottom: auto;
+}
+.self-view:is([data-corner="top_right"], [data-corner="bottom_right"])
+    .self-view-label {
+    right: 0;
+}

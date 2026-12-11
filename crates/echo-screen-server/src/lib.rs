@@ -203,6 +203,11 @@ impl ScreenServer {
         self.core.lock().await.set_clock(shown);
     }
 
+    /// Show the camera preview where the bridge says, or none (plan Task 13).
+    pub async fn set_self_view(&self, view: Option<echo_screen_contract::SelfView>) {
+        self.core.lock().await.set_self_view(view);
+    }
+
     /// Close active streams and bar future authorization before returning.
     /// Bytes already delivered to the operating system cannot be recalled.
     ///

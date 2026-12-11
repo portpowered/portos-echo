@@ -29,6 +29,8 @@ pub(crate) struct Screen {
     pub(crate) approvals: approval::Approvals,
     a2ui: Option<A2ui>,
     a2ui_task: Option<tokio::task::JoinHandle<()>>,
+    /// Sends the agent's camera preview to every page (`self_view`).
+    self_view: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Screen {
@@ -83,6 +85,7 @@ impl Screen {
                 approvals: approval::Approvals::default(),
                 a2ui: None,
                 a2ui_task: None,
+                self_view: None,
             });
         };
         let bind = loopback(&config.listen.to_string(), true)?;
@@ -120,6 +123,7 @@ impl Screen {
             approvals: approval::Approvals::default(),
             a2ui: Some(a2ui),
             a2ui_task: None,
+            self_view: None,
         };
         Ok(screen)
     }
@@ -243,6 +247,9 @@ impl Screen {
         let changed = self.mute.lock().map_err(|_| Error::Screen)?.event(event, trace)?;
         if changed {
             self.presentation.muted(self.muted()?)?;
+            if let Some(a2ui) = &self.a2ui {
+                a2ui.self_view_muted(self.muted()?);
+            }
         }
         self.muted()
     }
@@ -294,6 +301,10 @@ impl Screen {
         if let Some(a2ui) = self.a2ui.clone() {
             self.a2ui_task = Some(tokio::spawn(a2ui.run(a2ui_messages)));
         }
+        self.self_view = self
+            .a2ui
+            .as_ref()
+            .map(|a2ui| forward_self_view(server.clone(), a2ui.self_view()));
         let Ok(mut drain) = publisher(server) else { return };
         let mute = self.mute.clone();
         let presentation = self.presentation.clone();
@@ -347,7 +358,10 @@ impl Screen {
             task.abort();
             let _ = task.await;
         }
-        for task in [self.actions.take(), self.a2ui_task.take()].into_iter().flatten() {
+        for task in [self.actions.take(), self.a2ui_task.take(), self.self_view.take()]
+            .into_iter()
+            .flatten()
+        {
             task.abort();
             let _ = task.await;
         }
@@ -372,13 +386,35 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        for task in [&self.pack_results, &self.stage, &self.actions, &self.a2ui_task]
-            .into_iter()
-            .flatten()
+        for task in [
+            &self.pack_results,
+            &self.stage,
+            &self.actions,
+            &self.a2ui_task,
+            &self.self_view,
+        ]
+        .into_iter()
+        .flatten()
         {
             task.abort();
         }
     }
+}
+
+/// Every change of the agent's camera preview goes to the pages at once.
+fn forward_self_view(
+    server: Arc<ScreenServer>,
+    mut views: tokio::sync::watch::Receiver<Option<echo_screen_contract::SelfView>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let view = *views.borrow_and_update();
+            server.set_self_view(view).await;
+            if views.changed().await.is_err() {
+                return;
+            }
+        }
+    })
 }
 
 fn publisher(

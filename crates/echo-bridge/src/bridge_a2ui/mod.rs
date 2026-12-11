@@ -7,18 +7,23 @@
 mod maps;
 mod page;
 mod route;
+mod self_view;
 mod skill;
 mod store;
 mod tools;
 mod validate;
 
 pub(crate) use route::{Action, CallInbox};
+pub(crate) use self_view::ShutterWatch;
 pub(crate) use skill::ScreenSkill;
 pub(crate) use tools::{CLOSE, NAMES, RENDER};
 pub(crate) use validate::Seen;
 
 use crate::bridge_trace::Trace;
-use echo_screen_contract::a2ui::{ClientMessage, DeleteSurface, ServerMessage};
+use echo_screen_contract::{
+    SelfView,
+    a2ui::{ClientMessage, DeleteSurface, ServerMessage},
+};
 use echo_screen_server::A2uiSender;
 use serde_json::{Value, json};
 use std::sync::{
@@ -26,7 +31,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, mpsc},
+    sync::{Mutex as AsyncMutex, Notify, mpsc, watch},
     time::{Duration, Instant},
 };
 
@@ -50,6 +55,9 @@ struct Inner {
     maps: Mutex<Option<Arc<maps::Maps>>>,
     /// URLs from connection results this runner turn: never shown as pictures.
     seen: Seen,
+    /// The camera preview the screen shows (`self_view`).
+    self_view: watch::Sender<Option<SelfView>>,
+    self_view_state: Mutex<self_view::State>,
 }
 
 /// The open surface, for a read-back (`generative-ui/get-surface`).
@@ -104,6 +112,8 @@ impl A2ui {
                 routes: Mutex::new(route::Routes::default()),
                 maps: Mutex::new(None),
                 seen: Seen::default(),
+                self_view: watch::channel(None).0,
+                self_view_state: Mutex::default(),
             }),
         }
     }
@@ -180,6 +190,7 @@ impl A2ui {
         let replay = store.replay();
         self.inner.open.store(store.open().is_some(), Ordering::Relaxed);
         let _ = self.inner.sender.send(message, &replay).await;
+        self.self_view_surface(store, message);
         self.trace(
             "a2ui.sent",
             json!({ "kind": message.kind(), "surface_id": message.surface_id() }),

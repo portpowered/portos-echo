@@ -41,6 +41,16 @@ const HANDOFF_FRAME: &str = "During this call the camera view streams: each hand
      fingers they show, look at that frame and answer from it. Never take a snapshot of this device's camera during \
      the call, not even for a fresh photo: the attached frame is already the newest view. If no frame is attached, \
      say in one short sentence that you can't see the camera right now.";
+/// The runner's line on the screen's live camera view (plan Task 13), after
+/// how it looks: the view on screen is the camera it answers from.
+const SELF_VIEW_RUNNER: &str = "When the user asks to see the camera or themselves, put the live camera view on \
+     the Echo's screen with show_self_view (visible true; visible false takes it down) or with a CameraView \
+     component in a screen surface. It shows this same camera: when asked what you see, answer from the camera view \
+     as above.";
+/// The voice's line on the same view: the runner holds the screen tools.
+const SELF_VIEW_VOICE: &str = "When the user asks to see the camera or themselves on the screen, hand it to the \
+     background agent with their words: it can put the live camera view on the screen. It shows this same camera: \
+     when asked what you see, answer from the camera view as above.";
 /// How old the running stream's newest frame may be to answer the agent's own
 /// snapshot of this device instead of a still capture.
 const STREAMED_FRESH: Duration = Duration::from_secs(2);
@@ -80,6 +90,13 @@ impl OwnCamera {
         Some((std::sync::Arc::new(self.camera.clone()), self.vision.clone()?))
     }
 
+    /// Fresh observations of this camera's shutter, when it has one: the
+    /// screen's camera preview comes down when it closes.
+    pub(crate) fn shutter_watch(&self) -> Option<crate::bridge_a2ui::ShutterWatch> {
+        let source = self.camera.source.clone()?;
+        Some(std::sync::Arc::new(move || source.shutter()))
+    }
+
     /// The target and payload of a call this device serves itself, or `None`
     /// to forward it. Only an `id` target waiting for its result is served.
     pub(crate) fn admits<'a>(&self, name: &str, args: &'a Value) -> Option<(&'a str, Value)> {
@@ -97,10 +114,19 @@ impl OwnCamera {
     }
 
     /// The runner and voice lines that tell the agent this device is its
-    /// own Port OS endpoint and how to look through its camera, or `None`
-    /// while it is unpaired or has no camera. The id is runtime data: it goes
-    /// to the model's instructions only, never to a trace.
+    /// own Port OS endpoint, how to look through its camera and how to put
+    /// that camera on the screen, or `None` while it is unpaired or has no
+    /// camera. The id is runtime data: it goes to the model's instructions
+    /// only, never to a trace.
     pub(crate) fn guidance(&self) -> Option<(String, String)> {
+        let (runner, voice) = self.look_guidance()?;
+        Some((
+            format!("{runner} {SELF_VIEW_RUNNER}"),
+            format!("{voice} {SELF_VIEW_VOICE}"),
+        ))
+    }
+
+    fn look_guidance(&self) -> Option<(String, String)> {
         self.camera.source.as_ref()?;
         let vision = self.vision.as_ref().map(|_| VISION_GUIDANCE);
         let Some(own) = self.endpoint.borrow().clone() else {

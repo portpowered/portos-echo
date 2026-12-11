@@ -10,6 +10,7 @@ import android.graphics.Rect;
 import android.graphics.YuvImage;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
@@ -17,19 +18,23 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
  * Adapts Camera2 to the repeating stream: a 640x480 YUV preview (the sensor's full 4:3 view)
  * whose newest image is held, converted and encoded on the stream's tick. Pixels stay in memory.
+ * The self-view's display surface joins the same session; its pixels go only to the screen.
  */
 final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend {
-    private static final int WIDTH = 640;
-    private static final int HEIGHT = 480;
+    /** The stream's image size, and the self-view surface's buffer size. */
+    static final int WIDTH = 640;
+    static final int HEIGHT = 480;
     private final Context context;
     private final CameraManager cameras;
     private final Handler handler = AndroidStillCapture.CallbackThread.HANDLER;
@@ -49,8 +54,37 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
         return stream.start(id, request, sink);
     }
 
+    /** {@code surface} is an {@link Surface}, or null to remove the self-view. */
+    @Override public void setPreview(Object surface) {
+        stream.setPreview((Surface) surface);
+    }
+
+    @Override public void hold(boolean held) {
+        stream.hold(held);
+    }
+
+    /** Runs after every camera change asked for before it, on the camera thread. */
+    void afterCamera(Runnable task) {
+        handler.post(task);
+    }
+
     @Override public boolean permitted() {
         return context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** The front camera, which faces the room; else the first. */
+    @Override public String camera() {
+        if (cameras == null) return null;
+        try {
+            String[] ids = cameras.getCameraIdList();
+            for (String id : ids) {
+                Integer facing = cameras.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT) return id;
+            }
+            return ids.length > 0 ? ids[0] : null;
+        } catch (CameraAccessException | RuntimeException error) {
+            return null;
+        }
     }
 
     @Override public Preview preview() {
@@ -212,16 +246,17 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
             this.device = device;
         }
 
-        @Override public void configure(Preview preview, Consumer<Session> ready, Consumer<Session> failed)
-                throws StillCapture.Fault {
-            PreviewOutput output = (PreviewOutput) preview;
+        @Override public void configure(Preview images, Object surface, Consumer<Session> ready,
+                Consumer<Session> failed) throws StillCapture.Fault {
+            List<Surface> outputs = new ArrayList<>(2);
+            if (images != null) outputs.add(((PreviewOutput) images).images.getSurface());
+            if (surface != null) outputs.add((Surface) surface);
             try {
-                device.createCaptureSession(Collections.singletonList(output.images.getSurface()),
-                        new CameraCaptureSession.StateCallback() {
+                device.createCaptureSession(outputs, new CameraCaptureSession.StateCallback() {
                     private SessionHandle session;
 
                     private SessionHandle handle(CameraCaptureSession received) {
-                        if (session == null) session = new SessionHandle(device, received, output);
+                        if (session == null) session = new SessionHandle(device, received, outputs);
                         return session;
                     }
 
@@ -246,18 +281,18 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
     private final class SessionHandle implements Session {
         private final CameraDevice device;
         private final CameraCaptureSession session;
-        private final PreviewOutput output;
+        private final List<Surface> outputs;
 
-        SessionHandle(CameraDevice device, CameraCaptureSession session, PreviewOutput output) {
+        SessionHandle(CameraDevice device, CameraCaptureSession session, List<Surface> outputs) {
             this.device = device;
             this.session = session;
-            this.output = output;
+            this.outputs = outputs;
         }
 
         @Override public void repeat() throws StillCapture.Fault {
             try {
                 CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                request.addTarget(output.images.getSurface());
+                for (Surface output : outputs) request.addTarget(output);
                 request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
                 request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
                 session.setRepeatingRequest(request.build(), null, handler);

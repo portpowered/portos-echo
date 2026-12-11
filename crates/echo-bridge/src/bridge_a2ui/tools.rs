@@ -2,7 +2,7 @@
 //! has no function tools, so all three are dynamic tools of the runner).
 //! `screen_render` checks a whole batch against the contract and the catalogs
 //! before anything is sent; the first error goes back so the model can fix it.
-use super::{A2ui, Reason, Seen, store::Store};
+use super::{A2ui, Reason, Seen, self_view::SHOW_SELF_VIEW, store::Store};
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_contract::a2ui::{
     CallRendererFunction, ECHO_CATALOG_ID, ServerMessage,
@@ -18,7 +18,7 @@ pub(crate) const CLOSE: &str = "screen_close";
 pub(crate) const CONTROL: &str = "screen_control";
 pub(crate) const MAPS_ROUTE: &str = "maps_route";
 /// Reserved for the bridge: no MCP tool may take one of these names.
-pub(crate) const NAMES: [&str; 4] = [RENDER, CLOSE, CONTROL, MAPS_ROUTE];
+pub(crate) const NAMES: [&str; 5] = [RENDER, CLOSE, CONTROL, MAPS_ROUTE, SHOW_SELF_VIEW];
 const MESSAGES_MAX: usize = 16;
 const ACTIONS: [&str; 7] = ["next", "previous", "close", "pause", "play", "scroll_down", "scroll_up"];
 
@@ -79,6 +79,7 @@ impl A2ui {
                 input_schema: json!({"type":"object","properties":{"action":{"type":"string","enum":ACTIONS}},
                     "required":["action"],"additionalProperties":false}),
             },
+            super::self_view::spec(),
         ];
         specs.extend(self.maps_offered().then(super::maps::spec));
         specs
@@ -91,6 +92,7 @@ impl A2ui {
             CLOSE => self.close(args).await,
             CONTROL => self.control(args).await,
             MAPS_ROUTE => self.maps_route(args).await,
+            SHOW_SELF_VIEW => self.show_self_view(args),
             _ => return None,
         };
         Some(match outcome {

@@ -82,7 +82,8 @@ impl SettingsService {
     }
 
     /// The endpoint answers the screen's generative-ui and expression commands
-    /// through the same A2UI surface and faces the voice agent uses.
+    /// through the same A2UI surface and faces the voice agent uses; the
+    /// screen's camera preview follows the endpoint camera's shutter.
     pub(crate) fn with_screen_commands(
         mut self,
         screen: &crate::bridge_runtime::bridge_screen::Screen,
@@ -91,6 +92,9 @@ impl SettingsService {
         if let Some((runtime, _)) = self.endpoint.as_mut() {
             let faces = crate::bridge_voice::Faces::offered(screen, trace);
             runtime.bind_screen(bridge_endpoint::ScreenCommands::new(screen.a2ui(), faces));
+            if let (Some(a2ui), Some(shutter)) = (screen.a2ui(), runtime.own_camera().shutter_watch()) {
+                a2ui.attach_shutter(shutter);
+            }
         }
         self
     }

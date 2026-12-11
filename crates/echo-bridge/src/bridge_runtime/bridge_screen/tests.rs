@@ -166,6 +166,7 @@ async fn bridge_relink_confirmed_publication_keeps_projection_and_queue_failure(
         actions: None,
         a2ui: None,
         a2ui_task: None,
+        self_view: None,
         pack_results: None,
         stage: None,
         presentation: Presentation::new(Some(send)),
@@ -197,4 +198,57 @@ async fn bridge_relink_confirmed_publication_keeps_projection_and_queue_failure(
     assert_eq!(receive.try_recv().unwrap(), failure_state(false));
     drop(receive);
     assert_eq!(screen.publish_confirmed(failure_state(true)).await, Err(Error::Screen));
+}
+
+/// Plan Task 13: a mic mute takes the camera preview off every page.
+#[tokio::test]
+async fn self_view_cleared_on_mute() {
+    let home = tempfile::tempdir().unwrap();
+    let config = pack_config(&home, vec![]);
+    let mut trace = Trace::open(&home.path().join("trace.jsonl"), "api_key").unwrap();
+    let mut screen = Screen::bind(Some(&config.screen)).await.unwrap();
+    let a2ui = screen.a2ui().unwrap();
+    let shutter = Arc::new(tokio::sync::watch::channel(echo_camera::Shutter::Open).0);
+    a2ui.attach_shutter(Arc::new(move || shutter.subscribe()));
+    screen.self_view = Some(forward_self_view(screen.server.clone().unwrap(), a2ui.self_view()));
+    screen.ready().unwrap();
+    screen.flush().await.unwrap();
+    let shown = a2ui
+        .call_tool("show_self_view", &serde_json::json!({"visible":true}))
+        .await;
+    assert!(!shown.unwrap().is_error);
+    let base = "http://127.0.0.1";
+    let url = format!(
+        "{base}:{}/events?token=synthetic-screen-pair",
+        screen.address().unwrap().port()
+    );
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut events = client.get(url).send().await.unwrap();
+    let mut pending = String::new();
+    // The next screen frame on the stream; other events are skipped.
+    let mut frame = async || loop {
+        if let Some(end) = pending.find("\n\n") {
+            let event: String = pending.drain(..end + 2).collect();
+            if let Some(data) = event.strip_prefix("data: ") {
+                break serde_json::from_str::<serde_json::Value>(data.trim()).unwrap();
+            }
+            continue;
+        }
+        let chunk = events.chunk().await.unwrap().unwrap();
+        pending.push_str(&String::from_utf8_lossy(&chunk));
+    };
+    let corner = serde_json::json!({"visible":true,"corner":"bottom_right","size":"small"});
+    while frame().await.get("self_view") != Some(&corner) {}
+    screen
+        .observe(&echo_link::LinkEvent::<()>::Mute(true), &mut trace)
+        .unwrap();
+    assert_eq!(*a2ui.self_view().borrow(), None);
+    // The muted face shows with the preview gone.
+    loop {
+        let next = frame().await;
+        if next["state"]["state"] == "muted" && next.get("self_view").is_none() {
+            break;
+        }
+    }
+    screen.close().await.unwrap();
 }

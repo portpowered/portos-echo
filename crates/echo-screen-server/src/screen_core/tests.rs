@@ -271,3 +271,28 @@ async fn clock_setting_shows_the_current_state_again_with_the_clock_hidden() {
     assert_eq!(next(&mut client).unwrap(), r#"{"seq":4,"state":{"state":"thinking"}}"#);
     assert_eq!(next(&mut late).unwrap(), r#"{"seq":4,"state":{"state":"thinking"}}"#);
 }
+
+#[test]
+fn self_view_shows_the_current_state_again_with_the_preview() {
+    use echo_screen_contract::{Corner, SelfView, SelfViewSize};
+    let mut core = Core::new(&Secret::new("synthetic-screen-pair".into()));
+    let mut client = core.attach(watch::channel(false).0).unwrap();
+    let next = |client: &mut Client| client.frames.try_recv().map(|wire| wire.data());
+    assert!(core.publish(UiState::Listening));
+    assert_eq!(next(&mut client).unwrap(), r#"{"seq":1,"state":{"state":"listening"}}"#);
+    let view = SelfView {
+        visible: true,
+        corner: Corner::BottomRight,
+        size: SelfViewSize::Small,
+    };
+    assert!(core.set_self_view(Some(view)));
+    assert_eq!(
+        next(&mut client).unwrap(),
+        r#"{"seq":2,"state":{"state":"listening"},"self_view":{"visible":true,"corner":"bottom_right","size":"small"}}"#
+    );
+    // The same value publishes nothing; none removes the key.
+    assert!(core.set_self_view(Some(view)));
+    assert!(next(&mut client).is_err());
+    assert!(core.set_self_view(None));
+    assert_eq!(next(&mut client).unwrap(), r#"{"seq":3,"state":{"state":"listening"}}"#);
+}

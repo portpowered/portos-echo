@@ -21,6 +21,7 @@ import java.util.function.Consumer;
  * <p>One still and one stream at a time. A still that arrives while the stream runs pauses it: the
  * stream's capture is closed so the still can open the camera, and the stream resumes with its
  * remaining duration and its next sequence number once the still's result is sent or cancelled.
+ * The still also holds the self-view's camera closed until then.
  */
 final class NativeCameraClient implements AutoCloseable {
     private final CameraPairing pairing;
@@ -109,6 +110,7 @@ final class NativeCameraClient implements AutoCloseable {
         Active request = new Active(frame.id, stream);
         active = request;
         pauseStream();
+        streams.hold(true);
         request.capture = camera.start(frame.camera, frame.remaining, result -> completed(wire, request, result));
     }
 
@@ -201,6 +203,7 @@ final class NativeCameraClient implements AutoCloseable {
 
     /** Start or resume the stream unless a still owns the camera. */
     private void resumeStream() {
+        if (!closed && active == null && reporting == null) streams.hold(false);
         Streaming current = streaming;
         if (closed || current == null || current.capture != null || current.owner != stream || active != null
                 || reporting != null) return;
@@ -325,6 +328,7 @@ final class NativeCameraClient implements AutoCloseable {
         stopStream(null);
         cancel(null);
         if (stream != null) clear(stream);
+        streams.hold(false);
         results.shutdownNow();
         listener.interrupt();
     }
