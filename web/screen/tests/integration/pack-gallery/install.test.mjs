@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { playing, token } from "../pack-session.mjs";
+import { installJob, playing, token } from "../pack-session.mjs";
 import {
     api,
     browse,
@@ -92,7 +92,7 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     await search(page, "COMPa");
     assert.equal(await cards(page).count(), 1);
     const admission = await tap(page);
-    await status(page, "Companion 0.2.3 is active.").waitFor();
+    await status(page, "Companion 0.2.3 is active.").waitFor(installJob);
     await receipt(f, admission, {
         status: "applied",
         active: companion,
@@ -276,7 +276,7 @@ test("I05 transfer and settings failures report fixed feedback and retry", async
     assert.deepEqual(await files(f), [defaultPack]);
     await rmdir(overlay(f));
     await tap(page);
-    await status(page, "Companion 0.2.3 is active.").waitFor();
+    await status(page, "Companion 0.2.3 is active.").waitFor(installJob);
     assert.deepEqual(archiveRequests(f), Array(3).fill(companionArchive));
     console.log(
         "I05 transfer=install_failed settings=selection_failed retained=default@0.3.0 retry=companion@0.2.3",

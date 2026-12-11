@@ -1,7 +1,7 @@
 // The installed and selected Companion the T3 Companion tests start from.
 import assert from "node:assert/strict";
 import { viewport as displayViewport } from "../companion-geometry.mjs";
-import { open, playing, refresh } from "../pack-session.mjs";
+import { installJob, open, playing, refresh } from "../pack-session.mjs";
 
 export const id = "companion@0.2.3";
 export const template = "template@0.1.0";
@@ -73,7 +73,11 @@ export async function installCompanion(f) {
     await settings(page).click();
     await refresh(page);
     await download(f, f.sha256);
-    await page.waitForFunction(() => window.packRevision === 1);
+    await page.waitForFunction(
+        () => window.packRevision === 1,
+        undefined,
+        installJob,
+    );
     await refresh(page);
 }
 

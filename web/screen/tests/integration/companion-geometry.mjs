@@ -471,10 +471,18 @@ async function checkReturnHome(f, screenshots) {
     });
 }
 
-export async function checkCompanionDisplay(f) {
+// The presentations from Ready, in two groups so that each test stays well
+// inside its time limit: Ready with the Link Code's entry and departure, then
+// the speaking, approval and error states.
+export const displayGroups = {
+    home: presentations.slice(0, 2),
+    cards: presentations.slice(2),
+};
+
+export async function checkCompanionDisplay(f, group) {
     const screenshots = "test-results/screenshots";
     await mkdir(screenshots, { recursive: true });
-    for (const presentation of presentations) {
+    for (const presentation of group) {
         const { frame, clip } = presentation;
         if (presentation === link) await checkEntry(f, frame);
         else await f.update(frame);
