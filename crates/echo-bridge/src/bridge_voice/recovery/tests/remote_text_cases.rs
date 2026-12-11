@@ -92,6 +92,10 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
 
 #[tokio::test(start_paused = true)]
 async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
+    crate::bridge_mcp::bridge_clock::drive(held_wyoming_reply()).await;
+}
+
+async fn held_wyoming_reply() {
     use crate::bridge_world::{SessionPort, connector, scope};
 
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -142,7 +146,8 @@ async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
     );
     let script = settle_held_playback(&mut satellite, &world, (&token, opened), &tx, &mut played_rx);
     let (stats, ()) = tokio::try_join!(work, script).unwrap();
-    assert_eq!((stats.reply_received, stats.reply_sent), (12, 12));
+    assert_eq!((stats.reply_received, stats.reply_sent), (0, 0));
+    assert_eq!(opened.elapsed(), Duration::from_secs(108));
     assert!(played_rx.try_recv().is_err());
     assert_eq!(world.loop_session(&token), None);
 }
@@ -155,28 +160,31 @@ async fn settle_held_playback(
     played: &mut mpsc::Receiver<()>,
 ) -> Result<(), Error> {
     assert_eq!(satellite.until("audio-start").await, ["audio-start"]);
+    assert_eq!(satellite.until("hassmic-thinking").await, ["hassmic-thinking"]);
     let handle = world.loop_session(token).unwrap();
-    assert!(world.set_loop_hold(handle, Some(opened + Duration::from_secs(40))));
-    tokio::time::advance(Duration::from_secs(30)).await;
-    assert!(world.set_loop_hold(handle, Some(opened + Duration::from_secs(120))));
-    // Cross both the original 77 s Play budget and the first hold's 105 s
-    // budget while the same delegated turn is still pending.
-    tokio::time::advance(Duration::from_secs(78)).await;
+    advance_loop_hold(world, handle, opened).await;
     assert_eq!(world.loop_session(token), Some(handle));
-    send(tx, [turn(false)]).await;
-    send(tx, answer()).await;
-    let wire = satellite.until("audio-stop").await;
-    assert!(
-        !wire
-            .iter()
-            .any(|kind| matches!(kind.as_str(), "audio-start" | "hassmic-flush" | "hassmic-end"))
-    );
+    send(tx, [turn(false), said("The loop is ready."), done()]).await;
+    assert_eq!(satellite.until("audio-stop").await, ["audio-stop"]);
     satellite.send("played", json!({})).await;
     played.recv().await.ok_or(Error::Wyoming)?;
     assert_eq!(world.loop_session(token), Some(handle));
     assert!(world.set_loop_hold(handle, None));
     assert_eq!(satellite.until("hassmic-end").await, ["hassmic-end"]);
     Ok(())
+}
+
+async fn advance_loop_hold(
+    world: &crate::bridge_world::Controller,
+    session: echo_core_api::SessionHandle,
+    opened: Instant,
+) {
+    assert!(world.set_loop_hold(session, Some(opened + Duration::from_secs(40))));
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert!(world.set_loop_hold(session, Some(opened + Duration::from_secs(120))));
+    // Cross both the original 77 s Play budget and the first hold's 105 s
+    // budget while the same delegated turn is still pending.
+    tokio::time::advance(Duration::from_secs(78)).await;
 }
 
 async fn registered<C: LinkConnector>(retained: &Retained<C>, listener: &TcpListener) -> (Handle<C::Link>, Satellite) {
