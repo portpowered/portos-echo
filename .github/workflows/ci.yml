@@ -45,7 +45,7 @@ jobs:
   warm-embedded-host:
     name: Warm embedded host build
     needs: [changes]
-    if: needs.changes.outputs.code != 'false'
+    if: needs.changes.outputs.code != 'false' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -86,7 +86,8 @@ jobs:
           retention-days: 1
   test-unit-rust:
     name: test-unit-rust
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -103,7 +104,8 @@ jobs:
         run: make test-unit-rust
   test-unit-screen:
     name: test-unit-screen
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -169,7 +171,8 @@ jobs:
           if-no-files-found: error
   build-host-workspace:
     name: build-host-workspace
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -202,12 +205,10 @@ jobs:
           python-version: '3.12'
       - name: test-echo-install
         run: make test-echo-install ECHO_INSTALL_PART=${{ matrix.shard }}/2
-  format:
-    name: format
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
+  checks:
+    name: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -215,7 +216,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          target: fmt-check
+          target: checks
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |
@@ -223,8 +224,8 @@ jobs:
           key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
       - name: Provision locked screen npm cache
         run: npm --prefix web/screen ci --offline=false
-      - name: format
-        run: make fmt-check
+      - name: checks
+        run: make checks
   lint-rust:
     name: lint-rust
     needs: [changes]
@@ -241,119 +242,6 @@ jobs:
           target: lint-rust
       - name: lint-rust
         run: make lint-rust
-  lint-shape:
-    name: lint-shape
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-shape
-      - name: lint-shape
-        run: make lint-shape
-  lint-deps:
-    name: lint-deps
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-deps
-      - name: lint-deps
-        run: make lint-deps
-  lint-rules:
-    name: lint-rules
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-rules
-      - name: lint-rules
-        run: make lint-rules
-  lint-scripts-web:
-    name: lint-scripts-web
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-scripts-web
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            ~/.npm
-          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
-      - name: Provision locked screen npm cache
-        run: npm --prefix web/screen ci --offline=false
-      - name: lint-scripts-web
-        run: make lint-scripts-web
-  lint-docs:
-    name: lint-docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-docs
-      - name: lint-docs
-        run: make lint-docs
-  lint-ci-parity:
-    name: lint-ci-parity
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-ci-parity
-      - name: lint-ci-parity
-        run: make lint-ci-parity
-  lint-self-tests:
-    name: lint-self-tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-self-tests
-      - name: lint-self-tests
-        run: make lint-self-tests
   test-unit:
     name: test-unit
     needs: [changes, test-unit-rust, test-unit-screen]
@@ -363,25 +251,10 @@ jobs:
     steps:
       - name: test-unit
         run: test '${{ needs.test-unit-rust.result }}' = success && test '${{ needs.test-unit-screen.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
-  test-contract:
-    name: test-contract
-    needs: [changes, build-host-workspace]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-contract
-      - name: test-contract
-        run: make test-contract
   test-sim-suites:
     name: test-sim-suites
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -431,7 +304,8 @@ jobs:
           if-no-files-found: error
   test-sim-host:
     name: test-sim-host
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -445,22 +319,6 @@ jobs:
           sim: 'true'
       - name: test-sim-host
         run: make test-sim-host
-  test-concurrency:
-    name: test-concurrency
-    needs: [changes, build-host-workspace]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-concurrency
-      - name: test-concurrency
-        run: make test-concurrency
   build-host:
     name: build-host
     needs: [changes, build-host-workspace, test-echo-install-parts]

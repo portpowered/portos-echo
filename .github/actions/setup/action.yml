@@ -54,9 +54,9 @@ runs:
             rust_save=true
             ;;
           *)
-            # The other gates only build xtask; they share one cache, which lint-shape saves.
+            # The other gates only build xtask; they share one cache, which the checks job saves.
             rust_group=xtask
-            if [ "$BUILD_TARGET" = lint-shape ]; then rust_save=true; fi
+            if [ "$BUILD_TARGET" = checks ]; then rust_save=true; fi
             ;;
         esac
         if [ -n "${family:-}" ]; then
@@ -109,13 +109,15 @@ runs:
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
       if: steps.codex.outputs.profile == ''
       with:
-        # The virtual workspace root is absent from rust-cache's package manifests.
-        key: ${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
         # One cache per group instead of one per job keeps the repository's cache under its
-        # limit, so the embedded build caches are not evicted.
+        # limit, so the embedded build caches are not evicted. With a shared key, rust-cache
+        # ignores its `key` input.
         shared-key: ${{ steps.codex.outputs.rust-group }}
-        # The pinned toolchain is in the key, independent of runner image rollouts.
-        add-rust-environment-hash-key: false
+        # Ends the key with a hash of the lockfile, manifests and compiler, so main saves a new
+        # entry when they change and a job restores the newest one of its group. Without it the
+        # key never changed, main never saved again, and every job rechecked all crates that had
+        # changed since the first save (lint-rust: 470 of 509).
+        add-rust-environment-hash-key: true
         save-if: ${{ steps.codex.outputs.rust-save == 'true' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
       if: steps.embedded-lookup.outputs.cache-hit != 'true' && steps.codex.outputs.idle != 'true'
@@ -158,23 +160,23 @@ runs:
         path: ${{ steps.codex.outputs.paths }}
         key: ${{ steps.embedded-cache.outputs.cache-primary-key }}
     - name: Shell tools
-      if: contains(fromJSON('["fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
+      if: contains(fromJSON('["checks","fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
       with:
         tool: shellcheck@0.11.0,shfmt@3.14.0
         fallback: none
     - name: Dependency checker
-      if: contains(fromJSON('["lint-deps","deps-fresh"]'), inputs.target)
+      if: contains(fromJSON('["checks","lint-deps","deps-fresh"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
       with:
         tool: cargo-deny@0.20.2
         fallback: none
     - name: Advisory database for offline gate
-      if: inputs.target == 'lint-deps'
+      if: contains(fromJSON('["checks","lint-deps"]'), inputs.target)
       shell: sh
       run: cargo deny fetch
     - name: Secret scanner
-      if: inputs.target == 'lint-rules'
+      if: contains(fromJSON('["checks","lint-rules"]'), inputs.target)
       shell: sh
       run: |
         directory=$(mktemp -d)
@@ -192,7 +194,7 @@ runs:
       if: contains(fromJSON('["test-unit-rust","test-unit-screen"]'), inputs.target)
       uses: ./.github/actions/screen-media
     - name: Documentation link checker
-      if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
+      if: contains(fromJSON('["checks","lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
       shell: sh
       run: |
         directory=$(mktemp -d)
@@ -201,12 +203,12 @@ runs:
         tar -xzf "$directory/lychee.tar.gz" -C "$directory" --strip-components=1 lychee-x86_64-unknown-linux-gnu/lychee
         sudo install "$directory/lychee" /usr/local/bin/lychee
     - name: Chromium sandbox user namespaces
-      if: runner.os == 'Linux' && contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
+      if: runner.os == 'Linux' && contains(fromJSON('["checks","lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
       shell: sh
       # Ubuntu AppArmor restricts the user namespaces Chromium's sandbox needs.
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - name: Documentation npm cache
-      if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
+      if: contains(fromJSON('["checks","lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
       shell: sh
       run: |
         npx --yes markdownlint-cli2@0.20.0 --version

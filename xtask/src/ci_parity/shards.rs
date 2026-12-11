@@ -77,7 +77,10 @@ pub(super) const ARMV7_DOWNLOAD: &str =
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
 // parts run in CI. The *_SHARD and part variables are empty unless a part names its partition.
-pub(super) const MAKE_SPLITS: [&str; 11] = [
+pub(super) const MAKE_SPLITS: [&str; 13] = [
+    // The short gates side by side, the two that install the page's npm packages one after the other.
+    "checks:\n\t$(MAKE) -k -j4 -O lint-shape lint-deps lint-rules lint-docs lint-ci-parity lint-self-tests checks-npm\n\n",
+    "checks-npm:\n\tstatus=0; $(MAKE) fmt-check || status=1; $(MAKE) lint-scripts-web || status=1; exit $$status\n",
     "NEXTEST_SHARD = $(if $(NEXTEST_PARTITION),--partition $(NEXTEST_PARTITION) --no-tests=pass)\n",
     "SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))\n",
     "test-unit: test-unit-rust test-unit-python test-unit-screen\n",
@@ -138,29 +141,19 @@ pub(super) const CHANGES: &str = "  changes:
 ";
 const FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.code != 'false'\n";
 const ARMV7_FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.armv7 != 'false'\n";
+// The warm host build runs only on main, which saves its cache; elsewhere the setup action would idle.
+const WARM_HOST: &str =
+    "    needs: [changes]\n    if: needs.changes.outputs.code != 'false' && github.ref == 'refs/heads/main'\n";
+// Host jobs wait for main's warm build, whatever its result, and start with `changes` everywhere else.
+const AFTER_WARM_HOST: &str =
+    "    needs: [changes, warm-embedded-host]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n";
 
-// Defer the short gates until `build-host-workspace` ends, whatever its result.
-pub(super) const DEFERRED: [&str; 7] = [
-    "format",
-    "lint-shape",
-    "lint-rules",
-    "lint-scripts-web",
-    "lint-ci-parity",
-    "test-contract",
-    "test-concurrency",
-];
-// Deferred gates that test code, which a documentation-only change skips.
-pub(super) const DEFERRED_CODE: [&str; 2] = ["test-contract", "test-concurrency"];
-
+// Every gate job starts at once: with the short gates in one job, the first wave fits the runners.
 pub(super) fn deferral(name: &str) -> &'static str {
     if name == "build-echo" {
         "    needs: [changes, warm-embedded-armv7]\n    if: ${{ !cancelled() && needs.changes.outputs.armv7 != 'false' }}\n"
     } else if name == "lint-rust" {
         FILTERED
-    } else if DEFERRED_CODE.contains(&name) {
-        "    needs: [changes, build-host-workspace]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n"
-    } else if DEFERRED.contains(&name) {
-        "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n"
     } else {
         ""
     }
@@ -192,9 +185,10 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
     });
     let needs = match id {
         "test-unit-rust" | "test-unit-screen" | "test-sim-suites" | "test-sim-host" | "build-host-workspace" => {
-            "    needs: [warm-embedded-host]\n"
+            AFTER_WARM_HOST
         }
-        "warm-embedded-host" | "test-echo-install-parts" => FILTERED,
+        "warm-embedded-host" => WARM_HOST,
+        "test-echo-install-parts" => FILTERED,
         "warm-embedded-armv7" => ARMV7_FILTERED,
         _ => "",
     };

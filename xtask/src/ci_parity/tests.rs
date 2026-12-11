@@ -126,7 +126,13 @@ fn sim_gates_run_their_whole_make_target_in_one_job() {
         (suites, "-k test-sim-suites", "-k test-sim-suites || true"),
         (suites, "        run: sh scripts/screen-chromium.sh\n", ""),
         (suites, "name: e2e-captions-evidence-", "name: other-evidence-"),
-        (suites, "needs: [warm-embedded-host]", "needs: [changes]"),
+        (suites, "needs: [changes, warm-embedded-host]", "needs: [changes]"),
+        (suites, "${{ !cancelled() && ", "${{ "),
+        (
+            suites,
+            "    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n",
+            "",
+        ),
         (host, "run: make test-sim-host", "run: make test-sim-host || true"),
         (host, "    timeout-minutes: 20\n", "    timeout-minutes: 15\n"),
     ] {
@@ -159,6 +165,12 @@ fn make_targets_of_split_gates_equal_their_parts() {
             "test-unit: test-unit-rust test-unit-python test-unit-screen",
             "test-unit: test-unit-rust",
         ),
+        (
+            "lint-ci-parity lint-self-tests checks-npm",
+            "lint-self-tests checks-npm",
+        ),
+        ("$(MAKE) -k -j4 -O lint-shape", "$(MAKE) -j4 -O lint-shape"),
+        ("|| status=1; exit $$status\n", "|| status=1; exit 0\n"),
         (
             "build-host: build-host-workspace test-echo-install",
             "build-host: build-host-workspace",
@@ -264,7 +276,7 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
 fn missing_extra_duplicate_and_reordered_gates_fail() {
     let (makefile, workflow) = fixture();
     for (input, diagnostic) in [
-        (makefile.replace("lint-shape ", ""), "missing gate lint-shape"),
+        (makefile.replacen("lint-rust ", "", 1), "missing gate lint-rust"),
         (format!("{makefile}ci: other\n"), "exactly one"),
         (
             makefile.replacen("build-host", "build-host surprise", 1),
@@ -275,16 +287,25 @@ fn missing_extra_duplicate_and_reordered_gates_fail() {
             "duplicate gate build-host",
         ),
         (
-            makefile.replace("test-unit test-contract", "test-contract test-unit"),
+            makefile.replace("test-unit test-sim-suites", "test-sim-suites test-unit"),
             "gate order differs",
+        ),
+        // test-unit-rust runs every test of these two Make targets, so they are not gates.
+        (
+            makefile.replacen("test-unit", "test-unit test-contract", 1),
+            "extra or unsupported gate test-contract",
+        ),
+        (
+            makefile.replacen("build-host", "test-concurrency build-host", 1),
+            "extra or unsupported gate test-concurrency",
         ),
     ] {
         assert_failure(&input, &workflow, diagnostic);
     }
-    let missing = workflow.replace(&job("lint-shape", "lint-shape"), "");
-    assert_failure(&makefile, &missing, "missing gate lint-shape");
-    let duplicate = format!("{workflow}{}", job("format", "fmt-check"));
-    assert_failure(&makefile, &duplicate, "duplicate gate format");
+    let missing = workflow.replace(&job("lint-rust", "lint-rust"), "");
+    assert_failure(&makefile, &missing, "missing gate lint-rust");
+    let duplicate = format!("{workflow}{}", job("checks", "checks"));
+    assert_failure(&makefile, &duplicate, "duplicate gate checks");
     let extra = format!("{workflow}{}", job("extra", "extra"));
     assert_failure(&makefile, &extra, "unsupported gate extra");
     // The owner suspended coverage on 2026-11-18; it is no longer a CI gate.
@@ -294,8 +315,8 @@ fn missing_extra_duplicate_and_reordered_gates_fail() {
         "extra or unsupported gate coverage",
     );
     let reordered = workflow.replace(
-        &(job("test-unit", "test-unit") + &job("test-contract", "test-contract")),
-        &(job("test-contract", "test-contract") + &job("test-unit", "test-unit")),
+        &(job("test-unit", "test-unit") + &job("test-sim-suites", "test-sim-suites")),
+        &(job("test-sim-suites", "test-sim-suites") + &job("test-unit", "test-unit")),
     );
     assert_failure(&makefile, &reordered, "gate order differs");
 }
@@ -303,8 +324,8 @@ fn missing_extra_duplicate_and_reordered_gates_fail() {
 fn unsupported_yaml_and_shell_fail_closed() {
     let (makefile, workflow) = fixture();
     for input in [
-        workflow.replace("run: make fmt-check", "run: make fmt-check || true"),
-        workflow.replace("    name: format", "    if: false\n    name: format"),
+        workflow.replace("run: make checks", "run: make checks || true"),
+        workflow.replace("    name: checks", "    if: false\n    name: checks"),
         workflow.replace("name: CI", "name: Other"),
         String::new(),
     ] {
@@ -402,27 +423,24 @@ fn shared_sim_provisioning_requires_each_exact_host_step() {
     }
 }
 #[test]
-fn deferred_gates_still_run_after_any_result_of_their_anchor() {
+fn short_gates_start_at_once_in_one_job() {
     let (_, workflow) = fixture();
-    for name in shards::DEFERRED {
-        let block = job(name, GATES.iter().find(|(gate, _)| *gate == name).unwrap().1);
-        let needs = block.lines().find(|line| line.starts_with("    needs: ")).unwrap();
-        let condition = block.lines().find(|line| line.starts_with("    if: ")).unwrap();
-        for (from, to) in [
-            (format!("{condition}\n"), String::new()),
-            ("!cancelled()".into(), "success()".into()),
-            ("build-host-workspace]".into(), "test-unit]".into()),
-            (format!("{needs}\n"), String::new()),
-        ] {
-            assert_job_rejected(&workflow, &block, &block.replace(&from, &to), name);
-        }
+    for name in ["checks", "lint-rust"] {
+        let block = gate_job(name);
+        let deferred = block.replace(
+            "    runs-on:",
+            "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n    runs-on:",
+        );
+        assert_job_rejected(&workflow, &block, &deferred, name);
     }
-    let lint = job("lint-rust", "lint-rust");
-    let deferred = lint.replace(
-        "    runs-on:",
-        "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n    runs-on:",
-    );
-    assert_job_rejected(&workflow, &lint, &deferred, "lint-rust");
+    let checks = gate_job("checks");
+    for (from, to) in [
+        ("run: make checks\n", "run: make lint-docs\n"),
+        ("    timeout-minutes: 15\n", "    timeout-minutes: 10\n"),
+        ("        run: npm --prefix web/screen ci --offline=false\n", ""),
+    ] {
+        assert_job_rejected(&workflow, &checks, &checks.replace(from, to), "checks");
+    }
 }
 fn gate_job(name: &str) -> String {
     job(name, GATES.iter().find(|(gate, _)| *gate == name).unwrap().1)
@@ -443,10 +461,13 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
     }
     let skip = "needs.changes.outputs.code != 'false'";
     let [host, armv7] = shards::warm_builds().map(|(_, block)| block);
-    let mut code_jobs = vec![host, shards::part("test-echo-install-parts")];
-    for name in shards::DEFERRED_CODE.iter().chain(&["lint-rust"]) {
-        code_jobs.push(gate_job(name));
-    }
+    // Only main runs the warm host build, which saves its cache; a pull request's would idle.
+    let main_only = " && github.ref == 'refs/heads/main'";
+    assert!(evaluate(&makefile, &workflow.replace(&host, &host.replace(main_only, ""))).is_err());
+    let mut code_jobs = vec![host, gate_job("lint-rust")];
+    code_jobs.extend(["test-sim-suites", "test-sim-host"].map(|gate| shards::single(gate).unwrap()));
+    code_jobs.extend(["test-echo-install-parts", "test-unit-rust"].map(shards::part));
+    code_jobs.extend(["test-unit-screen", "build-host-workspace"].map(shards::part));
     for block in &code_jobs {
         assert!(block.contains(skip), "{block}");
         assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
@@ -460,16 +481,7 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
             assert!(evaluate(&makefile, &changed).is_err());
         }
     }
-    for name in [
-        "format",
-        "lint-docs",
-        "lint-deps",
-        "lint-rules",
-        "lint-shape",
-        "lint-ci-parity",
-    ] {
-        assert!(!gate_job(name).contains("changes"), "{name} always runs");
-    }
+    assert!(!gate_job("checks").contains("changes"), "checks always runs");
     for (from, to) in [
         (
             "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",

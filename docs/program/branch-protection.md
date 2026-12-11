@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 10
 status: owner action requested after the CI pull request merges
 ---
 
@@ -10,20 +10,11 @@ status: owner action requested after the CI pull request merges
 After this change merges, the owner must protect `main` with pull requests required,
 these exact GitHub Actions check names required, and branches up to date before merge:
 
-- `format`
+- `checks`
 - `lint-rust`
-- `lint-shape`
-- `lint-deps`
-- `lint-rules`
-- `lint-scripts-web`
-- `lint-docs`
-- `lint-ci-parity`
-- `lint-self-tests`
 - `test-unit`
-- `test-contract`
 - `test-sim-suites`
 - `test-sim-host`
-- `test-concurrency`
 - `build-host`
 
 Require the GitHub Actions app as the status source. Apply protections to administrators,
@@ -34,21 +25,22 @@ The owner proves that a red required check prevents merging after protection is 
 This document requests settings; it does not apply them.
 
 Each required check in `.github/workflows/ci.yml` has one corresponding Make target.
-`make ci` executes all 16 targets in the same order, enforced by `cargo xtask ci-parity`.
+`make ci` executes all 7 targets in the same order, enforced by `cargo xtask ci-parity`.
 Four slow gates (`test-unit`, `test-sim-suites`, `test-sim-host`, `build-host`) run as parallel
 part jobs, which split their Make target into prerequisite targets or nextest partitions; the job
 named after the gate passes only when every part passed. The part jobs (`test-unit-rust`,
 `test-unit-screen`, `test-sim-scenarios` (scenarios and components), `test-sim-bridge`,
 `test-sim-host K/2`, `build-host-workspace`, `test-echo-install K/2`) are not required checks
 themselves. Each part job builds its test binaries once, so a gate is split only where its tests,
-not its build, take the time (owner, 2026-12-04: least total compute first). The free plan runs at
-most 20 jobs at once, so seven short gates (`format`, `lint-shape`, `lint-rules`,
-`lint-scripts-web`, `lint-ci-parity`, `test-contract`, `test-concurrency`) start when
-`build-host-workspace` ends, whatever its result.
+not its build, take the time (owner, 2026-12-04: least total compute first). The short gates run
+in one `checks` job (`make checks`): `fmt-check`, `lint-shape`, `lint-deps`, `lint-rules`,
+`lint-scripts-web`, `lint-docs`, `lint-ci-parity` and `lint-self-tests`, side by side, each run
+even when another fails. `test-contract` and `test-concurrency` are not CI gates: `test-unit-rust`
+runs every test they run.
 A new push to a pull request cancels the run for its superseded head. A pull request that
 changes only files under `docs/` skips the Rust, simulation and Echo jobs: a skipped job reports
 as passing, and each split gate passes when a `changes` job found only documentation. The
-documentation, rule, shape, dependency, format and parity gates always run. Pushes to `main`
+`checks` job always runs. Pushes to `main`
 always run every job.
 `make lint` also runs parity and both existing lint self-tests.
 Local execution needs the tools pinned in `.github/actions/setup/action.yml`, GNU Make,
