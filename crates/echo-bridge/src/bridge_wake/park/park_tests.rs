@@ -182,6 +182,9 @@ async fn concurrent_watch_results_share_one_reopened_call() {
     fixture.timers.poll(&fixture.voice);
     assert_eq!(fixture.rows("watch.fired").len(), 2);
 
+    let deliveries = fixture.timers.run(&fixture.voice);
+    tokio::pin!(deliveries);
+    assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
     let resume = async {
         let start = fixture.voice.next_start().await;
         let owner = start.owner.as_ref().unwrap();
@@ -195,13 +198,23 @@ async fn concurrent_watch_results_share_one_reopened_call() {
         tokio::task::yield_now().await;
         assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
 
-        let mut call = CallInbox::new(fixture.voice.live_wakes());
-        call.bind(true);
         fixture.trace.tool_run(Some("run-2")).unwrap();
         fixture.voice.resumed(AssistantState::Thinking).unwrap();
         start.refuse(Reply::StartSession(
             echo_contracts::endpoint::StartSessionReply::admitted(&id, AssistantState::Thinking),
         ));
+        // The timer owner can process the start receipt while the live call is still opening its run.
+        assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
+        assert_eq!(
+            fixture.rows("wake.dropped"),
+            Vec::<Value>::new(),
+            "second watch before bind"
+        );
+        assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
+
+        let mut call = CallInbox::new(fixture.voice.live_wakes());
+        call.bind(true);
+        assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
         let pending = tokio::time::timeout(Duration::from_secs(1), call.recv()).await.unwrap();
         assert!(pending.wake.text.contains("watch \"Second\""));
         assert_eq!(pending.wake.params.as_ref().unwrap()["fired"], json!({"timedOut":true}));
@@ -212,10 +225,7 @@ async fn concurrent_watch_results_share_one_reopened_call() {
         assert_eq!(rows[0]["session_id"], fixture.id);
         assert_eq!(rows[0]["run_id"], "run-2");
     };
-    tokio::select! {
-        () = fixture.timers.run(&fixture.voice) => unreachable!("the timer owner is still serving"),
-        () = resume => {}
-    }
+    resume.await;
 }
 
 #[tokio::test(start_paused = true)]
