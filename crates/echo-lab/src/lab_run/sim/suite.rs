@@ -53,6 +53,7 @@ pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
                         | "m6-emotion"
                         | "m7-muse"
                         | super::session::audio::ID
+                        | super::session::photo_edit::ID
                         | super::session::wake::ID
                         | super::session::wake_live::ID
                         | super::production::wifi::ID
@@ -162,6 +163,7 @@ fn scenario_command(bridge: &Path, name: &str, scenario: &serde_json::Value) -> 
                     | "m6-emotion"
                     | "m7-muse"
                     | super::session::audio::ID
+                    | super::session::photo_edit::ID
                     | super::session::wake::ID
                     | super::session::wake_live::ID
                     | super::production::wifi::ID
