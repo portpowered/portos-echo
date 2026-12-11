@@ -109,6 +109,7 @@ impl Timers {
             self.0.loop_max.min(Duration::from_secs(u64::from(minutes) * 60))
         });
         tool_result(self.modify(|schedule, now, instant| {
+            self.retire_loops(schedule, instant);
             let Some(session) = self.world().loop_session(token) else {
                 return Ok(no_session());
             };

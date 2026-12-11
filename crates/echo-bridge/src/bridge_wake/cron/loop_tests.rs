@@ -452,7 +452,7 @@ mod cloud {
 
     #[tokio::test(start_paused = true)]
     async fn loop_condition_in_flight_cannot_outlive_cap() {
-        let (conditions, fake) = reader([Status::Pending]);
+        let (conditions, fake) = reader([Status::Pending, Status::Pending]);
         let stops = fixture_with(
             |_| conditions,
             async |_, timers, voice, port, inbox| {
@@ -463,9 +463,17 @@ mod cloud {
                 advance(Duration::from_secs(15)).await;
                 let mut read = timers.start_conditions().pop().unwrap();
                 assert!(futures_util::poll!(&mut read).is_pending());
-                advance(Duration::from_secs(20)).await;
+                advance(Duration::from_secs(14)).await;
                 assert!(timers.start_conditions().is_empty());
-                advance(Duration::from_secs(25)).await;
+                advance(Duration::from_secs(1)).await;
+                let (id, timed_out) = read.await.unwrap();
+                timers.condition_read(&voice, &id, timed_out);
+                assert!(!inbox.pending());
+                assert!(port.loop_hold().is_some());
+                advance(Duration::from_secs(20)).await;
+                let mut read = timers.start_conditions().pop().unwrap();
+                assert!(futures_util::poll!(&mut read).is_pending());
+                advance(Duration::from_secs(10)).await;
                 timers.poll(&voice);
                 assert_eq!(port.loop_hold(), None);
                 assert!(read.await.is_none());
@@ -474,7 +482,7 @@ mod cloud {
             },
         )
         .await;
-        assert_eq!(*fake.reads.lock().unwrap(), ["task_1"]);
+        assert_eq!(*fake.reads.lock().unwrap(), ["task_1"; 2]);
         assert_eq!(stops, [("w_1".into(), "cap".into())]);
     }
 }
