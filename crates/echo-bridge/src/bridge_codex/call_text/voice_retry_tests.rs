@@ -82,6 +82,7 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
     let path = directory.path().join("trace");
     let trace = Trace::open(&path, "api_key").unwrap();
     let timers = quiet_timer_fixture(&trace, directory.path()).await;
+    let mut screen = timers.screen_wakes();
     let saved = directory.path().join("cron/wakes.json");
     let admission = Admission::default();
     admission.observe(&ServeNotice::Ready).unwrap();
@@ -113,7 +114,10 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
     };
     let (closed, items) = scope(Some((timers, &admission)), async {
         let result = tokio::join!(client, quiet_call_items(&mut server));
-        tokio::task::yield_now().await;
+        timeout(Duration::from_secs(1), screen.wait_for(|wakes| wakes.timers.is_empty()))
+            .await
+            .unwrap()
+            .unwrap();
         result
     })
     .await;
@@ -127,6 +131,11 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
         items,
         json!([{"role":"developer","text":"Live prompt"},{"role":"user","text":text}])
     );
+    assert_quiet_timer_trace(&path);
+    assert_eq!(timer_entries(&saved), json!([]));
+}
+
+fn assert_quiet_timer_trace(path: &std::path::Path) {
     let rows = std::fs::read_to_string(path).unwrap();
     let outcomes = rows
         .lines()
@@ -147,7 +156,6 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
             json!(["wake.delivered", "timer", null, "start"])
         ]
     );
-    assert_eq!(timer_entries(&saved), json!([]));
     assert_eq!(rows.matches("call.response_requested").count(), 0);
     assert!(!rows.contains("Timer \"Tea\" is done."));
 }
