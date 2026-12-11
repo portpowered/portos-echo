@@ -1,6 +1,3 @@
-[test-groups.echo-lab-process-heavy]
-max-threads = 2
-
 # Keep the existing Codex operator cases serial. Trace and grant cases use
 # their own temporary homes and ephemeral loopback listeners and can run in parallel.
 [test-groups.bridge-codex-operator]
@@ -14,10 +11,6 @@ max-threads = 1
 [profile.ci]
 retries = 0
 slow-timeout = { period = "30s", terminate-after = 1, grace-period = "0s" }
-
-[[profile.ci.overrides]]
-filter = 'package(=echo-lab) & (binary(=probe_cli) | binary(=run_cli))'
-test-group = 'echo-lab-process-heavy'
 
 [[profile.ci.overrides]]
 filter = '''
