@@ -145,16 +145,6 @@ impl EmoteArt {
         }
     }
 
-    /// How long one pass of the current definition of `name` lasts: a saved
-    /// emote, else a built-in; none for a name neither holds.
-    #[must_use]
-    pub fn length_ms(&self, name: &str) -> Option<u32> {
-        match self.library() {
-            Some(library) => library.current(name).map(|(emote, _)| emote.duration_ms()),
-            None => builtin::named(name).map(Emote::duration_ms),
-        }
-    }
-
     fn in_library(&self, name: &str) -> bool {
         builtin::named(name).is_some() || self.shelf.names.borrow().contains(name)
     }

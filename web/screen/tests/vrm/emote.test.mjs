@@ -6,6 +6,7 @@ import {
     compile,
     ease,
     envelope,
+    lead,
     mixNumber,
     readEmote,
     sample,
@@ -77,6 +78,21 @@ test("an empty keyframe is the state pose on every channel", () => {
     // A null end resolves to the state's own value.
     near(mixNumber(end.expressions.get("sad"), 0.2, 1), 0.2);
     near(mixNumber(sample(tracks, 500).expressions.get("sad"), 0.2, 0.5), 0.5);
+});
+
+test("an emote leads off the pose under it at its first keyframe that names a channel", () => {
+    // The emote it replaced holds under it this long: a count never drops
+    // to the state pose between two fingers.
+    const peace = { right: "peace" };
+    const count = emote([
+        { t_ms: 0 },
+        { t_ms: 350, hands: peace },
+        { t_ms: 1500 },
+    ]);
+    assert.equal(lead(count), 350);
+    // At least the blend-in, even when it names a channel at once.
+    assert.equal(lead(emote([{ t_ms: 0, hands: peace }, { t_ms: 900 }])), 200);
+    assert.equal(lead(emote([{ t_ms: 0 }, { t_ms: 900 }])), 200);
 });
 
 test("a looping emote repeats; a held one keeps its last keyframe", () => {

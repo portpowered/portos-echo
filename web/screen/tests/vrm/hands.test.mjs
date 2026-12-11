@@ -1,4 +1,4 @@
-// Every built-in gesture's raised hand, and every idle variation's, stays in the
+// Every built-in gesture's hand, and every idle variation's, stays in the
 // VTuber bust: the wrist and each fingertip of every keyframe, on the 16:10
 // page, idle, speaking and listening (which zooms in), on a generated figure
 // as VRM 1.0 and as VRM 0.x.
@@ -30,8 +30,6 @@ const beats = { nod() {}, turn() {}, pulse() {}, brow() {}, blink() {} };
 const tips = ["Index", "Middle", "Ring", "Little", "Thumb"];
 // Inside the frame with a little room: |x| and |y| in clip space.
 const EDGE = 0.95;
-// An upper arm hanging at her side: lowered 70 degrees or more, not swung.
-const atSide = ([, y, z]) => Math.abs(z) >= 70 && Math.abs(y) < 10;
 
 // The machine's parameters once a state has settled, on a fake 30 fps clock.
 function settled(state) {
@@ -92,11 +90,7 @@ for (const version of ["1.0", "0.0"]) {
                     vrm.humanoid.update();
                     vrm.scene.updateMatrixWorld(true);
                     for (const side of ["left", "right"]) {
-                        const arm = pose.bones[`${side}UpperArm`];
-                        // An arm lowered to her side, as count_to_ten parks
-                        // her left before it rises, is below the bust like
-                        // the rest pose's.
-                        if (!arm || atSide(arm)) continue;
+                        if (!pose.bones[`${side}UpperArm`]) continue;
                         const points = { wrist: at(`${side}Hand`) };
                         for (const f of tips) {
                             const end = at(`${side}${f}Distal`);

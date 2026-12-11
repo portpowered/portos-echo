@@ -17,6 +17,7 @@ import { frameBust, nodShape, type Figure } from "./util";
 import {
     BLEND_OUT_MS,
     compile,
+    lead,
     readEmote,
     sample,
     setsBlink,
@@ -73,8 +74,15 @@ export function mount(options: VrmOptions): VrmCharacter {
     let simT = 0;
     let frames = 0;
     let show: Show | undefined;
-    // The show a new emotion replaced, blending out under it.
+    // The show a new emotion replaced. It holds under the new one until that
+    // one leaves the pose under it (`lead`), then blends out: a run of emotes,
+    // such as a count, never drops to the state pose between two of them.
     let fading: Show | undefined;
+    // Let the held show blend out, starting `after` ms from now.
+    const release = (after = 0) => {
+        if (fading && fading.end === undefined)
+            fading.end = simT - fading.start + after + BLEND_OUT_MS;
+    };
     const loading = new AbortController();
     const sm = new StateMachine(options.seed ?? 1, {
         nod: (t, amp, dur, delay = 0) =>
@@ -309,13 +317,18 @@ export function mount(options: VrmOptions): VrmCharacter {
             });
             if (response.status !== 200) throw new Error("emote");
             const emote = readEmote(await response.json());
-            if (!emote || show !== current) return;
+            if (show !== current) return;
+            if (!emote) throw new Error("emote");
             current.tracks = compile(emote);
             current.start = simT;
+            release(lead(emote));
             bounce.emote(simT, current.name);
         } catch {
             // The state pose stays.
-            if (show === current) show = undefined;
+            if (show === current) {
+                show = undefined;
+                release();
+            }
         }
     }
 
@@ -327,13 +340,15 @@ export function mount(options: VrmOptions): VrmCharacter {
             if (show && name === show.name) return;
             if (show && !show.tracks) show.request.abort();
             else if (show) {
-                show.end = simT - show.start + BLEND_OUT_MS;
+                release();
                 fading = show;
             }
             show = undefined;
             bounce.emote(simT, undefined);
-            if (!name) return;
-            if (!/^[a-z][a-z0-9_]{0,31}$/.test(name)) return;
+            if (!name || !/^[a-z][a-z0-9_]{0,31}$/.test(name)) {
+                release();
+                return;
+            }
             const next: Show = {
                 name,
                 start: simT,

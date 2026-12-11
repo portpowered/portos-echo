@@ -1,7 +1,8 @@
 //! T3: `show_emotion` is offered with a served screen, projects a face the
 //! pack draws through the presentation, skips a face the pack has no clip
 //! for, refuses what it cannot show as a tool error, clamps its duration and
-//! traces the name with the duration asked for and the one shown.
+//! traces the name with the duration asked for and the one shown. A call with
+//! `steps` shows each face at its turn until a later call or a clear.
 use super::*;
 use echo_agent_api::ToolHost;
 use echo_config::{BridgeConfig, ScreenConfig};
@@ -58,10 +59,22 @@ fn rows(trace: &std::path::Path, event: &str) -> Vec<Value> {
 }
 
 fn angry() -> UiState {
+    face("angry")
+}
+
+fn face(name: &str) -> UiState {
     UiState::Emotion {
-        name: "angry".into(),
+        name: name.into(),
         frame_ms: 0,
         frames: vec![],
+    }
+}
+
+/// Paused time moves to `ms` later; the sequence's timer task gets to run.
+async fn after(ms: u64) {
+    tokio::time::advance(Duration::from_millis(ms)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
     }
 }
 
@@ -78,10 +91,16 @@ fn t3_show_emotion_spec_names_any_emote_and_bounds_the_duration() {
     assert_eq!(
         spec.input_schema,
         json!({"type":"object","properties":{
-                "name":{"type":"string","description":"An emote's name. Built in: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink, thinking, wave, nod, shake_head, thumbs_up, one, two, three, four, five, six, seven, eight, nine, ten, count_to_ten, rock, paper, scissors, middle_finger. list_emotes also lists those saved on this Echo."},
+                "name":{"type":"string","description":"An emote's name. Built in: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink, thinking, wave, nod, shake_head, thumbs_up, one, two, three, four, five, six, seven, eight, nine, ten, rock, paper, scissors, middle_finger. list_emotes also lists those saved on this Echo."},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
-                    "description":"Milliseconds the face shows, 500 to 8000; default 4000, or the emote's own length when longer."}},
-            "required":["name"],"additionalProperties":false})
+                    "description":"Milliseconds the face shows, 500 to 8000; default 4000."},
+                "steps":{"type":"array","minItems":2,"maxItems":12,
+                    "description":"Instead of name: faces shown one after another, such as counting on her fingers or a short routine. Pick the emote for each step and how long it shows, 500 to 8000 ms; at most 20000 ms in all. A later call stops the rest.",
+                    "items":{"type":"object","properties":{
+                            "name":{"type":"string","description":"An emote's name, as for name."},
+                            "duration_ms":{"type":"integer","minimum":500,"maximum":8000}},
+                        "required":["name","duration_ms"],"additionalProperties":false}}},
+            "additionalProperties":false})
     );
     let names: Vec<_> = Faces::specs().map(|spec| spec.name).collect();
     assert_eq!(names, TOOLS);
@@ -157,24 +176,118 @@ async fn t3_show_emotion_clamps_its_duration_into_the_cap() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn t3_show_emotion_by_default_plays_a_long_emote_to_its_end() {
-    let root = tempfile::tempdir().unwrap();
-    let (send, _states) = mpsc::channel(8);
-    let faces = Faces::new(
-        Presentation::new(Some(send)),
-        Trace::open(&root.path().join("trace"), "api_key").unwrap(),
-        Art::Pack(echo_screen_server::EmoteArt::fixed(&[], true, None)),
+async fn t3_show_emotion_steps_show_each_face_at_its_turn() {
+    // Owner, 2026-12-11: the agent picks a face for each step and times it.
+    let mut world = world();
+    let steps = json!({"steps":[
+        {"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":700},{"name":"happy","duration_ms":60_000}]});
+    let result = world.faces.call(&steps).await;
+    assert_eq!(
+        result.content,
+        json!({"shown":["angry","sad","happy"],"duration_ms":9700,"capped":true})
     );
-    // count_to_ten lasts 8000 ms; a short gesture keeps the 4000 ms default,
-    // and a duration the call names wins.
-    for (args, duration) in [
-        (json!({"name":"count_to_ten"}), 8000),
-        (json!({"name":"one"}), 4000),
-        (json!({"name":"count_to_ten","duration_ms":2000}), 2000),
-    ] {
-        let shown = faces.call(&args).await.content;
-        assert_eq!(shown["duration_ms"], duration, "{args}");
+    assert_eq!(world.states.try_recv().unwrap(), angry());
+    after(999).await;
+    assert!(world.states.try_recv().is_err());
+    after(1).await;
+    // The next step replaces the face before its own deadline: no drop between.
+    world.presentation.expire_emotion().unwrap();
+    assert_eq!(world.states.try_recv().unwrap(), face("sad"));
+    assert!(world.states.try_recv().is_err());
+    after(700).await;
+    assert_eq!(world.states.try_recv().unwrap(), face("happy"));
+    after(7999).await;
+    world.presentation.expire_emotion().unwrap();
+    assert!(world.states.try_recv().is_err());
+    after(1).await;
+    world.presentation.expire_emotion().unwrap();
+    assert_eq!(world.states.try_recv().unwrap(), ready());
+    let shown: Vec<_> = rows(&world.trace, "emotion.shown")
+        .iter()
+        .map(|row| {
+            json!([
+                row["name"],
+                row["step"],
+                row["at_ms"],
+                row["duration_ms"],
+                row["requested_ms"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            json!(["angry", 0, 0, 1000, 1000]),
+            json!(["sad", 1, 1000, 700, 700]),
+            json!(["happy", 2, 1700, 8000, 60_000]),
+        ]
+    );
+    assert_eq!(
+        rows(&world.trace, "emotion.sequence")[0]["steps"],
+        json!([{"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":700},{"name":"happy","duration_ms":8000}])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_a_later_call_or_a_clear_stops_the_rest_of_a_sequence() {
+    let steps = json!({"steps":[{"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":1000}]});
+    for later in ["call", "clear"] {
+        let mut world = world();
+        world.faces.call(&steps).await;
+        assert_eq!(world.states.try_recv().unwrap(), angry());
+        after(500).await;
+        if later == "call" {
+            world.faces.call(&json!({"name":"happy"})).await;
+            assert_eq!(world.states.try_recv().unwrap(), face("happy"));
+        } else {
+            assert!(world.faces.clear());
+            assert_eq!(world.states.try_recv().unwrap(), ready());
+        }
+        after(1000).await;
+        assert!(world.states.try_recv().is_err(), "{later}");
+        assert!(
+            rows(&world.trace, "emotion.shown")
+                .iter()
+                .all(|row| row["name"] != "sad")
+        );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_show_emotion_refuses_a_bad_sequence_before_any_face() {
+    let mut world = world();
+    let step = |name: &str| json!({"name":name,"duration_ms":1000});
+    for (args, error) in [
+        (json!({"steps":[step("angry"), step("smug")]}), "unknown_emotion"),
+        (
+            json!({"steps":[step("angry"), {"name":"sad","duration_ms":8000}, {"name":"happy","duration_ms":8000}, {"name":"love","duration_ms":8000}]}),
+            "sequence_too_long",
+        ),
+        (json!({"steps":[step("angry")]}), "invalid_arguments"),
+        (json!({"steps":vec![step("angry"); 13]}), "invalid_arguments"),
+        (json!({"steps":[step("angry"), {"name":"sad"}]}), "invalid_arguments"),
+        (
+            json!({"steps":[step("angry"), step("sad")],"name":"happy"}),
+            "invalid_arguments",
+        ),
+        (
+            json!({"steps":[step("angry"), step("sad")],"duration_ms":1000}),
+            "invalid_arguments",
+        ),
+        (json!({"steps":"angry"}), "invalid_arguments"),
+    ] {
+        let result = world.faces.call(&args).await;
+        assert!(result.is_error, "{args}");
+        assert_eq!(result.content, json!({ "error": error }), "{args}");
+    }
+    assert!(world.states.try_recv().is_err());
+    // A step the pack cannot draw skips the whole sequence, as one face would.
+    let result = world
+        .faces
+        .call(&json!({"steps":[step("angry"), step("sleepy")]}))
+        .await;
+    assert_eq!(result.content, json!({"skipped":"sleepy","reason":"no_art"}));
+    assert!(world.states.try_recv().is_err());
 }
 
 #[tokio::test(start_paused = true)]

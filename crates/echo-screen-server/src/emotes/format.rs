@@ -166,12 +166,6 @@ impl Emote {
         &self.description
     }
 
-    /// The length of one pass, in milliseconds.
-    #[must_use]
-    pub fn duration_ms(&self) -> u32 {
-        self.duration_ms
-    }
-
     /// How many keyframes it has.
     #[must_use]
     pub fn keyframes(&self) -> usize {

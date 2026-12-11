@@ -18,10 +18,19 @@ SESSION_TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {
          'name': {'type': 'string', 'description': "An emote's name. Built in: happy, sad, angry, surprised, laughing, "
                   'love, confused, sleepy, wink, thinking, wave, nod, shake_head, thumbs_up, one, two, three, four, '
-                  'five, rock, paper, scissors, middle_finger. list_emotes also lists those saved on this Echo.'},
+                  'five, six, seven, eight, nine, ten, rock, paper, scissors, middle_finger. list_emotes also lists '
+                  'those saved on this Echo.'},
          'duration_ms': {'type': 'integer', 'minimum': 500, 'maximum': 8000,
-                         'description': 'Milliseconds the face shows, 500 to 8000; default 4000.'}},
-                     'required': ['name'], 'additionalProperties': False}},
+                         'description': 'Milliseconds the face shows, 500 to 8000; default 4000.'},
+         'steps': {'type': 'array', 'minItems': 2, 'maxItems': 12,
+                   'description': 'Instead of name: faces shown one after another, such as counting on her fingers '
+                                  'or a short routine. Pick the emote for each step and how long it shows, 500 to '
+                                  '8000 ms; at most 20000 ms in all. A later call stops the rest.',
+                   'items': {'type': 'object', 'properties': {
+                       'name': {'type': 'string', 'description': "An emote's name, as for name."},
+                       'duration_ms': {'type': 'integer', 'minimum': 500, 'maximum': 8000}},
+                             'required': ['name', 'duration_ms'], 'additionalProperties': False}}},
+                     'additionalProperties': False}},
     # The emote library tools follow show_emotion (ADR 0054).
     {'name': 'list_emotes',
      'description': 'List the emotes show_emotion can play, with what each looks like, and the rules '
@@ -72,6 +81,11 @@ def function_tools(tools):
     session['extend_session']['seconds'].pop('minimum')
     session['show_emotion']['duration_ms'].pop('minimum')
     session['show_emotion']['duration_ms'].pop('maximum')
+    steps = session['show_emotion']['steps']
+    steps.pop('minItems')
+    steps.pop('maxItems')
+    steps['items']['properties']['duration_ms'].pop('minimum')
+    steps['items']['properties']['duration_ms'].pop('maximum')
     return expected + [{'type': 'web_search', 'external_web_access': True}]
 
 
