@@ -13,6 +13,7 @@ async fn pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) {
 }
 
 mod connection_tests;
+mod image_tests;
 mod service_tier_tests;
 mod trace_tests;
 
