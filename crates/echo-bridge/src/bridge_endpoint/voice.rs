@@ -58,7 +58,7 @@ struct Session {
 }
 
 #[derive(Clone)]
-pub(super) struct Ended {
+pub(crate) struct Ended {
     session: Session,
     reason: EndedReason,
     at: std::time::SystemTime,
@@ -130,7 +130,7 @@ impl Voice {
         self.speaker.scope(client, &self.state, work).await
     }
 
-    pub(super) fn terminal(&self) -> broadcast::Receiver<Ended> {
+    pub(crate) fn terminal(&self) -> broadcast::Receiver<Ended> {
         self.ended.subscribe()
     }
 

@@ -30,6 +30,7 @@ fn committed_example_loads_with_all_expected_values() {
         audio: echo_config::AudioConfig::default(),
         clock: echo_config::ClockConfig::default(),
         voice: echo_config::VoiceConfig::default(),
+        wakes: echo_config::WakesConfig::default(),
         trace: echo_config::TraceConfig::default(),
         portos_endpoint: echo_config::PortosEndpoint::default(),
         camera: echo_config::CameraConfig::default(),

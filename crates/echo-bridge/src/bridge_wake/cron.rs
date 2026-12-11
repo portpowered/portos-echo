@@ -1,0 +1,185 @@
+//! The generation's timer owner. World decides when to wake it and authorizes
+//! each delivery, while the inbox owns live and idle admission.
+#[cfg(test)]
+mod tests;
+mod timer_tool;
+
+pub(crate) use timer_tool::{SET_TIMER, timer_spec};
+
+use super::{Wake, WakeInbox, WakeMode, WakeOrigin};
+use crate::{bridge_endpoint::voice::Voice, bridge_trace::Trace, bridge_world::Controller};
+use echo_config::BridgeConfig;
+use echo_core_api::{TimersCommand, TimersEvent};
+use echo_svc_cron::{ArmedBy, Cron, CronError, Due, FileStore, Limits, Scope};
+use futures_util::{StreamExt as _, stream::FuturesUnordered};
+use jiff::{Timestamp, tz::TimeZone};
+use std::{
+    future::Future,
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, SystemTime},
+};
+use tokio::{sync::watch, time::Instant};
+
+#[derive(Clone)]
+pub(crate) struct Timers(Arc<State>);
+
+struct State {
+    entries: Mutex<Result<Cron<FileStore>, CronError>>,
+    trace: Trace,
+    zone: TimeZone,
+    /// Captured when the owner starts, so tool tasks use the same fake clock.
+    clock: Option<(SystemTime, Instant)>,
+}
+
+impl Timers {
+    pub(crate) fn configured(config: &BridgeConfig, trace: &Trace) -> Option<Self> {
+        let private = crate::bridge_state::private_dir()?;
+        let limits = Limits {
+            max_durable: config.wakes.max_durable,
+            max_session: config.wakes.max_session,
+            min_period: Duration::from_secs(u64::from(config.wakes.min_period_seconds)),
+        };
+        let zone = config
+            .codex
+            .time_zone
+            .as_deref()
+            .and_then(|name| TimeZone::get(name).ok());
+        let clock = crate::bridge_time::SIM_TIME.try_with(|anchor| *anchor).ok().flatten();
+        Some(Self::open(
+            &private,
+            trace,
+            limits,
+            zone.unwrap_or_else(TimeZone::system),
+            clock,
+        ))
+    }
+
+    fn open(
+        private: &Path,
+        trace: &Trace,
+        limits: Limits,
+        zone: TimeZone,
+        clock: Option<(SystemTime, Instant)>,
+    ) -> Self {
+        Self(Arc::new(State {
+            entries: Mutex::new(Cron::load(FileStore::new(private), limits)),
+            trace: trace.clone(),
+            zone,
+            clock,
+        }))
+    }
+
+    fn world(&self) -> Arc<Controller> {
+        self.0.trace.world()
+    }
+
+    fn change<T>(
+        &self,
+        operation: impl FnOnce(&mut Cron<FileStore>, Timestamp) -> Result<T, CronError>,
+    ) -> Result<T, CronError> {
+        let mut entries = self.0.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let cron = entries.as_mut().map_err(|error| *error)?;
+        let time = self.0.clock.map_or_else(crate::bridge_time::now, |(epoch, start)| {
+            epoch.checked_add(start.elapsed()).unwrap_or(epoch)
+        });
+        let now = Timestamp::try_from(time).map_err(|_| CronError::Store)?;
+        let instant = Instant::now();
+        let result = operation(cron, now);
+        let deadline = cron.next_due().and_then(|due| {
+            let wait = if due > now {
+                due.duration_since(now).unsigned_abs()
+            } else {
+                Duration::ZERO
+            };
+            let wait = if result.as_ref().err() == Some(&CronError::Store) {
+                wait.max(Duration::from_secs(1))
+            } else {
+                wait
+            };
+            instant.checked_add(wait)
+        });
+        self.world().set_timer_deadline(deadline);
+        result
+    }
+
+    fn due(&self) -> Vec<Due> {
+        self.change(Cron::take_due).unwrap_or_else(|_| {
+            let _ = self
+                .0
+                .trace
+                .clone()
+                .record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
+            Vec::new()
+        })
+    }
+
+    fn end_session(&self) {
+        if self.world().timer_event(TimersEvent::SessionEnded) == Some(TimersCommand::CancelSession) {
+            let _ = self.change(|cron, _| Ok(cron.cancel_session()));
+        }
+    }
+
+    fn wake(&self, due: Due) -> Option<Wake> {
+        let world = self.world();
+        let command = world.timer_event(TimersEvent::Due {
+            id: &due.id,
+            session: due.scope == Scope::Session,
+        });
+        if command != Some(TimersCommand::DeliverWake { id: due.id.clone() }) {
+            return None;
+        }
+        let label = due.label.as_deref().unwrap_or_default();
+        let set = local_time(due.arm.at, &self.0.zone);
+        let text = format!("{}\n(set {set}, label {label})", due.prompt);
+        Some(Wake {
+            origin: WakeOrigin::Timer,
+            text,
+            params: due.params,
+            speak: due.arm.speak,
+            mode: WakeMode::InjectOrStart,
+            loop_id: due.loop_id,
+        })
+    }
+
+    async fn run(&self, voice: &Voice) {
+        let (_lease, receiver) = watch::channel(());
+        let inbox = WakeInbox::new(voice.clone(), receiver, Some(&self.0.trace));
+        let mut ends = voice.terminal();
+        let world = self.world();
+        let _ = self.change(|_, _| Ok(()));
+        let mut deliveries = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                biased;
+                ended = ends.recv() => match ended {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.end_session(),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
+                () = world.timer_due.notified() => {
+                    for wake in self.due().into_iter().filter_map(|due| self.wake(due)) {
+                        deliveries.push(inbox.post(wake));
+                    }
+                }
+                Some(_) = deliveries.next() => {}
+            }
+        }
+    }
+}
+
+pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future<Output = T>) -> T {
+    let Some((timers, voice)) = timers else {
+        return work.await;
+    };
+    let output = tokio::select! {
+        output = work => output,
+        () = timers.run(voice) => std::future::pending().await,
+    };
+    timers.world().set_timer_deadline(None);
+    output
+}
+
+fn local_time(at: Timestamp, zone: &TimeZone) -> String {
+    let local = at.to_zoned(zone.clone());
+    format!("{}, {}", local.strftime("%H:%M %a"), zone.iana_name().unwrap_or("UTC"))
+}

@@ -115,6 +115,7 @@ where
     };
     let events = client.events()?;
     let earcon = context.2;
+    let timers = context.0.as_ref().and_then(|tools| tools.timers.clone());
     let work = Box::pin(service_loop(
         client,
         events,
@@ -130,6 +131,10 @@ where
         result
     });
     let result = if let Some(endpoint) = &endpoint {
+        let work = Box::pin(crate::bridge_wake::cron::scope(
+            timers.map(|timers| (timers, endpoint)),
+            work,
+        ));
         Box::pin(endpoint.with_speaker(client, work)).await
     } else {
         work.await

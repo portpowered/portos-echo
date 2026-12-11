@@ -2,9 +2,10 @@
 //!
 //! World runs the core tick at the earliest deadline its subsystems report and
 //! never more often than once per `CORE_TICK`. This reducer counts the ticks
-//! and keeps the last one, which spaces the next. The cron service's due
-//! events join it when that service lands.
-use echo_core_api::{Broken, CommandKind, Commands, Event, EventKind, Now, Subsystem, TimersView};
+//! and keeps the last one, which spaces the next.
+use echo_core_api::{
+    Broken, CommandKind, Commands, Event, EventKind, Now, Subsystem, TimersCommand, TimersEvent, TimersView,
+};
 use std::time::Duration;
 
 pub struct Timers;
@@ -12,6 +13,7 @@ pub struct Timers;
 #[derive(Debug, Default)]
 pub struct State {
     view: TimersView,
+    deadline: Option<Duration>,
 }
 
 impl State {
@@ -19,23 +21,36 @@ impl State {
     pub fn view(&self) -> TimersView {
         self.view
     }
+
+    /// Project the earliest deadline from the service that owns the timer entries.
+    pub fn set_deadline(&mut self, deadline: Option<Duration>) {
+        self.deadline = deadline;
+    }
 }
 
 impl Subsystem for Timers {
     type State = State;
-    const INPUTS: &'static [EventKind] = &[];
-    const OUTPUTS: &'static [CommandKind] = &[];
+    const INPUTS: &'static [EventKind] = &[EventKind::Timers];
+    const OUTPUTS: &'static [CommandKind] = &[CommandKind::DeliverWake, CommandKind::CancelSession];
 
-    fn on_event(_state: &mut State, _event: &mut Event<'_>, _now: Now, _out: &mut Commands) {}
+    fn on_event(_state: &mut State, event: &mut Event<'_>, _now: Now, out: &mut Commands) {
+        match event {
+            Event::Timers(TimersEvent::Due { id, .. }) => out.timer(TimersCommand::DeliverWake { id: (*id).clone() }),
+            Event::Timers(TimersEvent::SessionEnded) => out.timer(TimersCommand::CancelSession),
+            _ => {}
+        }
+    }
 
     fn on_tick(state: &mut State, now: Now, _out: &mut Commands) {
         state.view.ticks = state.view.ticks.saturating_add(1);
         state.view.last = Some(now.monotonic);
+        if state.deadline.is_some_and(|due| due <= now.monotonic) {
+            state.deadline = None;
+        }
     }
 
-    /// No timer is armed until the cron service posts one.
-    fn next_deadline(_state: &State) -> Option<Duration> {
-        None
+    fn next_deadline(state: &State) -> Option<Duration> {
+        state.deadline
     }
 
     fn check(state: &State) -> Result<(), Broken> {

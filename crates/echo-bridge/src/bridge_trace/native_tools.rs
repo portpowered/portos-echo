@@ -59,7 +59,7 @@ impl Tools {
         if let Some(namespace) = connection(item, connections) {
             let (arguments, result) = parts(item);
             content_free(&mut fields, Some(&namespace), arguments, result);
-        } else if name == SCREEN_RENDER {
+        } else if name == SCREEN_RENDER || name == crate::bridge_wake::cron::SET_TIMER {
             let (arguments, result) = parts(item);
             content_free(&mut fields, None, arguments, result);
         } else {

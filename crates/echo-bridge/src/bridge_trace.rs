@@ -68,7 +68,6 @@ struct Owner {
     world: Arc<Controller>,
     writer: Arc<Writer>,
     ticker: Option<tokio::task::JoinHandle<()>>,
-    tick_needed: Arc<tokio::sync::Notify>,
 }
 
 impl Owner {
@@ -93,20 +92,24 @@ impl Drop for Owner {
 fn ticker(
     world: Arc<Controller>,
     writer: &Arc<Writer>,
-    tick_needed: Arc<tokio::sync::Notify>,
     media: Option<crate::media::MediaFiles>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let handle = tokio::runtime::Handle::try_current().ok()?;
     let writer = Arc::downgrade(writer);
     let trace_ticks = async move {
         loop {
-            tick_needed.notified().await;
-            if let Some(deadline) = world.core_deadline() {
-                tokio::time::sleep_until(deadline).await;
-                let Some(writer) = writer.upgrade() else { break };
-                if world.core_tick() {
-                    writer.wake();
-                }
+            let Some(deadline) = world.core_deadline() else {
+                world.tick_needed.notified().await;
+                continue;
+            };
+            tokio::select! {
+                biased;
+                () = world.tick_needed.notified() => continue,
+                () = tokio::time::sleep_until(deadline) => {}
+            }
+            let Some(writer) = writer.upgrade() else { break };
+            if world.core_tick() {
+                writer.wake();
             }
         }
     };
@@ -150,15 +153,9 @@ impl Trace {
             Error::Trace
         })?);
         let started = Instant::now();
-        let tick_needed = Arc::new(tokio::sync::Notify::new());
-        let ticker = ticker(world.clone(), &writer, tick_needed.clone(), media);
+        let ticker = ticker(world.clone(), &writer, media);
         Ok(Self {
-            owner: Arc::new(Owner {
-                world,
-                writer,
-                ticker,
-                tick_needed,
-            }),
+            owner: Arc::new(Owner { world, writer, ticker }),
             started,
             mode,
             payloads: config.payloads,
@@ -249,7 +246,7 @@ impl Trace {
         if self.owner.world.enqueue(pending, self.started)? {
             self.owner.writer.wake();
         } else {
-            self.owner.tick_needed.notify_one();
+            self.owner.world.tick_needed.notify_one();
         }
         Ok(())
     }
@@ -286,6 +283,8 @@ impl Trace {
 mod connection_tests;
 #[cfg(test)]
 mod rotation_tests;
+#[cfg(test)]
+mod timer_tests;
 
 #[cfg(test)]
 mod bridge_spine_tests {

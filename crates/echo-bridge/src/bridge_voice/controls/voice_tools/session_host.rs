@@ -9,6 +9,7 @@ use crate::bridge_a2ui::A2ui;
 use crate::bridge_cloud::Cloud;
 use crate::bridge_codex::{SessionCommand, SessionRequest};
 use crate::bridge_connections::{ConnectionRequest, ConnectionTool};
+use crate::bridge_wake::cron;
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ pub(super) fn local_catalog(
     reserved.extend(crate::bridge_connections::tools::NAMES);
     reserved.extend(crate::bridge_cloud::NAMES);
     reserved.extend(super::audio::NAMES);
+    reserved.push(cron::SET_TIMER);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
@@ -66,6 +68,7 @@ pub(in crate::bridge_voice) struct Session<H> {
     /// The Codex Cloud tools; none outside `ChatGPT` mode.
     cloud: Option<Cloud>,
     audio: Option<super::audio::Audio>,
+    timers: Option<cron::Timers>,
 }
 
 impl<H> Session<H> {
@@ -86,6 +89,7 @@ impl<H> Session<H> {
             connections: None,
             cloud: None,
             audio: None,
+            timers: None,
         }
     }
 
@@ -106,6 +110,12 @@ impl<H> Session<H> {
         self.audio = Some(audio);
         self
     }
+
+    #[must_use]
+    pub(super) fn with_timers(mut self, timers: Option<cron::Timers>) -> Self {
+        self.timers = timers;
+        self
+    }
 }
 
 impl<H: ToolHost + Sync> ToolHost for Session<H> {
@@ -113,6 +123,11 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         self.host.list_tools().await
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
+        if name == cron::SET_TIMER
+            && let Some(timers) = &self.timers
+        {
+            return timers.runner_timer(args);
+        }
         if super::audio::NAMES.contains(&name)
             && let Some(audio) = &self.audio
             && let Some(result) = Box::pin(audio.call(name, &args)).await

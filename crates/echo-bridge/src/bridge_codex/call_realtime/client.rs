@@ -59,6 +59,11 @@ impl ClientTool {
     pub(crate) fn spec(&self) -> &Value {
         &self.spec
     }
+
+    #[cfg(test)]
+    pub(crate) async fn tool_output(&self, arguments: String) -> String {
+        (self.run)(arguments).await
+    }
 }
 
 /// What a realtime (v2) start offers beyond Codex's own tools.

@@ -159,6 +159,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         options.host.routes.is_some(),
     );
     let lips = screen.lips(options.screen);
+    let local_wakes = options.delegation.is_some() && crate::bridge_state::private_dir().is_some();
     let work = work(options, connector, &mut peer, cancelled, &mut view, &requested, &link);
     let work = async {
         tokio::select! {
@@ -177,6 +178,8 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         ))
         .await;
         (result, Some(completion))
+    } else if local_wakes {
+        (crate::bridge_endpoint::voice::local_scope(work).await, None)
     } else {
         (work.await, None)
     };

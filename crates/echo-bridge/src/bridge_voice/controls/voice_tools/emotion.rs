@@ -264,17 +264,23 @@ impl Tools {
         }
     }
 
-    /// The voice's own tools on a realtime (v2) call: `show_emotion` while the
-    /// screen draws faces. The library tools stay with the runner.
+    /// The voice's own tools on a realtime (v2) call.
     pub(in crate::bridge_voice) fn client_tools(&self) -> Vec<crate::bridge_codex::ClientTool> {
+        let mut tools = Vec::new();
+        if self.realtime
+            && let Some(timers) = &self.timers
+        {
+            tools.push(timers.client_tool());
+        }
         let Some(faces) = self.faces.clone().filter(|faces| faces.direct) else {
-            return Vec::new();
+            return tools;
         };
         let run = move |arguments: String| {
             let faces = faces.clone();
             async move { faces.direct(&arguments).await }
         };
-        vec![crate::bridge_codex::ClientTool::new(Faces::spec(), run)]
+        tools.push(crate::bridge_codex::ClientTool::new(Faces::spec(), run));
+        tools
     }
 
     pub(super) fn faces(&self) -> Option<Faces> {

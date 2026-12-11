@@ -1,8 +1,10 @@
 //! One admission path for wakes into the voice owner.
+pub(crate) mod cron;
 mod inbox;
 mod live;
 mod text;
 
+pub(crate) use echo_core_api::WakeId;
 pub(crate) use inbox::{Via, WakeInbox, WakeRefused};
 pub(crate) use live::{CallInbox, LiveWakes, PendingWake, Settlement};
 pub(crate) use text::wake_text;
@@ -17,9 +19,6 @@ pub(crate) struct Wake {
     pub mode: WakeMode,
     pub loop_id: Option<WakeId>,
 }
-
-#[derive(PartialEq, Eq)]
-pub(crate) struct WakeId(pub String);
 
 #[derive(Clone, Copy)]
 pub(crate) enum WakeOrigin {
