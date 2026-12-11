@@ -287,7 +287,7 @@ fn t3_adb_discovery_uses_closed_path_then_sdk_without_real_adb() -> Result {
         let directory = fixture.0.join(if sdk { "sdk/platform-tools" } else { "tools" });
         fs::create_dir_all(&directory)?;
         let executable = directory.join(if cfg!(windows) { "adb.exe" } else { "adb" });
-        fs::copy(env!("CARGO_BIN_EXE_echo-setup-test-adb"), executable)?;
+        install_setup::place_fake_adb(&executable)?;
         let mut command = fixture.command();
         command
             .current_dir(&fixture.0)

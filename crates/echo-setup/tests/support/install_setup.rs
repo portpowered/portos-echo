@@ -385,3 +385,14 @@ fn failure_cleanup(fixture: &Fixture) -> Result {
     assert_eq!(remaining, Vec::<String>::new());
     Ok(())
 }
+
+/// Puts the fake adb at `path`. On Unix a link, not a copy: a copy is written
+/// while other test threads fork, and starting it can then fail with ETXTBSY.
+pub(crate) fn place_fake_adb(path: &std::path::Path) -> io::Result<()> {
+    let adb = env!("CARGO_BIN_EXE_echo-setup-test-adb");
+    #[cfg(unix)]
+    let placed = std::os::unix::fs::symlink(adb, path);
+    #[cfg(not(unix))]
+    let placed = fs::copy(adb, path).map(drop);
+    placed
+}
