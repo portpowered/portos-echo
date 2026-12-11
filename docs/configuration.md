@@ -866,6 +866,44 @@ records what a call set on the Echo. The Port OS endpoint has no settings comman
 `bridge.toml`. Its speaker `set-volume` moves the volume itself, and a call puts back the volume from before it
 unless that was moved during the call.
 
+## Wakes and scheduling
+
+To customize wake limits, copy or uncomment the entire `[wakes]` block in the
+[bridge example](../examples/bridge.example.toml) once in `bridge.toml`, then restart the bridge. The
+[configuration reference](#configuration-reference) lists the defaults for an omitted table or key.
+An invalid value is rejected at load time with the key in the diagnostic, such as `wakes.max_session` for `0`
+or `33`. Remove the table before downgrading to a bridge that predates `[wakes]`.
+
+| Task | Tools and scope |
+| --- | --- |
+| Set a one-shot timer | Voice or delegate calls `set_timer` with `label` and either `in_seconds` or RFC 3339 `at`. It returns `id`, `label`, `due` and `in`. A timer survives restart. |
+| Set a recurring schedule | The delegate uses `set_schedule` with a five-field `cron`, `label` and `prompt`. Supply an IANA zone in `tz` to override the default. `until` and `max_fires` can bound the schedule. It survives restart. |
+| Inspect or cancel | Voice or delegate calls `list_wakes` for the armed ids, or `cancel_wake` with an id. Port OS callers manage durable entries through [`reminders-provider`](design/2026-12-05-endpoint-commands.md#inventory). |
+| Repeat within the session | The delegate uses `start_loop` with `label`, `every_seconds` and `prompt`. The loop holds the call open until stopped or capped. Voice or delegate uses `stop_loop` with an id, or omits it to stop all loops in the session. |
+| Wait for a condition | The delegate uses `watch` with `label`, `on`, `prompt` and `timeout_seconds` (10–7200). It fires once on a match or with `timedOut: true` on expiry. The delegate can edit armed wake text and parameters with `update_wake`. |
+
+When `tz` is omitted, `set_schedule` uses `time_zone` from `[codex]` if the zone resolves. If the setting is
+absent or cannot be resolved, it uses the bridge host's system time zone. For example, with
+`codex.time_zone = "America/New_York"` and a bridge host on UTC, `cron = "0 9 * * *"` with no `tz` fires at
+09:00 New York time. An unrecognized explicit `tz` is refused as `bad_zone`.
+
+`watch.on` and `start_loop.until` accept a `file` change (`created`, `modified` or `removed`) under
+`<home>/workspace` or `<home>/media`, a terminal `cloud_task` when Codex Cloud is available, or `presence` with
+`state: arrived` or `state: left` when camera detection is configured. A relative file path is workspace-relative.
+Paths outside the watch roots are refused as `outside_roots`. Motion is a proxy for presence. It can respond to
+objects as well as people. `present`, `looking` and the `portos` source are refused as `unavailable`.
+
+An idle call with only watches armed can close and park the session. A watch wake can reopen the call in that
+same session. Parking sends no microphone audio or camera frames upstream. Use **Cancel** on the Waiting tile
+to cancel the parked wait. The park cap defaults to 120 minutes from call closure. Ending the session cancels
+its loops and watches and leaves durable wakes armed. See
+[wake delivery and scheduling](architecture.md#wake-inbox-and-cron) for the lifecycle.
+
+An authorized Port OS `assistant-session/start-session` call with `initialText` can start an idle session
+(`STARTED`) or deliver text at the next safe turn boundary in the live session (`DELIVERED`). Optional `context`
+is a JSON object of at most 8192 bytes in compact form. The live call returns `BUSY` if `whenActive` is
+`REFUSE` or `initialText` is absent. Port OS authorization on the linked route governs who can send it.
+
 ## Private trace files
 
 Read private trace history oldest first as `bridge.trace.2`, `bridge.trace.1`, then `bridge.trace`, skipping
@@ -901,6 +939,31 @@ The bridge admits a single on-demand JPEG only with a fresh open shutter
 observation. A closed shutter returns `SHUTTERED`. A missing or unreliable
 switch returns `CAMERA_ERROR`. Microphone mute allows capture. The exchange
 holds the image in memory and the full request expires after three seconds.
+
+### Show, edit or upload a photo
+
+With `[home].dir` configured, an admitted snapshot can also save a JPEG under `<home>/media/photos/`.
+The delegate's local snapshot result includes `path` and `url` when saved. Use the `/media/photos/<name>`
+`url` in an A2UI `Image` with `screen_render`. Use `path` when explicitly uploading the file. For an edit,
+call Codex `image_gen` just after the snapshot with `num_last_images_to_include: 1` and omit
+`referenced_image_paths`. The bridge publishes the saved result under `<home>/media/images/`. Display it with
+`screen_render` using `/media/images/<name>`. See the
+[endpoint inventory](design/2026-12-05-endpoint-commands.md#inventory).
+
+The screen reads media through its existing pairing. Missing or invalid pairing returns HTTP 401. A paired
+read gets HTTP 404 for missing or invalid media paths, or from `/camera/latest.jpg` when the shutter is closed
+or unknown or the frame is at least two seconds old. Reading that route never starts a camera capture.
+
+The delegate can use `upload_file` with an allowed local `path` and a presigned HTTPS `upload_url` that accepts
+a multipart POST. `headers` and `field` are optional and the field defaults to `file`. The tool accepts regular
+files with one hard link under `<home>/media` or `<home>/workspace`. Files in `<home>/media/photos/` or
+`<home>/media/images/` must also resolve through the bridge's published media store. The tool refuses paths
+outside the two roots and symlinks.
+
+For clips, `play_audio` takes one `path` under `<home>/media` or `<home>/workspace`, or an HTTPS `url`. It
+supports WAV and MP3, with `volume` from 0 to 1 and optional `loop`. Pass the returned `clip_id` to `stop_audio`,
+or omit the id to stop all clips. See the [media architecture](architecture.md#shared-audio-camera-and-media)
+for the limits.
 
 ### Camera vision stream
 

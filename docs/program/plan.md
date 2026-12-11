@@ -851,6 +851,14 @@ loopback (`docs/program/coordinator.md`), and fans out inside a phase only where
    - Done when M1 and M4 pass as T5 runs with no PC in the path, and the screen app has no read access to the
      credential file (shown on the device).
 
+9. **Wakes, loops and the media bus.** The
+   [implementation plan](../superpowers/plans/2026-12-09-wakes-loops-media-bus.md) starts with the state-machine
+   fixes and wake model, then integrates the inbox, durable timers and reminders,
+   session loops and parked watches, shared audio and camera, and paired local media. Task 15 publishes the
+   [operator reference](../configuration.md#wakes-and-scheduling). Task 16 closes with integrated simulation
+   and its seeded failure, pilot dispatch and the coordinator's bench checks. Native self-view and face and
+   looking detection remain follow-up work.
+
 Contract changes after W0 are their own pull request, made by the coordinator, never a side effect of a feature.
 The owner authorized `el-w6-portos-endpoint-bridge` to deliver the additive endpoint wire and Settings v2 leaves
 alongside their runtime consumers and tests in one pull request.

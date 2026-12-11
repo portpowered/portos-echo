@@ -140,14 +140,23 @@ implementation.
 | `ask_muse` | a `muse` interface | `{request}` | the in-process Muse link | Follow-up |
 | `list_connections`, `connect_service`, `connect_status`, `cancel_connect`, `disconnect_service`, `set_connection_approval` | a `connections` interface | the tools' own arguments | the call's connection session | Follow-up |
 | Speaker volume and output mute | `speaker/set-volume`, `adjust-volume`, `set-mute` (exist) | `{volume}`, `{volumeDelta}`, `{mute}` | the voice session's speaker link | Exists |
-| Snapshot of this Echo (Port OS MCP `get-snapshot`) | `snapshot/get-snapshot` (exists) | `{}` | the endpoint camera | Exists |
-| Remote start | `assistant-session/start-session` (exists) | `{reason, initialText?, listen?, context?, whenActive?}` | the voice session | Start admission implemented; live delivery follows in Task 3 |
+| Snapshot of this Echo (Port OS MCP `get-snapshot`) | `snapshot/get-snapshot` (1.0) | `{}` | Endpoint camera returns a JPEG. The delegate's local snapshot result adds `path` and `url` when saved in `<home>/media/photos/`. | Implemented |
+| Show, edit or upload a saved photo | `generative-ui/show-surface` for display | A2UI `Image` uses `/media/photos/<name>` or `/media/images/<name>`. `image_gen` edits the latest thread image and `upload_file` sends an allowed local file. | Paired, read-only screen routes and delegate tools | Implemented |
+| Remote start | `assistant-session/start-session` (1.0) | `{reason, initialText?, listen?, context?, whenActive?}` | Wake inbox starts the call or delivers text to the live one | Implemented |
 | Captions | a `captions` interface | `{enabled}` | the caption scope | Follow-up |
-| Timers and alarms | none on the bridge: hassmic and the Port OS timer tools own them | | | Not on the bridge |
+| Durable timers and schedules | `reminders-provider` (1.0) | `list-reminders`, `create-reminder`, `update-reminder`, `delete-reminder` | The bridge projects durable `portos-cron` entries into list `echo`. Create arms a one-shot timer. The delegate can also arm schedules with `set_schedule`. | Implemented |
+| Session loops and watches | Local `start_loop`, `stop_loop` and `watch` tools | Loop cadence or watch condition and timeout | The session owns them. `list_wakes` and `cancel_wake` cover both lifetimes. Ending the session clears loops and watches. | Implemented |
 
 `context` is an optional JSON object limited to 8192 bytes in compact JSON. `whenActive` accepts `DELIVER`
-(the default) or `REFUSE`. The Echo currently sends `STARTED` for admitted commands. Task 3 wires the new fields
-into live delivery, and Task 4 updates the Port OS validator before rollout.
+(the default) or `REFUSE`. `STARTED` denotes an admitted start and `DELIVERED` denotes text accepted for the
+live session at its next safe turn boundary. A live request with `REFUSE` or without text returns `BUSY`.
+Port OS authorization governs control on the linked route.
+
+Reminders expose the durable wake's label as `title`, prompt as `notes` and next fire as `dueDate`. Update and
+delete require the latest `revision`. A stale revision returns `STALE_REVISION`. Update can change `notes` or
+the next `dueDate`. A due date at or before the bridge clock makes the entry due now. Rescheduling one
+occurrence of a schedule preserves its cron cadence. See [wake configuration](../configuration.md#wakes-and-scheduling)
+and the [paired photo workflow](../configuration.md#show-edit-or-upload-a-photo).
 
 ## generative-ui 1.0
 
