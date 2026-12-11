@@ -47,7 +47,9 @@ impl Driver for DurableTimer<'_> {
             Step::Press(key) if key == "wake" && self.armed.is_none() && self.trace.is_none() => {
                 self.armed = Some(
                     self.runtime
-                        .block_on(tokio::time::timeout(wake::PHASE_CEILING, arm(self.options, artifacts)))
+                        .block_on(async {
+                            tokio::time::timeout(wake::PHASE_CEILING, arm(self.options, artifacts)).await
+                        })
                         .map_err(|_| "durable timer: arm timed out")??,
                 );
             }
@@ -58,10 +60,10 @@ impl Driver for DurableTimer<'_> {
                     .ok_or("durable timer: restart requires an acknowledged timer")?;
                 self.trace = Some(
                     self.runtime
-                        .block_on(tokio::time::timeout(
-                            wake::PHASE_CEILING,
-                            restart(world, armed_at, self.options, artifacts),
-                        ))
+                        .block_on(async {
+                            tokio::time::timeout(wake::PHASE_CEILING, restart(world, armed_at, self.options, artifacts))
+                                .await
+                        })
                         .map_err(|_| "durable timer: restart or delivery timed out")??,
                 );
             }
