@@ -237,7 +237,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -248,7 +248,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4966,7 +4966,7 @@ dependencies = [
  "openssl-sys",
  "schannel",
  "socket2 0.6.3",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4981,7 +4981,7 @@ dependencies = [
  "openssl-sys",
  "pkg-config",
  "vcpkg",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5418,7 +5418,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.2",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6300,7 +6300,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8045,7 +8045,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -8131,7 +8131,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.58.0",
 ]
 
 [[package]]
@@ -8525,7 +8525,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9398,7 +9398,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10364,7 +10364,7 @@ dependencies = [
 [[package]]
 name = "portos-auth"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=865bbba6889cbc59cbda53bfa5fc73b51f3f8cae#865bbba6889cbc59cbda53bfa5fc73b51f3f8cae"
+source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
 dependencies = [
  "base64 0.22.1",
  "p256 0.14.0",
@@ -10382,7 +10382,7 @@ dependencies = [
 [[package]]
 name = "portos-cron"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=865bbba6889cbc59cbda53bfa5fc73b51f3f8cae#865bbba6889cbc59cbda53bfa5fc73b51f3f8cae"
+source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
 dependencies = [
  "jiff",
  "portos-timers",
@@ -10393,7 +10393,7 @@ dependencies = [
 [[package]]
 name = "portos-device"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=865bbba6889cbc59cbda53bfa5fc73b51f3f8cae#865bbba6889cbc59cbda53bfa5fc73b51f3f8cae"
+source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
 dependencies = [
  "futures-util",
  "portos-auth",
@@ -10413,7 +10413,7 @@ dependencies = [
 [[package]]
 name = "portos-session"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=865bbba6889cbc59cbda53bfa5fc73b51f3f8cae#865bbba6889cbc59cbda53bfa5fc73b51f3f8cae"
+source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
 dependencies = [
  "portos-types",
  "serde",
@@ -10423,7 +10423,7 @@ dependencies = [
 [[package]]
 name = "portos-timers"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=865bbba6889cbc59cbda53bfa5fc73b51f3f8cae#865bbba6889cbc59cbda53bfa5fc73b51f3f8cae"
+source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
 dependencies = [
  "portos-types",
 ]
@@ -10435,7 +10435,7 @@ version = "0.1.0"
 [[package]]
 name = "portos-types"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=865bbba6889cbc59cbda53bfa5fc73b51f3f8cae#865bbba6889cbc59cbda53bfa5fc73b51f3f8cae"
+source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
 dependencies = [
  "schemars 1.2.1",
  "serde",
@@ -10832,7 +10832,7 @@ dependencies = [
  "quinn-udp 0.5.16",
  "rustc-hash",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -10870,9 +10870,9 @@ dependencies = [
  "cfg_aliases 0.2.1",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10884,8 +10884,8 @@ dependencies = [
  "cfg_aliases 0.2.1",
  "libc",
  "log",
- "socket2 0.5.10",
- "windows-sys 0.59.0",
+ "socket2 0.6.3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12067,7 +12067,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12126,7 +12126,7 @@ dependencies = [
  "security-framework 3.5.1",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12949,7 +12949,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13705,7 +13705,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
