@@ -87,7 +87,7 @@ fn loop_holds_session_past_max_during_delegation() {
     let held = opened + Duration::from_secs(60);
     assert_eq!(state.reply_wait(None, false, false), (Some(held), SessionWait::Ceiling));
     assert_eq!(state.view().next_deadline, Some((held, SessionTimer::RunCeiling)));
-    let expire = SessionEvent::Run {
+    let expire = || SessionEvent::Run {
         session,
         change: SessionChange::WaitExpired {
             wait: SessionWait::Ceiling,
@@ -97,11 +97,11 @@ fn loop_holds_session_past_max_during_delegation() {
         },
     };
     assert_eq!(
-        step_at(&mut state, expire, 12).outcome,
+        step_at(&mut state, expire(), 12).outcome,
         Some(Ok(SessionOutcome::Applied))
     );
     assert_eq!(
-        step_at(&mut state, expire, 30).outcome,
+        step_at(&mut state, expire(), 30).outcome,
         Some(Ok(SessionOutcome::Applied))
     );
     assert_eq!(state.view().session, Some(session));
@@ -113,7 +113,7 @@ fn loop_holds_session_past_max_during_delegation() {
         (Some(normal), SessionWait::Ceiling)
     );
     assert_eq!(
-        step_at(&mut state, expire, 30).outcome,
+        step_at(&mut state, expire(), 30).outcome,
         Some(Ok(SessionOutcome::WaitExpired))
     );
 }
