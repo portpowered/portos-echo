@@ -60,6 +60,7 @@ pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
                         | super::session::in_session::ID
                         | super::session::in_session::ALARM_ID
                         | super::session::watch_file::ID
+                        | super::session::watch_file::PARK_ID
                         | super::production::wifi::ID
                 )
             )
@@ -174,6 +175,7 @@ fn scenario_command(bridge: &Path, name: &str, scenario: &serde_json::Value) -> 
                     | super::session::in_session::ID
                     | super::session::in_session::ALARM_ID
                     | super::session::watch_file::ID
+                    | super::session::watch_file::PARK_ID
                     | super::production::wifi::ID
             )
         )

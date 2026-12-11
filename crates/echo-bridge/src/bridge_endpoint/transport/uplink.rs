@@ -17,15 +17,27 @@ impl Transport {
             Prepared::Snapshot {
                 body,
                 timeout,
+                busy,
+                fence,
                 received,
             } => {
                 let expires = received + CAPTURE_WINDOW;
-                if outbox.send(body, expires).await {
-                    commands::audit(self.trace.as_ref(), "get-snapshot", "OK", received);
-                } else {
-                    sleep_until(expires).await;
-                    commands::audit(self.trace.as_ref(), "get-snapshot", "TIMEOUT", received);
-                    outbox.send(timeout, deadline).await;
+                let sent = tokio::select! {
+                    biased;
+                    () = fence.invalidated() => None,
+                    sent = outbox.send(body, expires) => Some(sent),
+                };
+                match sent {
+                    Some(true) => commands::audit(self.trace.as_ref(), "get-snapshot", "OK", received),
+                    Some(false) => {
+                        sleep_until(expires).await;
+                        commands::audit(self.trace.as_ref(), "get-snapshot", "TIMEOUT", received);
+                        outbox.send(timeout, deadline).await;
+                    }
+                    None => {
+                        commands::audit(self.trace.as_ref(), "get-snapshot", "CAMERA_BUSY", received);
+                        outbox.send(busy, deadline).await;
+                    }
                 }
             }
         }

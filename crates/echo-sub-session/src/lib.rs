@@ -23,6 +23,8 @@ pub struct State {
     epoch: Instant,
     run: Option<Run>,
     idle_deadline: Option<Instant>,
+    parked: Option<(SessionHandle, Instant)>,
+    park_epoch: u64,
     knobs: SessionKnobs,
 }
 
@@ -73,6 +75,17 @@ impl Subsystem for Session {
                 out.effects[0] = Some(SessionCommand::StopCapture { session });
                 Ok(SessionOutcome::Applied)
             }
+            SessionEvent::Parked { session, until } if state.can_park(session) => {
+                if state.parked.is_none() {
+                    state.park_epoch = state.park_epoch.saturating_add(1);
+                }
+                state.parked = Some((session, until));
+                Ok(SessionOutcome::Applied)
+            }
+            SessionEvent::Unparked { session } if state.parked.is_some_and(|(owner, _)| owner == session) => {
+                state.parked = None;
+                Ok(SessionOutcome::Applied)
+            }
             _ => state.step_run(event, now.monotonic, out),
         });
     }
@@ -106,6 +119,8 @@ impl State {
             epoch,
             run: None,
             idle_deadline: None,
+            parked: None,
+            park_epoch: 0,
             knobs: SessionKnobs::default(),
         }
     }

@@ -251,6 +251,7 @@ async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String
 }
 
 pub(super) async fn play_realtime(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
+    let replies_in_run = world.count("reply.played");
     let id = format!("alarm-reply-{index}");
     world
         .provider
@@ -290,7 +291,7 @@ pub(super) async fn play_realtime(world: &mut World, index: usize, reply: &str) 
         .wait(
             "realtime device and bridge Played",
             |world| {
-                world.count("reply.played") == index + 1
+                world.count("reply.played") == replies_in_run + 1
                     && world.satellite.observed.borrow().replies_played() == index + 1
             },
             20,

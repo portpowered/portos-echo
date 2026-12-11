@@ -49,6 +49,10 @@ fn port() -> (Port, mpsc::Sender<Result<MediaEvent, Error>>) {
         tx,
     )
 }
+
+#[path = "voice_tests/park.rs"]
+mod park_tests;
+
 fn options() -> Options {
     Options {
         listen_timeout: None,

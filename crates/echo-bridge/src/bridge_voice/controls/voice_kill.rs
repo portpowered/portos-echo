@@ -138,11 +138,18 @@ pub(super) async fn settle_admission<R: AsyncRead + Unpin, W: AsyncWrite + Unpin
     client: &impl EchoLink,
     io: &mut RpcIo<R, W>,
     result: Result<(), Error>,
-    (killed, stopped): (bool, bool),
+    (killed, stopped, opening_park): (bool, bool, bool),
     endpoint: Option<&Voice>,
     gate: &mut Gate<'_>,
     publish: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    if opening_park && !killed && endpoint.is_some_and(|voice| voice.park_waiting() && !voice.close_requested()) {
+        client.end_run().await?;
+        return Ok(());
+    }
+    if result.is_ok() {
+        crate::bridge_wake::park::call_closed();
+    }
     if result != Err(Error::Control) {
         return super::voice_admission::report_run_end(client, result, publish).await;
     }

@@ -1,4 +1,4 @@
-//! One connected call spans wakes; every return awaits signaling/media cleanup.
+//! One connected call spans wakes and awaits signaling and media cleanup on return.
 pub(super) use super::session_controller::validate;
 use super::{Notice, Options, Stats, VoicePort, run_opened};
 use crate::bridge_world::{SessionPort, close_call, open_call};
@@ -78,9 +78,8 @@ impl<'o> super::ServeOptions<'o> {
 }
 
 /// Negotiate media on the host's initialized IO and drive its admitted wake.
-/// Connected is emitted only after signaling AND media readiness. Cancellation
-/// takes priority over admission; every return awaits call/media cleanup. The
-/// host must still close the device and reap its supervisor after this returns.
+/// Connected follows signaling and media readiness. The host closes the device
+/// and reaps its supervisor after the call returns.
 ///
 /// # Errors
 /// Startup, observation and conversation failures retain their original cause
@@ -165,10 +164,8 @@ where
 /// Expiry wins over a wake at equality; muted wakes cannot renew the deadline.
 /// Idle media is drained and never forwarded into a later run.
 ///
-/// All returns, including cancellation and observer errors, await call stop and
-/// media close. The caller still owns device close and supervisor reaping.
-/// Pass cancellation here, inside the host callback, to permit graceful stop
-/// before the host drops the IO borrower. No tools are executed by this owner.
+/// Every return awaits call and media cleanup. Pass cancellation inside the host
+/// callback so the call can stop before the host drops the IO borrower.
 ///
 /// # Errors
 /// Invalid durations, failed run/control/media/device, cancellation, unexpected
@@ -244,8 +241,7 @@ where
     .await
 }
 
-/// Production composes a host that forwards session tool requests to this
-/// same run owner through `requests`.
+/// `requests` forwards session tools from the production host to the run owner.
 pub(super) async fn session_conversation<L, R, W, P, H>(
     device: (&L, &mut L::Events, <L::Events as LinkEvents>::Run),
     call: &mut MediaCall<'_, R, W, P>,
@@ -296,6 +292,9 @@ where
 }
 
 pub(super) fn settled(result: Result<u64, Error>, cleanup: Result<(), Error>) -> Result<u64, Error> {
+    if result.is_err() && cleanup.is_ok() {
+        crate::bridge_wake::park::resume_failed();
+    }
     // A kill may resume only after successful cleanup. Preserve other original
     // failures, but never normalize cancellation over an unsuccessful stop.
     if matches!(result, Err(Error::Control | Error::SessionCeiling)) {
@@ -372,8 +371,7 @@ async fn drive<L: EchoLink>(
             observe(SessionNotice::ReplyCompleted(stats.clone()))?;
         }
         observe(SessionNotice::Completed(stats))?;
-        if super::prompts::changed() {
-            // Retire this call so the next wake reads the new prompt.
+        if super::prompts::changed() || crate::bridge_wake::park::closing() {
             return Ok(completed);
         }
         let expires = Instant::now().checked_add(options.idle);
