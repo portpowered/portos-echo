@@ -38,6 +38,10 @@ pub(super) async fn run_opened<L: EchoLink>(
     ))
     .await;
     let cleanup = port.finish_muse_run().await;
+    if source.controller.parking() {
+        port.retire_audio();
+        crate::bridge_vision::run(false);
+    }
     port.bind_session(None);
     result.and(cleanup)?;
     close(
