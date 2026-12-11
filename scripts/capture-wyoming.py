@@ -94,7 +94,9 @@ class Session:
         self.folder = Path(folder)
         self.rows = []
         self.log = bytearray()
-        self.deadline = time.monotonic() + TIMEOUT
+        self.started = time.monotonic()
+        self.deadline = self.started + TIMEOUT
+        self.marks = []
         self.staged = None
         self.proc = self.sock = self.stream = None
         self.fed = 0
@@ -115,7 +117,10 @@ class Session:
         if hashlib.sha256(binary.read_bytes()).digest() != hashlib.sha256(pinned.read_bytes()).digest():
             raise RuntimeError("stage hash mismatch")
         return binary
-
+    def mark(self, name, at=None):
+        self.marks.append((name, (time.monotonic() if at is None else at) - self.started))
+    def timeline(self):
+        return " ".join(f"{name}={offset:.2f}s" for name, offset in self.marks)
     def feed(self):
         import fcntl  # Capture runs on Linux/WSL; offline wire tests are portable.
         try:
@@ -165,17 +170,20 @@ class Session:
             self.feeder = threading.Thread(target=self.feed, daemon=True)
             self.feeder.start()
             binary = self.stage()
+            self.mark(f"staged({binary.stat().st_size >> 20}MiB)")
             self.proc = subprocess.Popen(
                 [str(binary), "-P", "wyoming",
                  "-D", "-p", str(port), "-n", "Capture Echo"],
                 cwd=binary.parent, env=env, stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE, start_new_session=True, preexec_fn=parent_death_guard())
+            self.mark("spawned")
             while self.sock is None:
                 self.remaining()
                 try:
                     self.sock = socket.create_connection(("127.0.0.1", port), timeout=1)
                 except ConnectionRefusedError:
                     self.logs(0.05)
+            self.mark("connected")
             self.sock.settimeout(self.remaining())
             self.stream = self.sock.makefile("rb", buffering=0)
             # A response proves this is our freshly named satellite, not another listener.
@@ -183,6 +191,7 @@ class Session:
             info = self.until("info", keep=False)
             if info["header"]["data"]["satellite"]["name"] != "Capture Echo":
                 raise RuntimeError("unexpected satellite identity")
+            self.mark("described")
             return self
         except BaseException:
             self.__exit__(None, None, None)
