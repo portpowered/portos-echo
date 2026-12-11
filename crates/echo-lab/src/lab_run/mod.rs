@@ -102,6 +102,9 @@ fn ordinary_say(value: &str, scenario: &str, options: &Options) -> Result<Step, 
                 return sim::session::time_answers::utterance(value);
             }
             Some(sim::session::audio::ID) => return sim::session::audio::utterance(value),
+            Some(sim::session::wake_live::ID) if value == sim::session::wake_live::QUESTION => {
+                return Ok(Step::SayText(value.into()));
+            }
             Some(id) if sim::session::admits(id) => return sim::session::utterance(value),
             Some("m4-spoof-tool") => return sim::m4::utterance(value),
             Some("m5-twin-room-lights") => return sim::mcp::utterance(value),
@@ -407,6 +410,12 @@ fn driver<'a>(
     let scenario = crate::lab_validate::load(&options.scenarios[0])?;
     if scenario["id"] == sim::admission::ID {
         return Ok(Box::new(sim::admission::Admission::new(options)?));
+    }
+    if scenario["id"] == sim::session::wake::ID {
+        return Ok(Box::new(sim::session::wake::RemoteWake::new(options)?));
+    }
+    if scenario["id"] == sim::session::wake_live::ID {
+        return Ok(Box::new(sim::session::wake_live::RemoteLive::new(options)?));
     }
     if scenario["id"] == "m2-live-connect" {
         return Ok(Box::new(sim::m2::M2::new(options)?));

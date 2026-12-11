@@ -1,7 +1,7 @@
 //! One call's session tools, with the connection tools' owner (MCP
 //! connections Task 7). The owner is made per call: it answers through that
 //! call's tool session, which owns the app server's IO.
-use super::{A2ui, Local, Mcp, Policy, Session, Tools};
+use super::{Local, Mcp, Policy, Session, Tools};
 use crate::{
     Error,
     bridge_codex::SessionWiring,
@@ -88,7 +88,7 @@ impl Tools {
             run: run_token,
             skills_enabled: self.skills.is_enabled(),
             muse: self.muse_for_call(),
-            screen: self.a2ui.as_ref().map(A2ui::inbox),
+            screen: self.a2ui.clone(),
             connections,
         };
         Ok((session, wiring))

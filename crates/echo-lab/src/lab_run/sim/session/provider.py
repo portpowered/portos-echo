@@ -63,7 +63,9 @@ class Script:
     A step may carry 'heard': user speech delivered while its model request is pending."""
 
     def __init__(self, turns):
-        self.turns = turns
+        self.wake = turns['remote_start'] if isinstance(turns, dict) else None
+        self.turns = [] if self.wake else turns
+        self.live_wake = bool(self.wake and turns.get('live'))
         self.step = 0
         self.instructions = ''
         self.initial_history = ''
@@ -72,6 +74,8 @@ class Script:
         return len(observed['delegations']) - 1
 
     def respond(self, body):
+        if self.wake:
+            return self.respond_wake(body)
         turn = self.turn()
         assert 0 <= turn < len(self.turns), 'model outside a delegated turn'
         steps = self.turns[turn]
@@ -132,12 +136,51 @@ class Script:
             assert heard.wait(20), 'sideband did not deliver the overlapping speech'
         observed['models'].append({'turn': turn, 'tools': [tool['name'] for tool in tools[:-1]]})
         emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
-        response = {'id': f'response-{turn}-{self.step}', 'status': 'completed', 'output': [item] if item else []}
-        events = [{'type': 'response.created', 'response': {'id': response['id'], 'status': 'in_progress', 'output': []}}]
-        if item:
-            events.append({'type': 'response.output_item.done', 'output_index': 0, 'item': item})
-        events.append({'type': 'response.completed', 'response': response})
-        return ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps(event) + '\n\n' for event in events).encode()
+        return response_events(f'response-{turn}-{self.step}', item)
+
+    def wake_input(self):
+        text = self.wake['text']
+        if 'context' in self.wake:
+            context = json.dumps(self.wake['context'], indent=2, sort_keys=True)
+            text += '\n\nParameters (for you, never read aloud):\n```json\n' + context + '\n```'
+        return text
+
+    def respond_wake(self, body):
+        assert input_texts(body['input'], 'user').count(self.wake_input()) == 1, 'wrong agent wake input'
+        observed['wake_agent_inputs'] = observed.get('wake_agent_inputs', 0) + 1
+        text = self.wake['text'] + ' received.'
+        return response_events('response-wake', {
+            'id': 'msg-wake', 'type': 'message', 'role': 'assistant', 'status': 'completed',
+            'content': [{'type': 'output_text', 'text': text, 'annotations': []}],
+        })
+
+    def accept_wake_history(self, history):
+        assert input_texts(history, 'user') == [self.wake_input()], 'wrong Live wake input'
+        answers = [text.split('The agent\'s answer: ', 1)[1] for text in input_texts(history, 'developer')
+                   if 'The agent\'s answer: ' in text]
+        assert answers == [self.wake['text'] + ' received.'], 'wrong Live opening answer'
+        observed['wake_items'] = observed.get('wake_items', 0) + 1
+        return answers[0]
+
+    def accept_live_wake(self, connection, value):
+        if value.get('type') != 'session.context.append':
+            return False
+        content = value.get('content')
+        if value.get('channel') is None and any(part['text'].startswith(self.wake['text']) for part in content):
+            assert content == [{'type': 'input_text', 'text': self.wake_input()}], 'wrong live wake input'
+            observed['wake_items'] = observed.get('wake_items', 0) + 1
+            assert observed['wake_items'] == 1, 'duplicate live wake input'
+            return True
+        if value.get('channel') == 'speakable':
+            assert observed.get('wake_items', 0) == 1, 'speech request before live wake input'
+            assert content == [{'type': 'input_text', 'text': self.wake['text']}], 'wrong speakable text'
+            observed['wake_speech_requests'] = observed.get('wake_speech_requests', 0) + 1
+            assert observed['wake_speech_requests'] == 1, 'duplicate wake speech request'
+            text = self.wake['text'] + ' received.'
+            frame(connection, {'type': 'output_transcript.added', 'item': {'text': text}})
+            emit({'event': 'provider.wake_response', 'transcript': text})
+            return True
+        return False
 
     @staticmethod
     def native_tools(body):
@@ -262,6 +305,20 @@ def time_order():
     return len(observed['time_wire']) + len(observed['media_time_turns']) + 1
 
 
+def response_events(response_id, item):
+    response = {'id': response_id, 'status': 'completed', 'output': [item] if item else []}
+    events = [{'type': 'response.created', 'response': {'id': response_id, 'status': 'in_progress', 'output': []}}]
+    if item:
+        events.append({'type': 'response.output_item.done', 'output_index': 0, 'item': item})
+    events.append({'type': 'response.completed', 'response': response})
+    return ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps(event) + '\n\n' for event in events).encode()
+
+
+def input_texts(history, role):
+    return [part['text'] for item in history if item.get('type') == 'message' and item.get('role') == role
+            for part in item['content'] if part.get('type') == 'input_text']
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -299,9 +356,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         session = body.get('session', {})
         script.instructions = session.get('instructions', '')
         history = session.get('initial_items') or []
-        script.initial_history = next((part['text'] for item in history
-                                       if item.get('type') == 'message' and item.get('role') == 'developer'
-                                       for part in item['content'] if part.get('type') == 'input_text'), '')
+        script.initial_history = next(iter(input_texts(history, 'developer')), '')
+        if script.wake and not script.live_wake:
+            try:
+                script.wake_answer = script.accept_wake_history(history)
+            except AssertionError as error:
+                emit({'event': 'provider.failure', 'failure': str(error)})
+                self.respond(400, b'{"error":{"message":"fixture contract mismatch"}}')
+                return
         if script and any('request' in turn[0] for turn in script.turns):
             if "first delegate it to the background agent with the user's exact words" not in script.instructions:
                 emit({'event': 'provider.failure', 'failure': 'missing goodbye Live prompt'})
@@ -323,6 +385,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
+            if script.wake and not script.live_wake:
+                text = script.wake_answer
+                frame(self.connection, {'type': 'output_transcript.added', 'item': {'text': text}})
+                emit({'event': 'provider.wake_response', 'transcript': text})
             while True:
                 readable, _, _ = select.select([self.connection, wake_read], [], [], 30)
                 if not readable:
@@ -333,6 +399,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                     if opcode == 1:
                         value = json.loads(data)
+                        if script.live_wake and script.accept_live_wake(self.connection, value):
+                            continue
                         if value.get('type') == 'delegation.context.append':
                             try:
                                 script.append(value)
@@ -391,6 +459,12 @@ def main():
                 wake_write.sendall(b'e')
             elif command == {'release_goodbye': True}:
                 release_goodbye.set()
+            elif 'expect_items' in command:
+                count = observed.get('wake_items', 0)
+                if count == command['expect_items']['count']:
+                    emit({'event': 'provider.wake_items_checked', 'count': count})
+                else:
+                    emit({'event': 'provider.failure', 'failure': 'wrong wake item count'})
             elif command == {'snapshot': True}:
                 emit({'event': 'provider.snapshot', **observed})
             else:

@@ -1,6 +1,7 @@
 //! Bounded appendText operations on the existing call and event owner.
 mod agent_first;
 mod owned;
+mod wake;
 pub(super) use agent_first::{AgentFirst, renewal, setup_observer};
 pub(super) use owned::Owned;
 
@@ -50,30 +51,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
 
     pub(super) async fn realtime_text_turn(&mut self, events: &dyn echo_media::EventChannel) -> Result<(), Error> {
         let text = self.first_text.clone().ok_or(Error::Input)?;
-        let chars = text.chars().count();
-        let item = json!({"type": "conversation.item.create", "item": {"type": "message", "role": "user",
-            "content": [{"type": "input_text", "text": text}]}});
-        let sends = [
-            (item, "call.text_sent", json!({"chars": chars, "via": "data_channel"})),
-            (
-                json!({"type": "response.create"}),
-                "call.response_requested",
-                json!({"via": "data_channel"}),
-            ),
-        ];
-        for (event, row, fields) in sends {
-            if !events
-                .send_event(event.to_string())
-                .await
-                .map_err(|_| Error::Unavailable)?
-            {
-                return Err(Error::Unavailable);
-            }
-            self.note_turn(row, fields)?;
-            if self.text_reply == TextReply::Hold {
-                self.text_reply = TextReply::Held;
-                return Ok(());
-            }
+        let speak = self.text_reply != TextReply::Hold;
+        self.realtime_text(events, &text, speak).await?;
+        if !speak {
+            self.text_reply = TextReply::Held;
         }
         Ok(())
     }
@@ -91,15 +72,26 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        let params = json!({"threadId":self.thread, "role":role, "text":text});
+        self.append_request("thread/realtime/appendText", params, deadline, cancelled)
+            .await
+    }
+
+    async fn append_request(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        deadline: Instant,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
         tokio::pin!(cancelled);
         if self.phase != Phase::Active {
             return Err(Error::Unavailable);
         }
-        let params = json!({"threadId":self.thread, "role":role, "text":text});
-        let id = self
-            .io
-            .begin_request("thread/realtime/appendText", &params)
-            .map_err(rpc_error)?;
+        if Instant::now() >= deadline {
+            return Err(Error::Deadline);
+        }
+        let id = self.io.begin_request(method, &params).map_err(rpc_error)?;
         let mut replied = false;
         let result = tokio::select! {
             biased;
@@ -306,6 +298,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.first_text = Some(text.to_owned());
     }
 
+    pub(crate) fn trace_wake_started(&mut self, origin: crate::bridge_wake::WakeOrigin) -> Result<(), Error> {
+        if let Some(trace) = &mut self.call.setup_trace {
+            let run = trace.current_run()?;
+            trace.record(
+                "wake.delivered",
+                run.as_deref(),
+                json!({"origin":origin.name(),"via":"start"}),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Trace the opened text turn once the call is live. A realtime (v2) call
     /// takes the text as the user's item and its reply request on the call's
     /// own event channel, in that order: Codex's appendText asks for no reply.
@@ -354,16 +358,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
             text.push('.');
         }
         self.call.append_text("developer", &text, deadline, cancelled).await
-    }
-
-    /// Queue a screen action's text on the running call (design 4.4).
-    pub(crate) fn queue_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
-        self.call.queue_text(text, deadline)
-    }
-
-    /// The last queued text still waits for its reply.
-    pub(crate) fn text_pending(&self) -> bool {
-        self.call.queued_text.is_some()
     }
 }
 
