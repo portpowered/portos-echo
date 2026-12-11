@@ -1115,6 +1115,27 @@ delivery must:
 - [ ] **Step 4: Run** and expect PASS.
 - [ ] **Step 5: Commit** `feat: presence watches (motion now, faces with the follow detector)`.
 
+**Amended 2026-12-11 (coordinator), after a plan failure at 7ae231de.**
+
+**Why:** motion detection decodes JPEG frames, and a stream started with `frames: false` carries none. Task 2
+defines `frames: false` as JPEG-free, `NativeCameraClient.selectStreamCapture` starts no JPEG capture on that path,
+and `CameraTest.captureSelection` asserts it. So the motion sampler would never see a frame.
+
+**So, while a `motion` presence watch or loop condition is armed:**
+
+- The motion sampler subscribes to Task 9's `FrameBus` at 2 fps, like any other JPEG reader. The bus starts
+  the stream with JPEG frames and picks the cadence as it does for every subscriber.
+- Do not change the bridge's `stream` start. Drop that file from the list.
+- Frames stay on the device: the sampler decodes them in the bridge and keeps none. Parked still means no frame
+  leaves the Echo, because the call and realtime vision are closed.
+- The shutter rule and the camera hold stand as written. The tile still says "camera covered".
+
+`frames: false` with `look_hz` is reserved for look-only detection, once the follow-user `LookSample` lands. That
+work belongs with the `present` and `looking` methods, not this task.
+
+Add the bridge test `motion_sampler_reads_the_frame_bus`. With a `FakeCamera` and a paused clock, arming
+`{presence: arrived}` adds one bus subscriber at 2 fps, and settling the watch removes it.
+
 ### Task 20: Durable timers as Port OS reminders
 
 **Files:**
