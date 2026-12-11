@@ -1,5 +1,5 @@
 //! Drive a runner watch and a real exec-role file write in one voice run.
-use super::{duplex::World, in_session, provider::Control, wake};
+use super::{duplex::World, in_session, oracle, provider::Control, wake};
 use crate::lab_run::{
     Driver, Step,
     run_options::Options,
@@ -69,8 +69,7 @@ fn script() -> Value {
             "label":LABEL,"prompt":PROMPT,"on":{"source":"file","path":PATH,"change":"created"},
             "params":{"job":"synthetic"},"timeout_seconds":30,"speak":false
         }},
-        {"call":"exec_command","arguments":{"cmd":format!("printf '%s' '{MARKER}' > {PATH}"),"yield_time_ms":5000},
-         "requires_receipt":{"id":"w_1","label":LABEL,"state":"armed"}},
+        {"call":"exec_command","arguments":{"cmd":format!("printf '%s' '{MARKER}' > {PATH}"),"yield_time_ms":5000}},
         {"say":OPENING}
     ]]})
 }
@@ -170,6 +169,10 @@ async fn run_watch(world: &mut World) -> Result<(), String> {
             0,
         )
         .await?;
+    let receipt = oracle::decode(&world.provider.observed.borrow()["models"][1]["outputs"][0]);
+    if receipt != Some(json!({"id":"w_1","label":LABEL,"state":"armed"})) {
+        return Err("file watch: wrong arm receipt".into());
+    }
     world
         .wait("runner handback", |world| world.count("delegation.resolved") == 1, 20)
         .await?;

@@ -141,7 +141,10 @@ impl Timers {
         let wake = Wake {
             origin: WakeOrigin::Watch,
             text: text::scheduled_text(due, &self.0.zone),
-            params: text::wake_params(due.params.take(), facts.or_else(|| Some(json!({"timedOut":true})))),
+            params: text::wake_params(
+                due.params.take(),
+                Some(facts.unwrap_or_else(|| json!({"timedOut":true}))),
+            ),
             speak: due.arm.speak,
             mode: WakeMode::InjectOnly,
             loop_id: None,

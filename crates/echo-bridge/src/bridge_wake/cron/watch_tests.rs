@@ -418,3 +418,64 @@ fn watch_tool_condition_schema() {
         condition
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn watch_deadline_precedes_a_matching_read_at_the_same_instant() {
+    let (conditions, _) = reader([Status::Read("ready")]);
+    fixture_with(
+        |_| conditions,
+        async |_, timers, voice, port, inbox| {
+            assert_eq!(arm(&timers, &port, cloud_task(), 30)["state"], "armed");
+            advance(Duration::from_secs(15)).await;
+            let (id, reading) = timers.start_conditions().pop().unwrap().await.unwrap();
+            advance(Duration::from_secs(15)).await;
+            timers.condition_read(&voice, &id, reading);
+            assert_eq!(
+                inbox.take().unwrap().wake.params.unwrap()["fired"],
+                json!({"timedOut":true})
+            );
+            assert!(timers.poll(&voice).is_empty() && !inbox.pending());
+            assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+        },
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_does_not_retry_after_full_inbox() {
+    use crate::bridge_wake::{PendingWake, Wake, WakeMode, WakeOrigin};
+
+    let (conditions, fake) = reader([Status::Read("ready")]);
+    fixture_with(
+        |_| conditions,
+        async |_, timers, voice, port, inbox| {
+            for index in 0..8 {
+                let filler = Wake {
+                    origin: WakeOrigin::Local,
+                    text: format!("Queued {index}"),
+                    params: None,
+                    speak: false,
+                    mode: WakeMode::InjectOnly,
+                    loop_id: None,
+                };
+                assert!(
+                    voice
+                        .live_wakes()
+                        .enqueue_for(PendingWake::new(filler, None, None), Some(port.token()))
+                        .is_ok()
+                );
+            }
+            assert_eq!(arm(&timers, &port, cloud_task(), 60)["id"], "w_1");
+            assert_eq!(read_conditions(&timers, &voice, 15).await, 1);
+            for index in 0..8 {
+                assert_eq!(inbox.take().unwrap().wake.text, format!("Queued {index}"));
+            }
+            assert!(!inbox.pending());
+            assert_eq!(read_conditions(&timers, &voice, 60).await, 0);
+            assert!(!inbox.pending());
+            assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+        },
+    )
+    .await;
+    assert_eq!(*fake.reads.lock().unwrap(), ["task_1"]);
+}
