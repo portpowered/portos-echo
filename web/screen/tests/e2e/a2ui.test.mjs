@@ -222,13 +222,18 @@ async function clockUntil(bridge, event, count, step) {
     assert.fail(`the bridge clock did not reach ${event} #${count}`);
 }
 
+// Scenario time moves only while no real-time peer owes the bridge a reply:
+// the clock waits for the provider's answer and for the reply's audio, so a
+// slow host cannot spend the step budget before they arrive.
 async function replyAndPark(bridge, count) {
-    bridge.codex.speak("I will watch for the markers.");
+    await bridge.codex.speak("I will watch for the markers.");
     await clockUntil(bridge, "reply.played", count, 20);
     return clockUntil(bridge, "session.parked", count, 250);
 }
 
 async function connectParkedTestCall(bridge, count) {
+    await clockUntil(bridge, "call.realtime_start_sent", count, 20);
+    await bridge.codex.answered(count);
     await clockUntil(bridge, "call.live_connected", count, 20);
     await bridge.codex.connected(count);
 }
@@ -313,18 +318,20 @@ test("parked Waiting tile cancels its session", async (t) => {
     await cancel.waitFor();
 
     // Capture the real page action without delivering it until the episode changes.
+    // Unroute only once this handler has fulfilled it: a request seen but not
+    // yet routed would fall through to the context route and reach the bridge.
     const path = "**/a2ui/actions?*";
-    const capture = (route) =>
-        isStopAction(route.request())
-            ? route.fulfill({ status: 204 })
-            : route.fallback();
+    let captured;
+    const fulfilled = new Promise((resolve) => (captured = resolve));
+    const capture = async (route) => {
+        if (!isStopAction(route.request())) return route.fallback();
+        await route.fulfill({ status: 204 });
+        captured(route.request().postDataJSON());
+    };
     await page.route(path, capture);
-    const [request] = await Promise.all([
-        page.waitForRequest(isStopAction),
-        cancel.tap(),
-    ]);
+    await cancel.tap();
+    const stale = await fulfilled;
     await page.unroute(path, capture);
-    const stale = request.postDataJSON();
     assert.equal(stale.action.surfaceId, "reading");
     assert.match(stale.action.sourceComponentId, /-park-run-1$/);
 

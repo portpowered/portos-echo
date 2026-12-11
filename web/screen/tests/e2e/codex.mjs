@@ -154,7 +154,24 @@ function liveRemote(t, remoteBinary, offer) {
     })();
     // A call the bridge abandons never becomes ready; only `live` awaits it.
     ready.catch(() => {});
-    return { child, answer, ready };
+    // After readiness each `remote.spoke` line ends the oldest burst.
+    const bursts = [];
+    ready.then(
+        async () => {
+            for (let next; !(next = await events.next()).done;)
+                if (JSON.parse(next.value).event === "remote.spoke")
+                    bursts.shift()?.resolve();
+        },
+        () => {},
+    );
+    /** Resolves once the burst's frames are on the wire to the bridge. */
+    function speak(frames) {
+        const burst = deferred();
+        bursts.push(burst);
+        child.stdin.write(JSON.stringify({ speak: frames }) + "\n");
+        return burst.promise;
+    }
+    return { child, answer, ready, speak };
 }
 
 export async function provider(t, remoteBinary) {
@@ -197,6 +214,7 @@ export async function provider(t, remoteBinary) {
             ...liveRemote(t, remoteBinary, sdp),
             instructions: session?.instructions,
             sideband: deferred(),
+            answered: deferred(),
         };
         calls.push(call);
         // A text start's text opens the call as the history's user turn.
@@ -210,6 +228,7 @@ export async function provider(t, remoteBinary) {
             "Content-Type": "application/sdp",
             Location: SIDEBAND,
         });
+        call.answered.resolve();
     }
 
     function model(request, response, text) {
@@ -370,6 +389,11 @@ export async function provider(t, remoteBinary) {
                 no_proxy: "127.0.0.1",
             };
         },
+        /** Resolves once call `count` has its answer back from the provider. */
+        async answered(count) {
+            await waitFor(() => calls.length >= count);
+            await calls[count - 1].answered.promise;
+        },
         /** Resolves when the latest Live call has media and its sideband. */
         async connected(count) {
             await live(count);
@@ -448,7 +472,10 @@ export async function provider(t, remoteBinary) {
             assert.equal(results.length, calls.length, "every call answered");
             return results;
         },
-        /** The voice model speaks: a transcript and a short burst of audio. */
+        /**
+         * The voice model speaks: a transcript and a short burst of audio.
+         * Resolves once the audio has left live_remote for the bridge.
+         */
         speak(text, frames = 25) {
             const call = calls.at(-1);
             assert.ok(call?.send, "speak on a connected call");
@@ -458,7 +485,7 @@ export async function provider(t, remoteBinary) {
                 type: "turn.done",
                 turn: { role: "assistant", transcript: text },
             });
-            call.child.stdin.write(JSON.stringify({ speak: frames }) + "\n");
+            return call.speak(frames);
         },
     };
 }

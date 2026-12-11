@@ -5,7 +5,8 @@
 //! connection alive and, when told, speaks a short synthetic reply, so the real
 //! bridge plays real decoded audio to its satellite. Input lines:
 //! `{"offer": "<sdp>"}` and `{"speak": <frames>}`. Output lines:
-//! `{"answer": "<sdp>"}` and `{"event": "remote.ready"}`.
+//! `{"answer": "<sdp>"}`, `{"event": "remote.ready"}` and, once a reply's
+//! frames are on the wire, `{"event": "remote.spoke"}`.
 use echo_live::{AudioFrame, LivePeer};
 use serde_json::{Value, json};
 use std::{error::Error, io::Write};
@@ -84,6 +85,7 @@ async fn main() -> Result {
                     return Err("speak before media readiness".into());
                 }
                 speak(&mut peer, &mut encoder, &mut sequence, frames).await?;
+                emit(&json!({"event": "remote.spoke"}))?;
             }
             result = step(&mut peer) => result?,
         }
