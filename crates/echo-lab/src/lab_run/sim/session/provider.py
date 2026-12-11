@@ -134,8 +134,7 @@ class Script:
             commands.put({'heard': step['heard']})
             wake_write.sendall(b'e')
             assert heard.wait(20), 'sideband did not deliver the overlapping speech'
-        # Each request's exact catalog is checked above. The snapshot only needs
-        # a count to reconcile the individually emitted model receipts.
+        # The snapshot tallies model receipts after each exact catalog check.
         observed['model_receipts'] += 1
         emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
         return response_events(f'response-{turn}-{self.step}', item)
