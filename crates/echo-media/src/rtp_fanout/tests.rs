@@ -209,6 +209,9 @@ async fn two_pages_get_the_camera_and_keep_it_across_a_renewal() {
     let mut ended = second.ended();
     assert!(!*ended.borrow());
     let _ = ring.close().await;
+    // Nothing is in flight any more: the upstream notices once its ICE
+    // disconnected timeout elapses on the paused clock, not five real seconds.
+    tokio::time::pause();
     timeout(DEADLINE, ended.wait_for(|ended| *ended))
         .await
         .unwrap()

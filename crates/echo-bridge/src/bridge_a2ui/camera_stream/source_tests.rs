@@ -11,7 +11,6 @@ use echo_media::{Fanout, Line, Media};
 use echo_screen_server::{StreamError, StreamFuture};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use tokio::time::Duration;
 
 const DOOR: &str = "me/ep/AAAAAAAAAAAAAAAAAAAAAA";
 const INITIATE: &str = "rtc-session/initiate-session-with-offer";
@@ -41,6 +40,8 @@ fn routed(configuration: &Value) -> ToolResult {
 struct Fake {
     calls: Mutex<Vec<(String, Value)>>,
     hang: bool,
+    /// Notified once a never-answered offer is outstanding.
+    offered: tokio::sync::Notify,
 }
 
 impl Portos for Fake {
@@ -54,6 +55,7 @@ impl Portos for Fake {
             }
             if args["message"] == INITIATE {
                 if self.hang {
+                    self.offered.notify_one();
                     std::future::pending::<()>().await;
                 }
                 return Ok(texts(&[json!({"message":format!("Camera {DOOR} is offline")})], true));
@@ -67,6 +69,7 @@ fn fake(hang: bool) -> Arc<Fake> {
     Arc::new(Fake {
         calls: Mutex::default(),
         hang,
+        offered: tokio::sync::Notify::new(),
     })
 }
 
@@ -105,8 +108,13 @@ async fn the_offer_follows_the_route_s_streams_and_goes_out_single_peer() {
 async fn a_dropped_offer_ends_the_session_port_os_may_have_started() {
     let portos = fake(true);
     let source = PortosSource::new(portos.clone());
-    let dropped = tokio::time::timeout(Duration::from_secs(3), source.start(DOOR, Fanout::default().feed())).await;
-    assert!(dropped.is_err());
+    // The open is dropped while Port OS has not answered the offer it was sent.
+    let mut open = Box::pin(source.start(DOOR, Fanout::default().feed()));
+    tokio::select! {
+        _ = &mut open => unreachable!("an unanswered offer opened"),
+        () = portos.offered.notified() => (),
+    }
+    drop(open);
     for _ in 0..100 {
         if portos.calls.lock().unwrap().len() == 3 {
             break;

@@ -2,82 +2,14 @@
 import os
 from pathlib import Path
 import sys
-import errno
-import stat
+# Re-exported: sibling witnesses import these from here.
+from test_echo_install_tools import (  # noqa: F401
+    SENTINEL, fake_adb, metadata_tool, owner, ownership_attribute, remote_tool, require, set_owner)
 ROOT = Path(__file__).resolve().parents[1]
+# Fake adb and remote tools run once per device call; their entry point stays lean.
+TOOLS = Path(__file__).resolve().with_name("test_echo_install_tools.py")
 DEVICE = "/data/local/echo-bridge"
-SENTINEL = "synthetic-private-content-do-not-print"
 TIME_ZONE_HINT = "echo-install: set codex.time_zone in bridge.toml for local time answers"
-def require(condition, message):
-    if not condition:
-        raise AssertionError(message)
-def fake_adb():
-    """Translate the fixed remote filesystem into a fresh Linux sandbox."""
-    import json
-    import selectors
-    import shutil
-    import subprocess
-    args = sys.argv[2:]
-    base = Path(os.environ["FAKE_ROOT"])
-    with (base / "ledger").open("a", encoding="utf-8") as output:
-        output.write(json.dumps(args) + "\n")
-    if args[:1] == ["-s"]:
-        args = args[2:]
-    print(SENTINEL, file=sys.stderr)
-    fault = base / "fault"
-    if fault.exists() and fault.read_text() in " ".join(args):
-        fault.unlink()
-        print(SENTINEL)
-        return 1
-    if args == ["devices"]:
-        print("List of devices attached\n" + (base / "devices").read_text())
-        return 0
-    if args[0] == "push":
-        destination = Path(args[2].replace("/data/local", str(base / "remote")))
-        shutil.copyfile(args[1], destination)
-        set_owner(base, destination, "0:0")
-        print(SENTINEL)
-        return 0
-    if args[0] == "shell" and len(args) == 2:
-        command = args[1]
-        script = sys.stdin.read() if command.startswith("sh -s -- --device ") else None
-        if script is not None:
-            script = script.replace("/system/bin/sh", "/bin/sh")
-            script = script.replace("/data/local", str(base / "remote"))
-            script = script.replace("/proc/", str(base / "proc") + "/")
-        command = command.replace("/system/bin/sh", "/bin/sh")
-        command = command.replace("/data/local", str(base / "remote"))
-        command = command.replace("/proc/", str(base / "proc") + "/")
-        pause = base / "pause"
-        if pause.exists() and pause.read_text() in command:
-            pause.unlink()
-            with (base / "paused").open("w") as ready:
-                ready.write("paused")
-            with (base / "release").open("r") as release:
-                release.read()
-        result = subprocess.run(["/bin/sh", "-c", command],
-                                env=dict(os.environ, PATH=str(base / "remote-tools") + ":/usr/bin:/bin"),
-                                input=script.encode() if script is not None else None,
-                                capture_output=True, timeout=5)
-        if result.returncode:
-            # Fixed labels only: never expose remote commands or private stderr.
-            stage = next((label for text, label in (
-                ("find ", "migration"), ("mv -f", "publication"),
-                ("mkdir", "directory"), ("ps -A", "process"),
-                ("chmod", "mode")) if text in command), "other")
-            (base / "failed-stage").write_text(stage)
-        if "setsid " in command and result.returncode == 0:
-            # Readiness comes from the real child, not a scheduling sleep.
-            fd = os.open(base / "ready", os.O_RDWR | os.O_NONBLOCK)
-            with selectors.DefaultSelector() as selector:
-                selector.register(fd, selectors.EVENT_READ)
-                require(bool(selector.select(4)), "fixture did not announce readiness")
-                os.read(fd, 100)
-            os.close(fd)
-        sys.stdout.buffer.write(result.stdout)
-        sys.stderr.buffer.write(result.stderr)
-        return result.returncode
-    return 1
 class Sandbox:
     def __init__(self):
         import shlex
@@ -106,7 +38,7 @@ fi
             wrapper = self.root / "remote-tools" / name
             wrapper.write_text("#!/bin/sh\n" + passthrough.get(name, "")
                                + "exec " + shlex.quote(sys.executable) + " -S "
-                               + shlex.quote(str(Path(__file__).resolve())) + " --tool " + name + ' "$@"\n')
+                               + shlex.quote(str(TOOLS)) + " --tool " + name + ' "$@"\n')
             wrapper.chmod(0o755)
         getprop = self.root / "remote-tools/getprop"
         getprop.write_text('''#!/bin/sh
@@ -125,12 +57,12 @@ if [ -f "$FAKE_ROOT/time-zone" ]; then cat "$FAKE_ROOT/time-zone"; fi
             wrapper.chmod(0o755)
         adb = self.tools / "adb"
         adb.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " -S "
-                       + shlex.quote(str(Path(__file__).resolve())) + ' --fake-adb "$@"\n')
+                       + shlex.quote(str(TOOLS)) + ' --fake-adb "$@"\n')
         adb.chmod(0o755)
         runas = self.root / "remote/hassmic/runas"
         runas.parent.mkdir(parents=True)
         runas.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " -S "
-                         + shlex.quote(str(Path(__file__).resolve())) + ' --tool runas "$@"\n')
+                         + shlex.quote(str(TOOLS)) + ' --tool runas "$@"\n')
         runas.chmod(0o755)
         (self.root / "devices").write_text("fixture\tdevice\n")
         self.files = {}
@@ -300,111 +232,6 @@ def failure_cases():
         box.install(code=1)
         require(lock.is_dir() and not box.device.exists(), "busy lock mutated state")
     print("F08: PASS")
-
-def ownership_attribute(path):
-    info = path.stat()
-    if stat.S_ISFIFO(info.st_mode):
-        # Linux forbids user xattrs on FIFOs. Keep their generation-specific
-        # metadata on the parent directory, which supports user xattrs.
-        return path.parent, f"user.echo_fifo_{info.st_ino}_{info.st_ctime_ns}"
-    return path, "user.echo_install_owner"
-
-def owner(base, path):
-    target, attribute = ownership_attribute(path)
-    try:
-        return os.getxattr(target, attribute).decode("ascii")
-    except OSError as error:
-        if error.errno != errno.ENODATA:
-            raise
-        return "0:0"
-
-def set_owner(base, path, value):
-    # Follow the filesystem object's lifetime: rename/hardlink retain ownership,
-    # deletion destroys it, and inode reuse cannot inherit a deleted owner.
-    target, attribute = ownership_attribute(path)
-    os.setxattr(target, attribute, value.encode("ascii"))
-
-def metadata_tool(base, name, args):
-    if name == "runas":
-        require(args[:2] == ["nobody", "3990,inet,input"], "wrong launch identity")
-        # The private script and its inputs must be accessible before execution.
-        for path in (base / "remote/echo-bridge/private").rglob("*"):
-            require(owner(base, path).split(":")[0] == "9999", "nobody cannot access root-owned state")
-        if len(args) > 3 and args[3] == str(base / "remote/echo-bridge/private/launch.sh"):
-            from test_echo_install_lifecycle import prepared_run
-            prepared_run(base)
-            if (base / "synthetic-bridge").exists():
-                # Keep installed ARM bytes intact; substitute only the executable edge.
-                launcher = Path(args[3]).read_text()
-                binary = str(base / "remote/echo-bridge/bin/echo-bridge") + " --config "
-                require(launcher.count(binary) == 1, "unexpected executable boundary")
-                args = [*args[:3], "-c", launcher.replace(binary, str(base / "synthetic-bridge") + " --config ")]
-        (base / "runas-user").write_text("nobody")
-        os.execvpe(args[2], args[2:], dict(os.environ, FAKE_UID="9999"))
-    path = Path(args[-1])
-    if name in ("stat", "chmod") and os.environ.get("FAKE_UID") == "9999":
-        require(owner(base, path).split(":")[0] == "9999", "nobody access denied")
-    if name == "chown":
-        require(os.environ.get("FAKE_UID", "0") == "0", "nonroot chown")
-        operands = [arg for arg in args if not arg.startswith("-")]
-        value = operands[0]
-        for name in operands[1:]:
-            target = Path(name)
-            for entry in [target, *target.rglob("*")] if "-R" in args else [target]:
-                set_owner(base, entry, value)
-            with (base / "ownership-ledger").open("a") as output:
-                output.write(str(target) + "=" + value + "\n")
-        return 0
-    if name == "stat" and args[1] in ("%u", "%u:%g:%a", "%u:%h:%a", "%u:%a"):
-        for argument in args[2:]:
-            path = Path(argument)
-            value, info = owner(base, path), path.stat()
-            if args[1] == "%u": print(value.split(":")[0])
-            elif args[1] == "%u:%h:%a":
-                print(value.split(":")[0] + ":" + str(info.st_nlink) + ":" + format(info.st_mode & 0o777, "o"))
-            elif args[1] == "%u:%a": print(value.split(":")[0] + ":" + format(info.st_mode & 0o777, "o"))
-            else: print(value + ":" + format(info.st_mode & 0o777, "o"))
-        return 0
-    os.execv("/usr/bin/" + name, [name, *args])
-
-def remote_tool():
-    base = Path(os.environ["FAKE_ROOT"])
-    name = sys.argv[2]
-    if name in ("runas", "chown", "stat", "chmod"):
-        return metadata_tool(base, name, sys.argv[3:])
-    if name == "ps":
-        user_mode = "PID,USER,NAME" in sys.argv
-        user = (base / "process-user").read_text() if (base / "process-user").exists() else "nobody"
-        print("PID USER NAME" if user_mode else "PID NAME\n12 sh echo-bridge launcher")
-        path = base / "child-pid"
-        if (base / "running").exists():
-            print("13 " + (user + " " if user_mode else "") + "echo-bridge")
-        elif path.exists() and (base / "mode").read_text() != "hidden":
-            try:
-                state = Path("/proc") / path.read_text() / "stat"
-                if state.read_text().split(") ")[1].split()[0] != "Z":
-                    print(path.read_text() + " " + (user + " " if user_mode else "") + "echo-bridge")
-                    if user_mode and (base / "mode").read_text() == "stale":
-                        (base / "stale-observed").touch()
-            except FileNotFoundError:
-                pass
-    elif name == "date":
-        clock = base / "clock"
-        value = int(clock.read_text()) if clock.exists() else 0
-        if (base / "mode").read_text() == "deadline" and value == 1:
-            value = 20
-        clock.write_text(str(value + 1))
-        print(value)
-    elif name == "sleep":
-        # Advance the virtual deadline only after a failed, observed stale poll.
-        # The nobody FIFO-holder and stop cleanup must not advance this clock.
-        run = base / "remote/echo-bridge/private/run"
-        if (os.environ.get("FAKE_UID") != "9999" and (base / "stale-observed").exists()
-                and not (base / "stale-expired").exists() and not (run / "stop").exists()):
-            clock = base / "clock"
-            clock.write_text(str(int(clock.read_text()) + 20))
-            (base / "stale-expired").touch()
-    return 0
 
 def prepare_lifecycle(box, mode="ready"):
     from test_echo_install_lifecycle import configure_lifecycle

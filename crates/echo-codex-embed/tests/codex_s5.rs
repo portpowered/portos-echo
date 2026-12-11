@@ -11,17 +11,10 @@ fn t3_embedded_codex_local_call_and_delegation() -> Result<(), Box<dyn Error>> {
         return journey::run(&config);
     }
     let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
-    let isolation = Command::new("python3")
-        .arg(support.join("codex_isolation.py"))
-        .arg(std::env::current_exe()?)
-        .output()?;
-    std::io::stdout().write_all(&isolation.stdout)?;
-    assert!(
-        isolation.status.success(),
-        "isolation: {}",
-        String::from_utf8_lossy(&isolation.stderr)
-    );
+    // Every probe owns its namespace, home and fakes: the two-session isolation
+    // runs beside the single-session cases rather than before them.
     std::thread::scope(|scope| {
+        let isolation = scope.spawn(|| run_isolation(&support).map_err(|error| error.to_string()));
         let jobs: Vec<_> = [
             "happy",
             "interrupt",
@@ -36,6 +29,7 @@ fn t3_embedded_codex_local_call_and_delegation() -> Result<(), Box<dyn Error>> {
             scope.spawn(move || run_probe(support, case).map_err(|error| error.to_string()))
         })
         .collect();
+        isolation.join().map_err(|_| "isolation thread failed")??;
         for job in jobs {
             job.join().map_err(|_| "probe thread failed")??;
         }
@@ -60,6 +54,20 @@ fn image_probe(case: &str) -> Result<(), Box<dyn Error>> {
     }
     let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
     run_probe(&support, case)
+}
+
+fn run_isolation(support: &Path) -> Result<(), Box<dyn Error>> {
+    let isolation = Command::new("python3")
+        .arg(support.join("codex_isolation.py"))
+        .arg(std::env::current_exe()?)
+        .output()?;
+    std::io::stdout().write_all(&isolation.stdout)?;
+    assert!(
+        isolation.status.success(),
+        "isolation: {}",
+        String::from_utf8_lossy(&isolation.stderr)
+    );
+    Ok(())
 }
 
 fn run_probe(support: &Path, case: &str) -> Result<(), Box<dyn Error>> {

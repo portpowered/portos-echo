@@ -141,3 +141,53 @@ async fn t3_a2_lifecycle_resumes_only_its_own_pending_retirement() -> Test {
     }
     Ok(())
 }
+
+/// The retained A2 release survives a wake window that expires on the paused clock.
+#[tokio::test]
+async fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_install() -> Test {
+    use tokio::io::AsyncReadExt as _;
+    let (root, mut options) = fixture(&["--timeout-seconds", "3"])?;
+    let _service = ready(&root)?;
+    options.install_path = None;
+    fs::write(root.0.join("a2-installed"), "0.2.0\n")?;
+    fs::write(root.0.join("process-user"), "nobody")?;
+    let evidence = "wake=pending\nlink=pending\nrun=pending\n";
+    fs::write(root.0.join("confirm-evidence"), evidence)?;
+    let barrier = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    fs::write(root.0.join("wake-barrier"), barrier.local_addr()?.port().to_string())?;
+    let cancellation = crate::Cancellation::default();
+    let mut install = Box::pin(install_with_policy(
+        &options,
+        |_| Err(Failure("unexpected_prompt")),
+        || Err(Failure("legacy_wake")),
+        |_| Ok(()),
+        &cancellation,
+        async { Err(Failure("unexpected_policy_fetch")) },
+    ));
+    // The first confirm-check holds its adb child on the barrier; only then
+    // does the paused clock pass the three-second setup deadline.
+    let (mut check, _) = tokio::select! {
+        result = &mut install => return Err(format!("early result: {result:?}").into()),
+        socket = barrier.accept() => socket?,
+    };
+    let mut announced = [0; 5];
+    check.read_exact(&mut announced).await?;
+    assert_eq!(&announced, b"ready");
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(4)).await;
+    tokio::time::resume();
+    let result = install.await;
+    drop(check);
+    let terminal = crate::cli::output::terminal_event(
+        "install",
+        result.map(|version| crate::cli::output::installed("install", &version)),
+    );
+    assert_eq!(terminal["error"], "setup_timeout");
+    assert_eq!(crate::cli::output::exit_code(&terminal), 3);
+    assert_eq!(fs::read_to_string(root.0.join("a2-installed"))?, "0.2.0\n");
+    assert_eq!(fs::read_to_string(root.0.join("forwards.json"))?, "[]");
+    let calls = fs::read_to_string(root.0.join("ledger"))?;
+    assert!(calls.contains("--host confirm-check"));
+    assert!(!calls.contains("--host doctor"));
+    Ok(())
+}

@@ -66,3 +66,38 @@ opt-level = 3
 
 [profile.dev.package.regex-syntax]
 opt-level = 3
+
+# The resampler tests convert seconds of PCM through rubato's sinc interpolator, whose inner dot
+# product is rubato's own (non-generic) SIMD code. Unoptimized, echo-audio's
+# all_supported_rate_pairs_have_exact_stream_lengths took 4.2 s on hosted CI (run 48736456369) and
+# 0.5 s with this entry (run 48737532988); the same runs took echo-media's peer tone tests from 2.1 s
+# to 0.8 s and echo-bridge's t3_world_audio_after_warmup from 5.7 s to 2.0 s.
+[profile.dev.package.rubato]
+opt-level = 3
+
+# Property tests draw every case through proptest's strategies and its ChaCha test RNG; the Wyoming
+# codec's arbitrary_frames draws payloads of up to 64 KiB byte by byte. Unoptimized it took 3.3 s on
+# hosted CI (run 48736456369), and 0.28 s with these entries (run 48737532988). The case count is
+# unchanged.
+[profile.dev.package.proptest]
+opt-level = 3
+
+[profile.dev.package.rand_chacha]
+opt-level = 3
+
+# Archive tests gzip and gunzip tens of MiB (the screen pack padding bomb expands 65 MiB of
+# zeros) through miniz_oxide and crc32fast. Unoptimized, echo-screen-server's
+# pack_install_accepts_exact_file_and_clip_caps_and_rejects_padding_bomb took 1.3 s on hosted CI
+# (run 48736456369), and 0.8 s with these entries (run 48737532988).
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+# Release and install tests hash the Cargo-built debug installer (about 31 MB) several times, and the
+# spawned debug binaries hash their bundles the same way. Unoptimized, sha2 runs near 100 MB/s
+# instead of about 2 GB/s; echo-setup's quickstart_release tests took 1.8-2.2 s each on hosted CI
+# (run 48713400592), and 0.2-0.44 s with this entry (run 48739186813).
+[profile.dev.package.sha2]
+opt-level = 3

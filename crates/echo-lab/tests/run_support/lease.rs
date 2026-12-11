@@ -201,7 +201,7 @@ fn f11_cancel_kills_stalled_child_without_dispatching_unsafe_cleanup() {
     let session = Session::new(&json!({"cancel_on":"play"}));
     session.scenario("two.yaml", &json!([{"say":"utterance.wav"}]));
     failed(
-        &session.run(&["two.yaml", "--cancel-file", "cancel.signal"]),
+        &session.run_stalled(&["two.yaml", "--cancel-file", "cancel.signal"]),
         "cancelled; child reaped",
     );
     assert_eq!(
@@ -220,7 +220,7 @@ fn f11_cancel_kills_stalled_child_without_dispatching_unsafe_cleanup() {
 #[test]
 fn f11_primary_and_cleanup_errors_are_both_visible() {
     let session = Session::new(&json!({"cancel_on":"play"}));
-    let output = session.run(&["--cancel-file", "cancel.signal"]);
+    let output = session.run_stalled(&["--cancel-file", "cancel.signal"]);
     failed(
         &output,
         "cancelled; child reaped; cleanup: port session release failed: playback completion unknown; coordinator recovery required",
@@ -301,7 +301,7 @@ fn b0_lost_play_response_retains_unknown_completion_and_primary_error() {
                 json!({"say":"utterance.wav"}),
             ]);
             session.scenario("one.yaml", &json!(steps));
-            let output = session.run(&["--cancel-file", "cancel.signal"]);
+            let output = session.run_stalled(&["--cancel-file", "cancel.signal"]);
             failed(&output, primary);
             assert_eq!(
                 String::from_utf8(output.stderr).unwrap(),

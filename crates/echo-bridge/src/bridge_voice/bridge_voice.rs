@@ -61,6 +61,9 @@ pub(crate) use voice_tools::Art;
 pub(crate) use voice_tools::Faces;
 pub(crate) use voice_tools::normalize_skill_arguments;
 #[cfg(test)]
+#[path = "recovery/tests/quiescence.rs"]
+pub(crate) mod quiescence;
+#[cfg(test)]
 mod voice_tests;
 
 use crate::Error;

@@ -1,6 +1,3 @@
-[test-groups.echo-lab-process-heavy]
-max-threads = 2
-
 # Keep the existing Codex operator cases serial. Trace and grant cases use
 # their own temporary homes and ephemeral loopback listeners and can run in parallel.
 [test-groups.bridge-codex-operator]
@@ -11,13 +8,14 @@ max-threads = 1
 [test-groups.pinned-host-suites]
 max-threads = 1
 
+# Unit tests spend much of their time waiting on child processes, loopback peers and fixed
+# protocol windows, so twice the hosted runner's 4 vCPUs keeps the cores busy: the whole unit
+# selection took 92 s at 4 threads and 62 s at 8 on the same runner (targeted runs 48743706033,
+# 48743719046).
 [profile.ci]
 retries = 0
+test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 1, grace-period = "0s" }
-
-[[profile.ci.overrides]]
-filter = 'package(=echo-lab) & (binary(=probe_cli) | binary(=run_cli))'
-test-group = 'echo-lab-process-heavy'
 
 [[profile.ci.overrides]]
 filter = '''
@@ -35,3 +33,9 @@ test-group = 'pinned-host-suites'
 [[profile.ci.overrides]]
 filter = 'package(=echo-lab) & binary(=sim_host) & test(/^sim_support::duplex::m3_/)'
 threads-required = "num-test-threads"
+
+# The simulation suites keep the width they had at the runner's 4 threads: each of their cases
+# takes two of the eight slots. (sim_host and the echo-lab binary pass their own --test-threads.)
+[[profile.ci.overrides]]
+filter = 'binary(=bridge_t3) | binary(=wyoming_t3) | binary(=satellite_t3) | binary(=sim_bridge_cli)'
+threads-required = 2

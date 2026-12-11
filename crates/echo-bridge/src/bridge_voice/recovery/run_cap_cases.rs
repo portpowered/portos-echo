@@ -4,6 +4,8 @@
 //! Memory-only ports, paused time, the Echo's own windows.
 use super::*;
 use crate::bridge_runtime::bridge_pacing::BARGE_QUIET;
+// Polls the run without asserting that it is still pending.
+use crate::bridge_voice::quiescence::settle;
 use std::cell::RefCell;
 use voice_wait::{Mark, run_marks::SPEECH_START_EXPIRY};
 
@@ -43,17 +45,6 @@ fn acknowledged() -> Vec<MediaEvent> {
         speech_started(),
         said("Sure"),
     ]
-}
-
-/// Poll the run without asserting that it is still pending.
-async fn settle<F: Future>(mut work: Pin<&mut F>) -> Option<F::Output> {
-    for _ in 0..1024 {
-        let ready = poll_fn(|cx| Poll::Ready(work.as_mut().poll(cx))).await;
-        if let Poll::Ready(output) = ready {
-            return Some(output);
-        }
-    }
-    None
 }
 
 type Events = mpsc::Sender<Result<MediaEvent, Error>>;

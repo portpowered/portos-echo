@@ -296,60 +296,64 @@ def doctor_cases():
     print("echo-install doctor: probes=PASS identity=PASS readonly=PASS")
 def native_lifecycle_cases(binary):
     """Consume Cargo's prebuilt installer, execute its real streamed device shell."""
-    for purge in (False, True):
-        with Sandbox() as box:
-            box.install()
-            values = owner_state(box)
-            hassmic = (box.root / "remote/hassmic/runas").read_bytes()
-            before = snapshot(box)
-            def native(command, *extra, code=0):
-                result = subprocess.run(
-                    [binary, command, "--json", "--adb", str(box.tools / "adb"), *extra],
-                    env=box.env, capture_output=True, text=True, timeout=10)
-                for marker in ("synthetic-private-content-do-not-print", str(box.root)):
-                    require(marker not in result.stdout + result.stderr, "native output leaked private data")
-                require(result.returncode == code, "native lifecycle exit differs: " + command + " " + result.stdout)
-                return json.loads(result.stdout)
-            result = native("status")
-            require(result["process"] == "stopped" and result["process_user"] == "unavailable",
-                    "native stopped observation differs")
-            require(result["versions"] == {"current": None, "previous": None}, "invented versions")
-            require(snapshot(box) == before, "native status mutated state")
-            metadata = box.device / "release.json"
-            metadata.write_text('{"format":1,"current":"0.2.0","previous":"0.1.0"}')
-            metadata.chmod(0o644)
-            set_owner(box.root, metadata, "0:0")
-            before = snapshot(box)
-            require(native("status")["versions"] == {"current": "0.2.0", "previous": "0.1.0"},
-                    "native release versions differ")
-            require(snapshot(box) == before, "native version observation mutated state")
-            metadata.write_text('{"format":1,"current":"SYNTHETIC-TOKEN","previous":null}')
-            require(native("status", code=1)["error"] == "status_failed", "native metadata refusal differs")
-            metadata.unlink()
-            (box.root / "running").touch()
-            doctor_tools(box)
-            checks = native("doctor")["checks"]
-            require([check["name"] for check in checks] == [
-                "adb", "device", "hassmic", "egress", "clock", "disk_free", "process_user"],
-                "native doctor checks differ")
-            require(all(check["ok"] and check["fix"] is None for check in checks), "native healthy doctor failed")
-            result = native("status")
-            require(result["process_user"] == "nobody" and result["ok"], "native identity differs")
-            (box.root / "process-user").write_text("root")
-            result = native("status", code=1)
-            require(result["last_error"] == "unsafe_process_user", "native root refusal differs")
-            (box.root / "running").unlink()
-            (box.root / "process-user").unlink()
-            result = native("uninstall", *(["--purge"] if purge else []))
-            require(result["ok"] and result["purged"] == purge, "native uninstall result differs")
-            require(not (box.device / "bin").exists(), "native uninstall retained binaries")
-            if purge:
-                require(not any((box.device / name).exists() for name in ("private", "home")),
-                        "native purge retained state")
-            else:
-                retained(box, values)
-            require((box.root / "remote/hassmic/runas").read_bytes() == hassmic, "native changed hassmic")
+    from concurrent.futures import ThreadPoolExecutor
+    # Each uninstall mode owns its sandbox; run both side by side.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda purge: native_lifecycle_case(binary, purge), (False, True)))
     print("echo-setup native shell: status=PASS identity=PASS uninstall=PASS retention=PASS privacy=PASS")
+def native_lifecycle_case(binary, purge):
+    with Sandbox() as box:
+        box.install()
+        values = owner_state(box)
+        hassmic = (box.root / "remote/hassmic/runas").read_bytes()
+        before = snapshot(box)
+        def native(command, *extra, code=0):
+            result = subprocess.run(
+                [binary, command, "--json", "--adb", str(box.tools / "adb"), *extra],
+                env=box.env, capture_output=True, text=True, timeout=10)
+            for marker in ("synthetic-private-content-do-not-print", str(box.root)):
+                require(marker not in result.stdout + result.stderr, "native output leaked private data")
+            require(result.returncode == code, "native lifecycle exit differs: " + command + " " + result.stdout)
+            return json.loads(result.stdout)
+        result = native("status")
+        require(result["process"] == "stopped" and result["process_user"] == "unavailable",
+                "native stopped observation differs")
+        require(result["versions"] == {"current": None, "previous": None}, "invented versions")
+        require(snapshot(box) == before, "native status mutated state")
+        metadata = box.device / "release.json"
+        metadata.write_text('{"format":1,"current":"0.2.0","previous":"0.1.0"}')
+        metadata.chmod(0o644)
+        set_owner(box.root, metadata, "0:0")
+        before = snapshot(box)
+        require(native("status")["versions"] == {"current": "0.2.0", "previous": "0.1.0"},
+                "native release versions differ")
+        require(snapshot(box) == before, "native version observation mutated state")
+        metadata.write_text('{"format":1,"current":"SYNTHETIC-TOKEN","previous":null}')
+        require(native("status", code=1)["error"] == "status_failed", "native metadata refusal differs")
+        metadata.unlink()
+        (box.root / "running").touch()
+        doctor_tools(box)
+        checks = native("doctor")["checks"]
+        require([check["name"] for check in checks] == [
+            "adb", "device", "hassmic", "egress", "clock", "disk_free", "process_user"],
+            "native doctor checks differ")
+        require(all(check["ok"] and check["fix"] is None for check in checks), "native healthy doctor failed")
+        result = native("status")
+        require(result["process_user"] == "nobody" and result["ok"], "native identity differs")
+        (box.root / "process-user").write_text("root")
+        result = native("status", code=1)
+        require(result["last_error"] == "unsafe_process_user", "native root refusal differs")
+        (box.root / "running").unlink()
+        (box.root / "process-user").unlink()
+        result = native("uninstall", *(["--purge"] if purge else []))
+        require(result["ok"] and result["purged"] == purge, "native uninstall result differs")
+        require(not (box.device / "bin").exists(), "native uninstall retained binaries")
+        if purge:
+            require(not any((box.device / name).exists() for name in ("private", "home")),
+                    "native purge retained state")
+        else:
+            retained(box, values)
+        require((box.root / "remote/hassmic/runas").read_bytes() == hassmic, "native changed hassmic")
 def confirmation_cases():
     # Actual authored shell; synthetic private trace and hassmic log only.
     row = json.dumps({"elapsed_ms": 4, "event": "wyoming.run_started",

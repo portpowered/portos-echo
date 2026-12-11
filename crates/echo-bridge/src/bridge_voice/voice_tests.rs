@@ -6,10 +6,8 @@ use echo_link::{
 };
 use std::{
     collections::VecDeque,
-    future::poll_fn,
     pin::Pin,
     sync::{Arc, Mutex},
-    task::Poll,
 };
 use tokio::sync::mpsc;
 struct Port {
@@ -61,15 +59,7 @@ fn options() -> Options {
         muted: false,
     }
 }
-async fn pending<F: Future>(mut future: Pin<&mut F>) {
-    for _ in 0..1024 {
-        poll_fn(|cx| {
-            assert!(future.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-    }
-}
+use super::quiescence::pending;
 fn frames(observer: &Observer) -> Vec<Vec<u8>> {
     observer
         .commands()

@@ -44,10 +44,10 @@ class Rpc:
         assert message is not None, 'pin closed JSON-RPC'
         return message
 
-    def request(self, method, params, expected_error=None):
+    def request(self, method, params, expected_error=None, budget=4):
         self.sequence += 1
         self.send({'id': self.sequence, 'method': method, 'params': params})
-        deadline = time.monotonic() + 4
+        deadline = time.monotonic() + budget
         while True:
             message = self.receive(deadline)
             if message.get('id') == self.sequence and 'method' not in message:
@@ -208,8 +208,10 @@ def replay(relay):
         home = Path(temp)
         schema(relay, home, peers.origin)
         with pin(relay, app_settings(peers.origin), home, peers.origin) as rpc:
+            # The first answer is the started pin's readiness, not a reply latency: a loaded runner
+            # took over 4 s to bring up the debug app server (targeted run 48743706033).
             rpc.request('initialize', {'clientInfo': {'name': 'echo-lab', 'version': '0.1.0'},
-                                      'capabilities': {'experimentalApi': True}})
+                                      'capabilities': {'experimentalApi': True}}, budget=20)
             rpc.send({'method': 'initialized'})
             rows = []
             for variant in DIRECT_VARIANTS:

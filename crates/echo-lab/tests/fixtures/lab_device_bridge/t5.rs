@@ -26,7 +26,13 @@ pub(super) fn run(args: &[String], fixture: &Value) -> Result<u8, Box<dyn std::e
         trace.push(json!({"event":event,"run_id":"run-1","elapsed_ms":elapsed,"count":10}));
     }
     trace.push(json!({"event":"live.closed","elapsed_ms":4,"reason":"idle"}));
-    let bytes = trace.iter().map(|row| format!("{row}\n")).collect::<Vec<_>>().concat();
+    // Like the real bridge, the trace only grows: the run's rows are appended later, never
+    // rewritten. A truncate-and-rewrite let a concurrent read see a shorter trace.
+    let rows = trace[2..]
+        .iter()
+        .map(|row| format!("{row}\n"))
+        .collect::<Vec<_>>()
+        .concat();
     fs::write(path, format!("{}\n{}\n", trace[0], trace[1]))?;
     writeln!(io::stdout(), "{}", json!({"event":"bridge.ready"}))?;
     io::stdout().flush()?;
@@ -37,7 +43,10 @@ pub(super) fn run(args: &[String], fixture: &Value) -> Result<u8, Box<dyn std::e
         if fixture["spoof_probe"] == true {
             spoof::probe(&contents, fixture)?;
         }
-        fs::write(path, bytes)?;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)?
+            .write_all(rows.as_bytes())?;
         writeln!(
             io::stdout(),
             "{}",

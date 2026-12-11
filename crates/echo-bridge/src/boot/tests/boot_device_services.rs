@@ -354,6 +354,9 @@ fn boot_device_services_reconciles_the_previous_slot_on_fallback() {
     let path = dir.path().join("selection.json");
     let mut host = Fake::new(&path, 250_000);
     host.ready_current = false;
+    // One sample through the getprop fixture stands for the 1 Hz Wi-Fi sampling, whose
+    // resolvers never change in this journey.
+    host.steady_network = Some(device.commands.network(&device.runtime).unwrap());
     host.services = Some(device);
     host.service_timeline = Some(timeline);
     execute(Mode::Run, &mut host).unwrap();
@@ -437,6 +440,11 @@ fn boot_device_services_starts_offline_core_at_ten_seconds_and_accepts_ready() {
     timeline.write("resolvers", "");
     let path = dir.path().join("selection.json");
     let mut host = Fake::new(&path, 70_100);
+    // One sample through the getprop fixture stands for the 1 Hz Wi-Fi sampling, which
+    // stays offline throughout.
+    let offline = device.commands.network(&device.runtime).unwrap();
+    assert_eq!(offline, Vec::<std::net::IpAddr>::new());
+    host.steady_network = Some(offline);
     host.services = Some(device);
     host.service_timeline = Some(timeline);
     execute(Mode::Run, &mut host).unwrap();

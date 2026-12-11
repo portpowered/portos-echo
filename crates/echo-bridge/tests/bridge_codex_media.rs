@@ -87,9 +87,23 @@ async fn signal(server: &mut Server, peer: &mut LivePeer) {
 }
 async fn step(peer: &mut LivePeer) {
     let next = peer.flush().await.unwrap();
+    serve(peer, next.into()).await;
+}
+/// The longest a clock-pacing remote idles. Its real-time peer otherwise waits
+/// for its own protocol timer (about 200 ms when idle), and each of its steps is
+/// the only release of a simulated-clock bridge's next 20 ms step: connection
+/// setup then took about 2 s of wall time for 340 ms of bridge time.
+const REMOTE_IDLE: Duration = Duration::from_millis(2);
+/// One remote step that idles at most `REMOTE_IDLE`. Servicing the peer's
+/// timeout before its deadline is a no-op for it, so only the cadence changes.
+async fn paced_step(peer: &mut LivePeer) {
+    let next = Instant::from_std(peer.flush().await.unwrap());
+    serve(peer, next.min(Instant::now() + REMOTE_IDLE)).await;
+}
+async fn serve(peer: &mut LivePeer, until: Instant) {
     tokio::select! {
         result = peer.readable() => { result.unwrap(); peer.receive(Instant::now().into_std()).await.unwrap(); },
-        () = tokio::time::sleep_until(next.into()) => peer.timeout(Instant::now().into_std()).await.unwrap(),
+        () = tokio::time::sleep_until(until) => peer.timeout(Instant::now().into_std()).await.unwrap(),
     }
 }
 async fn remote(server: &mut Server, peer: &mut LivePeer) -> usize {
