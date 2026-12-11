@@ -30,7 +30,7 @@ type Outcome<T> = Result<T, &'static str>;
 fn dispatch(timers: Option<&Timers>, name: &str, body: Value) -> Outcome<wire::Reply> {
     let timers = timers.ok_or("NOT_READY")?;
     match name {
-        wire::LIST_REMINDERS => list(timers, decode(body)?).map(wire::Reply::List),
+        wire::LIST_REMINDERS => list(timers, &decode(body)?).map(wire::Reply::List),
         wire::CREATE_REMINDER => create(timers, decode(body)?).map(wire::Reply::Created),
         wire::UPDATE_REMINDER => update(timers, decode(body)?).map(wire::Reply::Updated),
         wire::DELETE_REMINDER => delete(timers, decode(body)?).map(wire::Reply::Deleted),
@@ -45,13 +45,15 @@ fn decode<T: DeserializeOwned>(body: Value) -> Outcome<T> {
     serde_json::from_value(body).map_err(|_| "INVALID_REQUEST")
 }
 
-fn list(timers: &Timers, request: wire::ListReminders) -> Outcome<wire::ListRemindersResponse> {
+fn list(timers: &Timers, request: &wire::ListReminders) -> Outcome<wire::ListRemindersResponse> {
     if request.list_id.as_deref().is_some_and(|id| id != LIST_ID) {
         return Err("NOT_FOUND");
     }
     let after = request.cursor.as_deref().map(cursor).transpose()?;
     let limit = request.max_results.map_or(usize::MAX, usize::from);
-    let entries = timers.change(|cron, _| Ok(cron.list())).map_err(refusal)?;
+    let entries = timers
+        .change(|cron, _| Ok(cron.list()))
+        .map_err(|error| refusal(&error))?;
     let mut entries = entries
         .into_iter()
         .filter(|entry| entry.scope == Scope::Durable)
@@ -100,7 +102,7 @@ fn create(timers: &Timers, request: wire::CreateReminder) -> Outcome<wire::Creat
                 now,
             )
         })
-        .map_err(refusal)?;
+        .map_err(|error| refusal(&error))?;
     Ok(wire::CreateReminderResponse {
         reminder: reminder(id, title, prompt, due, 1),
     })
@@ -129,7 +131,7 @@ fn update(timers: &Timers, request: wire::UpdateReminder) -> Outcome<wire::Updat
                 request.notes,
             )
         })
-        .map_err(refusal)?;
+        .map_err(|error| refusal(&error))?;
     Ok(wire::UpdateReminderResponse {
         reminder: project(entry),
     })
@@ -139,7 +141,7 @@ fn delete(timers: &Timers, request: wire::DeleteReminder) -> Outcome<wire::Delet
     let revision = positive_integer(&request.revision)?;
     let removed = timers
         .change(|cron, _| cron.try_cancel(&WakeId(request.reminder_id), Some(revision)))
-        .map_err(refusal)?;
+        .map_err(|error| refusal(&error))?;
     if !removed {
         return Err("NOT_FOUND");
     }
@@ -158,7 +160,7 @@ fn positive_integer(value: &str) -> Outcome<u64> {
         .ok_or("INVALID_REQUEST")
 }
 
-fn refusal(error: CronError) -> &'static str {
+fn refusal(error: &CronError) -> &'static str {
     match error {
         CronError::Stale => "STALE_REVISION",
         CronError::Unavailable => "NOT_FOUND",

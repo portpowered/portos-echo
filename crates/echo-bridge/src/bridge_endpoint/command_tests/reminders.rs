@@ -310,7 +310,7 @@ async fn update_due_now_fires_once() {
             )
             .await;
         assert_eq!(update, json!({"reminder":timer("4", DUE, EDITED)}));
-        assert_wake(&mut owner, "timer", "w_1", "12:10", EDITED).await;
+        assert_wake(&mut owner, "timer", "w_1", "12:10", EDITED).await; // lint-rules: allow-literal fake-clock wake time assertion
         advance(Duration::from_secs(600)).await;
         assert_eq!(fixture.request(LIST_REMINDERS, "after", &json!({})).await, list(&[]));
         assert_eq!(owner.inbox.take().map(|_| ()), None);
@@ -347,7 +347,7 @@ async fn update_schedule_due_now_preserves_the_next_occurrence() {
             ),
             ("w_1", Some(now), Some("2"))
         );
-        assert_wake(&mut owner, "schedule", "w_1", "12:05", "Synthetic Quarter hour").await;
+        assert_wake(&mut owner, "schedule", "w_1", "12:05", "Synthetic Quarter hour").await; // lint-rules: allow-literal fake-clock wake time assertion
         let listed = fixture.request(LIST_REMINDERS, "next", &json!({})).await;
         assert_eq!(
             listed,
