@@ -81,3 +81,13 @@ opt-level = 3
 
 [profile.dev.package.rand_chacha]
 opt-level = 3
+
+# Archive tests gzip and gunzip tens of MiB (the screen pack padding bomb expands 65 MiB of
+# zeros) through miniz_oxide and crc32fast. Unoptimized, echo-screen-server's
+# pack_install_accepts_exact_file_and_clip_caps_and_rejects_padding_bomb took 1.5 s on hosted CI
+# (MEASURE_FLATE).
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
