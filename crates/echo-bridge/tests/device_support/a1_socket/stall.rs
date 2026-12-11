@@ -72,14 +72,18 @@ fn millis(start: Instant) -> i64 {
     i64::try_from(start.elapsed().as_millis()).unwrap()
 }
 
-async fn handshake(peer: &mut Peer<UnixStream>, satellite: &fixture::Satellite) {
+/// Returns when the wake went out: the device streams no microphone audio
+/// before it, so it cannot find the client behind before it either.
+async fn handshake(peer: &mut Peer<UnixStream>, satellite: &fixture::Satellite) -> Instant {
     peer.next("hassmic-speaker").await;
     peer.send("describe").await;
     peer.next("info").await;
     let failsafe = frame("run-satellite", Some(json!({"hassmic_failsafe_seconds":605})), vec![]);
     peer.io.write_all(&failsafe).await.unwrap();
+    let woken = Instant::now();
     satellite.signal("-USR1").await;
     peer.next("run-pipeline").await;
+    woken
 }
 
 fn reader(
@@ -278,8 +282,12 @@ async fn t3_a1_unix_client_that_stops_reading_is_dropped() {
         let setup = Fixture::new();
         let mut satellite = setup.start().await;
         let mut silent = Peer::new(UnixStream::connect(&setup.socket).await.unwrap());
-        handshake(&mut silent, &satellite).await;
-        let start = Instant::now();
+        // The device's 5 s start when the socket first stops taking microphone
+        // audio, which can be before this client got to read `run-pipeline`
+        // (the wake replay fills the buffer at once): they are timed from the
+        // wake, which is before that point on any schedule.
+        let start = handshake(&mut silent, &satellite).await;
+        let read = start.elapsed();
         // Nothing reads from here on: the device gives up as on a timed-out send.
         let found = timeout(Duration::from_secs(12), async {
             while let Some(line) = satellite.logs.next_line().await.unwrap() {
@@ -295,7 +303,13 @@ async fn t3_a1_unix_client_that_stops_reading_is_dropped() {
         satellite.wait_for_log("client disconnected").await;
         let mut replacement = Peer::new(UnixStream::connect(&setup.socket).await.unwrap());
         replacement.next("hassmic-speaker").await;
-        writeln!(io::stdout(), "SILENT given_up_ms={}", given_up.as_millis()).unwrap();
+        writeln!(
+            io::stdout(),
+            "SILENT read_ms={} given_up_ms={}",
+            read.as_millis(),
+            given_up.as_millis()
+        )
+        .unwrap();
         assert!((5000..7000).contains(&given_up.as_millis()), "{given_up:?}");
         satellite.signal("-TERM").await;
         let exit = timeout(LIMIT, satellite.child.wait()).await.unwrap().unwrap();
