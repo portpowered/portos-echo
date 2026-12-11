@@ -89,11 +89,15 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         assert_live_deliveries(&mut inbox, &saved).await;
         tokio::task::yield_now().await;
         assert!(entries(&saved).is_empty());
-        assert!(
-            !std::fs::read_to_string(trace_path)
-                .unwrap()
-                .contains("Synthetic durable marker")
-        );
+        let trace = std::fs::read_to_string(trace_path).unwrap();
+        let deliveries: Vec<_> = trace
+            .lines()
+            .map(|row| serde_json::from_str::<Value>(row).unwrap())
+            .filter(|row| row["event"] == "wake.delivered")
+            .map(|row| json!([row["origin"], row["via"]]))
+            .collect();
+        assert_eq!(deliveries, [json!(["timer", "inject"]), json!(["timer", "inject"])]);
+        assert!(!trace.contains("Synthetic durable marker"));
     })
     .await;
 }

@@ -2,8 +2,8 @@
 //!
 //! For binary rollback, stop the bridge, back up `wakes.json` privately, and publish a compatible copy.
 //! A release before claim support needs each entry's `claim` removed, preserving its saved deadline.
-//! A release before reminder revisions also needs `next_id` and each entry's `revision` removed and requires `armed_at` to
-//! precede `next_due`. For an edited row that fails this check, set its arming time to just before
+//! A release before reminder revisions also needs `next_id` and each entry's `revision` removed and
+//! requires `armed_at` to precede `next_due`. For an edited row that fails this check, set its arming time to just before
 //! its deadline in the rollback copy. Keep the original for recovery and reset client cursors and
 //! revisions on rollback. Replace the copy atomically, keeping mode 0600, before starting the old binary.
 use portos_cron::{Store, StoreError};

@@ -143,6 +143,12 @@ async fn timer_retries_from_each_failure_and_drops_once_after_store_recovers() {
     );
     assert!(test.rows("wake.delivered").is_empty());
     assert!(entries(&test.saved()).is_empty());
+    let writes = test.rows("wake.store_failed");
+    assert_eq!(writes.len(), 2);
+    assert_eq!(
+        json!([writes[0]["operation"], writes[1]["operation"]]),
+        json!(["due", "settle"])
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -191,7 +197,13 @@ async fn cancelling_a_timer_retry_does_not_retry_a_failed_portos_wake() {
     advance(Duration::from_secs(1)).await;
     let claim = test.claim(1);
     let refuse = || async { test.voice.next_start().await.refuse(unavailable()) };
-    tokio::join!(test.timers.deliver(&test.inbox, claim), refuse());
+    let check_in_flight = async {
+        let start = test.voice.next_start().await;
+        let update = runner(&test.timers, "update_wake", &json!({"id":"w_1","prompt":"Updated"})).await;
+        assert_eq!(update.content["reason"], "That wake is no longer armed.");
+        start.refuse(unavailable());
+    };
+    tokio::join!(test.timers.deliver(&test.inbox, claim), check_in_flight);
     let alarm = entries(&test.saved());
     assert_eq!(alarm[0]["claim"], json!({"attempt":2}));
     let request = StartSession {
