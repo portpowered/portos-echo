@@ -248,7 +248,7 @@ build-host: build-host-workspace test-echo-install
 build-host-workspace:
 	cargo build --workspace --locked $(ECHO_FEATURE_ARGS)
 	git diff --exit-code HEAD -- Cargo.lock
-	$(MAKE) check-echo-screen ECHO_SCREEN_INSTALL_PREBUILT=1
+	$(MAKE) check-echo-screen-apk ECHO_SCREEN_INSTALL_PREBUILT=1
 
 .PHONY: test-echo-install
 test-echo-install:
@@ -264,12 +264,16 @@ test-echo-screen-jvm:
 test-echo-screen-url:
 	cargo test --offline --locked -p echo-screen-server --lib page_url -- --nocapture
 
-.PHONY: test-echo-screen-install check-echo-screen
+.PHONY: test-echo-screen-install check-echo-screen check-echo-screen-apk
 test-echo-screen-install:
 	if [ "$(ECHO_SCREEN_INSTALL_PREBUILT)" != 1 ]; then cargo build --offline --locked -p echo-lab --bin echo-lab-fake-adb; fi
 	python tests/test_echo_screen_install.py
 
-check-echo-screen: build-echo-screen test-echo-screen-jvm test-echo-screen-url test-echo-screen-install
+check-echo-screen: check-echo-screen-apk test-echo-screen-url
+
+# CI's build-host-workspace runs only this part: test-unit-rust runs the URL tests with every other unit
+# test, and test-echo-screen-url's `-p` build unifies features differently and recompiled 80 crates.
+check-echo-screen-apk: build-echo-screen test-echo-screen-jvm test-echo-screen-install
 	python tests/verify_echo_screen_apk.py
 
 # Only the shipped binary, as the release dist builds it (scripts/package-dist.py), so CI's ARMv7
