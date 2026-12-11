@@ -23,6 +23,9 @@ fn retained() -> Result<Fixture> {
     Ok(fixture)
 }
 
+#[cfg(target_os = "linux")]
+#[path = "../confirmation/projection.rs"]
+mod trace_projection;
 #[path = "../confirmation/update.rs"]
 mod update;
 
