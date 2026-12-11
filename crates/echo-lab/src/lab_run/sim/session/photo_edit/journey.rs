@@ -90,10 +90,16 @@ async fn run(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, Stri
     let mut trace = completion(options, artifacts, &agent.0, &expected).await?;
     let (screen_trace, paired_size, unpaired_status) = render(options, artifacts, &agent.0, &expected).await?;
     trace.records.extend(screen_trace.records);
-    artifacts.measurement(json!({
-        "event":"photo_edit.screen","url":URL,"paired_status":200,"exact_png_bytes":paired_size,
-        "unpaired_status":unpaired_status
-    }))?;
+    artifacts.event(
+        "photo_edit.screen",
+        None,
+        Some(
+            &json!({
+                "url":URL,"paired_status":200,"exact_png_bytes":paired_size,"unpaired_status":unpaired_status
+            })
+            .to_string(),
+        ),
+    )?;
     artifacts.checks.insert("photo_edit_screen".into(), true);
     Ok(trace)
 }
@@ -135,9 +141,14 @@ async fn completion(
     if bytes != expected || mode != 0o600 {
         return Err("photo edit: wrong PNG bytes or mode".into());
     }
-    artifacts.measurement(
-        json!({"event":"photo_edit.committed","scripted_pngs":1,"png_bytes":bytes.len(),
-        "mode":"0600","note_seen":ledger["photo_edit"]["note_seen"]}),
+    artifacts.event(
+        "photo_edit.committed",
+        None,
+        Some(
+            &json!({"scripted_pngs":1,"png_bytes":bytes.len(),
+        "mode":"0600","note_seen":ledger["photo_edit"]["note_seen"]})
+            .to_string(),
+        ),
     )?;
     Ok(trace)
 }
@@ -175,7 +186,11 @@ async fn snapshot(options: &Options, artifacts: &mut Artifacts) -> Result<(), St
     {
         return Err("photo edit: wrong snapshot receipt".into());
     }
-    artifacts.measurement(json!({"event":"photo_edit.snapshot","snapshot_outputs":1,"jpeg_bytes":JPEG.len()}))
+    artifacts.event(
+        "photo_edit.snapshot",
+        None,
+        Some(&json!({"snapshot_outputs":1,"jpeg_bytes":JPEG.len()}).to_string()),
+    )
 }
 
 async fn delegate(world: &mut World) -> Result<(), String> {
