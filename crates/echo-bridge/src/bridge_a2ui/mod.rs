@@ -12,7 +12,6 @@ mod store;
 mod tools;
 mod validate;
 
-pub(crate) use route::{Action, CallInbox};
 pub(crate) use skill::ScreenSkill;
 pub(crate) use tools::{CLOSE, NAMES, RENDER};
 pub(crate) use validate::Seen;

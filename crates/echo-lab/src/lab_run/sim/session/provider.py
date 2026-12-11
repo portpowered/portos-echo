@@ -65,6 +65,7 @@ class Script:
     def __init__(self, turns):
         self.wake = turns['remote_start'] if isinstance(turns, dict) else None
         self.turns = [] if self.wake else turns
+        self.live_wake = bool(self.wake and turns.get('live'))
         self.step = 0
         self.instructions = ''
         self.initial_history = ''
@@ -160,6 +161,26 @@ class Script:
         assert answers == [self.wake['text'] + ' received.'], 'wrong Live opening answer'
         observed['wake_items'] = observed.get('wake_items', 0) + 1
         return answers[0]
+
+    def accept_live_wake(self, connection, value):
+        kind = value.get('type')
+        if kind == 'conversation.item.create':
+            item = value['item']
+            assert item.get('role') == 'user', 'wrong live wake role'
+            assert item.get('content') == [{'type': 'input_text', 'text': self.wake_input()}], 'wrong live wake input'
+            observed['wake_items'] = observed.get('wake_items', 0) + 1
+            assert observed['wake_items'] == 1, 'duplicate live wake input'
+            return True
+        if kind == 'session.context.append' and value.get('channel') == 'speakable':
+            assert observed.get('wake_items', 0) == 1, 'speech request before live wake input'
+            assert value.get('content') == [{'type': 'input_text', 'text': self.wake['text']}], 'wrong speakable text'
+            observed['wake_speech_requests'] = observed.get('wake_speech_requests', 0) + 1
+            assert observed['wake_speech_requests'] == 1, 'duplicate wake speech request'
+            text = self.wake['text'] + ' received.'
+            frame(connection, {'type': 'output_transcript.added', 'item': {'text': text}})
+            emit({'event': 'provider.wake_response', 'transcript': text})
+            return True
+        return False
 
     @staticmethod
     def native_tools(body):
@@ -336,7 +357,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         script.instructions = session.get('instructions', '')
         history = session.get('initial_items') or []
         script.initial_history = next(iter(input_texts(history, 'developer')), '')
-        if script.wake:
+        if script.wake and not script.live_wake:
             try:
                 script.wake_answer = script.accept_wake_history(history)
             except AssertionError as error:
@@ -364,7 +385,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
-            if script.wake:
+            if script.wake and not script.live_wake:
                 text = script.wake_answer
                 frame(self.connection, {'type': 'output_transcript.added', 'item': {'text': text}})
                 emit({'event': 'provider.wake_response', 'transcript': text})
@@ -378,6 +399,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                     if opcode == 1:
                         value = json.loads(data)
+                        if script.live_wake and script.accept_live_wake(self.connection, value):
+                            continue
                         if value.get('type') == 'delegation.context.append':
                             try:
                                 script.append(value)

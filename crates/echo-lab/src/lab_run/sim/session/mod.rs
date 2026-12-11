@@ -12,6 +12,8 @@ mod provider;
 pub(in crate::lab_run) mod time_answers;
 #[path = "duplex/wake.rs"]
 pub(in crate::lab_run) mod wake;
+#[path = "duplex/wake_live.rs"]
+pub(in crate::lab_run) mod wake_live;
 mod world;
 use super::{controlled, selectors};
 use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
