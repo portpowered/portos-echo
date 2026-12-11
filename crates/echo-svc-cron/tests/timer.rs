@@ -41,7 +41,10 @@ fn entry(kind: Kind, scope: Scope) -> Entry {
 }
 
 fn instant(seconds: i64) -> Timestamp {
-    Timestamp::from_second(seconds).unwrap()
+    let Ok(timestamp) = Timestamp::from_second(seconds) else {
+        unreachable!("invalid fixture timestamp at Unix second {seconds}")
+    };
+    timestamp
 }
 
 #[test]
@@ -264,11 +267,16 @@ fn torn_store_keeps_last_good() {
 }
 
 fn next(expr: &str, from: &str) -> String {
-    CronExpr::parse(expr)
-        .unwrap()
-        .next_after(from.parse::<Zoned>().unwrap())
-        .unwrap()
-        .to_string()
+    let Ok(schedule) = CronExpr::parse(expr) else {
+        unreachable!("invalid fixture cron expression: {expr}")
+    };
+    let Ok(start) = from.parse::<Zoned>() else {
+        unreachable!("invalid fixture zoned timestamp: {from}")
+    };
+    let Some(next) = schedule.next_after(start) else {
+        unreachable!("no occurrence for fixture cron expression {expr} after {from}")
+    };
+    next.to_string()
 }
 
 #[test]
