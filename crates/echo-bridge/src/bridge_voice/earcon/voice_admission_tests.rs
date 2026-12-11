@@ -440,8 +440,7 @@ pub(crate) async fn timer_generation_fixture<R: AsyncRead + Unpin, W: AsyncWrite
     trace: crate::bridge_trace::Trace,
 ) -> Result<(), Error> {
     crate::bridge_endpoint::voice::local_scope(async {
-        let connector = FakeConnector::new(Observer::default());
-        let retained = super::super::retained_link::Retained::new(connector);
+        let retained = super::super::retained_link::Retained::new(FakeConnector::new(Observer::default()));
         let mut link = retained.connect().await.unwrap();
         let voice = Voice::current().unwrap();
         let mut peer = Some(peer);

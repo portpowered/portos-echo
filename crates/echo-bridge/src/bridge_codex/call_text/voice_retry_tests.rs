@@ -17,9 +17,14 @@ use crate::{
 use echo_contracts::endpoint::AssistantState;
 use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
 use serde_json::{Value, json};
-use std::{future::Future, path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Notify, mpsc, watch},
     time::{Instant, timeout, timeout_at},
 };
 
@@ -29,7 +34,7 @@ struct Voice {
     states: watch::Sender<PeerState>,
     audio: mpsc::Receiver<PcmFrame>,
     spare: Mutex<Option<Box<Voice>>>,
-    fail_answer: bool,
+    held_answer: Option<Arc<Notify>>,
 }
 
 fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
@@ -41,7 +46,7 @@ fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
             states,
             audio,
             spare,
-            fail_answer: false,
+            held_answer: None,
         },
         frames,
     )
@@ -55,18 +60,19 @@ impl MediaPeer for Voice {
         self.states.send_replace(PeerState::Connecting);
         std::future::ready(Ok("fixture-offer".into()))
     }
-    async fn apply_answer(&self, _: &str) -> Result<(), echo_media::Error> {
-        let state = if self.fail_answer {
-            tokio::time::advance(Duration::from_secs(1)).await;
-            PeerState::Failed
+    fn apply_answer(&self, _: &str) -> impl Future<Output = Result<(), echo_media::Error>> {
+        if let Some(applied) = &self.held_answer {
+            applied.notify_one();
         } else {
-            PeerState::Connected
-        };
-        self.states.send_replace(state);
-        Ok(())
+            self.states.send_replace(PeerState::Connected);
+        }
+        std::future::ready(Ok(()))
     }
     fn states(&self) -> watch::Receiver<PeerState> {
         self.states.subscribe()
+    }
+    fn observe_setup(&self, _: SetupObserver) -> Result<(), echo_media::Error> {
+        Ok(())
     }
     fn send(&self, _: PcmFrame) -> Result<(), echo_media::Error> {
         Ok(())
@@ -126,14 +132,14 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
     }))
     .await;
     assert_eq!(closed, Ok(()));
-    let text = concat!(
+    let context = concat!(
         "[Wake w_1 · timer \"Tea\" · fired 06:51 · armed 06:50 by the voice]\n", // lint-rules: allow-literal synthetic time fixture
         "Timer \"Tea\" is done.\n(set 06:50 Mon, Europe/London, label Tea)\n\n", // lint-rules: allow-literal synthetic time fixture
         "Parameters (for you, never read aloud):\n```json\n{\n  \"kind\": \"fixture\"\n}\n```"
     );
     assert_eq!(
         items,
-        json!([{"role":"developer","text":"Live prompt"},{"role":"user","text":text}])
+        json!([{"role":"developer","text":"Live prompt"},{"role":"user","text":context}])
     );
     assert_quiet_timer_trace(&test.private.path().join("trace"));
     assert_eq!(timer_entries(&saved), json!([]));
@@ -221,7 +227,9 @@ impl TimerRetry {
     async fn fail_generation(&self, timers: Timers, due: Instant, attempt: usize, interval: u64) -> Instant {
         let (mut io, mut server) = fixture();
         let (mut peer, _frames) = voice(None);
-        peer.fail_answer = true;
+        let applied = Arc::new(Notify::new());
+        peer.held_answer = Some(applied.clone());
+        let states = peer.states.clone();
         let work = timer_generation_fixture(&mut io, peer, timers, self.trace.clone());
         let remote = async {
             quiet_start(&mut server, |start| {
@@ -235,13 +243,16 @@ impl TimerRetry {
                 );
             })
             .await;
+            applied.notified().await;
+            tokio::time::advance(Duration::from_secs(1)).await;
+            states.send_replace(PeerState::Failed);
         };
         let (result, ()) = timeout_at(
             due + Duration::from_secs(5),
             Box::pin(async { tokio::join!(Box::pin(work), remote) }),
         )
         .await
-        .unwrap();
+        .unwrap_or_else(|_| panic!("timer attempt {attempt} at {due:?} stalled: {:?}", self.rows()));
         assert_eq!(result, Err(crate::Error::Unavailable));
         let rows = self.rows();
         let failed = rows.iter().rfind(|row| row["event"] == "call.start_failed").unwrap();
