@@ -9,6 +9,8 @@ pub(super) struct Session {
     registrations: Vec<Vec<Value>>,
     opened: Vec<Duration>,
     ended: Vec<Duration>,
+    /// Wyoming `error` frames: a refused or expired run's last frame.
+    errors: usize,
     capture_after_played: usize,
     unmatched_played: usize,
     streams: Vec<Playback>,
@@ -130,6 +132,7 @@ impl Session {
             "audio-stop" => self.stop(now, "stop"),
             "hassmic-flush" => self.stop(now, "flush"),
             "hassmic-end" => self.ended.push(now),
+            "error" => self.errors += 1,
             _ => (),
         }
     }
@@ -194,6 +197,12 @@ impl super::Timing {
     /// wall clock, so a journey must not race the bridge's clock past it.
     pub fn replies_played(&self) -> usize {
         self.session.played()
+    }
+
+    /// Run failures the device has read. The bridge ends an expired run with
+    /// hassmic-end frames and then this error, so it is the run's last frame.
+    pub fn run_errors(&self) -> usize {
+        self.session.errors
     }
 }
 
