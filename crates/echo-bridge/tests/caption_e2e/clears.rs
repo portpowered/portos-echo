@@ -44,7 +44,7 @@ async fn clears() {
     let wire = Box::pin(stage.call(|script| muted_reply(script, seen, screen, at))).await;
     page.cleared(2).await;
     browser.emptied(2).await;
-    on_the_page(&browser.shown(), *muted.get().unwrap(), &wire);
+    let on_page = browser.shown();
     browser.close().await;
     let captions = page.captions();
     let shown: Vec<_> = captions
@@ -78,6 +78,8 @@ async fn clears() {
         "mute cleared {after} ms after"
     );
     assert!(ended >= 800, "{ended} ms");
+    // After the bridge's own clear is judged, so a late clear names the bridge.
+    on_the_page(&on_page, *muted.get().unwrap(), &wire);
     page.stop();
     let mut words = reply::words();
     words.extend(["Hidden-while-muted", "Shown before", "Shown after"]);
@@ -110,9 +112,12 @@ fn on_the_page(shown: &[browser::Shown], muted: Instant, wire: &Wire) {
         "CAPTIONS page clears: mute_cleared_after_ms={after} end_cleared_after_last_chunk_ms={ended}"
     )
     .unwrap();
-    assert!(
-        (-CLOCK_ALLOWANCE_MS..=CLEAR_ALLOWANCE_MS).contains(&after),
-        "the page cleared {after} ms after mute"
-    );
+    // The bridge's clear is held to CLEAR_ALLOWANCE_MS on the page protocol
+    // (`clears`). How soon headless Chromium paints it is runner timing, so
+    // the page is held to order: it empties no earlier than mute, and on its
+    // own rather than only when the next line replaces it (`steady` keeps a
+    // replaced emptying out of `texts`). The milliseconds are evidence; the
+    // device judges paint latency at T5.
+    assert!(after >= -CLOCK_ALLOWANCE_MS, "the page cleared {after} ms before mute");
     assert!(ended >= 800, "{ended} ms");
 }
