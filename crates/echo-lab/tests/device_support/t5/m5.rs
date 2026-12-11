@@ -282,7 +282,16 @@ fn t3_on_device_m5_late_receipt_rechecks_exact_counts() {
 
 #[test]
 fn t3_on_device_m5_stage_and_initial_launch_failures_preserve_installed_bytes() {
-    for mode in ["push", "chown", "chmod", "mode", "owner", "initial-launch"] {
+    stage_failures(&["push", "chown", "chmod"]);
+}
+
+#[test]
+fn t3_on_device_m5_staged_identity_and_initial_launch_failures_preserve_installed_bytes() {
+    stage_failures(&["mode", "owner", "initial-launch"]);
+}
+
+fn stage_failures(modes: &[&str]) {
+    for mode in modes {
         let peer = Peer::new(mode);
         let output = peer.run();
         assert_eq!(output.status.code(), Some(1), "{mode}");
