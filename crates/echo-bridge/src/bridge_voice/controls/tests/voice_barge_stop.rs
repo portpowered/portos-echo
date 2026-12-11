@@ -215,3 +215,62 @@ async fn barge_in_the_model_never_answers_ends_the_run_in_order() {
         (0, frames(&observer).len() as u64)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn voice_barge_before_play_lets_replacement_settle() {
+    let observer = Observer::default();
+    let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
+    let mut events = client.events().unwrap();
+    wake(&observer, 0);
+    let mut mic = microphone(&mut events).await;
+    let (mut port, tx) = port();
+    let options = options();
+    let mut source = Source::new(options.reply_lead_ms, false).unwrap();
+    source.controller.admit_response(options.response_deadline).unwrap();
+    let cut = Cell::new(0);
+    let chimes = Cell::new(0);
+    let played = Cell::new(0);
+    let mut work = Box::pin(earcon::scope(&client, true, async {
+        earcon::start()?;
+        voice_listen::replies(
+            &client,
+            (&mut events, &mut mic),
+            &mut port,
+            (&mut source, &mut None),
+            &options,
+            std::future::pending(),
+            &mut |notice| {
+                match notice {
+                    Notice::ReplyPaused => cut.set(cut.get() + 1),
+                    Notice::EarconPlayed(_) => chimes.set(chimes.get() + 1),
+                    Notice::Device(LinkEvent::Played) => played.set(played.get() + 1),
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+        .await
+    }));
+    pending(work.as_mut()).await;
+    assert_eq!(starts(&observer), 1); // earcon owns Play
+    send(&tx, [said("old reply"), done(), heard(0)]).await;
+    pending(work.as_mut()).await;
+    assert_eq!((cut.get(), starts(&observer), cuts(&observer)), (1, 1, 0));
+    // Ask for the replacement while the earcon is still active. Its first
+    // audio preempts the earcon without letting the retired reply open Play.
+    send(&tx, [said("replacement")]).await;
+    send(&tx, audible(3)).await;
+    send(&tx, [done()]).await;
+    pending(work.as_mut()).await;
+    assert_eq!((starts(&observer), cuts(&observer)), (1, 1));
+    observer.finish(Ok(()));
+    pending(work.as_mut()).await;
+    assert_eq!((chimes.get(), played.get(), starts(&observer)), (1, 0, 2));
+    tick(work.as_mut(), 20).await;
+    assert_eq!(observer.commands().last(), Some(&Command::Stop));
+    observer.finish(Ok(()));
+    assert_eq!(work.await, Ok(()));
+    assert_eq!(played.get(), 1);
+    assert_eq!(source.controller.pending_cut_receipts(), 0);
+    assert!(source.controller.has_played());
+}

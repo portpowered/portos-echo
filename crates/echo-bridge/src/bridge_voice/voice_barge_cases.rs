@@ -351,7 +351,7 @@ async fn voice_barge_discards_unflushed_converter_and_pending_backpressure_frame
     assert_retired_and_replacement(&mut source, &mut port).await;
 }
 async fn assert_retired_and_replacement(source: &mut Source, port: &mut Port) {
-    source.controller.cut_settled();
+    source.controller.cut_settled(false);
     media(done(), port, source, &mut |_| Ok(())).await.unwrap();
     source.audio(&[123; 320]).unwrap();
     source.audio(&[0; 320]).unwrap();

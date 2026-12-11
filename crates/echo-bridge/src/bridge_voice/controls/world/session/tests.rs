@@ -126,7 +126,7 @@ fn session_world_consumes_a_delayed_cut_receipt_while_closing() {
     let session = SessionPort::open(Instant::now(), None).unwrap();
     session.reply_started();
     session.cut();
-    session.cut_settled();
+    session.cut_settled(true);
     session.cut_played();
     assert_eq!(session.pending_cut_receipts(), 1);
     session.begin_close(true).unwrap();

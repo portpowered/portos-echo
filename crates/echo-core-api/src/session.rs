@@ -257,7 +257,9 @@ pub enum SessionChange {
     },
     RenewIdle,
     Cut,
-    CutSettled,
+    CutSettled {
+        receipt_owed: bool,
+    },
     CutPlayed,
     Playback(SessionPlayback),
     WaitExpired {

@@ -193,6 +193,11 @@ pub async fn run<L: EchoLink>(
     .await
 }
 
+enum GenerationOutcome {
+    Completed,
+    Cut { receipt_owed: bool },
+}
+
 async fn generation<L: EchoLink>(
     client: &L,
     input: (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
@@ -204,7 +209,7 @@ async fn generation<L: EchoLink>(
     options: &Options,
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<GenerationOutcome, Error> {
     let (events, microphone) = input;
     let (source, drain) = context;
     let speaker = Speaker::current();
@@ -240,18 +245,17 @@ async fn generation<L: EchoLink>(
             result = drive((client, events, microphone), port, (&speaker, &mut sink), (source, drain), options, observe) => result,
         }
     };
-    let result = tokio::try_join!(&mut playback, producer).map(|_| ());
-    if let Err(error) = result {
-        if error == Error::Wyoming {
-            speaker.stop_all_clips();
-            voice_source::playback_failure(source.failure, &error, source, sink.is_some(), playback_result.get());
-        }
-        // The earcon scope still owns the speaker until reply playback starts.
-        // Its joined supervisor cuts/collects that operation on borrower exit.
-        if !playback_started.get() {
-            return Err(error);
-        }
-        if error == Error::Control {
+    let Err(error) = tokio::try_join!(&mut playback, producer) else {
+        return Ok(GenerationOutcome::Completed);
+    };
+    if error == Error::Wyoming {
+        speaker.stop_all_clips();
+        voice_source::playback_failure(source.failure, &error, source, sink.is_some(), playback_result.get());
+    }
+    if error == Error::Control {
+        // Until reply Play opens, the earcon supervisor owns its own playback and receipt.
+        let receipt_owed = playback_started.get();
+        if receipt_owed {
             voice_source::cut_generation(
                 client,
                 playback.as_mut(),
@@ -261,12 +265,13 @@ async fn generation<L: EchoLink>(
                 sink.is_some(),
             )
             .await?;
-        } else {
-            let _ = timeout(Duration::from_secs(1), bridge_speaker::cut(client)).await;
         }
-        return Err(error);
+        return Ok(GenerationOutcome::Cut { receipt_owed });
     }
-    Ok(())
+    if playback_started.get() {
+        let _ = timeout(Duration::from_secs(1), bridge_speaker::cut(client)).await;
+    }
+    Err(error)
 }
 
 async fn drive<L: EchoLink>(
