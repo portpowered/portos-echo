@@ -447,6 +447,26 @@ fn session_tools_catalog_appends_exact_builtins_and_refuses_shadowing() {
 }
 
 #[test]
+fn upload_file_catalog_reserves_exact_name_and_alias() {
+    let allowed = vec!["test.echo".to_owned()];
+    let catalog = session_catalog(vec![spec("test.echo")], &allowed).unwrap();
+    assert_eq!(catalog.resolve("upload_file"), Some("upload_file"));
+    assert_eq!(catalog.resolve("test_echo"), Some("test.echo"));
+    assert_eq!(catalog.resolve("stop_audio"), Some("stop_audio"));
+    let tool = catalog.tools().iter().find(|tool| tool.name == "upload_file").unwrap();
+    assert_eq!(
+        tool.input_schema,
+        json!({"type":"object","properties":{
+        "path":{"type":"string"},"upload_url":{"type":"string","format":"uri","pattern":"^https://"},
+        "headers":{"type":"object","additionalProperties":{"type":"string"}},"field":{"type":"string","default":"file"}},
+        "required":["path","upload_url"],"additionalProperties":false})
+    );
+    for name in ["upload_file", "upload.file", "upload-file"] {
+        assert_eq!(session_catalog(vec![spec(name)], &allowed).err(), Some(Error::Input));
+    }
+}
+
+#[test]
 fn session_tools_options_reject_a_zero_or_unrepresentable_session_cap() {
     let mut options = super::super::SessionOptions {
         listen_timeout: Some(LISTEN),
