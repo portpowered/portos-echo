@@ -124,6 +124,13 @@ impl Peer {
                     p.0 += 1;
                     p.1 += u32::from(emitted);
                 });
+                // Hand the worker back once per frame. The send above woke the
+                // peer's transport driver into this worker's LIFO slot, which no
+                // other worker steals. When encoding a frame takes longer than its
+                // 20 ms (a slow or busy host), the next tick is always ready and
+                // this loop would hold the worker until Tokio's coop budget runs
+                // out: seconds without RTP or ICE consent replies.
+                tokio::task::yield_now().await;
             }
         }));
         let decoder = Decoder::new()?;
