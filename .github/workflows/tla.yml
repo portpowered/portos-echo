@@ -20,6 +20,11 @@ on:
   push:
     branches: [main]
     paths: *model_paths
+# A newer push to the same pull request cancels this run, so superseded runs free their runners
+# (the organisation shares its job slots); pushes and manual runs are never cancelled.
+concurrency:
+  group: tla-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
