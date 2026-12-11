@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -46,7 +47,16 @@ def component(kind):
     host.observed = collections.deque(maxlen=8192)
     host.deadline = 20
     host.reservation = mock.Mock()
+    host.staged = None
     return host
+
+
+def unopened_stage(host):
+    """Stage double: a pin path and a private working folder, neither opened."""
+    def stage():
+        host.staged = types.SimpleNamespace(name='unopened-synthetic-stage')
+        return Path('host')
+    return stage
 
 
 class Readiness(unittest.TestCase):
@@ -132,7 +142,7 @@ class Readiness(unittest.TestCase):
             host.proc = proc
             return proc
 
-        with mock.patch.object(host, 'stage', return_value=Path('host')), \
+        with mock.patch.object(host, 'stage', side_effect=unopened_stage(host)), \
                 mock.patch('wyoming_host.subprocess.Popen', side_effect=launch), \
                 mock.patch.object(host, 'logged', side_effect=original), \
                 mock.patch.object(host, 'stop', side_effect=PermissionError):
@@ -146,7 +156,7 @@ class Readiness(unittest.TestCase):
         host.proc = None
         host.folder = Path('unopened-synthetic-folder')
         host.port = 123
-        with mock.patch.object(host, 'stage', return_value=Path('host')), \
+        with mock.patch.object(host, 'stage', side_effect=unopened_stage(host)), \
                 mock.patch('wyoming_host.subprocess.Popen',
                            side_effect=OSError(26, 'secret canary', '/tmp/canary')), \
                 mock.patch.object(host, 'stop') as stop:
