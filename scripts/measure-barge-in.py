@@ -24,7 +24,8 @@ def retain(error, session=None, playback=None, trial=None, **fields):
     state = getattr(error, "trial_state", {})
     if session is not None:
         fields.setdefault("phase", session.context)
-        fields.update(mic=session.mic, lead_remaining=getattr(session, "lead_remaining", "unknown"))
+        fields.update(mic=session.mic, lead_remaining=getattr(session, "lead_remaining", "unknown"),
+                      timeline=session.timeline())
         try:
             code = session.proc.poll() if session.proc is not None else "unknown"
             fields["host"] = "alive" if code is None else f"exited({code})" if type(code) is int else "unknown"
@@ -61,6 +62,8 @@ def report(error):
             "playback_started", "playback_eof", "host", "mic", "lead_remaining")
     state = getattr(error, "trial_state", {})
     print("trial: " + " ".join(f"{key}={str(state.get(key, 'unknown')).lower()}" for key in keys), file=sys.stderr)
+    if state.get("timeline"):
+        print("timeline: " + state["timeline"], file=sys.stderr)
     for secondary in getattr(error, "cleanup_errors", []):
         print("cleanup: " + secondary, file=sys.stderr)
 
@@ -233,6 +236,7 @@ def run_trial(strategy, folder):
         playback = Playback(folder)
         with Session(folder) as session:
             session.wake()
+            session.mark("woke")
             trial = Trial(session, playback)
             session.send("audio-start", C.FORMAT)
             for _ in range(30):
@@ -241,6 +245,7 @@ def run_trial(strategy, folder):
             with playback.condition:
                 if not playback.condition.wait_for(lambda: playback.start is not None, session.remaining()):
                     raise TimeoutError("playback did not start")
+            session.mark("playing", playback.start)
             session.context = "pre-wake"
             trial.pump(playback.start + 0.5)
             trial.wake_speaking()
@@ -251,6 +256,7 @@ def run_trial(strategy, folder):
             assert trial.chunk, "pre-cut: expected microphone witness"
             cut_bytes = len(playback.data)
             cut = time.monotonic()
+            session.mark("cut", cut)
             if strategy == "close-stream":
                 trial.disconnect()
             elif strategy != "none":
@@ -281,6 +287,7 @@ def run_trial(strategy, folder):
                       "bytes": len(playback.data), "played": trial.played,
                       "cut_bytes": cut_bytes,
                       "pipelines": trial.pipelines}
+            session.mark("observed")
             assert_result(strategy, playback, trial, result)
             session.context = "cleanup"
             # Recover only after the measured window. Prove a fresh run separately.
@@ -291,6 +298,8 @@ def run_trial(strategy, folder):
                 session.until("info", keep=False)
             session.end_run()
             session.wake()
+            session.mark("recovered")
+            print(f"{strategy}: timeline {session.timeline()}", flush=True)
             return session.rows, result
     except BaseException as error:
         retain(error, session, playback, trial, strategy=strategy)
