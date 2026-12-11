@@ -1,6 +1,7 @@
 //! Endpoint ownership is scoped to the configured Settings generation.
 mod commands;
 pub(crate) use commands::refusal;
+pub(crate) use commands::reminder_owner::bind as bind_reminder_owner;
 pub(crate) mod remote_start;
 #[path = "pairing/route.rs"]
 mod route;
@@ -181,7 +182,9 @@ impl Runtime {
         let camera = snapshot::observe(self.transport.camera.source.clone(), trace.clone());
         let observed = async { tokio::join!(status, camera).0 };
         self.transport.trace = trace;
-        let supervised = voice::CURRENT.scope(voice::Voice::default(), self.supervise(work, current_grant));
+        let supervised = commands::reminder_owner::scope(
+            voice::CURRENT.scope(voice::Voice::default(), self.supervise(work, current_grant)),
+        );
         tokio::pin!(supervised);
         tokio::select! {
             biased;

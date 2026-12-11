@@ -81,6 +81,9 @@ pub struct EntryView {
     pub next: Timestamp,
     pub zone: Option<TimeZone>,
     pub armed_by: ArmedBy,
+    pub scope: Scope,
+    pub prompt: String,
+    pub revision: u64,
 }
 
 impl From<(&String, &Armed)> for EntryView {
@@ -92,6 +95,9 @@ impl From<(&String, &Armed)> for EntryView {
             next: armed.next,
             zone: armed.zone(),
             armed_by: armed.arm.by,
+            scope: armed.entry.scope,
+            prompt: armed.entry.prompt.clone(),
+            revision: armed.revision,
         }
     }
 }
@@ -141,6 +147,7 @@ pub(super) struct Armed {
     pub(super) arm: Arm,
     pub(super) next: Timestamp,
     pub(super) fires: u32,
+    pub(super) revision: u64,
 }
 
 impl Armed {

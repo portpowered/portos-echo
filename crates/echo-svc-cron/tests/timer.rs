@@ -10,6 +10,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "timer/reminders.rs"]
+mod reminders;
+
 #[derive(Default)]
 struct Memory {
     bytes: RefCell<Option<Vec<u8>>>,
@@ -383,7 +386,7 @@ fn failed_edit_and_cancel_keep_the_last_good_entry() {
     };
     assert_eq!(cron.update(&id, edit), Err(CronError::Store));
     assert!(!cron.cancel(&id));
-    assert_eq!(cron.try_cancel(&id), Err(CronError::Store));
+    assert_eq!(cron.try_cancel(&id, None), Err(CronError::Store));
     assert_eq!((&store).read().unwrap(), before);
     assert_eq!(cron.next_due(), Some(instant(60)));
     store.refused.set(false);

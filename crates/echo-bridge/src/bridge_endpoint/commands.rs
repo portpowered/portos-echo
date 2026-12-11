@@ -6,11 +6,13 @@
 //! (`wire::message`). A speaker command's ack is an attribute report of the
 //! resulting `speaker` state, or an `error-dispatch` instead. A screen command
 //! (`generative-ui`, `facial-expression`) is answered by `super::screen`.
+pub(super) mod reminder_owner;
+
 use super::{screen::ScreenCommands, snapshot::Camera};
-use crate::bridge_trace::Trace;
+use crate::{bridge_trace::Trace, bridge_wake::cron::reminders};
 use echo_contracts::endpoint::{
     EndSession, FrameHeader, Reply, Report, StartSession,
-    capability::{ASSISTANT_SESSION, CONNECTIVITY, RouteInterface, SNAPSHOT, SPEAKER},
+    capability::{ASSISTANT_SESSION, CONNECTIVITY, REMINDERS_PROVIDER, RouteInterface, SNAPSHOT, SPEAKER},
 };
 use portos_device::Command;
 use serde_json::{Value, json};
@@ -38,7 +40,7 @@ pub(crate) async fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface>
         .into_iter()
         .map(|interface| RouteInterface::new(interface, None))
         .chain(screen)
-        .chain([RouteInterface::new(CONNECTIVITY, None)])
+        .chain([REMINDERS_PROVIDER, CONNECTIVITY].map(|interface| RouteInterface::new(interface, None)))
         .collect()
 }
 
@@ -131,7 +133,9 @@ fn audit_name(header: &FrameHeader) -> &str {
         (Some("assistant-session"), "start-session" | "end-session")
         | (Some("speaker"), "set-volume" | "adjust-volume" | "set-mute")
         | (Some("snapshot"), "get-snapshot") => &header.name,
-        _ => ScreenCommands::name(header).unwrap_or("unsupported"),
+        _ => reminders::name(header)
+            .or_else(|| ScreenCommands::name(header))
+            .unwrap_or("unsupported"),
     }
 }
 
@@ -153,6 +157,9 @@ async fn correlate(
     lease: tokio::sync::watch::Receiver<()>,
     trace: Option<&Trace>,
 ) -> Reply {
+    if let Some(name) = reminders::name(header) {
+        return reminders::reply(reminder_owner::current().as_ref(), name, body);
+    }
     match (header.interface(), header.name.as_str()) {
         (Some("assistant-session"), "start-session") if body.is_object() => {
             let Ok(start) = serde_json::from_value::<StartSession>(body) else {
