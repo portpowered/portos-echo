@@ -103,6 +103,16 @@ export async function pageFor(
                 `<head><base href="http://127.0.0.1:4173/${query.replaceAll("&", "&amp;")}">`,
             ),
     );
+    // The page replays install and pauseAt with the real time between the
+    // two calls, so its performance.now() starts that many ms past 0, more on
+    // a busy runner, and requestAnimationFrame's 16 ms grid moves with it.
+    // Every page starts on the grid instead, its date still 0: frames counted
+    // over a run of the fake clock never depend on the runner.
+    const ticks = await page.evaluate(() => performance.now());
+    if (ticks % 16) {
+        await context.clock.runFor(16 - (ticks % 16));
+        await context.clock.setSystemTime(0);
+    }
     await page.addStyleTag({ content: tokens });
     await page.addStyleTag({ content: css });
     // Settings text is measured and photographed in Manrope, never mid-swap.
