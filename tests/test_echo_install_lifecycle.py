@@ -342,7 +342,7 @@ if mode != 'exit':
     for name in ("date", "sleep"):
         wrapper = box.root / "remote-tools" / name
         wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " -S "
-                           + shlex.quote(str(Path(__file__).with_name("test_echo_install.py").resolve())) + " --tool " + name + ' "$@"\n')
+                           + shlex.quote(str(Path(__file__).with_name("test_echo_install_tools.py").resolve())) + " --tool " + name + ' "$@"\n')
         wrapper.chmod(0o755)
     bridge.chmod(0o755)
 def prepared_run(base):
