@@ -77,6 +77,15 @@ impl Session {
         self.run_command(extra).output().unwrap()
     }
 
+    /// A `cancel_on` fake child ignores stdin EOF by design, so only the forced kill reaps it.
+    /// A zero cleanup grace kills at once; the 5 s grace is a fake-clock unit test.
+    pub fn run_stalled(&self, extra: &[&str]) -> Output {
+        self.run_command(extra)
+            .env("ECHO_LAB_CLEANUP_GRACE_MS", "0")
+            .output()
+            .unwrap()
+    }
+
     pub fn ledger(&self) -> Vec<Value> {
         fs::read_to_string(self.0.join("ledger.jsonl"))
             .unwrap_or_default()
@@ -336,7 +345,7 @@ fn b0_driver_fixes_cancel_during_wait_reaps_child_and_cleanup_uses_gate() {
         "one.yaml",
         &json!([{"say":"utterance.wav"},{"expect_frame":"frame.jpg"}]),
     );
-    let output = session.run(&["--cancel-file", "cancel.signal"]);
+    let output = session.run_stalled(&["--cancel-file", "cancel.signal"]);
     failed(&output, "child reaped");
     assert_eq!(session.report()["checks"]["session_released"], false);
     let ops = session.operations();

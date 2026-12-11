@@ -106,6 +106,17 @@ pub fn argv(operation: &str, values: &[(&str, &str)]) -> Result<Vec<String>, Str
 
 /// Shared synchronous cleanup, including Drop after Tokio runtime teardown.
 pub(super) const CLEANUP: Duration = Duration::from_secs(5);
+/// T3 journeys whose fake child stalls by design shorten the grace; production never sets it.
+fn cleanup_grace() -> Duration {
+    static GRACE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *GRACE.get_or_init(|| grace(std::env::var("ECHO_LAB_CLEANUP_GRACE_MS").ok().as_deref()))
+}
+
+fn grace(milliseconds: Option<&str>) -> Duration {
+    milliseconds
+        .and_then(|value| value.parse().ok())
+        .map_or(CLEANUP, Duration::from_millis)
+}
 
 pub(super) trait ReapChild {
     fn exited(&mut self) -> std::io::Result<Option<std::process::ExitStatus>>;
@@ -160,7 +171,7 @@ fn stop_with(
 }
 
 #[allow(clippy::disallowed_methods, reason = "Existing host time")]
-fn reap(child: &mut Child, deadline: Instant, cancel: Option<&Path>) -> Result<bool, String> {
+fn reap(child: &mut Child, deadline: Instant, cancel: Option<&Path>, grace: Duration) -> Result<bool, String> {
     loop {
         if cancelled(cancel) || Instant::now() >= deadline {
             let message = if cancelled(cancel) {
@@ -169,7 +180,7 @@ fn reap(child: &mut Child, deadline: Instant, cancel: Option<&Path>) -> Result<b
                 "child deadline exceeded"
             };
             drop(child.stdin.take());
-            return match stop_child(child, CLEANUP, false) {
+            return match stop_child(child, grace, false) {
                 Ok(_) => Err(format!("{message}; child reaped")),
                 Err(cleanup) => Err(format!("{message}; {cleanup}")),
             };
@@ -180,7 +191,7 @@ fn reap(child: &mut Child, deadline: Instant, cancel: Option<&Path>) -> Result<b
             Err(_) => {
                 drop(child.stdin.take());
                 let primary = "child deadline or wait failed; child output discarded";
-                return match stop_child(child, CLEANUP, false) {
+                return match stop_child(child, grace, false) {
                     Ok(_) => Err(primary.into()),
                     Err(cleanup) => Err(format!("{primary}; {cleanup}")),
                 };
@@ -212,6 +223,7 @@ pub struct Pending {
     reader: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
     deadline: Instant,
     cancel: Option<std::path::PathBuf>,
+    grace: Duration,
     reaped: bool,
     #[cfg(test)]
     collected: Option<std::sync::mpsc::Sender<std::process::ExitStatus>>,
@@ -239,6 +251,7 @@ impl Pending {
             reader: None,
             deadline,
             cancel: cancel.map(Path::to_path_buf),
+            grace: cleanup_grace(),
             reaped: false,
             #[cfg(test)]
             collected: None,
@@ -264,7 +277,7 @@ impl Pending {
         // the same EOF as the former null stdin, while an abandoned Pending
         // still owns a closeable control pipe until Drop.
         drop(self.child.stdin.take());
-        let status = reap(&mut self.child, self.deadline, self.cancel.as_deref());
+        let status = reap(&mut self.child, self.deadline, self.cancel.as_deref(), self.grace);
         // try_wait caches the collected status; a wait failure must not claim reaping.
         self.reaped = self.child.try_wait().is_ok_and(|status| status.is_some());
         let output = self
@@ -294,7 +307,7 @@ impl Drop for Pending {
     fn drop(&mut self) {
         if !self.reaped {
             drop(self.child.stdin.take());
-            self.reaped = stop_child(&mut self.child, CLEANUP, false).is_ok();
+            self.reaped = stop_child(&mut self.child, self.grace, false).is_ok();
         }
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -333,18 +346,30 @@ mod tests {
         assert_eq!(result, Err("child deadline exceeded before launch".into()));
     }
 
-    // T3 real local child. The event never fires; the timeout is a ceiling,
-    // not a synchronization delay. Returning proves kill/wait/pipe reaping.
+    // T3 real local child. The event never fires; the timeout is a ceiling, not a synchronization
+    // delay. Returning proves kill/wait/pipe reaping. The child ignores stdin EOF, so a zero grace
+    // kills at once; `grace_collects_delayed_exit_or_forces_only_at_exact_deadline` owns the 5 s.
     #[test]
     #[allow(clippy::disallowed_methods, reason = "Host time for test")]
     fn stalled_child_is_reaped_at_its_operation_deadline() {
-        let result = controlled(
+        let mut pending = Pending::start(
             Path::new("python"),
             &["-c".into(), "import threading; threading.Event().wait()".into()],
             Instant::now() + Duration::from_millis(100),
             None,
-        );
-        assert_eq!(result, Err("child deadline exceeded; child reaped".into()));
+        )
+        .unwrap();
+        assert_eq!(pending.grace, CLEANUP);
+        pending.grace = Duration::ZERO;
+        assert_eq!(pending.finish(), Err("child deadline exceeded; child reaped".into()));
+    }
+
+    #[test]
+    fn cleanup_grace_defaults_to_five_seconds_unless_a_test_names_milliseconds() {
+        assert_eq!(grace(None), CLEANUP);
+        assert_eq!(grace(Some("not a number")), CLEANUP);
+        assert_eq!(grace(Some("0")), Duration::ZERO);
+        assert_eq!(grace(Some("250")), Duration::from_millis(250));
     }
 }
 

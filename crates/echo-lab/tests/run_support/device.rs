@@ -330,7 +330,7 @@ fn wake_clip_failures_keep_caller_input_and_remove_staging_with_audio_retention(
         let session = Session::new(&fixture);
         let bytes = wake_wav(16000, 16000);
         std::fs::write(session.0.join("wake.wav"), &bytes).unwrap();
-        let result = session.run(&[
+        let result = session.run_stalled(&[
             "--wake-clip",
             "wake.wav",
             "--keep-audio",
