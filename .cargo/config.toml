@@ -4,8 +4,19 @@ paths = [".cache/codex-embed/os-info"]
 [alias]
 xtask = "run --locked --quiet --package xtask --"
 
+# CI's ARMv7 echo-bridge build (ECHO_CARGO_PROFILE=ci in the setup action and build-echo): the release profile's
+# cfg and features (debug assertions and overflow checks off, panic unwind) without optimisation, so the
+# final link of the embedded-Codex bridge takes seconds instead of minutes (docs/program/baselines.md).
+# CI only compiles, links and inspects this binary; it never runs it. Optimised codegen is built by release
+# dists (the dist profile below) and by the coordinator's device builds.
+[profile.ci]
+inherits = "release"
+opt-level = 0
+codegen-units = 256
+debug = false
+
 # The shipped ARMv7 echo-bridge, built only by release dists (scripts/package-dist.py builds with
-# ECHO_CARGO_PROFILE=dist). Every per-PR CI build keeps the plain release profile. Fat LTO with one codegen unit
+# ECHO_CARGO_PROFILE=dist). CI builds the ci profile above. Fat LTO with one codegen unit
 # and size optimisation shrinks the embedded-Codex bridge from 214 MB to 76 MB (docs/program/baselines.md).
 # It lives here with the other profile settings rather than in Cargo.toml.
 # panic stays "unwind": the bridge recovers from panicked delegation and Codex tasks.

@@ -134,6 +134,25 @@ class BuildEchoTests(unittest.TestCase):
             self.assertFalse(binary.exists())
             path.write_text(original)
 
+    def test_prepared_ci_build_lands_at_its_profile_path(self):
+        stage = self.root / 'prepared arm'
+        stage.mkdir()
+        payload = b'checked ci-profile artifact'
+        (stage / 'source').write_text('a' * 40 + '\n')
+        (stage / 'sha256').write_text(hashlib.sha256(payload).hexdigest() + '\n')
+        (stage / 'echo-bridge').write_bytes(payload)
+        release = self.stale_binary()
+        result, _ = self.run_make(ECHO_ARMV7_PREBUILT_DIR=str(stage), ECHO_CARGO_PROFILE='ci')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ci = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/ci/echo-bridge'
+        self.assertEqual(ci.read_bytes(), payload)
+        self.assertEqual(release.read_bytes(), b'stale')
+        self.log.unlink()
+        result, commands = self.run_make(ECHO_ARMV7_PREBUILT_DIR=str(stage), ECHO_CARGO_PROFILE='dev')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ECHO_CARGO_PROFILE must be release, dist or ci', result.stderr)
+        self.assertEqual(commands, [])
+
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
@@ -248,26 +267,29 @@ class BuildEchoTests(unittest.TestCase):
         self.assertEqual([c['name'] for c in commands],
                          ['armv7a-linux-androideabi24-clang', 'rustc', 'cargo', 'file', 'llvm-readelf'])
 
-    def test_dist_profile_builds_and_inspects_the_size_profile_binary(self):
+    def test_dist_and_ci_profiles_build_and_inspect_their_own_binary(self):
         release = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
         release.parent.mkdir(parents=True, exist_ok=True)
-        release.write_bytes(b'per-PR release build')
-        result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE='dist')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        cargo, = [c for c in commands if c['name'] == 'cargo']
-        self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', '--profile=dist',
-                                           '--target', 'armv7-linux-androideabi'])
-        dist = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/dist/echo-bridge'
-        inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
-        self.assertEqual(Path(inspector['args'][-1]), dist)
-        self.assertIn('build-echo: built echo-bridge for armv7-linux-androideabi (dist)', result.stdout)
-        self.assertIn('binary size 19 bytes', result.stdout)
-        self.assertEqual(release.read_bytes(), b'per-PR release build')
+        release.write_bytes(b'local release build')
+        for profile in ('dist', 'ci'):
+            with self.subTest(profile=profile):
+                self.log.unlink(missing_ok=True)
+                result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE=profile)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                cargo, = [c for c in commands if c['name'] == 'cargo']
+                self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', f'--profile={profile}',
+                                                   '--target', 'armv7-linux-androideabi'])
+                built = Path(self.env['CARGO_TARGET_DIR']) / f'armv7-linux-androideabi/{profile}/echo-bridge'
+                inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
+                self.assertEqual(Path(inspector['args'][-1]), built)
+                self.assertIn(f'build-echo: built echo-bridge for armv7-linux-androideabi ({profile})', result.stdout)
+                self.assertIn('binary size 19 bytes', result.stdout)
+                self.assertEqual(release.read_bytes(), b'local release build')
 
     def test_unknown_profile_fails_before_any_tools(self):
         result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE='dev')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('build-echo: ECHO_CARGO_PROFILE must be release or dist', result.stderr)
+        self.assertIn('build-echo: ECHO_CARGO_PROFILE must be release, dist or ci', result.stderr)
         self.assertEqual(commands, [])
 
     def test_fallback_and_empty_primary(self):

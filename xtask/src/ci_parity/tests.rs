@@ -237,7 +237,9 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         echo.replace("prepared-echo-bridge-armv7-${{ github.sha }}", "stale-echo-bridge"),
         echo.replace("          if-no-files-found: error\n", ""),
         echo.replace("crates/echo-bridge/Cargo.toml", "crates/other/Cargo.toml"),
-        echo.replace("target/armv7-linux-androideabi/release/echo-bridge", "target/stale"),
+        echo.replace("target/armv7-linux-androideabi/ci/echo-bridge", "target/stale"),
+        echo.replace("          ECHO_CARGO_PROFILE: ci\n", ""),
+        echo.replace("ECHO_CARGO_PROFILE: ci", "ECHO_CARGO_PROFILE: release"),
     ] {
         assert!(evaluate(&makefile, &workflow.replace(&echo, &changed)).is_err());
     }

@@ -132,7 +132,8 @@ runs:
       run: |
         case "$BUILD_TARGET" in
           build-host) cargo build --workspace --locked ;;
-          build-echo) make build-echo ;;
+          # CI's cheap ARMv7 profile (.cargo/config.toml); release dists build their own dist profile.
+          build-echo) ECHO_CARGO_PROFILE=ci make build-echo ;;
           *) exit 2 ;;
         esac
     # A pull request still compiles the ARMv7 build, which build-echo checks, but never saves it.
