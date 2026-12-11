@@ -1,6 +1,7 @@
 //! Timer entries and persistence. The owner supplies the wall clock at each operation.
 mod cron_expr;
 mod entry;
+pub mod presence;
 mod reminders;
 mod store;
 mod watch;

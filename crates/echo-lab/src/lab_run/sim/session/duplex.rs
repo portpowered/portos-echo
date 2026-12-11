@@ -192,6 +192,17 @@ impl World {
             .count()
     }
 
+    pub(super) async fn presence_camera(&mut self, input: &str) -> Result<(), String> {
+        self.bridge
+            .send(&json!({"action":"presence_camera_fixture","input":input}))
+            .await?;
+        let receipt = self.bridge.expect("bridge.presence_camera_fixture").await?;
+        if receipt["input"] != input {
+            return Err("duplex: wrong presence camera receipt".into());
+        }
+        Ok(())
+    }
+
     pub fn epoch(&self) -> u64 {
         self.clock["epoch_ms"].as_u64().unwrap_or(0)
     }

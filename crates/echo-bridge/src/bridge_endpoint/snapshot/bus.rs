@@ -120,6 +120,17 @@ impl FrameBus {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn reader_count(&self) -> usize {
+        self.newest
+            .0
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .map_or(0, |active| active.readers.len())
+    }
+
     pub(crate) fn newest(&self, max_age: Duration) -> Option<Arc<StreamFrame>> {
         self.newest.newest(max_age)
     }
@@ -232,6 +243,11 @@ impl FrameSub {
             }
             self.updates.changed().await.ok()?;
         }
+    }
+
+    /// Take the newest unread frame at the reader's own sampling tick.
+    pub(crate) fn try_recv(&mut self) -> Result<Option<(Arc<StreamFrame>, u64)>, StreamEnd> {
+        self.read(true)
     }
 
     /// Wait for end even when vision's send pacing is holding a frame.

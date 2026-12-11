@@ -98,6 +98,11 @@ impl OwnCamera {
         Some((std::sync::Arc::new(self.camera.clone()), self.vision.clone()?))
     }
 
+    pub(crate) fn presence_source(&self) -> Option<std::sync::Arc<dyn super::stream::FrameSource>> {
+        self.camera.source.as_ref()?;
+        Some(std::sync::Arc::new(self.camera.clone()))
+    }
+
     /// The target and payload of a call this device serves itself, or `None`
     /// to forward it. Only an `id` target waiting for its result is served.
     pub(crate) fn admits<'a>(&self, name: &str, args: &'a Value) -> Option<(&'a str, Value)> {

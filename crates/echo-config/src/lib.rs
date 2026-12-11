@@ -134,7 +134,7 @@ impl BridgeConfig {
 pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.2-sol";
 
 /// A fully validated result from a loader. Public fields may subsequently be mutated.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BridgeConfig {
     pub home: Option<HomeConfig>,
     pub wake_earcon: bool,

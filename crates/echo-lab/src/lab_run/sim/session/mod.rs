@@ -12,6 +12,8 @@ pub(in crate::lab_run) mod in_session;
 mod oracle;
 #[path = "photo_edit/journey.rs"]
 pub(in crate::lab_run) mod photo_edit;
+#[path = "duplex/presence.rs"]
+pub(in crate::lab_run) mod presence;
 mod provider;
 pub(in crate::lab_run) mod time_answers;
 #[path = "duplex/timer.rs"]
@@ -36,6 +38,7 @@ pub(in crate::lab_run) fn wake_driver<'a>(
 ) -> Option<Result<Box<dyn Driver + 'a>, String>> {
     match id? {
         wake::ID => Some(wake::RemoteWake::new(options).map(|driver| Box::new(driver) as _)),
+        presence::ID => Some(presence::PresenceWatch::new(options).map(|driver| Box::new(driver) as _)),
         wake_live::ID => Some(wake_live::RemoteLive::new(options).map(|driver| Box::new(driver) as _)),
         id @ (watch_file::ID | watch_file::PARK_ID) => {
             Some(watch_file::FileWatch::new(options, id).map(|driver| Box::new(driver) as _))

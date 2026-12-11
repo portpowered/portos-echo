@@ -2,13 +2,16 @@ use super::{Arm, Cron, CronError, Due, Entry, Kind, Scope, Store, WakeId};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
+
+use super::presence::PresenceState;
 
 #[derive(Clone)]
 pub enum WatchSpec {
     File { path: PathBuf, on: FileChange },
     CloudTask { task_id: String },
     Portos { route: String, target: PortosTarget },
+    Presence { state: PresenceState, min_absent: Duration },
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -36,7 +39,7 @@ impl<S: Store> Cron<S> {
         if entry.scope != Scope::Session
             || !matches!(
                 entry.kind,
-                Kind::Watch(WatchSpec::File { .. } | WatchSpec::CloudTask { .. })
+                Kind::Watch(WatchSpec::File { .. } | WatchSpec::CloudTask { .. } | WatchSpec::Presence { .. })
             )
         {
             return Err(CronError::Unavailable);

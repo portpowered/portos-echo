@@ -81,6 +81,14 @@ impl Provider {
         self.observed.borrow()[key].as_array().map_or(0, Vec::len)
     }
 
+    pub(super) fn received_media(&self) -> (u64, u64) {
+        let state = self.observed.borrow();
+        (
+            state["received_audio"].as_u64().unwrap_or(0),
+            state["received_images"].as_u64().unwrap_or(0),
+        )
+    }
+
     pub(super) fn media_ready(&self) -> bool {
         self.observed.borrow()["media_ready"] == true
     }
@@ -285,13 +293,18 @@ async fn media_step(
     question: &mut Option<&'static str>,
     observed: &watch::Sender<Value>,
 ) -> Result<Option<&'static str>, String> {
-    let heard = step(peer).await?;
+    let packets = step(peer).await?;
+    if packets > 0 {
+        observed.send_modify(|state| {
+            state["received_audio"] = json!(state["received_audio"].as_u64().unwrap_or(0) + packets);
+        });
+    }
     while let Some(text) = peer.pop_text() {
         if let Ok(message) = serde_json::from_str::<Value>(&text) {
             track_realtime(observed, &message);
         }
     }
-    if heard { Ok(question.take()) } else { Ok(None) }
+    if packets > 0 { Ok(question.take()) } else { Ok(None) }
 }
 
 fn track_realtime(observed: &watch::Sender<Value>, message: &Value) {
@@ -304,6 +317,15 @@ fn track_realtime(observed: &watch::Sender<Value>, message: &Value) {
         _ => return,
     };
     observed.send_modify(|state| {
+        if kind == "realtime_inputs" {
+            let images = message["item"]["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|part| part["type"] == "input_image")
+                .count();
+            state["received_images"] = json!(state["received_images"].as_u64().unwrap_or(0) + images as u64);
+        }
         if let Some(entries) = state[kind].as_array_mut() {
             entries.push(item.clone());
         }
@@ -369,7 +391,7 @@ impl Sequence {
     }
 }
 
-async fn step(peer: &mut LivePeer) -> Result<bool, String> {
+async fn step(peer: &mut LivePeer) -> Result<u64, String> {
     let next = Instant::from_std(peer.flush().await.map_err(|_| "session: media flush")?);
     tokio::select! {
         ready = peer.readable() => {
@@ -378,9 +400,9 @@ async fn step(peer: &mut LivePeer) -> Result<bool, String> {
         },
         () = tokio::time::sleep_until(next) => peer.timeout(Instant::now().into_std()).await.map_err(|_| "session: media timeout")?,
     }
-    let mut heard = false;
+    let mut packets = 0;
     while peer.pop_audio().is_some() {
-        heard = true;
+        packets += 1;
     }
-    Ok(heard)
+    Ok(packets)
 }

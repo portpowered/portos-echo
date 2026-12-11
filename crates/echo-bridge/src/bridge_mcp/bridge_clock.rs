@@ -22,6 +22,7 @@ pub(crate) mod receipt;
 #[cfg(test)]
 #[path = "bridge_clock/tests.rs"]
 mod receipt_tests;
+use crate::bridge_endpoint::presence_fixture::{CAMERA, FakeCamera, Input as PresenceInput};
 use crate::{Error, bridge_input::Settings, bridge_runtime::Control, bridge_trace::tick_fixture};
 use serde_json::{Value, json};
 use std::{
@@ -56,7 +57,10 @@ pub fn execute(settings: Settings) -> Result<(), Error> {
         let clock = epoch.map(|time| (time, tokio::time::Instant::now()));
         let work = receipt::CURRENT.scope(context.clone(), drive(Box::pin(run(settings, commands, context))));
         crate::bridge_time::SIM_TIME
-            .scope(clock, crate::bridge_muse::SIM_CLOCK.scope(muse, work))
+            .scope(
+                clock,
+                crate::bridge_muse::SIM_CLOCK.scope(muse, CAMERA.scope(FakeCamera::new(), work)),
+            )
             .await
     })
 }
@@ -72,6 +76,7 @@ enum Action {
     Advance(Advance),
     TraceWriter { held: bool },
     MuseClock { unix_seconds: u64 },
+    PresenceCamera(PresenceInput),
 }
 
 async fn run(
@@ -179,6 +184,13 @@ async fn apply_control(command: Action, context: &receipt::Context) -> Result<()
     match command {
         Action::Advance(command) => advance_control(command, context).await,
         Action::TraceWriter { held } => emit(&tick_fixture::control(held)?),
+        Action::PresenceCamera(input) => {
+            CAMERA
+                .try_with(|camera| camera.apply(input))
+                .map_err(|_| Error::Control)?
+                .map_err(|_| Error::Control)?;
+            emit(&json!({"event":"bridge.presence_camera_fixture","input":input}))
+        }
         Action::MuseClock { unix_seconds } => {
             let previous = crate::bridge_muse::SIM_CLOCK
                 .try_with(|clock| {
@@ -240,6 +252,9 @@ fn parse(bytes: &[u8]) -> Result<Action, Error> {
             milliseconds: value["milliseconds"].as_u64().ok_or(Error::Control)?,
             observed: value["action"] == "advance_playout",
         })),
+        Some("presence_camera_fixture") => Ok(Action::PresenceCamera(
+            serde_json::from_value(value["input"].clone()).map_err(|_| Error::Control)?,
+        )),
         Some("trace_writer_fixture") => Ok(Action::TraceWriter {
             held: value["held"].as_bool().ok_or(Error::Control)?,
         }),
@@ -253,6 +268,18 @@ fn parse(bytes: &[u8]) -> Result<Action, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_camera_fixture_validation() {
+        assert_eq!(
+            parse(br#"{"action":"presence_camera_fixture","input":"flat"}"#),
+            Ok(Action::PresenceCamera(PresenceInput::Flat))
+        );
+        assert_eq!(
+            parse(br#"{"action":"presence_camera_fixture","input":"unknown"}"#),
+            Err(Error::Control)
+        );
+    }
 
     #[test]
     fn mcp_link_sim_clock_accepts_only_bounded_complete_unsigned_controls() {

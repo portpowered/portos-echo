@@ -55,6 +55,8 @@ mod media_tests;
 #[cfg(target_os = "android")]
 mod native;
 mod own;
+#[path = "presence/fixture.rs"]
+pub(crate) mod presence_fixture;
 pub(crate) mod stream;
 #[cfg(target_os = "android")]
 pub(super) use native::NativeCamera;

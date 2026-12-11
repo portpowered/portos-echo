@@ -50,6 +50,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+zune-jpeg = "=0.5.12"
 symphonia = { version = "=0.6.0", default-features = false, features = ["wav", "pcm", "mp3"] }
 jiff = "0.2"
 thiserror = "2"

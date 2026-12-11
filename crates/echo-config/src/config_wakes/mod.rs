@@ -1,7 +1,7 @@
 //! Bounds on the bridge's wake scheduler. This configuration owns no I/O.
 use crate::{ConfigError, config_decode::Fields};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WakesConfig {
     pub max_durable: u32,
     pub max_session: u32,
@@ -10,6 +10,7 @@ pub struct WakesConfig {
     pub missed_grace_seconds: u32,
     pub park_max_minutes: u32,
     pub park_presence_camera: bool,
+    pub motion_threshold: f64,
 }
 
 impl Default for WakesConfig {
@@ -22,6 +23,7 @@ impl Default for WakesConfig {
             missed_grace_seconds: 300,
             park_max_minutes: 120,
             park_presence_camera: true,
+            motion_threshold: 6.0,
         }
     }
 }
@@ -64,8 +66,14 @@ pub(super) fn decode(value: Option<toml::de::DeValue<'_>>) -> Result<WakesConfig
         park_presence_camera: fields
             .optional("park_presence_camera")?
             .unwrap_or(defaults.park_presence_camera),
+        motion_threshold: fields
+            .optional("motion_threshold")?
+            .unwrap_or(defaults.motion_threshold),
     };
     fields.finish()?;
+    if !(0.0..=255.0).contains(&result.motion_threshold) {
+        return Err(ConfigError::new("wakes.motion_threshold", "must be within 0.0..=255.0"));
+    }
     Ok(result)
 }
 
