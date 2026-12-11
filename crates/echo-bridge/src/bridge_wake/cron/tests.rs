@@ -20,8 +20,8 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
     )
 }
 
-fn runner(timers: &Timers, name: &str, args: Value) -> ToolResult {
-    timers.runner_tool(name, &args).unwrap().unwrap()
+fn runner(timers: &Timers, name: &str, args: &Value) -> ToolResult {
+    timers.runner_tool(name, args).unwrap().unwrap()
 }
 
 async fn client_output(tool: &crate::bridge_codex::ClientTool, args: Value) -> Value {
@@ -63,7 +63,7 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         let runner = runner(
             &timers,
             "set_timer",
-            json!({
+            &json!({
                 "label":"Another", "at":"2026-12-07T07:00:00Z", "prompt":"Synthetic durable marker",
                 "params":{"kind":"test"}
             }),
@@ -102,7 +102,7 @@ async fn update_wake_replaces_prompt_keeps_due() {
     let scheduled = runner(
         &timers,
         "set_schedule",
-        json!({
+        &json!({
             "label":"Morning", "cron":"0 7 * * 1-5", "prompt":"Original private context", "max_fires":1
         }),
     );
@@ -113,14 +113,14 @@ async fn update_wake_replaces_prompt_keeps_due() {
     let update = runner(
         &timers,
         "update_wake",
-        json!({
+        &json!({
             "id":"w_1", "label":"Updated", "prompt":"Replacement private context", "params":{"kind":"fixture"}
         }),
     );
     assert_eq!(update.content, json!({"id":"w_1"}));
     drop(timers);
     let timers = fixture_at(&trace, private.path(), "2026-03-06T08:00:00Z");
-    let list = runner(&timers, "list_wakes", json!({}));
+    let list = runner(&timers, "list_wakes", &json!({}));
     assert_eq!(
         list.content,
         json!({"wakes":[{"id":"w_1","kind":"schedule","label":"Updated",
@@ -137,14 +137,14 @@ async fn invalid_schedule_zone_leaves_armed_timer_reloadable() {
     let armed = runner(
         &timers,
         "set_timer",
-        json!({"label":"Tea", "in_seconds":60, "prompt":"Saved timer"}),
+        &json!({"label":"Tea", "in_seconds":60, "prompt":"Saved timer"}),
     );
     let published = private.path().join("cron/wakes.json");
     let saved = std::fs::read(&published).unwrap();
     let schedule = runner(
         &timers,
         "set_schedule",
-        json!({
+        &json!({
             "label":"Morning", "cron":"0 7 * * *", "prompt":"Invalid schedule", "tz":"Etc/Unknown",
         }),
     );
@@ -173,10 +173,11 @@ async fn assert_schedule_delivery(timers: Timers) {
     let mut inbox = super::super::CallInbox::new(voice.live_wakes());
     inbox.bind(true);
     scope(Some((timers, &voice)), async {
-        let deadline = Duration::from_secs(71 * 3600);
-        tokio::time::advance(deadline - Duration::from_secs(1)).await;
+        let deadline = Duration::from_hours(71);
+        let one_second = Duration::from_secs(1);
+        tokio::time::advance(deadline.saturating_sub(one_second)).await;
         assert!(inbox.take().is_none());
-        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::time::advance(one_second).await;
         let pending = tokio::time::timeout(Duration::from_millis(50), inbox.recv())
             .await
             .unwrap();
@@ -243,7 +244,7 @@ async fn a_denied_timer_wake_records_one_private_safe_drop() {
     let armed = runner(
         &timers,
         "set_timer",
-        json!({"label":"Tea","in_seconds":1,"prompt":marker}),
+        &json!({"label":"Tea","in_seconds":1,"prompt":marker}),
     );
     assert_eq!(armed.content["id"], "w_1");
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -271,7 +272,7 @@ async fn session_end_removes_only_session_entries() {
     let private = tempfile::tempdir().unwrap();
     let trace = Trace::open(&private.path().join("trace"), "api_key").unwrap();
     let timers = fixture(&trace, private.path());
-    runner(&timers, "set_timer", json!({"label":"Tea","in_seconds":120}));
+    runner(&timers, "set_timer", &json!({"label":"Tea","in_seconds":120}));
     timers
         .change(|cron, now| {
             cron.arm(
@@ -290,11 +291,11 @@ async fn session_end_removes_only_session_entries() {
             )
         })
         .unwrap();
-    let before = runner(&timers, "list_wakes", json!({})).content;
+    let before = runner(&timers, "list_wakes", &json!({})).content;
     assert_eq!(before["wakes"].as_array().unwrap().len(), 2);
     assert_eq!(before["wakes"][0]["id"], "w_2");
     timers.end_session();
-    let after = runner(&timers, "list_wakes", json!({})).content;
+    let after = runner(&timers, "list_wakes", &json!({})).content;
     assert_eq!(after, json!({"wakes":[before["wakes"][1]]}));
     assert_eq!(
         timers.world().core_deadline(),
@@ -342,14 +343,14 @@ async fn management_refusals_arm_nothing() {
         ("list_wakes", json!({"limit":1}), "bad_arguments"),
         ("cancel_wake", json!(["w_7"]), "bad_arguments"),
     ] {
-        let result = runner(&timers, name, args);
+        let result = runner(&timers, name, &args);
         assert!(result.is_error);
         assert_eq!(result.content["error"], code);
         assert_eq!(result.content.as_object().unwrap().len(), 2);
         assert!(result.content["reason"].as_str().unwrap().ends_with('.'));
         assert!(!result.content.to_string().contains("private"));
     }
-    assert_eq!(runner(&timers, "list_wakes", json!({})).content, json!({"wakes":[]}));
+    assert_eq!(runner(&timers, "list_wakes", &json!({})).content, json!({"wakes":[]}));
     assert!(!private.path().join("cron/wakes.json").exists());
 }
 
@@ -408,7 +409,7 @@ async fn timer_refusals_keep_last_good_deadline_and_file() {
     let accepted = runner(
         &timers,
         "set_timer",
-        json!({"label":"Tea","in_seconds":60,"params":{"x":"a".repeat(8184)}}),
+        &json!({"label":"Tea","in_seconds":60,"params":{"x":"a".repeat(8184)}}),
     );
     assert_eq!(
         accepted.content,
@@ -432,7 +433,7 @@ async fn timer_refusals_keep_last_good_deadline_and_file() {
         ),
         (json!({"label":"Tea","at":"2026-12-07T06:49:59Z"}), "in_past"),
     ] {
-        let refused = runner(&timers, "set_timer", input);
+        let refused = runner(&timers, "set_timer", &input);
         assert!(refused.is_error);
         assert_eq!(refused.content["error"], code);
         assert!(
@@ -458,7 +459,7 @@ async fn restart_traces_only_missed_wake_metadata() {
         runner(
             &timers,
             "set_timer",
-            json!({
+            &json!({
                 "label":"Private label", "prompt":"Private prompt", "params":{"kind":"private fact"}, "in_seconds":60,
             })
         )
