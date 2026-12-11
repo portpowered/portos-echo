@@ -30,10 +30,15 @@ pub struct Timing {
     first_pcm: Option<Duration>,
     wake: Option<Duration>,
     run: bool,
+    allow_idle_audio: bool,
     failure: Option<String>,
 }
 
 impl Timing {
+    pub(in crate::lab_run::sim) fn allow_idle_audio(&mut self) {
+        self.allow_idle_audio = true;
+    }
+
     pub fn capture_observation(&self) -> serde_json::Value {
         serde_json::json!({"bytes":self.captured,"chunks":self.captured_chunks,
             "endpoint_sample":self.endpoint_sample,"earcon_first_frame_present":self.earcon_in_capture})
@@ -99,7 +104,7 @@ impl Timing {
             self.run = false;
         }
         if event.header.r#type == "audio-chunk" {
-            if !self.run || !pcm(event, 24000) {
+            if (!self.run && !self.allow_idle_audio) || !pcm(event, 24000) {
                 return Err("wire: invalid reply PCM".into());
             }
             if earcon {

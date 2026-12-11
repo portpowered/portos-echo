@@ -361,11 +361,9 @@ async fn drive<L: EchoLink>(
         )
         .await;
         let closed = call.run_open(false).await;
-        let stats = stats?;
-        closed?;
+        let stats = stats.and_then(|stats| closed.map(|()| stats))?;
         if crate::bridge_endpoint::voice::close_requested() {
-            // A remote end retires the interrupted call before the next wake
-            // can borrow it or dispatch work from the old turn.
+            // A remote end retires the call before the next wake can borrow it.
             options.idle = Duration::ZERO;
         }
         completed = completed.checked_add(1).ok_or(Error::Unavailable)?;
@@ -375,12 +373,12 @@ async fn drive<L: EchoLink>(
         }
         observe(SessionNotice::Completed(stats))?;
         if super::prompts::changed() {
-            // A prompt written in this run applies from the next wake: end the
-            // call now, so that wake admits a new one instead of reusing it.
+            // Retire this call so the next wake reads the new prompt.
             return Ok(completed);
         }
         let expires = Instant::now().checked_add(options.idle);
-        let next = wait(events, call, expires, &mut options.muted, cancelled.as_mut(), observe).await?;
+        let idle = wait(events, call, expires, &mut options.muted, cancelled.as_mut(), observe);
+        let next = crate::bridge_speaker::Speaker::idle_scope(client, Box::pin(idle)).await?;
         let Some(next) = next else {
             return Ok(completed);
         };
@@ -457,7 +455,8 @@ async fn idle_step<E: LinkEvents>(
     tokio::select! {
         event = events.recv() => match event?.ok_or(Error::Wyoming)? {
             LinkEvent::Wake(run) if !*muted => return Ok(Some(run)),
-            LinkEvent::Wake(_) | LinkEvent::Played | LinkEvent::Other => (),
+            LinkEvent::Played => { crate::bridge_speaker::Speaker::idle_played(); }
+            LinkEvent::Wake(_) | LinkEvent::Other => (),
             LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => {
                 observe(SessionNotice::Run(Notice::Device(LinkEvent::StaleRemoteCapture)))?;
             }

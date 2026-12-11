@@ -1,0 +1,13 @@
+id: audio-clip-ducked
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - say: "Play the test clip."
+  - say: "Read the test marker."
+  - expect_trace:
+      - clip.started
+      - "reply.played {outcome: played, count: 2}"
+      - "clip.ended {by: end}"
+budgets: {}
+negative: []

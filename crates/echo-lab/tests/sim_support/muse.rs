@@ -86,6 +86,8 @@ fn check_native(native: &Value, case: &Value) {
         "get_emote",
         "save_emote",
         "remove_emote",
+        "play_audio",
+        "stop_audio",
         "ask_muse"
     ]);
     assert_eq!(

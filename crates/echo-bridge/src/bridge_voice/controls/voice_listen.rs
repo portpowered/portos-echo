@@ -1,6 +1,7 @@
 //! Keep capture and the run owned while a settled reply waits for activity.
 use super::{Error, Event, MediaEvent, Notice, Options, Source, VoicePort};
-use echo_core_api::{SessionOutcome, SessionTurnEvent, SessionWait};
+use crate::bridge_speaker::Speaker;
+use echo_core_api::{ReplyFrame, SessionOutcome, SessionTurnEvent, SessionWait};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, ReplySink};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
@@ -21,13 +22,16 @@ pub(super) fn remote_cut(port: &mut impl VoicePort, source: &mut Source) -> Resu
     Err(Error::Control)
 }
 
-pub(super) async fn forward(sink: Option<&impl ReplySink>, pending: Option<&[u8]>) -> Result<(), Error> {
+pub(super) async fn forward(
+    speaker: &Speaker,
+    sink: Option<&impl ReplySink>,
+    pending: Option<&ReplyFrame>,
+) -> Result<bool, Error> {
     let sink = sink.ok_or(Error::Wyoming)?;
     let frame = pending.ok_or(Error::Audio)?;
     super::earcon::preempt();
     super::earcon::idle().await?;
-    // Retain the single frame across cancelled bounded sends.
-    sink.send(frame.to_vec()).await.map_err(Error::from)
+    speaker.write_reply(sink, frame).await
 }
 
 /// Every reply of one run; the run's open speech latch is reported at its end.
@@ -182,15 +186,15 @@ async fn after_reply<L: EchoLink>(
     }
     source.controller.listen_after_reply(window(source, options)?)?;
     think(client, source, observe).await?;
-    listen(
+    let listening = listen(
         (events, microphone),
         port,
         (source, drain),
         followup,
         cancelled.as_mut(),
         observe,
-    )
-    .await
+    );
+    crate::bridge_speaker::Speaker::idle_scope(client, Box::pin(listening)).await
 }
 
 /// A delegated turn ended. The hand-off never says why the voice delegated,
@@ -272,6 +276,7 @@ fn settled(
     stats.reply_received -= previous.reply_received;
     stats.reply_sent -= previous.reply_sent;
     stats.reply_dropped -= previous.reply_dropped;
+    stats.reply_ducked -= previous.reply_ducked;
     *stats.quality = source.settle(port.rtp_lost());
     source.controller.reply_settled();
     *previous = totals;

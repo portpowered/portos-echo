@@ -236,6 +236,8 @@ impl ReplyAudio {
     }
 
     pub(crate) fn handed(&self) {
+        // The pacer still owns the clean staged reply. Only the speaker's
+        // transport copy is mixed, so lips and captions use the reply alone.
         self.port.handed();
     }
 

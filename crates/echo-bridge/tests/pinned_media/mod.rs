@@ -299,13 +299,15 @@ fn show_emotion_tool() -> Value {
             "required":["name"],"additionalProperties":false}})
 }
 
-/// The runner's emote library tools, offered after `show_emotion` (ADR 0054).
-fn emote_tools() -> [Value; 4] {
+/// The runner's emote library and audio tools, after `show_emotion`.
+fn emote_and_audio_tools() -> [Value; 6] {
     [
         json!({"name":"list_emotes","description":"List the emotes show_emotion can play, with what each looks like, and the rules a saved emote follows. `drawable` says whether the screen plays library emotes now; `clips` are the active pack's own faces.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"get_emote","description":"Read an emote's definition, to change it. Version 0 is a built-in's own.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The emote's name, as list_emotes gives it."},"version":{"type":"integer","description":"Default: the current version."}},"required":["name"],"additionalProperties":false}}),
         json!({"name":"save_emote","description":"Save an emote, a short movement of the screen character that show_emotion plays, as its name's next version; a built-in name overrides the built-in. Bones rotate [x, y, z] degrees from a T-pose with the arms straight out: head x > 0 nods down, y > 0 turns to her left, z > 0 tilts to her right shoulder; spine x > 0 leans forward; leftUpperArm z -70 and rightUpperArm z 70 put the arms at her sides; leftLowerArm y < 0 and rightLowerArm y > 0 bend the elbows. A keyframe with only t_ms returns to her own pose. list_emotes gives the rules; a refusal names the field and the reason.","inputSchema":{"type":"object","properties":{"emote":{"type":"object","description":"The definition: format, name, description, duration_ms, loop and keyframes.","properties":{}}},"required":["emote"],"additionalProperties":false}}),
         json!({"name":"remove_emote","description":"Remove a saved emote and all its versions. Removing a saved built-in name brings the built-in back.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The emote's name, as list_emotes gives it."}},"required":["name"],"additionalProperties":false}}),
+        json!({"name":"play_audio","description":"Play a WAV or MP3 from a local path or HTTPS URL.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"url":{"type":"string"},"volume":{"type":"number"},"loop":{"type":"boolean"}},"oneOf":[{"type":"object","properties":{},"required":["path"]},{"type":"object","properties":{},"required":["url"]}],"additionalProperties":false}}),
+        json!({"name":"stop_audio","description":"Stop one clip by ID, or all clips when no ID is supplied.","inputSchema":{"type":"object","properties":{"clip_id":{"type":"string"}},"additionalProperties":false}}),
     ]
 }
 

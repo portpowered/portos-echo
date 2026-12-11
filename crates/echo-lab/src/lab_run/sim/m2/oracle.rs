@@ -172,8 +172,12 @@ pub(super) fn collect_observations(clock: &mut Value, row: &Value) -> Result<(),
         let key = match frame["source"].as_str() {
             Some("reply") => "pcm",
             Some("earcon") => "earcon_pcm",
+            Some("clip") => "clip_pcm",
             _ => return Err("playout: unknown PCM source".into()),
         };
+        if key == "clip_pcm" && clock[key].is_null() {
+            clock[key] = json!([]);
+        }
         clock[key]
             .as_array_mut()
             .ok_or("playout: malformed stored clock")?

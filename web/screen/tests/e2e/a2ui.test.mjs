@@ -61,7 +61,7 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
     // Without agent tools the runner's model gets its own two session tools,
     // the three screen tools (design 4.4, amended for step 5) and read_skill
     // for the built-in echo-screen skill (step 6); no Maps key, no maps_route.
-    // show_emotion follows the screen tools while the screen is served.
+    // The screen's emotion tools and the bridge's audio tools precede read_skill.
     // With a home, the six connection tools come last (MCP connections Task 7).
     assert.deepEqual(bridge.codex.tools(), [
         "extend_session",
@@ -74,6 +74,8 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
         "get_emote",
         "save_emote",
         "remove_emote",
+        "play_audio",
+        "stop_audio",
         "read_skill",
         "list_connections",
         "connect_service",
