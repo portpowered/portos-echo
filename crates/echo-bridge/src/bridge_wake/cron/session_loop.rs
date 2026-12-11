@@ -184,29 +184,30 @@ impl Timers {
         self.world().set_loop_hold(session, until)
     }
 
-    pub(super) fn poll(&self, voice: &Voice) -> Vec<Due> {
+    pub(super) fn poll(&self, voice: &Voice) -> Vec<super::Claimed> {
+        let mut deliveries = Vec::new();
         let result = self.modify(|schedule, wall, now| {
+            self.flush_timer_settlements(schedule, now);
             self.retire_loops(schedule, now);
             self.retire_watches(schedule);
             self.poll_presence(schedule, voice, wall, now);
-            let (mut due, missed) = schedule.cron.try_take_due(wall)?;
-            due.retain_mut(|due| {
+            while let Some(mut claim) = self.claim_due(schedule, wall)? {
+                let due = &mut claim.due;
                 if due.kind == "watch" {
                     self.post_watch(schedule, voice, due, None);
-                    return false;
-                }
-                if due.loop_id.is_none() {
-                    return true;
-                }
-                if let Some(entry) = schedule.loops.get_mut(&due.id) {
+                } else if due.loop_id.is_none() {
+                    deliveries.push(claim);
+                } else if let Some(entry) = schedule.loops.get_mut(&due.id) {
                     self.post_tick(entry, voice, due, StopReason::Cap);
                 }
-                false
-            });
+            }
             self.retire_loops(schedule, now);
-            Ok((due, missed))
+            Ok(())
         });
-        self.report_due(result)
+        if result.is_err() {
+            self.record_store_failed("due");
+        }
+        deliveries
     }
 
     fn post_tick(&self, entry: &mut Loop, voice: &Voice, due: &mut Due, reason: StopReason) {
