@@ -357,8 +357,9 @@ pub(super) fn run_budget(scenarios: &[Value]) -> Duration {
 
 pub fn parse_step(value: &Value, scenario: &str) -> Result<Step, String> {
     if let Some(command) = value["endpoint"].as_str() {
-        if crate::lab_validate::load(scenario)?["id"] != admission::ID {
-            return Err("sim: endpoint step requires the remote admission scenario".into());
+        let scenario = crate::lab_validate::load(scenario)?;
+        if !matches!(scenario["id"].as_str(), Some(admission::ID | session::wake::ID)) {
+            return Err("sim: endpoint step requires a paired endpoint scenario".into());
         }
         return match command {
             "start-session" => Ok(Step::Endpoint(super::EndpointAction::Start)),

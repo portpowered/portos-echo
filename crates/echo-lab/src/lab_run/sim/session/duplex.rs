@@ -47,6 +47,17 @@ impl World {
         configure: impl FnOnce(&Path) -> Result<(), String>,
         idle_audio: bool,
     ) -> Result<Self, String> {
+        Self::start_configured(options, output, script, configure, idle_audio, None).await
+    }
+
+    pub(super) async fn start_configured(
+        options: &Options,
+        output: PathBuf,
+        script: &Value,
+        configure: impl FnOnce(&Path) -> Result<(), String>,
+        idle_audio: bool,
+        settings_epoch: Option<u64>,
+    ) -> Result<Self, String> {
         let bridge = options
             .bridge
             .as_deref()
@@ -58,6 +69,9 @@ impl World {
         let mut command = tokio::process::Command::new(bridge);
         crate::lab_run::sim::m3::configure(&mut command, &root.0, satellite.address.port(), &provider.origin)?;
         configure(&root.0)?;
+        if let Some(epoch) = settings_epoch {
+            command.args(["--sim-epoch", &epoch.to_string()]);
+        }
         let mut bridge = Process::start_bridge(&mut command, false)?;
         bridge.expect("bridge.ready").await?;
         let trace = read_trace(&root.0)?;
@@ -69,7 +83,8 @@ impl World {
             .ok_or("duplex: missing paired screen")?
             .parse()
             .map_err(|_| "duplex: invalid screen address")?;
-        let screen = Screen::connect(screen_address, true).await?;
+        // A Settings generation can publish link state before the ready event.
+        let screen = Screen::connect(screen_address, settings_epoch.is_none()).await?;
         Ok(Self {
             bridge,
             satellite,
@@ -175,7 +190,7 @@ impl World {
 
     pub async fn step(&mut self, milliseconds: u64) -> Result<(), String> {
         let result = collect_playout_for(&mut self.bridge, &mut self.clock, milliseconds, self.run_id).await;
-        self.trace = read_trace(&self.root.0)?;
+        self.refresh_trace()?;
         result.map(|_| ()).map_err(|error| {
             let recent: Vec<_> = self
                 .trace
@@ -187,6 +202,11 @@ impl World {
                 .collect();
             format!("{error}; recent bridge events={recent:?}")
         })
+    }
+
+    pub(super) fn refresh_trace(&mut self) -> Result<(), String> {
+        self.trace = read_trace(&self.root.0)?;
+        Ok(())
     }
 
     pub async fn wait(&mut self, phase: &str, done: impl Fn(&Self) -> bool, milliseconds: u64) -> Result<(), String> {
