@@ -4,17 +4,12 @@ mod opening;
 #[path = "voice_wake_time.rs"]
 mod wake_time;
 use super::*;
-use crate::bridge_voice::{SessionNotice, SessionOptions, conversation};
+use crate::bridge_voice::{SessionNotice, SessionOptions, conversation, quiescence::pending as pump};
 use echo_link::{
     EchoLink, LinkConnector, MicFrame,
     fake::{Command, FakeConnector, Observer},
 };
-use std::{
-    future::{Future, poll_fn},
-    pin::Pin,
-    task::Poll,
-    time::Duration,
-};
+use std::{pin::Pin, time::Duration};
 
 fn session_options() -> SessionOptions {
     SessionOptions {
@@ -130,16 +125,6 @@ async fn microphone<E: echo_link::LinkEvents>(events: &mut E) -> E::Run {
     match events.recv().await.unwrap().unwrap() {
         echo_link::LinkEvent::Wake(run) => run,
         _ => unreachable!(),
-    }
-}
-
-async fn pump<F: Future>(mut work: Pin<&mut F>) {
-    for _ in 0..1024 {
-        poll_fn(|cx| {
-            assert!(work.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
     }
 }
 
