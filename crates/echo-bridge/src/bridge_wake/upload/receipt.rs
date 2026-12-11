@@ -50,8 +50,12 @@ struct Candidate {
 
 impl Candidate {
     fn text(span: Range<usize>, text: &str, truncated: bool) -> Self {
-        // Match complete words in prose as well as complete values (e.g. "echo: <bytes>").
-        let values = std::iter::once(text).chain(text.split_whitespace().filter(|word| *word != text));
+        // Match complete values and words, including punctuation next to an echoed word.
+        let words = text.split_whitespace().flat_map(|word| {
+            let tokens = word.split(|ch: char| ch.is_ascii_punctuation());
+            std::iter::once(word).chain(tokens.filter(move |token| !token.is_empty() && *token != word))
+        });
+        let values = std::iter::once(text).chain(words.filter(|word| *word != text));
         let mut spellings = Vec::new();
         for value in values {
             spellings.push(value.as_bytes().to_vec());
