@@ -1,5 +1,5 @@
 //! T3 durable wake through a real bridge restart and the loopback provider.
-use super::{duplex::World, provider::Control, wake};
+use super::{duplex::World, oracle, provider::Control, wake};
 use crate::lab_run::{
     Driver, Step,
     run_options::Options,
@@ -99,23 +99,19 @@ fn utc(root: &Path) -> Result<(), String> {
 }
 
 async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), String> {
+    let script = json!([[{"call":"set_timer", "arguments":{"in_seconds":DELAY_SECONDS, "label":LABEL, "prompt":PROMPT}},
+        {"say":"Timer armed."}]]);
     let mut world = World::start_configured(
         options,
         artifacts.root.join("timer.private"),
-        &json!({"timer_arm":true}),
+        &script,
         utc,
         false,
         Some(EPOCH),
     )
     .await?;
     world.satellite.wake().await?;
-    world
-        .wait(
-            "timer arm provider connection",
-            |world| world.count("run.started") == 1 && world.provider.media_ready(),
-            20,
-        )
-        .await?;
+    world.connected().await?;
     // Align the fake wall clock to a whole second so the next process can
     // start at exactly the provider's arm time through the existing guard.
     world.step((1_000 - world.epoch() % 1_000) % 1_000).await?;
@@ -123,39 +119,41 @@ async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), S
         return Err("durable timer: fixture arm crossed its expected clock minute".into());
     }
     let armed_at = EPOCH + world.epoch() / 1_000;
-    let arguments = json!({"in_seconds":DELAY_SECONDS, "label":LABEL, "prompt":PROMPT});
-    world.provider.control(Control::Events("arm-timer", vec![json!({"type":"response.output_item.done",
-        "item":{"type":"function_call", "call_id":"timer-arm", "name":"set_timer", "arguments":arguments.to_string()}})])).await?;
+    world.provider.control(Control::Delegate(0)).await?;
     world
-        .wait(
-            "timer tool output",
-            |world| !world.provider.observed.borrow()["timer_arm"].is_null(),
-            0,
-        )
+        .wait("timer tool output", |world| world.provider.count("models") == 2, 0)
         .await?;
-    if world.provider.observed.borrow()["timer_arm"]
-        != json!({"id":"w_1", "label":LABEL, "due":"07:00 Mon, UTC", "in":"10 min"})
-    {
+    let observed = world.provider.observed.borrow();
+    let output = observed["models"][1]["outputs"]
+        .as_array()
+        .and_then(|outputs| match outputs.as_slice() {
+            [output] => oracle::decode(output),
+            _ => None,
+        });
+    if output != Some(json!({"id":"w_1", "label":LABEL, "due":"07:00 Mon, UTC", "in":"10 min"})) {
         return Err("durable timer: wrong provider arm result".into());
     }
+    drop(observed);
     Ok((world, armed_at))
 }
 
 async fn restart(world: World, armed_at: u64, options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
     let text = format!(
-        "[Wake w_1 · timer \"{LABEL}\" · fired 07:00 · armed 06:50 by the voice]\n{PROMPT}\n(set 06:50 Mon, UTC, label {LABEL})"
+        "[Wake w_1 · timer \"{LABEL}\" · fired 07:00 · armed 06:50 by the runner]\n{PROMPT}\n(set 06:50 Mon, UTC, label {LABEL})"
     );
     let script = json!({"remote_start":{"text":text}});
     let (mut world, before, first_trace) = world.restart(options, &script, utc, armed_at).await?;
-    if before["calls"] != 1 || before["timer_arms"] != 1 || count(&first_trace, "wake.delivered") != 0 {
+    if before["calls"] != 1 || before["model_requests"] != 2 || count(&first_trace, "wake.delivered") != 0 {
         return Err("durable timer: expected one accepted arm and no delivery before restart".into());
     }
     let deadline = DELAY_SECONDS * 1_000;
-    world.step(deadline - 1).await?;
-    if world.epoch() != deadline - 1 || count(&world.trace, "run.started") != 0 {
+    // Leave the shared World tick floor clear at the exact timer deadline.
+    let before_due = deadline - 200;
+    world.step(before_due).await?;
+    if world.epoch() != before_due || count(&world.trace, "run.started") != 0 {
         return Err("durable timer: restarted bridge did not stay idle until the deadline".into());
     }
-    world.step(1).await?;
+    world.step(deadline - before_due).await?;
     world
         .wait(
             "persisted wake input",
@@ -202,6 +200,11 @@ fn verify(
         .any(|row| row.to_string().contains(PROMPT))
     {
         return Err("durable timer: stored prompt leaked into the trace".into());
+    }
+    let delivered = after.records.iter().find(|row| row["event"] == "wake.delivered");
+    if !delivered.is_some_and(|row| row["origin"] == "timer" && row["via"] == "start" && row["elapsed_ms"] == deadline)
+    {
+        return Err("durable timer: expected timer/start at exactly 600 fake seconds".into());
     }
     let evidence = json!({"arm_id":"w_1", "in_seconds":DELAY_SECONDS, "restarts":1, "advance_ms":deadline,
         "starts_before_due":0, "starts_at_due":1, "deliveries":1, "origin":"timer", "via":"start",

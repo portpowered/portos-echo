@@ -268,10 +268,12 @@ impl World {
             mut satellite,
             provider,
             root,
+            screen,
             ..
         } = self;
         let quiet = provider.quiesce().await;
         let bridge = bridge.close().await;
+        drop(screen);
         let satellite = satellite.close().await;
         let provider = provider.close().await;
         let snapshot = bridge.and(satellite).and(provider)?;

@@ -335,7 +335,7 @@ fn outputs(evidence: &Evidence, count: usize) -> Result<Vec<Value>, String> {
 
 /// The pinned engine carries a dynamic tool's content as JSON text, either
 /// the object itself or one text item holding it.
-fn decode(output: &Value) -> Option<Value> {
+pub(super) fn decode(output: &Value) -> Option<Value> {
     let parsed: Value = serde_json::from_str(output.as_str()?).ok()?;
     match parsed.as_array() {
         Some(items) if items.len() == 1 && items[0]["type"] == "text" => {

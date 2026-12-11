@@ -63,6 +63,11 @@ def bridge_tools(tools):
 
 
 def function_tools(tools, after_session=()):
+    def function_tool(tool):
+        # Codex closes each dynamic object schema on the wire.
+        return {'type': 'function', 'name': tool['name'], 'description': tool['description'],
+                'parameters': {**deepcopy(tool['inputSchema']), 'additionalProperties': False}, 'strict': False}
+
     expected = [function_tool(tool) for tool in tools + SESSION_TOOLS]
     # The same pin drops numeric bounds while lowering JSON schema to its
     # tool-schema type. Assert that measured representation exactly.
@@ -72,13 +77,6 @@ def function_tools(tools, after_session=()):
     session['show_emotion']['duration_ms'].pop('maximum')
     trailing = [function_tool(tool) for tool in [*after_session, *WAKE_TOOLS]]
     return expected + trailing + [{'type': 'web_search', 'external_web_access': True}]
-
-
-def function_tool(tool):
-    # Codex closes each dynamic object schema on the wire.
-    return {'type': 'function', 'name': tool['name'], 'description': tool['description'],
-            'parameters': {**deepcopy(tool['inputSchema']), 'additionalProperties': False}, 'strict': False}
-
 
 # A world with a home also offers the six connection tools (MCP connections
 # Task 7) after the session tools. Lowering drops their string length bounds.

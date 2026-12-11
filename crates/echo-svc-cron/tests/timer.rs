@@ -329,6 +329,9 @@ fn recurring_schedule_respects_bounds_without_replaying_missed_matches() {
         assert_eq!(due.len(), 1);
         assert_eq!((&due[0].id, due[0].at), (&id, instant(60)));
         assert_eq!(cron.next_due(), Some(instant(240)));
+        drop(cron);
+        let mut cron = Cron::load(&store, Limits::default()).unwrap();
+        assert_eq!(cron.next_due(), Some(instant(240)));
         assert_eq!(cron.take_due(instant(240)).unwrap().len(), 1);
         assert_eq!(cron.next_due(), None);
         assert!(cron.take_due(instant(300)).unwrap().is_empty());

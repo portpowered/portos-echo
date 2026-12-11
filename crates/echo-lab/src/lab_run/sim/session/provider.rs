@@ -307,10 +307,6 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
         Some("provider.time_turn") => ("time_turns", value.clone()),
         Some("provider.wake_response") => ("wake_responses", value["transcript"].clone()),
         Some("provider.wake_items_checked") => ("wake_item_checks", value["count"].clone()),
-        Some("provider.timer_armed") => {
-            observed.send_modify(|state| state["timer_arm"] = value["output"].clone());
-            return Ok(());
-        }
         _ => return Err("session: provider contract failure".into()),
     };
     observed.send_modify(|state| {

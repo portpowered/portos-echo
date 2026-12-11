@@ -63,9 +63,8 @@ class Script:
     A step may carry 'heard': user speech delivered while its model request is pending."""
 
     def __init__(self, turns):
-        self.wake = turns.get('remote_start') if isinstance(turns, dict) else None
-        self.timer_arm = isinstance(turns, dict) and turns.get('timer_arm') is True
-        self.turns = [] if isinstance(turns, dict) else turns
+        self.wake = turns['remote_start'] if isinstance(turns, dict) else None
+        self.turns = [] if self.wake else turns
         self.live_wake = bool(self.wake and turns.get('live'))
         self.step = 0
         self.instructions = ''
@@ -401,12 +400,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if opcode == 1:
                         value = json.loads(data)
                         if getattr(script, 'live_wake', False) and script.accept_live_wake(self.connection, value):
-                            continue
-                        item = value.get('item', {})
-                        if script.timer_arm and value.get('type') == 'conversation.item.create' and \
-                                item.get('type') == 'function_call_output' and item.get('call_id') == 'timer-arm':
-                            observed['timer_arms'] = observed.get('timer_arms', 0) + 1
-                            emit({'event': 'provider.timer_armed', 'output': json.loads(item['output'])})
                             continue
                         if value.get('type') == 'delegation.context.append':
                             try:
