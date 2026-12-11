@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
 from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
+from photo_edit import provider as photo_edit
 
 answers = queue.Queue()
 commands = queue.Queue()
@@ -63,6 +64,9 @@ class Script:
     A step may carry 'heard': user speech delivered while its model request is pending."""
 
     def __init__(self, turns):
+        self.photo = photo_edit.Edit(turns['photo_edit'], observed) if isinstance(turns, dict) and 'photo_edit' in turns else None
+        if self.photo:
+            turns = [[{}, {}, {}, {'say': photo_edit.ANSWER}]]
         self.wake = turns['remote_start'] if isinstance(turns, dict) else None
         self.turns = [] if self.wake else turns
         self.live_wake = bool(self.wake and turns.get('live'))
@@ -74,6 +78,10 @@ class Script:
         return len(observed['delegations']) - 1
 
     def respond(self, body):
+        if self.photo:
+            item = self.photo.model(body, self.step)
+            self.step += 1
+            return response_events(f'photo-response-{self.step}', item)
         if self.wake:
             return self.respond_wake(body)
         turn = self.turn()
@@ -341,6 +349,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if script is not None and script.photo and self.path in ('/mcp', '/v1/images/edits', '/v1/images/generations'):
+            try:
+                code, data = script.photo.post(self.path, body)
+                self.respond(code, json.dumps(data).encode() if data is not None else b'')
+            except AssertionError as error:
+                emit({'event': 'provider.failure', 'failure': str(error)})
+                self.respond(400, b'{}')
+            return
         if self.path == '/v1/responses' and script is not None:
             observed['model_requests'] += 1
             try:
@@ -372,6 +388,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(201, answers.get(timeout=20).encode(), 'application/sdp', '/v1/live/rtc_local')
 
     def do_GET(self):
+        if script is not None and script.photo and (data := photo_edit.account(self.path)) is not None:
+            self.respond(200, json.dumps(data).encode())
+            return
         if self.path != '/v1/live/rtc_local':
             observed['external'] += 1
             self.respond(403, b'{}')
