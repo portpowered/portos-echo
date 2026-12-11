@@ -39,7 +39,7 @@ pub(crate) struct Args {
     pub(crate) workspace: PathBuf,
 }
 
-pub(crate) fn dispatch(args: impl Iterator<Item = OsString>) -> ExitCode {
+pub fn dispatch(args: impl Iterator<Item = OsString>) -> ExitCode {
     let outcome = parse(args).and_then(|args| {
         let token = args.token_sha256;
         confine(&args.workspace)?;

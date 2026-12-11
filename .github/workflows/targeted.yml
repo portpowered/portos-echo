@@ -352,13 +352,13 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p echo-setup --bins
-          cargo test --locked -p echo-bridge --bin echo-bridge --no-run --message-format=json > "$RUNNER_TEMP/echo-bridge-test"
-          ECHO_SETUP_TEST_C1_DRIVER=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "echo-bridge" and .profile.test) | .executable' "$RUNNER_TEMP/echo-bridge-test")
+          cargo test --locked -p echo-bridge-install --lib --no-run --message-format=json > "$RUNNER_TEMP/echo-bridge-test"
+          ECHO_SETUP_TEST_C1_DRIVER=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "echo_bridge_install" and .profile.test) | .executable' "$RUNNER_TEMP/echo-bridge-test")
           export ECHO_SETUP_TEST_C1_DRIVER
           test -x "$ECHO_SETUP_TEST_C1_DRIVER"
           cargo test --locked -p echo-setup t3_c1_install_native_transaction -- --ignored --nocapture
-          cargo test --locked -p echo-bridge --bin echo-bridge t3_a2_lifecycle_native_cli -- --ignored --nocapture
-          cargo test --locked -p echo-bridge --bin echo-bridge t3_c1_lifecycle_checks_real_apk_signers -- --ignored --nocapture
+          cargo test --locked -p echo-bridge-install --lib t3_a2_lifecycle_native_cli -- --ignored --nocapture
+          cargo test --locked -p echo-bridge-install --lib t3_c1_lifecycle_checks_real_apk_signers -- --ignored --nocapture
       - name: Grow swap for the fat-LTO link
         run: sh scripts/ci-grow-swap.sh
       - name: Build and verify release bundle

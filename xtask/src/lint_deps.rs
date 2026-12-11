@@ -117,7 +117,7 @@ const RULES: &[Rule] = &[
             "tokio-tungstenite",
             "echo-sub-*",
             "echo-svc-*",
-            "echo-bridge",
+            "echo-bridge*",
             "echo-camera",
             "echo-codex",
             "echo-delegation",

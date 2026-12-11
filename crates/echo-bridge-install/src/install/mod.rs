@@ -51,7 +51,7 @@ enum Action<'a> {
     FinishRetirement,
 }
 
-pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+pub fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let args: Vec<_> = args.into_iter().collect();
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     if let Some((head, tail)) = args.split_first()

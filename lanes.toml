@@ -10,6 +10,11 @@ path = "crates/echo-bridge"
 kind = "bin"
 
 [[crate]]
+name = "echo-bridge-install"
+path = "crates/echo-bridge-install"
+kind = "lib"
+
+[[crate]]
 name = "echo-mcp-auth"
 path = "crates/echo-mcp-auth"
 kind = "lib"

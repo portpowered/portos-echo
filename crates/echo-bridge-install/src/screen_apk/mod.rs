@@ -5,8 +5,13 @@ use std::io::{self, Write};
 const EMBEDDED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/screen-apk.bin"));
 const DIGEST_LEN: usize = 32;
 
-pub(super) fn version(mut out: impl Write) -> io::Result<()> {
-    writeln!(out, "echo-bridge {}", env!("CARGO_PKG_VERSION"))?;
+/// Prints the bridge's `version` and the embedded screen APK's digest.
+///
+/// # Errors
+///
+/// When `out` cannot be written.
+pub fn version(mut out: impl Write, version: &str) -> io::Result<()> {
+    writeln!(out, "echo-bridge {version}")?;
     write!(out, "screen APK SHA-256: ")?;
     let record = std::hint::black_box(EMBEDDED);
     let tag = format::tag();

@@ -11,7 +11,7 @@ tests = 20000
 # Crates over a cap when it landed, at their count then. A count may only go down: lower it as a
 # crate shrinks, and drop the entry once the crate is within the cap.
 [ratchet.echo-bridge]
-src = 120422
+src = 104175
 tests = 20191
 
 [ratchet.echo-lab]
@@ -24,6 +24,8 @@ src = 46034
 [test_seconds]
 default = 30
 echo-bridge = 720
+# Its tests ran 45 to 78 s as echo-bridge's bin target in the same four runs.
+echo-bridge-install = 160
 echo-lab = 650
 echo-setup = 220
 echo-codex-embed = 50
