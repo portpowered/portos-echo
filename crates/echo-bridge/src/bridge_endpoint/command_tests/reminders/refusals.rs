@@ -43,9 +43,9 @@ async fn reminders_command_refusals_preserve_timers() {
         fs::rename(store.with_extension("backup"), &store).unwrap();
         assert_eq!(fs::read(store).unwrap(), bytes);
         advance(Duration::from_secs(600)).await;
-        assert_wake(&mut owner, "timer", "w_1", "12:10", NOTES).await;
+        assert_wake(&mut owner, "timer", "w_1", "12:10", NOTES).await; // lint-rules: allow-literal fake-clock wake time assertion
         advance(Duration::from_secs(300)).await;
-        assert_wake(&mut owner, "timer", "w_2", "12:15", "Synthetic Session only").await;
+        assert_wake(&mut owner, "timer", "w_2", "12:15", "Synthetic Session only").await; // lint-rules: allow-literal fake-clock wake time assertion
         fixture.close(owner).await;
     })
     .await;
