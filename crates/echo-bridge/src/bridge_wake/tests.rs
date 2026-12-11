@@ -50,6 +50,34 @@ fn live() -> (Voice, CallInbox, String) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn quiet_screen_context_passes_a_wake_waiting_for_playback() {
+    let (voice, call, _) = live();
+    let live = voice.live_wakes();
+    assert!(
+        live.enqueue(PendingWake::new(wake(WakeMode::InjectOnly), None, None))
+            .is_ok()
+    );
+    let screen = Wake {
+        origin: WakeOrigin::Screen,
+        text: "Screen action next_step on surface recipe.".into(),
+        params: None,
+        speak: false,
+        ..wake(WakeMode::InjectOnly)
+    };
+    assert!(live.enqueue(PendingWake::new(screen, None, None)).is_ok());
+
+    call.screen_ready().await;
+    assert_eq!(
+        call.take_screen().unwrap().wake.text,
+        "Screen action next_step on surface recipe."
+    );
+    assert!(call.take_screen().is_none());
+    call.ready().await;
+    assert_eq!(wake_text(&call.take().unwrap().wake), TEXT);
+    assert!(!call.pending());
+}
+
+#[tokio::test(start_paused = true)]
 async fn ninth_wake_is_busy() {
     let (voice, call, _) = live();
     let (_lease, receiver) = watch::channel(());

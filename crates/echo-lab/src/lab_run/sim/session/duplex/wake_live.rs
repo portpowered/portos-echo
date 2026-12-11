@@ -98,7 +98,8 @@ async fn execute(
         }
         Step::Endpoint(EndpointAction::Start) => {
             let (world, gateway) = live.as_mut().ok_or("live wake: command needs its open run")?;
-            let transcript = run_wake(world, gateway).await?;
+            play_before_wake(world, gateway).await?;
+            let transcript = play_wake_reply(world).await?;
             let (world, gateway) = live.take().ok_or("live wake: fixture ended")?;
             *outcome = Some(finish(world, gateway, transcript, artifacts).await?);
             Ok(())
@@ -127,7 +128,7 @@ async fn event(world: &mut World, tag: &'static str, event: Value) -> Result<(),
         .await
 }
 
-async fn run_wake(world: &mut World, gateway: &mut Process) -> Result<String, String> {
+async fn play_before_wake(world: &mut World, gateway: &mut Process) -> Result<(), String> {
     gateway.send(&script()).await?;
     gateway.expect("gateway.remote_sent").await?;
     world
@@ -148,7 +149,10 @@ async fn run_wake(world: &mut World, gateway: &mut Process) -> Result<String, St
     let pcm = world.start_pcm(0).await?;
     expect_items(world, 0).await?;
     world.tail_pcm(pcm).await?;
-    world.played(0, FIRST_REPLY).await?;
+    world.played(0, FIRST_REPLY).await
+}
+
+async fn play_wake_reply(world: &mut World) -> Result<String, String> {
     world
         .wait(
             "one speakable wake response",

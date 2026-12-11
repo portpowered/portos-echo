@@ -145,7 +145,6 @@ impl A2ui {
         }));
     }
 
-    #[cfg(test)]
     pub(crate) fn inbox(&self) -> crate::bridge_wake::CallInbox {
         crate::bridge_wake::CallInbox::new(self.routes().live.clone())
     }

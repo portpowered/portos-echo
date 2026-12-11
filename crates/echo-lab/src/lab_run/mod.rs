@@ -95,24 +95,7 @@ fn ordinary_say(value: &str, scenario: &str, options: &Options) -> Result<Step, 
         return Ok(Step::SayFile(PathBuf::new()));
     }
     if options.sim {
-        match crate::lab_validate::load(scenario)?["id"].as_str() {
-            Some("m3-full-duplex" | "session-barge-continues") => return sim::m3::utterance(value),
-            Some(id) if sim::session::goodbye::admits(id) => return sim::session::goodbye::utterance(id, value),
-            Some(sim::session::time_answers::ID | sim::session::time_answers::REFRESH_ID) => {
-                return sim::session::time_answers::utterance(value);
-            }
-            Some(sim::session::audio::ID) => return sim::session::audio::utterance(value),
-            Some(sim::session::wake_live::ID) if value == sim::session::wake_live::QUESTION => {
-                return Ok(Step::SayText(value.into()));
-            }
-            Some(id) if sim::session::admits(id) => return sim::session::utterance(value),
-            Some("m4-spoof-tool") => return sim::m4::utterance(value),
-            Some("m5-twin-room-lights") => return sim::mcp::utterance(value),
-            Some("m6-emotion") => return sim::m4::emotion_utterance(value),
-            Some("m7-muse") => return sim::m7::utterance(value),
-            _ => {}
-        }
-        return Ok(Step::SayFile(sim::fixture(value, scenario)?));
+        return sim_say(value, scenario);
     }
     if let Some(text) = value.strip_prefix("text:") {
         if options.speech.is_none() || text.trim().is_empty() {
@@ -139,6 +122,26 @@ fn ordinary_say(value: &str, scenario: &str, options: &Options) -> Result<Step, 
         return Err("say: utterance WAV must be a file".into());
     }
     Ok(Step::SayFile(path))
+}
+
+fn sim_say(value: &str, scenario: &str) -> Result<Step, String> {
+    match crate::lab_validate::load(scenario)?["id"].as_str() {
+        Some("m3-full-duplex" | "session-barge-continues") => sim::m3::utterance(value),
+        Some(id) if sim::session::goodbye::admits(id) => sim::session::goodbye::utterance(id, value),
+        Some(sim::session::time_answers::ID | sim::session::time_answers::REFRESH_ID) => {
+            sim::session::time_answers::utterance(value)
+        }
+        Some(sim::session::audio::ID) => sim::session::audio::utterance(value),
+        Some(sim::session::wake_live::ID) if value == sim::session::wake_live::QUESTION => {
+            Ok(Step::SayText(value.into()))
+        }
+        Some(id) if sim::session::admits(id) => sim::session::utterance(value),
+        Some("m4-spoof-tool") => sim::m4::utterance(value),
+        Some("m5-twin-room-lights") => sim::mcp::utterance(value),
+        Some("m6-emotion") => sim::m4::emotion_utterance(value),
+        Some("m7-muse") => sim::m7::utterance(value),
+        _ => Ok(Step::SayFile(sim::fixture(value, scenario)?)),
+    }
 }
 
 fn load(options: &Options) -> Result<(String, String, Vec<Step>), String> {

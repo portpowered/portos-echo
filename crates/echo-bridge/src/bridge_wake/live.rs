@@ -29,6 +29,10 @@ pub(crate) struct PendingWake {
 }
 
 impl PendingWake {
+    fn is_screen_context(&self) -> bool {
+        matches!(self.wake.origin, super::WakeOrigin::Screen) && !self.wake.speak
+    }
+
     pub(crate) fn new(wake: Wake, mut trace: Option<Trace>, receipt: Option<Receipt>) -> Self {
         let run = trace.as_ref().and_then(|trace| trace.current_run().ok().flatten());
         if let Some(trace) = &mut trace {
@@ -113,7 +117,7 @@ impl LiveWakes {
             None
         };
         drop(queue);
-        self.ready.notify_one();
+        self.ready.notify_waiters();
         if let Some(older) = replaced {
             older.settle(Settlement::Replaced);
         }
@@ -155,16 +159,25 @@ impl CallInbox {
     }
 
     pub(crate) fn pending(&self) -> bool {
-        pending(&self.live, &self.owner)
+        pending(&self.live, &self.owner, |wake| !wake.is_screen_context())
     }
 
     pub(crate) fn ready(&self) -> impl Future<Output = ()> + use<> {
+        self.ready_for(|wake| !wake.is_screen_context())
+    }
+
+    /// Quiet screen context can reach the open call during its current turn.
+    pub(crate) fn screen_ready(&self) -> impl Future<Output = ()> + use<> {
+        self.ready_for(PendingWake::is_screen_context)
+    }
+
+    fn ready_for(&self, eligible: fn(&PendingWake) -> bool) -> impl Future<Output = ()> + use<> {
         let live = self.live.clone();
         let owner = self.owner.clone();
         async move {
             loop {
                 let ready = live.ready.notified();
-                if pending(&live, &owner) {
+                if pending(&live, &owner, eligible) {
                     return;
                 }
                 ready.await;
@@ -173,20 +186,32 @@ impl CallInbox {
     }
 
     pub(crate) fn take(&self) -> Option<PendingWake> {
+        self.take_for(|wake| !wake.is_screen_context())
+    }
+
+    pub(crate) fn take_screen(&self) -> Option<PendingWake> {
+        self.take_for(PendingWake::is_screen_context)
+    }
+
+    fn take_for(&self, eligible: fn(&PendingWake) -> bool) -> Option<PendingWake> {
         let mut queue = self.live.queue();
-        self.owns(&queue).then(|| queue.pending.pop_front()).flatten()
+        if !self.owns(&queue) {
+            return None;
+        }
+        let index = queue.pending.iter().position(eligible)?;
+        queue.pending.remove(index)
     }
 
     #[cfg(test)]
     pub(crate) async fn recv(&mut self) -> PendingWake {
-        self.ready().await;
-        self.take().unwrap()
+        self.ready_for(|_| true).await;
+        self.take_for(|_| true).unwrap()
     }
 }
 
-fn pending(live: &LiveWakes, owner: &Arc<()>) -> bool {
+fn pending(live: &LiveWakes, owner: &Arc<()>, eligible: fn(&PendingWake) -> bool) -> bool {
     let queue = live.queue();
-    queue.owner.as_ref().is_some_and(|bound| Arc::ptr_eq(bound, owner)) && !queue.pending.is_empty()
+    queue.owner.as_ref().is_some_and(|bound| Arc::ptr_eq(bound, owner)) && queue.pending.iter().any(eligible)
 }
 
 impl Drop for CallInbox {

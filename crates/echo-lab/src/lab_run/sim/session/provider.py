@@ -357,7 +357,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         script.instructions = session.get('instructions', '')
         history = session.get('initial_items') or []
         script.initial_history = next(iter(input_texts(history, 'developer')), '')
-        if script.wake and not script.live_wake:
+        if getattr(script, 'wake', None) and not script.live_wake:
             try:
                 script.wake_answer = script.accept_wake_history(history)
             except AssertionError as error:
@@ -385,7 +385,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
-            if script.wake and not script.live_wake:
+            if getattr(script, 'wake', None) and not script.live_wake:
                 text = script.wake_answer
                 frame(self.connection, {'type': 'output_transcript.added', 'item': {'text': text}})
                 emit({'event': 'provider.wake_response', 'transcript': text})
@@ -399,7 +399,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                     if opcode == 1:
                         value = json.loads(data)
-                        if script.live_wake and script.accept_live_wake(self.connection, value):
+                        if getattr(script, 'live_wake', False) and script.accept_live_wake(self.connection, value):
                             continue
                         if value.get('type') == 'delegation.context.append':
                             try:

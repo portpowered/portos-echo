@@ -154,6 +154,10 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                 self.forward(outgoing);
                 Ok(other())
             },
+            () = self.wakes.screen_ready(), if !self.port.text_pending() => {
+                self.append_screen_context();
+                Ok(other())
+            },
             // Keep nested real-media polling off the main stack.
             event = Box::pin(self.port.next()) => event?.map_control(|event| match event {
                 event @ (Event::Tool { .. } | Event::TurnStarted { .. } | Event::TurnCompleted { .. }) => {

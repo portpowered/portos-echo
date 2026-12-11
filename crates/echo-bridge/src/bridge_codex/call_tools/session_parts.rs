@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, oneshot, watch},
+    time::{Duration, Instant},
 };
 
 /// Validated bridge-owned session control; raw arguments never leave the host.
@@ -83,10 +84,21 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
     pub(crate) fn wired(mut self, wiring: SessionWiring) -> Self {
         self.skills_enabled = wiring.skills_enabled;
         self.muse = wiring.muse;
+        if let Some(screen) = &wiring.screen {
+            self.wakes = screen.inbox();
+        }
         self.screen = wiring.screen;
         self.connections = wiring
             .connections
             .map(|connections| crate::bridge_connections::ConnectionDriver::new(connections, self.thread.clone()));
         self.with_session(wiring.requests, wiring.run)
+    }
+
+    /// The call reads the append reply alongside media and delegated tool work.
+    pub(super) fn append_screen_context(&mut self) {
+        if let Some(pending) = self.wakes.take_screen() {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            self.port.queue_screen_text(pending, deadline);
+        }
     }
 }
