@@ -1,9 +1,9 @@
-use super::{Wake, WakeMode, WakeOrigin, wake_text};
+use super::{PendingWake, Wake, WakeMode, WakeOrigin, wake_text};
 use crate::{
     bridge_endpoint::voice::{SCREEN_START_WINDOW, Voice},
     bridge_trace::Trace,
 };
-use echo_contracts::endpoint::{Reply, StartSession, WhenActive};
+use echo_contracts::endpoint::{Delivery, Reply, StartSession, WhenActive};
 use serde_json::json;
 use tokio::{
     sync::watch,
@@ -25,6 +25,7 @@ pub(crate) struct Delivered {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Via {
+    Inject,
     Start,
 }
 
@@ -47,22 +48,29 @@ impl WakeInbox {
     }
 
     pub(crate) async fn post(&self, wake: Wake) -> Result<Delivered, WakeRefused> {
-        if wake.mode == WakeMode::InjectOnly {
-            return Err(WakeRefused::NoSession);
-        }
         let window = matches!(wake.origin, WakeOrigin::Screen).then_some(SCREEN_START_WINDOW);
         let payload = StartSession {
             reason: "wake".into(),
             initial_text: None,
             listen: false,
             context: None,
-            when_active: WhenActive::Deliver,
+            when_active: if window.is_some() {
+                WhenActive::Refuse
+            } else {
+                WhenActive::Deliver
+            },
         };
-        let reply = self.submit(wake, payload, Instant::now(), window).await;
+        let reply = self
+            .submit(wake, payload, Instant::now(), window)
+            .await
+            .ok_or(WakeRefused::NoSession)?;
         match reply {
             Reply::StartSession(reply) => Ok(Delivered {
                 session_id: reply.session_id,
-                via: Via::Start,
+                via: match reply.delivery {
+                    Delivery::Started => Via::Start,
+                    Delivery::Delivered => Via::Inject,
+                },
             }),
             refusal => Err(match refusal.code() {
                 "BUSY" => WakeRefused::Busy,
@@ -81,9 +89,13 @@ impl WakeInbox {
             origin: WakeOrigin::Portos,
             text,
             params: payload.context.take(),
+            speak: true,
             mode: WakeMode::InjectOrStart,
+            loop_id: None,
         };
-        self.submit(wake, payload, received, None).await
+        self.submit(wake, payload, received, None)
+            .await
+            .unwrap_or_else(crate::bridge_endpoint::voice::unavailable)
     }
 
     async fn submit(
@@ -92,23 +104,29 @@ impl WakeInbox {
         mut payload: StartSession,
         received: Instant,
         window: Option<Duration>,
-    ) -> Reply {
-        let origin = wake.origin.name();
-        if let Some(mut trace) = self.trace.clone() {
-            let _ = trace.record("wake.received", None, json!({"origin":origin,"mode":"inject_or_start"}));
+    ) -> Option<Reply> {
+        let mut pending = PendingWake::new(wake, self.trace.clone(), None);
+        if payload.when_active == WhenActive::Deliver {
+            pending = match self.voice.inject(pending) {
+                Ok(reply) => return Some(reply),
+                Err(pending) => *pending,
+            };
         }
-        payload.initial_text = Some(wake_text(&wake));
-        let reply = Box::pin(
-            self.voice
-                .submit(payload, received, self.lease.clone(), (window, Some(wake.origin))),
-        )
+        if pending.wake.mode == WakeMode::InjectOnly {
+            pending.record("wake.dropped", json!({"reason":"no_session"}));
+            return None;
+        }
+        payload.initial_text = Some(wake_text(&pending.wake));
+        let reply = Box::pin(self.voice.submit(
+            payload,
+            received,
+            self.lease.clone(),
+            (window, Some(pending.wake.origin)),
+        ))
         .await;
-        if !matches!(reply, Reply::StartSession(_))
-            && let Some(mut trace) = self.trace.clone()
-        {
-            let reason = reply.code().to_ascii_lowercase();
-            let _ = trace.record("wake.dropped", None, json!({"origin":origin,"reason":reason}));
+        if !matches!(reply, Reply::StartSession(_)) {
+            pending.record("wake.dropped", json!({"reason":reply.code().to_ascii_lowercase()}));
         }
-        reply
+        Some(reply)
     }
 }

@@ -332,7 +332,7 @@ async fn assert_busy(gateway: &Gateway, mock: &Mock, id: &str) {
             "start-session",
             "busy",
             DEVICE,
-            &json!({"reason":"fixture","initialText":"busy"}),
+            &json!({"reason":"fixture","initialText":"busy","whenActive":"REFUSE"}),
         ),
     )
     .await;

@@ -51,7 +51,8 @@ pub struct ToolSession<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: M
     run: Option<tokio::sync::watch::Sender<Option<Arc<()>>>>,
     current_run: Option<Arc<()>>,
     muse: Option<MuseTool>,
-    screen: Option<crate::bridge_a2ui::CallInbox>,
+    screen: Option<crate::bridge_a2ui::A2ui>,
+    wakes: crate::bridge_wake::CallInbox,
     connections: Option<crate::bridge_connections::ConnectionDriver>,
 }
 
@@ -87,6 +88,10 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             current_run: None,
             muse: None,
             screen: None,
+            wakes: crate::bridge_wake::CallInbox::new(
+                crate::bridge_endpoint::voice::Voice::current()
+                    .map_or_else(Default::default, |voice| voice.live_wakes()),
+            ),
             connections: None,
         })
     }
@@ -144,11 +149,6 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             request = requested(&mut self.session) => {
                 self.delegation.send(|call| DelegationEvent::SessionRequested { call });
                 Ok(MediaEvent::control(Event::Session(request)))
-            },
-            // A screen action waits while the call still reads the last one's reply.
-            action = session_parts::screen_action(&mut self.screen), if !self.port.text_pending() => {
-                self.deliver(action);
-                Ok(other())
             },
             outgoing = connections::step(&mut self.connections) => {
                 self.forward(outgoing);
@@ -304,8 +304,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
     async fn refresh_wake_time(&mut self, deadline: Instant, cancelled: impl Future<Output = ()>) -> Result<(), Error> {
         // The voice's instructions are from call start; the screen may have changed since.
         let screen = match &self.screen {
-            Some(inbox) => inbox.screen_now().await,
-            None => None,
+            Some(screen) if screen.attached().await => Some(screen.screen_now().await),
+            _ => None,
         };
         self.port
             .refresh_wake_context(screen.as_deref(), deadline, cancelled)
@@ -354,10 +354,28 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         VoicePort::capture_format(&*self.port, format);
     }
     fn bind_session(&mut self, run: Option<Arc<()>>) {
-        if let Some(screen) = &mut self.screen {
-            screen.bind(run.is_some());
-        }
+        self.wakes.bind(run.is_some());
         self.current_run = run;
+    }
+    fn wake_pending(&self) -> bool {
+        self.wakes.pending()
+    }
+    fn wake_ready(&self) -> impl Future<Output = ()> + use<'p, 'a, R, W, P, H> {
+        self.wakes.ready()
+    }
+    async fn deliver_wake(&mut self, deadline: Instant, cancelled: impl Future<Output = ()>) -> Result<bool, Error> {
+        let Some(pending) = self.wakes.take() else {
+            return Ok(false);
+        };
+        let speak = pending.wake.speak;
+        let result = self.port.send_wake(&pending.wake, deadline, cancelled).await;
+        use crate::bridge_wake::Settlement;
+        pending.settle(match result {
+            Ok(()) => Settlement::Delivered,
+            Err(Error::Control) => Settlement::SessionEnded,
+            Err(_) => Settlement::Failed,
+        });
+        result.map(|()| speak)
     }
     fn start_muse_run(&mut self, deadline: Instant) -> Result<(), Error> {
         if let Some(muse) = &mut self.muse {

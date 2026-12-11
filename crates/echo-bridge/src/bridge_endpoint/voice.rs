@@ -1,6 +1,6 @@
 //! Projection of the existing voice admission owner.
 use crate::bridge_voice::{Notice, ServeNotice, SessionNotice};
-use crate::bridge_wake::{Via, Wake, WakeInbox, WakeMode, WakeOrigin};
+use crate::bridge_wake::{LiveWakes, PendingWake, WakeInbox, WakeOrigin};
 use echo_contracts::endpoint::{
     AssistantReport, AssistantState, EndSessionReply, EndedReason, Reply, Report, SessionEnded, SessionOrigin,
     SpeakerReport, StartSessionReply,
@@ -26,6 +26,7 @@ pub(crate) struct Voice {
     starts: mpsc::Sender<super::remote_start::Start>,
     inbox: std::sync::Arc<Mutex<mpsc::Receiver<super::remote_start::Start>>>,
     new_start: std::sync::Arc<Notify>,
+    wakes: LiveWakes,
     pub(super) speaker: super::speaker::Control,
 }
 
@@ -40,6 +41,7 @@ impl Default for Voice {
             starts,
             inbox: std::sync::Arc::new(Mutex::new(inbox)),
             new_start: std::sync::Arc::new(Notify::new()),
+            wakes: LiveWakes::default(),
             speaker: super::speaker::Control::default(),
         }
     }
@@ -142,29 +144,40 @@ impl Voice {
         Box::pin(WakeInbox::new(self.clone(), lease, trace).portos(payload, received)).await
     }
 
-    /// A screen action with no call open: its text is a new session's first
-    /// text. The voice run opens the call first, so it gets longer to answer.
-    pub(crate) async fn start_for_screen(
-        &self,
-        mut payload: echo_contracts::endpoint::StartSession,
-        lease: watch::Receiver<()>,
-    ) -> Reply {
-        let Some(text) = payload.initial_text.take() else {
-            return Box::pin(self.submit(payload, Instant::now(), lease, (Some(SCREEN_START_WINDOW), None))).await;
+    pub(crate) fn live_wakes(&self) -> LiveWakes {
+        self.wakes.clone()
+    }
+
+    /// Return the wake only when there is no session and idle admission may run.
+    pub(crate) fn inject(&self, mut wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
+        let view = self.state.borrow();
+        let reply = if view.muted {
+            super::commands::refusal("MUTED")
+        } else if view.disabled {
+            super::commands::refusal("DISABLED")
+        } else if let Some(active) = &view.active {
+            let busy = || Reply::busy(&active.id, active.origin);
+            if active.admitted && !active.ending && !active.user_ended && view.ready {
+                match self.wakes.enqueue(wake) {
+                    Ok(()) => {
+                        return Ok(Reply::StartSession(StartSessionReply::delivered(
+                            &active.id,
+                            active.state,
+                        )));
+                    }
+                    Err((_, refused)) => wake = *refused,
+                }
+            }
+            busy()
+        } else {
+            return Err(Box::new(wake));
         };
-        let wake = Wake {
-            origin: WakeOrigin::Screen,
-            text,
-            params: payload.context,
-            mode: WakeMode::InjectOrStart,
-        };
-        match Box::pin(WakeInbox::new(self.clone(), lease, None).post(wake)).await {
-            Ok(delivered) if delivered.via == Via::Start => Reply::StartSession(StartSessionReply::admitted(
-                &delivered.session_id,
-                AssistantState::Thinking,
-            )),
-            _ => unavailable(),
-        }
+        drop(view);
+        wake.record(
+            "wake.dropped",
+            serde_json::json!({"reason":reply.code().to_ascii_lowercase()}),
+        );
+        Ok(reply)
     }
 
     pub(crate) async fn submit(

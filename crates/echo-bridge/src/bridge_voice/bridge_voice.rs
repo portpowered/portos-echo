@@ -77,6 +77,21 @@ pub use voice_source::Stats;
 pub trait VoicePort {
     /// Bind the run identity, preserving queued tools' original binding.
     fn bind_session(&mut self, _run: Option<std::sync::Arc<()>>) {}
+    /// Work waiting for the reply and speaker receipt to settle.
+    fn wake_pending(&self) -> bool {
+        false
+    }
+    fn wake_ready(&self) -> impl Future<Output = ()> + use<Self> {
+        std::future::pending()
+    }
+    /// Deliver one wake at the boundary. A speaking wake opens a response.
+    fn deliver_wake(
+        &mut self,
+        _deadline: Instant,
+        _cancelled: impl Future<Output = ()>,
+    ) -> impl Future<Output = Result<bool, Error>> {
+        std::future::ready(Ok(false))
+    }
     /// Bind Muse admission to the owning Wyoming run and its deadline.
     ///
     /// # Errors
