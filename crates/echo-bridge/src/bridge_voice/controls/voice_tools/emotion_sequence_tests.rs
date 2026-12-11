@@ -130,45 +130,60 @@ async fn voiced(world: &World) -> String {
 }
 
 #[tokio::test(start_paused = true)]
-async fn t3_a_voiced_sequence_starts_with_her_voice_and_she_says_the_words() {
+async fn t3_a_voiced_sequence_follows_her_voice_one_face_per_word() {
     let mut world = world();
     let result = voiced(&world).await;
     let next = json!({"shown":["angry","sad"],"duration_ms":2000,"capped":false,"next":SEQUENCE_NEXT});
     assert_eq!(result, next.to_string());
-    assert!(SEQUENCE_NEXT.contains("say them out loud now, one per step and in time with it"));
+    assert!(SEQUENCE_NEXT.contains("each next one with your next word after a pause"));
     after(600).await;
     assert!(world.states.try_recv().is_err());
     world.presentation.publish(UiState::Speaking).unwrap();
     after(0).await;
     assert_eq!(world.states.try_recv().unwrap(), UiState::Speaking);
     assert_eq!(world.states.try_recv().unwrap(), angry());
-    after(1000).await;
+    // Past its duration, the face holds for her next word.
+    after(1500).await;
+    assert!(world.states.try_recv().is_err());
+    world.presentation.publish(UiState::Speaking).unwrap();
+    after(0).await;
+    assert_eq!(world.states.try_recv().unwrap(), UiState::Speaking);
     assert_eq!(world.states.try_recv().unwrap(), face("sad"));
     let sequence = &rows(&world.trace, "emotion.sequence")[0];
     assert_eq!(
         (&sequence["voice"], &sequence["waited_ms"]),
         (&json!(true), &json!(600))
     );
-    let at: Vec<_> = rows(&world.trace, "emotion.shown")
+    let shown: Vec<_> = rows(&world.trace, "emotion.shown")
         .iter()
-        .map(|row| row["at_ms"].clone())
+        .map(|row| (row["at_ms"].clone(), row["voice"].clone()))
         .collect();
-    assert_eq!(at, [json!(0), json!(1000)]);
+    assert_eq!(shown, [(json!(0), json!(true)), (json!(1500), json!(true))]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn t3_a_voiced_sequence_without_her_voice_starts_after_the_wait() {
+async fn t3_a_voiced_sequence_without_her_voice_goes_on_after_each_wait() {
     let mut world = world();
     voiced(&world).await;
     after(1999).await;
     assert!(world.states.try_recv().is_err());
     after(1).await;
     assert_eq!(world.states.try_recv().unwrap(), angry());
+    // Its duration and the wait for her voice: 1000 + 2000 ms.
+    after(2999).await;
+    assert!(world.states.try_recv().is_err());
+    after(1).await;
+    assert_eq!(world.states.try_recv().unwrap(), face("sad"));
     let sequence = &rows(&world.trace, "emotion.sequence")[0];
     assert_eq!(
         (&sequence["voice"], &sequence["waited_ms"]),
         (&json!(false), &json!(2000))
     );
+    let shown: Vec<_> = rows(&world.trace, "emotion.shown")
+        .iter()
+        .map(|row| (row["at_ms"].clone(), row["voice"].clone()))
+        .collect();
+    assert_eq!(shown, [(json!(0), json!(false)), (json!(3000), json!(false))]);
     // A clear while it waits means it never starts.
     let mut world = super::tests::world();
     voiced(&world).await;

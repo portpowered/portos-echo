@@ -44,10 +44,10 @@ pub(crate) const SHOWN_NEXT: &str = "Shown on the screen. Now answer out loud an
      that turn. If they asked for nothing else, call remain_silent and say nothing.";
 /// After the voice's own call for faces in turn: they start with her voice,
 /// so she says the words they stand for in time with them (owner, 2026-12-11).
-pub(crate) const SEQUENCE_NEXT: &str = "The faces start when your voice does and change at each step's \
-     duration_ms. If the steps stand for words, such as a count, say them out loud now, one per step and in time \
-     with it: pause after each, like \"One... two... three...\", and nothing between. If they stand for no \
-     words, answer the rest of what the user asked, or call remain_silent.";
+pub(crate) const SEQUENCE_NEXT: &str = "The faces follow your voice: the first comes when you start speaking \
+     and each next one with your next word after a pause. If the steps stand for words, such as a count, say \
+     them out loud now, one per step: pause after each, like \"One... two... three...\", and nothing \
+     between. If they stand for no words, answer the rest of what the user asked, or call remain_silent.";
 /// After a call that showed nothing.
 pub(crate) const NOT_SHOWN_NEXT: &str = "Nothing was shown. If the user asked only for this, say briefly that \
      you couldn't show it. Otherwise answer out loud the rest of what they asked.";
@@ -253,16 +253,13 @@ impl Faces {
     fn put(
         &self,
         step: &Step<'_>,
-        place: Option<(usize, usize)>,
+        place: Option<sequence::Place>,
         start: Instant,
         at: Instant,
         generation: u64,
     ) -> Result<(), ToolResult> {
         let state = emotion::face(step.name).ok_or_else(|| failure("unknown_emotion"))?;
-        let overlap = match place {
-            Some((index, last)) if index < last => STEP_OVERLAP,
-            _ => Duration::ZERO,
-        };
+        let overlap = place.map_or(Duration::ZERO, sequence::Place::overlap);
         let deadline = at
             .checked_add(Duration::from_millis(step.duration) + overlap)
             .ok_or_else(|| failure("invalid_arguments"))?;
@@ -278,8 +275,11 @@ impl Faces {
         }
         drop(latest);
         let mut row = json!({ "name": step.name, "duration_ms": step.duration, "requested_ms": step.requested });
-        if let Some((index, _)) = place {
-            row["step"] = index.into();
+        if let Some(place) = place {
+            row["step"] = place.index.into();
+            if let Some(voice) = place.voice {
+                row["voice"] = voice.into();
+            }
             row["at_ms"] = u64::try_from(at.duration_since(start).as_millis())
                 .unwrap_or(u64::MAX)
                 .into();
