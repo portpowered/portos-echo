@@ -217,15 +217,10 @@ async fn create_reminder_arms_timer() {
         let listed = fixture.request(LIST_REMINDERS, "read", &json!({"listId":"echo"})).await;
         assert_eq!(listed, list(&[timer("1", DUE, NOTES)]));
         let raw = declaration(&fixture.mock);
-        let names: Vec<_> = [
-            "speaker",
-            "snapshot",
-            "assistant-session",
-            "reminders-provider",
-            "connectivity",
-        ]
-        .map(|name| json!({"name":format!("{CAPABILITY_PREFIX}{name}"),"version":"1.0"}))
-        .into();
+        // Answered, but not declared: Port OS's Device profile refuses it.
+        let names: Vec<_> = ["speaker", "snapshot", "assistant-session", "connectivity"]
+            .map(|name| json!({"name":format!("{CAPABILITY_PREFIX}{name}"),"version":"1.0"}))
+            .into();
         assert_eq!(raw["payload"]["routes"][0]["interfaces"], json!(names));
         fixture.close_owner(owner).await;
         assert_eq!(receipts(&fixture.mock).len(), 3);
