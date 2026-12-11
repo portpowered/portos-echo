@@ -51,6 +51,11 @@ impl Driver for CappedLoop<'_> {
             _ => Err("capped loop: expected wake followed by trace checks".into()),
         }
     }
+
+    fn close(&mut self, _: &mut Artifacts) -> Result<(), String> {
+        // Each journey closes its bridge, provider, and satellite before returning.
+        Ok(())
+    }
 }
 
 async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
