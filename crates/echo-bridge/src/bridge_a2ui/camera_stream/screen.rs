@@ -42,7 +42,9 @@ pub(in crate::bridge_a2ui) fn shown(store: &Store) -> Vec<Shown> {
                 endpoint: camera.endpoint.clone(),
                 label: match &camera.label {
                     Some(Dynamic::Literal(label)) => Some(label.clone()),
-                    Some(Dynamic::Binding(binding)) => model.pointer(&binding.path).and_then(Value::as_str).map(str::to_owned),
+                    Some(Dynamic::Binding(binding)) => {
+                        model.pointer(&binding.path).and_then(Value::as_str).map(str::to_owned)
+                    }
                     _ => None,
                 }
                 .filter(|label| !label.trim().is_empty())
@@ -87,8 +89,12 @@ impl Streams {
         };
         let live = {
             let state = self.state();
-            let open = state.subscribers.values().any(|sub| sub.shown.endpoint == shown.endpoint);
-            open.then(|| state.endpoints.get(&shown.endpoint).map(|entry| entry.live.clone())).flatten()
+            let open = state
+                .subscribers
+                .values()
+                .any(|sub| sub.shown.endpoint == shown.endpoint);
+            open.then(|| state.endpoints.get(&shown.endpoint).map(|entry| entry.live.clone()))
+                .flatten()
         };
         let Some(live) = live else {
             return (
@@ -112,7 +118,11 @@ impl Streams {
                 )),
             );
         };
-        let words = format!("The newest frame of the live view of {}, {} s old.", shown.label, age.as_secs());
+        let words = format!(
+            "The newest frame of the live view of {}, {} s old.",
+            shown.label,
+            age.as_secs()
+        );
         (
             "frame",
             json!([{ "type": "text", "text": words },
@@ -137,7 +147,8 @@ impl A2ui {
         grant: Option<Arc<crate::bridge_mcp::Grant>>,
         permissions: Option<crate::bridge_settings::portos_permissions::PortosPermissions>,
     ) {
-        if let (Some(streams), Some(client)) = (self.inner.camera.get(), PortosClient::open(config, grant, permissions)) {
+        if let (Some(streams), Some(client)) = (self.inner.camera.get(), PortosClient::open(config, grant, permissions))
+        {
             streams.attach_portos(Arc::new(client));
         }
     }

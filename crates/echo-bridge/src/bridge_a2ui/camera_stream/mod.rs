@@ -187,12 +187,16 @@ impl Streams {
     /// [`LINGER`] when `linger`, else now.
     fn leave(&self, endpoint: &str, linger: bool) {
         let mut state = self.state();
-        let Some(entry) = state.endpoints.get_mut(endpoint) else { return };
+        let Some(entry) = state.endpoints.get_mut(endpoint) else {
+            return;
+        };
         entry.users = entry.users.saturating_sub(1);
         if entry.users > 0 {
             return;
         }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
         let me = self.me.clone();
         if linger {
             let live = Arc::downgrade(&entry.live);
@@ -219,7 +223,10 @@ impl Streams {
                 .filter(|(_, sub)| !now.iter().any(|shown| shown.same(&sub.shown)))
                 .map(|(session, _)| session.clone())
                 .collect();
-            ended.iter().filter_map(|session| state.subscribers.remove(session)).collect()
+            ended
+                .iter()
+                .filter_map(|session| state.subscribers.remove(session))
+                .collect()
         };
         for sub in gone {
             let replaced = replaced.unwrap_or_else(|| open.as_ref().is_some_and(|open| *open != sub.shown.surface));
@@ -233,7 +240,10 @@ impl Streams {
     pub(super) async fn shutdown(&self) {
         let (endpoints, subscribers) = {
             let mut state = self.state();
-            (std::mem::take(&mut state.endpoints), std::mem::take(&mut state.subscribers))
+            (
+                std::mem::take(&mut state.endpoints),
+                std::mem::take(&mut state.subscribers),
+            )
         };
         for _ in subscribers.values() {
             self.trace("camera_stream.end", json!({ "reason": "closed" }));
@@ -256,7 +266,10 @@ impl Streams {
                 .filter(|(_, sub)| sub.shown.endpoint == live.endpoint)
                 .map(|(session, _)| session.clone())
                 .collect();
-            ended.iter().filter_map(|session| state.subscribers.remove(session)).collect()
+            ended
+                .iter()
+                .filter_map(|session| state.subscribers.remove(session))
+                .collect()
         };
         for _ in &pages {
             self.trace("camera_stream.end", json!({ "reason": reason }));
@@ -307,7 +320,11 @@ async fn lingered(streams: Weak<Streams>, live: Weak<Live>) {
 }
 
 impl CameraStreams for Streams {
-    fn config<'a>(&'a self, surface: &'a str, component: &'a str) -> StreamFuture<'a, Result<StreamConfig, StreamError>> {
+    fn config<'a>(
+        &'a self,
+        surface: &'a str,
+        component: &'a str,
+    ) -> StreamFuture<'a, Result<StreamConfig, StreamError>> {
         Box::pin(async move {
             // The page's peer is the bridge's, on this device: no ICE servers.
             self.resolve(surface, component).await?;
@@ -365,6 +382,6 @@ impl CameraStreams for Streams {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod source_tests;
+#[cfg(test)]
+mod tests;

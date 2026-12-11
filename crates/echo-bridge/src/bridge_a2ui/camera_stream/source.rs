@@ -41,8 +41,11 @@ pub(crate) trait Source: Send + Sync {
     fn stop<'a>(&'a self, endpoint: &'a str, session: Session) -> StreamFuture<'a, ()>;
 
     /// Answer a page's `offer` with a local subscriber of `fanout`.
-    fn subscribe<'a>(&'a self, fanout: &'a Fanout, offer: &'a str)
-    -> StreamFuture<'a, Result<(Held, String), StreamError>>;
+    fn subscribe<'a>(
+        &'a self,
+        fanout: &'a Fanout,
+        offer: &'a str,
+    ) -> StreamFuture<'a, Result<(Held, String), StreamError>>;
 }
 
 /// The real source: Port OS signalling and webrtc-rs peers.

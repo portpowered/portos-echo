@@ -146,7 +146,10 @@ impl Watch {
 
     fn fresh(&mut self, (ended, lasts): (watch::Receiver<bool>, Duration)) {
         let reopened = self.reopened;
-        *self = Self { reopened, ..Self::new(ended, lasts) };
+        *self = Self {
+            reopened,
+            ..Self::new(ended, lasts)
+        };
     }
 }
 

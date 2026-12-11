@@ -103,9 +103,13 @@ struct World {
 
 async fn world() -> World {
     let (states, receiver) = tokio::sync::mpsc::channel(1);
-    let server = echo_screen_server::serve(([127, 0, 0, 1], 0).into(), Secret::new("synthetic-pair".into()), receiver)
-        .await
-        .unwrap();
+    let server = echo_screen_server::serve(
+        ([127, 0, 0, 1], 0).into(),
+        Secret::new("synthetic-pair".into()),
+        receiver,
+    )
+    .await
+    .unwrap();
     let streams = Streams::new();
     let a2ui = A2ui::new(server.a2ui(), 3600).with_camera(streams.clone());
     let fake = Arc::new(Fake::default());
@@ -130,7 +134,9 @@ fn cameras(surface: &str, endpoints: &[&str]) -> Value {
     let children: Vec<&str> = ids[..endpoints.len()].to_vec();
     let mut components = vec![json!({"id":"root","component":"Column","children":children})];
     for (id, endpoint) in ids.iter().zip(endpoints) {
-        components.push(json!({"id":id,"component":"CameraStream","@catalogId":ECHO,"endpoint":endpoint,"label":"Front door"}));
+        components.push(
+            json!({"id":id,"component":"CameraStream","@catalogId":ECHO,"endpoint":endpoint,"label":"Front door"}),
+        );
     }
     json!([
         {"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":BASIC}},
@@ -140,12 +146,18 @@ fn cameras(surface: &str, endpoints: &[&str]) -> Value {
 
 impl World {
     async fn render(&self, messages: Value) {
-        let result = self.a2ui.call_tool(tools::RENDER, &json!({ "messages": messages })).await.unwrap();
+        let result = self
+            .a2ui
+            .call_tool(tools::RENDER, &json!({ "messages": messages }))
+            .await
+            .unwrap();
         assert!(!result.is_error, "{}", result.content);
     }
 
     async fn open(&self, surface: &str, component: &str) -> Result<StreamAnswer, StreamError> {
-        self.streams.open(surface, component, format!("offer {component}")).await
+        self.streams
+            .open(surface, component, format!("offer {component}"))
+            .await
     }
 
     fn rows(&self, event: &str) -> Vec<Value> {
@@ -158,7 +170,10 @@ impl World {
     }
 
     fn reasons(&self) -> Vec<Value> {
-        self.rows("camera_stream.end").iter().map(|row| row["reason"].clone()).collect()
+        self.rows("camera_stream.end")
+            .iter()
+            .map(|row| row["reason"].clone())
+            .collect()
     }
 
     async fn look(&self) -> (String, Value) {
@@ -181,9 +196,16 @@ async fn two_pages_share_one_upstream_that_lingers_ten_seconds_after_the_last_le
     assert_eq!(serde_json::to_value(config).unwrap(), json!({"iceServers":[]}));
     let (door, yard) = tokio::join!(world.open("live", "door"), world.open("live", "yard"));
     let (door, yard) = (door.unwrap(), yard.unwrap());
-    assert_eq!((door.sdp.as_str(), yard.sdp.as_str()), ("answer to offer door", "answer to offer yard"));
+    assert_eq!(
+        (door.sdp.as_str(), yard.sdp.as_str()),
+        ("answer to offer door", "answer to offer yard")
+    );
     assert_ne!(door.session, yard.session);
-    assert_eq!(world.fake.started(), [format!("{DOOR}#1")], "opened once for both pages");
+    assert_eq!(
+        world.fake.started(),
+        [format!("{DOOR}#1")],
+        "opened once for both pages"
+    );
     world.streams.end(&door.session).await;
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert_eq!(world.fake.stopped(), Vec::<String>::new(), "one page still watches");
@@ -199,10 +221,20 @@ async fn two_pages_share_one_upstream_that_lingers_ten_seconds_after_the_last_le
     assert_eq!(world.fake.stopped(), [format!("{DOOR}#1")]);
     assert_eq!(world.reasons(), [json!("closed"), json!("closed"), json!("closed")]);
     let upstream = world.rows("camera_stream.upstream");
-    let events: Vec<_> = upstream.iter().map(|row| (row["step"].clone(), row["outcome"].clone())).collect();
-    assert_eq!(events, [(json!("open"), json!("opened")), (json!("close"), json!("idle"))]);
+    let events: Vec<_> = upstream
+        .iter()
+        .map(|row| (row["step"].clone(), row["outcome"].clone()))
+        .collect();
+    assert_eq!(
+        events,
+        [(json!("open"), json!("opened")), (json!("close"), json!("idle"))]
+    );
     let opens = world.rows("camera_stream.open");
-    assert!(opens.iter().all(|row| row["outcome"] == "answered" && row["ms"].is_u64()));
+    assert!(
+        opens
+            .iter()
+            .all(|row| row["outcome"] == "answered" && row["ms"].is_u64())
+    );
     let text = std::fs::read_to_string(&world.trace).unwrap();
     for secret in [DOOR, "offer door", "Front door", &door.session] {
         assert!(!text.contains(secret), "the trace holds no {secret}");
@@ -218,8 +250,16 @@ async fn a_renewal_swaps_the_session_and_keeps_the_pages() {
     assert_eq!(world.fake.started().len(), 1);
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(world.fake.started(), [format!("{DOOR}#1"), format!("{DOOR}#2")]);
-    assert_eq!(world.fake.stopped(), [format!("{DOOR}#1")], "the old session ends at the camera");
-    assert_eq!(world.streams.frame(&page.session, Bytes::from_static(b"jpeg")), Ok(()), "the page stays");
+    assert_eq!(
+        world.fake.stopped(),
+        [format!("{DOOR}#1")],
+        "the old session ends at the camera"
+    );
+    assert_eq!(
+        world.streams.frame(&page.session, Bytes::from_static(b"jpeg")),
+        Ok(()),
+        "the page stays"
+    );
     assert_eq!(world.reasons(), Vec::<Value>::new());
     tokio::time::sleep(Duration::from_secs(270)).await;
     assert_eq!(world.fake.started().len(), 3, "renewed again before the next ends");
@@ -234,11 +274,23 @@ async fn a_quiet_camera_reopens_once_and_a_second_death_soon_ends_its_pages_as_p
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     world.fake.quiet.store(true, Ordering::Relaxed);
     tokio::time::sleep(Duration::from_millis(9_400)).await;
-    assert_eq!(world.fake.started().len(), 1, "video stopped at 1 s: not yet 10 s quiet");
+    assert_eq!(
+        world.fake.started().len(),
+        1,
+        "video stopped at 1 s: not yet 10 s quiet"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(world.fake.started(), [format!("{DOOR}#1"), format!("{DOOR}#2")], "reopened once");
+    assert_eq!(
+        world.fake.started(),
+        [format!("{DOOR}#1"), format!("{DOOR}#2")],
+        "reopened once"
+    );
     world.fake.quiet.store(false, Ordering::Relaxed);
-    assert_eq!(world.look().await.0, "no_frame", "the frozen frame went with the upstream");
+    assert_eq!(
+        world.look().await.0,
+        "no_frame",
+        "the frozen frame went with the upstream"
+    );
     assert_eq!(world.reasons(), Vec::<Value>::new(), "the page stays across the reopen");
     settle().await;
     assert_eq!(world.fake.stopped(), [format!("{DOOR}#1")]);
@@ -246,10 +298,26 @@ async fn a_quiet_camera_reopens_once_and_a_second_death_soon_ends_its_pages_as_p
     settle().await;
     assert_eq!(world.reasons(), [json!("preempted")]);
     assert_eq!(world.fake.stopped(), [format!("{DOOR}#1"), format!("{DOOR}#2")]);
-    assert_eq!(world.streams.frame(&page.session, Bytes::from_static(b"jpeg")), Err(StreamError::NotShown));
+    assert_eq!(
+        world.streams.frame(&page.session, Bytes::from_static(b"jpeg")),
+        Err(StreamError::NotShown)
+    );
     assert_eq!(world.look().await.0, "no_stream");
-    let steps: Vec<_> = world.rows("camera_stream.upstream").iter().map(|row| row["step"].clone()).collect();
-    assert_eq!(steps, [json!("open"), json!("died"), json!("reopen"), json!("died"), json!("close")]);
+    let steps: Vec<_> = world
+        .rows("camera_stream.upstream")
+        .iter()
+        .map(|row| row["step"].clone())
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            json!("open"),
+            json!("died"),
+            json!("reopen"),
+            json!("died"),
+            json!("close")
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -279,7 +347,11 @@ async fn a_replaced_surface_lets_its_cameras_linger_and_a_closed_one_closes_them
     world.open("live", "yard").await.unwrap();
     world.render(cameras("next", &[YARD])).await;
     settle().await;
-    assert_eq!(world.fake.stopped(), Vec::<String>::new(), "the next surface may show them again");
+    assert_eq!(
+        world.fake.stopped(),
+        Vec::<String>::new(),
+        "the next surface may show them again"
+    );
     assert_eq!(world.reasons(), [json!("replaced"), json!("replaced")]);
     let again = world.open("next", "door").await.unwrap();
     assert_eq!(world.fake.started().len(), 2, "the lingering yard upstream is reused");
@@ -289,7 +361,10 @@ async fn a_replaced_surface_lets_its_cameras_linger_and_a_closed_one_closes_them
     settle().await;
     assert_eq!(world.fake.stopped(), [format!("{DOOR}#1"), format!("{YARD}#2")]);
     assert_eq!(world.reasons().last(), Some(&json!("closed")));
-    assert_eq!(world.streams.frame(&again.session, Bytes::from_static(b"jpeg")), Err(StreamError::NotShown));
+    assert_eq!(
+        world.streams.frame(&again.session, Bytes::from_static(b"jpeg")),
+        Err(StreamError::NotShown)
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -302,7 +377,10 @@ async fn an_open_that_hangs_or_is_dropped_leaves_nothing_open() {
     let dropped = tokio::time::timeout(Duration::from_secs(1), world.open("live", "door")).await;
     assert!(dropped.is_err());
     tokio::time::sleep(Duration::from_secs(11)).await;
-    assert!(world.streams.state().endpoints.is_empty(), "the live view went with its last open");
+    assert!(
+        world.streams.state().endpoints.is_empty(),
+        "the live view went with its last open"
+    );
     world.fake.hang.store(false, Ordering::Relaxed);
     assert_eq!(world.open("live", "nope").await, Err(StreamError::NotShown));
     world.streams.end("unknown").await;
@@ -316,18 +394,29 @@ async fn the_frame_tool_looks_only_through_an_open_live_view() {
     world.render(cameras("live", &[DOOR])).await;
     let (outcome, content) = world.look().await;
     assert_eq!(outcome, "no_stream");
-    assert!(content[0]["text"].as_str().unwrap().contains(&format!("snapshot/get-snapshot on Front door's endpoint {DOOR}")));
+    assert!(
+        content[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("snapshot/get-snapshot on Front door's endpoint {DOOR}"))
+    );
     let page = world.open("live", "door").await.unwrap();
     let (outcome, content) = world.look().await;
     assert_eq!(outcome, "no_frame");
     assert!(content[0]["text"].as_str().unwrap().contains("Do not snapshot"));
     let big = Bytes::from(vec![0u8; FRAME_MAX + 1]);
     assert_eq!(world.streams.frame(&page.session, big), Err(StreamError::TooLarge));
-    assert_eq!(world.streams.frame("unknown", Bytes::from_static(b"x")), Err(StreamError::NotShown));
+    assert_eq!(
+        world.streams.frame("unknown", Bytes::from_static(b"x")),
+        Err(StreamError::NotShown)
+    );
     world.streams.frame(&page.session, Bytes::from_static(b"jpeg")).unwrap();
     let (outcome, content) = world.look().await;
     assert_eq!(outcome, "frame");
-    assert_eq!(content[1], json!({"type":"image","mimeType":"image/jpeg","data":"anBlZw=="}));
+    assert_eq!(
+        content[1],
+        json!({"type":"image","mimeType":"image/jpeg","data":"anBlZw=="})
+    );
     tokio::time::sleep(Duration::from_secs(11)).await;
     assert_eq!(world.look().await.0, "no_frame", "a stale frame is not shown");
 }
@@ -367,7 +456,13 @@ fn each_reader_counts_the_frames_it_never_saw() {
     }
     let mut late = frames.reader();
     let fresh = Duration::from_secs(10);
-    assert_eq!(early.newest(fresh).map(|(jpeg, _)| jpeg), Some(Bytes::from_static(b"three")));
-    assert_eq!(late.newest(fresh).map(|(jpeg, _)| jpeg), Some(Bytes::from_static(b"three")));
+    assert_eq!(
+        early.newest(fresh).map(|(jpeg, _)| jpeg),
+        Some(Bytes::from_static(b"three"))
+    );
+    assert_eq!(
+        late.newest(fresh).map(|(jpeg, _)| jpeg),
+        Some(Bytes::from_static(b"three"))
+    );
     assert_eq!((early.dropped(), late.dropped()), (2, 0));
 }

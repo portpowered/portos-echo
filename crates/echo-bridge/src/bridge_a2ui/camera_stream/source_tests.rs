@@ -15,9 +15,15 @@ use tokio::time::Duration;
 
 const DOOR: &str = "me/ep/AAAAAAAAAAAAAAAAAAAAAA";
 const INITIATE: &str = "rtc-session/initiate-session-with-offer";
+const STUN: &str = "stun:stun.e2e.test:3478"; // lint-rules: allow-literal synthetic ICE server, never contacted
+const TURN: &str = "turn:turn.e2e.test"; // lint-rules: allow-literal synthetic ICE server, never contacted
+const OTHER: &str = "stun:other.e2e.test"; // lint-rules: allow-literal synthetic ICE server, never contacted
 
 fn texts(documents: &[Value], is_error: bool) -> ToolResult {
-    let blocks: Vec<Value> = documents.iter().map(|document| json!({"type":"text","text":document.to_string()})).collect();
+    let blocks: Vec<Value> = documents
+        .iter()
+        .map(|document| json!({"type":"text","text":document.to_string()}))
+        .collect();
     ToolResult {
         content: Value::Array(blocks),
         is_error,
@@ -72,7 +78,11 @@ async fn the_offer_follows_the_route_s_streams_and_goes_out_single_peer() {
     assert_eq!(refused, Some(StreamError::Refused("Camera <id> is offline".into())));
     let calls = portos.calls.lock().unwrap().clone();
     let names: Vec<_> = calls.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, [portos::QUERY, portos::CONTROL], "a refused offer started nothing to end");
+    assert_eq!(
+        names,
+        [portos::QUERY, portos::CONTROL],
+        "a refused offer started nothing to end"
+    );
     let offer = &calls[1].1;
     let sdp = offer["payload"]["offer"]["value"].as_str().unwrap().to_owned();
     let mut payload = offer.clone();
@@ -115,12 +125,12 @@ async fn a_dropped_offer_ends_the_session_port_os_may_have_started() {
 #[test]
 fn the_route_gives_stun_urls_and_the_streams_to_receive() {
     let configuration = json!({
-        "iceServers":[{"urls":["stun:stun.e2e.test:3478","turn:turn.e2e.test"]},{"urls":"stun:other.e2e.test"}],
+        "iceServers":[{"urls":[STUN, TURN]},{"urls":OTHER}],
         "supportedStreams":[{"id":"v","mediaKind":"VIDEO","direction":"SENDONLY"},
             {"id":"a","mediaKind":"AUDIO","direction":"SENDRECV"},{"id":"d","mediaKind":"DATA"}]
     });
     let route = portos::route(&routed(&configuration)).unwrap();
-    assert_eq!(route.stun, ["stun:stun.e2e.test:3478", "stun:other.e2e.test"]);
+    assert_eq!(route.stun, [STUN, OTHER]);
     let receive = |media| Line { media, receive: true };
     assert_eq!(route.lines, [receive(Media::Video), receive(Media::Audio)]);
     let bare = portos::route(&routed(&json!({}))).unwrap();
@@ -133,5 +143,8 @@ fn the_answer_is_the_camera_s_sdp_or_port_os_s_words_without_ids() {
     let answered = json!({"results":[{"message":{"body":{"answer":{"value":{"sdp":"v=0 synthetic"}}}}}]});
     assert_eq!(portos::answer(&texts(&[answered], false)), Ok("v=0 synthetic".into()));
     let refused = json!({"results":[{"error":{"message":"No route to me/ep/AAAAAAAAAAAAAAAAAAAAAA now"}}]});
-    assert_eq!(portos::answer(&texts(&[refused], false)), Err("No route to <id> now".into()));
+    assert_eq!(
+        portos::answer(&texts(&[refused], false)),
+        Err("No route to <id> now".into())
+    );
 }

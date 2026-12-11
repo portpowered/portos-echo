@@ -16,9 +16,9 @@ mod media_state;
 mod media_track;
 mod rtp_fanout;
 pub use media_peer::Peer;
-pub use rtp_fanout::{Fanout, Feed, Line, Media, Subscriber, Upstream};
 /// RTP packets as the fan-out forwards them.
 pub use rtc::rtp::Packet as RtpPacket;
+pub use rtp_fanout::{Fanout, Feed, Line, Media, Subscriber, Upstream};
 
 #[cfg(test)]
 #[path = "media_tests/media_tests.rs"]

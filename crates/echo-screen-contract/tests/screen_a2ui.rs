@@ -8,6 +8,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, error::Error};
 
+#[path = "screen_a2ui/echo_catalog.rs"]
+mod echo_catalog;
+
 const MAP: Offer = Offer { map: true };
 
 fn fixture(name: &str) -> Vec<Value> {
@@ -58,31 +61,6 @@ fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> 
     let names: BTreeSet<_> = NAMES.iter().map(|(name, _)| *name).collect();
     assert_eq!(seen, names);
     assert_eq!(names.len(), 24);
-    Ok(())
-}
-
-#[test]
-fn timer_and_camera_view_in_names() -> Result<(), Box<dyn Error>> {
-    let echo = a2ui::ECHO_CATALOG_ID;
-    for wire in [
-        json!({"id":"timer","component":"Timer","@catalogId":echo,"label":"Pasta","endsAtMs":12345,
-            "action":{"event":{"name":"stop"}}}),
-        json!({"id":"timer","component":"Timer","@catalogId":echo,"label":{"@path":"/label"},
-            "endsAtMs":{"@path":"/deadline"}}),
-        json!({"id":"preview","component":"CameraView","@catalogId":echo,"corner":"top_right","size":"medium"}),
-    ] {
-        let component: Component = round_trip(&wire)?;
-        assert!(NAMES.contains(&(component.kind.name(), a2ui::Catalog::Echo)));
-        assert_eq!(code(&create(&json!([wire])), MAP), None);
-    }
-    refused::<Component>(
-        json!({"id":"timer","component":"Timer","label":"Pasta"}),
-        &["`timer` (Timer)", "missing field `endsAtMs`"],
-    );
-    refused::<Component>(
-        json!({"id":"preview","component":"CameraView","corner":"top_right","size":"medium","url":"/camera/latest.jpg"}),
-        &["`preview` (CameraView)", "unknown field `url`"],
-    );
     Ok(())
 }
 
@@ -319,42 +297,6 @@ fn send_checks_name_what_they_refuse() {
     let video =
         json!([{"id": "v", "component": "WebVideo", "@catalogId": echo, "provider": "youtube", "videoId": "a/b"}]);
     assert_eq!(code(&create(&video), MAP), Some((Code::Value, "v".into())));
-}
-
-fn camera(endpoint: &str) -> ServerMessage {
-    create(
-        &json!([{"id": "cam", "component": "CameraStream", "@catalogId": a2ui::ECHO_CATALOG_ID,
-        "endpoint": endpoint, "label": {"@path": "/label"}}]),
-    )
-}
-
-#[test]
-fn camera_stream_in_names() {
-    assert_eq!(NAMES.len(), 24);
-    assert_eq!(NAMES.last(), Some(&("CameraStream", a2ui::Catalog::Echo)));
-}
-
-#[test]
-fn camera_stream_accepts_endpoint_ref() {
-    assert_eq!(code(&camera("me/ep/AAAAAAAAAAAAAAAAAAAAAA"), MAP), None);
-    assert_eq!(code(&camera(&"e".repeat(256)), MAP), None);
-}
-
-#[test]
-fn camera_stream_refuses_bad_endpoint() {
-    for endpoint in ["", "me/ep/A A", "me/ep/A\u{7}", "https://x", "HTTP:x", &"e".repeat(257)] {
-        assert_eq!(
-            code(&camera(endpoint), MAP),
-            Some((Code::Value, "cam".into())),
-            "{endpoint:?}"
-        );
-    }
-    let basic = json!([{"id": "cam", "component": "CameraStream", "endpoint": "me/ep/A"}]);
-    assert_eq!(code(&create(&basic), MAP), Some((Code::WrongCatalog, "cam".into())));
-    refused::<Component>(
-        json!({"id": "cam", "component": "CameraStream", "endpoint": "me/ep/A", "url": "x"}),
-        &["`cam` (CameraStream)", "unknown field `url`"],
-    );
 }
 
 #[test]

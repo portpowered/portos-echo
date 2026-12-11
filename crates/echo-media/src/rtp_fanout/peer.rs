@@ -6,7 +6,8 @@ use super::keyframes;
 use crate::{Error, PeerConfig, media_signal};
 use rtc::{
     interceptor::{Registry, Slot},
-    peer_connection::configuration::interceptor_registry::register_default_interceptors};
+    peer_connection::configuration::interceptor_registry::register_default_interceptors,
+};
 use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::{
     sync::{Notify, mpsc, watch},
@@ -110,14 +111,14 @@ pub(super) async fn build(config: &PeerConfig) -> Result<Built, Error> {
     };
     let connection = Box::pin(
         PeerConnectionBuilder::new()
-        .with_runtime(Arc::new(crate::media_runtime::MediaRuntime::default()))
-        .with_configuration(RTCConfigurationBuilder::new().with_ice_servers(servers).build())
-        .with_media_engine(media)
-        .with_setting_engine(crate::media_peer::settings(config))
-        .with_interceptor_registry(registry)
-        .with_handler(Arc::new(handler))
-        .with_udp_addrs(addresses)
-        .build(),
+            .with_runtime(Arc::new(crate::media_runtime::MediaRuntime::default()))
+            .with_configuration(RTCConfigurationBuilder::new().with_ice_servers(servers).build())
+            .with_media_engine(media)
+            .with_setting_engine(crate::media_peer::settings(config))
+            .with_interceptor_registry(registry)
+            .with_handler(Arc::new(handler))
+            .with_udp_addrs(addresses)
+            .build(),
     )
     .await
     .map_err(|_| Error::Transport)?;

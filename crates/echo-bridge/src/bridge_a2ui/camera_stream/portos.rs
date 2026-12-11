@@ -257,7 +257,11 @@ pub(crate) fn scrub(text: &str) -> String {
             let long = bare.len() >= 16
                 && bare.chars().any(|c| c.is_ascii_digit())
                 && bare.chars().all(|c| c.is_ascii_alphanumeric() || "-_=".contains(c));
-            if bare.contains('/') || bare.contains("://") || long { "<id>" } else { word }
+            if bare.contains('/') || bare.contains("://") || long {
+                "<id>"
+            } else {
+                word
+            }
         })
         .collect();
     words.join(" ").chars().take(ERROR_MAX).collect()

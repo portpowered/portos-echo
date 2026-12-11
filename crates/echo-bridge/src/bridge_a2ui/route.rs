@@ -214,7 +214,10 @@ impl CallInbox {
         let now = self.a2ui.screen_now().await;
         // A live camera view: a question about what it sees goes to the runner.
         Some(match self.a2ui.camera_shown().await {
-            Some(camera) => format!("{now}. {}", super::camera_stream::voice_note(&camera).trim_end_matches('.')),
+            Some(camera) => format!(
+                "{now}. {}",
+                super::camera_stream::voice_note(&camera).trim_end_matches('.')
+            ),
             None => now,
         })
     }

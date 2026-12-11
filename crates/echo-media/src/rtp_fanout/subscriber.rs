@@ -3,9 +3,9 @@
 //! packet with its own SSRC and the payload type it negotiated. Joining,
 //! connecting, falling behind and the subscriber's own PLI or FIR ask the
 //! source for a keyframe.
+use super::keyframes::asks_keyframe;
 use super::{Fanout, peer};
 use crate::{Error, PeerConfig};
-use super::keyframes::asks_keyframe;
 use rtc::rtp_transceiver::rtp_sender::{RTCRtpCodec, RTCRtpCodingParameters, RTCRtpEncodingParameters, RtpCodecKind};
 use std::sync::Arc;
 use tokio::{

@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, watch};
 
 const TOKEN: &str = "synthetic-screen-pair";
 const ORIGIN: &str = "http://127.0.0.1:1";
+const STUN: &str = "stun:stun.example.test:3478"; // lint-rules: allow-literal synthetic ICE server, never contacted
 
 /// Surface `shown` answers, `gone` is not shown, `refused` is refused and
 /// `slow` never answers; session `live` takes frames.
@@ -32,7 +33,7 @@ impl CameraStreams for Fake {
             match surface {
                 "shown" => Ok(StreamConfig {
                     ice_servers: vec![IceServer {
-                        urls: vec!["stun:stun.example.test:3478".into()],
+                        urls: vec![STUN.into()],
                     }],
                 }),
                 _ => Err(StreamError::NotShown),
@@ -152,10 +153,7 @@ async fn config_returns_ice_servers() {
     let uri = format!("/camera-stream/config?surface=shown&component=cam&token={TOKEN}");
     let (status, body) = send(streams.clone(), Request::get(uri).body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        json_of(&body),
-        json!({"iceServers": [{"urls": ["stun:stun.example.test:3478"]}]})
-    );
+    assert_eq!(json_of(&body), json!({"iceServers": [{"urls": [STUN]}]}));
     let uri = format!("/camera-stream/config?surface=gone&component=cam&token={TOKEN}");
     let request = Request::get(uri).body(Body::empty()).unwrap();
     assert_eq!(send(streams, request).await.0, StatusCode::NOT_FOUND);

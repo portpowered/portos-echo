@@ -79,11 +79,19 @@ async fn camera(offer: &str, tag: u8) -> (Arc<dyn PeerConnection>, String, JoinH
     };
     let ssrc = 0x0C0F_FEE0 + u32::from(tag);
     let track = Arc::new(TrackLocalStaticRTP::new(super::subscriber::video(&codec, ssrc)));
-    let sender = built.connection.add_track(track.clone() as Arc<dyn TrackLocal>).await.unwrap();
+    let sender = built
+        .connection
+        .add_track(track.clone() as Arc<dyn TrackLocal>)
+        .await
+        .unwrap();
     let answer = peer::local(&built, true, &config()).await.unwrap();
     let parameters = sender.get_parameters().await.unwrap();
     let codecs = parameters.rtp_parameters.codecs.iter();
-    let payload = codecs.filter(|c| c.rtp_codec.mime_type == codec.mime_type).map(|c| c.payload_type).next().unwrap();
+    let payload = codecs
+        .filter(|c| c.rtp_codec.mime_type == codec.mime_type)
+        .map(|c| c.payload_type)
+        .next()
+        .unwrap();
     let mut connected = built.connected;
     let sends = tokio::spawn(async move {
         let mut seq = 0u16;
@@ -125,7 +133,11 @@ impl Page {
             direction: RTCRtpTransceiverDirection::Recvonly,
             ..Default::default()
         };
-        built.connection.add_transceiver_from_kind(RtpCodecKind::Video, Some(init)).await.unwrap();
+        built
+            .connection
+            .add_transceiver_from_kind(RtpCodecKind::Video, Some(init))
+            .await
+            .unwrap();
         let offer = peer::local(&built, false, &config()).await.unwrap();
         (Self { built, track: None }, offer)
     }
@@ -159,8 +171,14 @@ impl Page {
 async fn two_pages_get_the_camera_and_keep_it_across_a_renewal() {
     let fanout = Fanout::default();
     let lines = [
-        Line { media: Media::Video, receive: true },
-        Line { media: Media::Audio, receive: false },
+        Line {
+            media: Media::Video,
+            receive: true,
+        },
+        Line {
+            media: Media::Audio,
+            receive: false,
+        },
     ];
     let (first, offer) = Upstream::offer(&config(), &lines).await.unwrap();
     assert!(offer.find("m=video").unwrap() < offer.find("m=audio").unwrap());
@@ -191,7 +209,10 @@ async fn two_pages_get_the_camera_and_keep_it_across_a_renewal() {
     let mut ended = second.ended();
     assert!(!*ended.borrow());
     let _ = ring.close().await;
-    timeout(DEADLINE, ended.wait_for(|ended| *ended)).await.unwrap().unwrap();
+    timeout(DEADLINE, ended.wait_for(|ended| *ended))
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
