@@ -427,7 +427,10 @@ fn session_tools_catalog_appends_exact_builtins_and_refuses_shadowing() {
     let allowed = vec!["test.echo".to_owned()];
     let catalog = session_catalog(vec![spec("test.echo")], &allowed).unwrap();
     let names: Vec<_> = catalog.tools().iter().map(|tool| tool.name.as_str()).collect();
-    assert_eq!(names, ["test_echo", EXTEND, END, "play_audio", "stop_audio"]);
+    assert_eq!(
+        names,
+        ["test_echo", EXTEND, END, "play_audio", "stop_audio", "upload_file"]
+    );
     assert_eq!(catalog.resolve(EXTEND), Some(EXTEND));
     assert_eq!(catalog.resolve(END), Some(END));
     // An unallowed similar name is filtered; an exact duplicate never is.
@@ -443,6 +446,26 @@ fn session_tools_catalog_appends_exact_builtins_and_refuses_shadowing() {
             session_catalog(vec![spec(discovered)], &allowed).err(),
             Some(Error::Input)
         );
+    }
+}
+
+#[test]
+fn upload_file_catalog_reserves_exact_name_and_alias() {
+    let allowed = vec!["test.echo".to_owned()];
+    let catalog = session_catalog(vec![spec("test.echo")], &allowed).unwrap();
+    assert_eq!(catalog.resolve("upload_file"), Some("upload_file"));
+    assert_eq!(catalog.resolve("test_echo"), Some("test.echo"));
+    assert_eq!(catalog.resolve("stop_audio"), Some("stop_audio"));
+    let tool = catalog.tools().iter().find(|tool| tool.name == "upload_file").unwrap();
+    assert_eq!(
+        tool.input_schema,
+        json!({"type":"object","properties":{
+        "path":{"type":"string"},"upload_url":{"type":"string","format":"uri","pattern":"^https://"},
+        "headers":{"type":"object","additionalProperties":{"type":"string"}},"field":{"type":"string","default":"file"}},
+        "required":["path","upload_url"],"additionalProperties":false})
+    );
+    for name in ["upload_file", "upload.file", "upload-file"] {
+        assert_eq!(session_catalog(vec![spec(name)], &allowed).err(), Some(Error::Input));
     }
 }
 

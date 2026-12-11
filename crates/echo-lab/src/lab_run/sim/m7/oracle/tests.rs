@@ -55,8 +55,8 @@ fn world(negative: bool) -> World {
     let answer = if negative { DEADLINE } else { SUCCESS };
     world.dialogue = json!({"delegations":["d-1"],"appends":["d-1"],"sidebands":1,"external":0,
         "tool_output":answer,
-        "models":[{"outputs":0,"tools":["extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","ask_muse","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"]},
-                  {"outputs":1,"tools":["extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","ask_muse","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"]}],
+        "models":[{"outputs":0,"tools":["extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","upload_file","ask_muse","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"]},
+                  {"outputs":1,"tools":["extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","upload_file","ask_muse","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"]}],
         "transcripts":[{"role":"user","text":"Computer, ask Muse to run the test job"},
                        {"role":"assistant","text":answer}]});
     world

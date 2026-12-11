@@ -273,7 +273,7 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
         let names: Vec<_> = catalog.tools().iter().map(|tool| tool.name.as_str()).collect();
         let mut expected = vec!["extend_session", "end_session"];
         expected.extend(served.then_some(TOOLS).into_iter().flatten());
-        expected.extend(["play_audio", "stop_audio"]);
+        expected.extend(["play_audio", "stop_audio", "upload_file"]);
         assert_eq!(names, expected);
         let (mut runner, mut voice) = (String::from("runner"), String::from("voice"));
         tools.append_guidance(&mut runner, &mut voice);

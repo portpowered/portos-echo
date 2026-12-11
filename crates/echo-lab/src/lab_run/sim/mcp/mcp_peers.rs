@@ -192,7 +192,7 @@ fn validate_home(value: &Value, journey: Journey, fault: Option<HomeFault>) -> R
         None => (4, "The Twin room lights are off."),
     };
     let models: Vec<_> = (0..requests).map(|outputs|
-        json!({"tools":["control","endpoint_query","group_query","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"],"outputs":outputs})
+        json!({"tools":["control","endpoint_query","group_query","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","upload_file","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"],"outputs":outputs})
     ).collect();
     let expected = json!({"event":"provider.snapshot","calls":[{
         "path":"/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",
@@ -219,7 +219,7 @@ fn validate(value: &Value) -> Result<(), String> {
         "model":"gpt-live-1.1-codex", "alpha":"quicksilver=v2"}])
     };
     let models = (0..ids.len() * 2)
-        .map(|index| json!({"tools":["test_echo","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"],"outputs":index.div_ceil(2)}))
+        .map(|index| json!({"tools":["test_echo","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio","upload_file","set_timer","set_schedule","update_wake","list_wakes","cancel_wake"],"outputs":index.div_ceil(2)}))
         .collect::<Vec<_>>();
     let expected = json!({"event":"provider.snapshot", "calls":calls,"sidebands":u8::from(!ids.is_empty()),
         "external":0, "delegations":ids, "appends":ids,"transcripts":[],"models":models});
