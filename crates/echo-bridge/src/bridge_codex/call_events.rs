@@ -286,7 +286,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 self.phase = Phase::Closed;
                 Ok(Event::Closed)
             }
-            KnownNotification::Error(_) => Err(Error::Unavailable),
+            KnownNotification::Error(_) => {
+                self.realtime_error = true;
+                Err(Error::Unavailable)
+            }
             _ => Ok(Event::Other),
         }
     }

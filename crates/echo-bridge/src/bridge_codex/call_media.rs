@@ -71,6 +71,8 @@ pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPe
     pub(super) trace_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A silent Live voice's fresh peer, while it is made (`voice_retry`).
     pub(super) renewal: Option<echo_media::Renewal<P>>,
+    /// Why the connect wait failed, for `call.start_failed`.
+    cause: Option<&'static str>,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a, R, W, P> {
@@ -123,6 +125,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             trace: None,
             trace_failed: std::sync::Arc::default(),
             renewal: None,
+            cause: None,
         }
     }
 
@@ -146,10 +149,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 .await
                 .unwrap_or(Err(Error::Deadline))
         };
-        let diagnostic = if result.is_err() {
-            self.diagnostic("call.start_failed")
-        } else {
-            Ok(())
+        let diagnostic = match &result {
+            Err(error) => self.diagnostic("call.start_failed", Some(error)),
+            Ok(()) => Ok(()),
         };
         if result.is_err() {
             self.fail().await;
@@ -199,33 +201,40 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         loop {
             match *states.borrow_and_update() {
                 PeerState::Connected => return self.record_stage("call.live_connected"),
-                PeerState::Failed | PeerState::Closed => return Err(Error::Unavailable),
+                PeerState::Failed | PeerState::Closed => return self.connect_failed("peer_failed", Error::Unavailable),
                 _ => (),
             }
             // Keep the process pipes flowing while ICE/DTLS completes. Preserve
             // early transcript/tool events, with the signaling queue's bound.
             tokio::select! {
                 result = states.changed() => result.map_err(|_| Error::Unavailable)?,
-                event = self.call.next() => match event? {
-                    Event::Closed => return Err(Error::Unavailable),
-                    Event::Other => (),
-                    event => {
-                        if self.early.len() == 32 { return Err(Error::Unavailable); }
-                        self.early.push_back(event);
-                    }
+                event = self.call.next() => match event {
+                    Err(error) if self.call.realtime_error => return self.connect_failed("realtime_error", error),
+                    Err(error) => return self.connect_failed("app_server", error),
+                    Ok(Event::Closed) => return self.connect_failed("realtime_closed", Error::Unavailable),
+                    Ok(Event::Other) => (),
+                    Ok(_) if self.early.len() == 32 => return self.connect_failed("early_full", Error::Unavailable),
+                    Ok(event) => self.early.push_back(event),
                 },
             }
         }
     }
 
-    fn diagnostic(&mut self, event: &'static str) -> Result<(), Error> {
+    fn connect_failed(&mut self, cause: &'static str, error: Error) -> Result<(), Error> {
+        self.cause = Some(cause);
+        Err(error)
+    }
+
+    /// A failed start adds its `cause`: the failed connect wait, else the error.
+    fn diagnostic(&mut self, event: &'static str, error: Option<&Error>) -> Result<(), Error> {
         if let Some(trace) = &mut self.trace {
             let stage = self.state.view().unwrap_or_default().setup_stage.diagnostic();
-            trace.record(
-                event,
-                None,
-                serde_json::json!({"stage":stage, "media_state":format!("{:?}", *self.peer.states().borrow())}),
-            )?;
+            let mut fields =
+                serde_json::json!({"stage":stage, "media_state":format!("{:?}", *self.peer.states().borrow())});
+            if let Some(error) = error {
+                fields["cause"] = serde_json::json!(self.cause.map_or_else(|| error.to_string(), str::to_owned));
+            }
+            trace.record(event, None, fields)?;
         }
         Ok(())
     }
@@ -338,7 +347,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     }
 
     async fn failed(&mut self, result: Result<MediaEvent, Error>, source: &'static str) -> Result<MediaEvent, Error> {
-        let diagnostic = self.diagnostic(source);
+        let diagnostic = self.diagnostic(source, None);
         if source == "call.media_failed"
             && let Some(trace) = &mut self.call.tool_trace
         {

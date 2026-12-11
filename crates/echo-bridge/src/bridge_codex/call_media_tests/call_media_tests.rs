@@ -55,6 +55,10 @@ fn peer(ready: bool, answer_error: Option<echo_media::Error>) -> (Controlled, Ar
         tx,
     )
 }
+fn trace_rows(path: impl AsRef<std::path::Path>) -> Vec<serde_json::Value> {
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines().map(|row| serde_json::from_str(row).unwrap()).collect()
+}
 impl MediaPeer for Controlled {
     fn create(_: PeerConfig) -> impl std::future::Future<Output = Result<Self, echo_media::Error>> {
         std::future::ready(Err(echo_media::Error::InvalidConfig))
@@ -235,22 +239,13 @@ async fn media_call_early_events_flow_during_ice_and_survive_connection() {
     };
     let remote = async {
         start(&mut server).await;
-        notification(
-            &mut server,
-            "thread/realtime/transcript/done",
-            json!({"threadId":"thread-1","role":"assistant","text":"early"}),
-        )
-        .await;
+        let done = json!({"threadId":"thread-1","role":"assistant","text":"early"});
+        notification(&mut server, "thread/realtime/transcript/done", done).await;
         // Unknown requests must be serviced even before media connects.
-        write(
-            &mut server,
-            json!({"id":"unknown","method":"unknown/method","params":{}}),
-        )
-        .await;
-        assert_eq!(
-            read(&mut server).await,
-            json!({"id":"unknown","result":{"contentItems":[],"success":false}})
-        );
+        let unknown = json!({"id":"unknown","method":"unknown/method","params":{}});
+        write(&mut server, unknown).await;
+        let refused = json!({"id":"unknown","result":{"contentItems":[],"success":false}});
+        assert_eq!(read(&mut server).await, refused);
         state.states.send_replace(PeerState::Connected);
         stop(&mut server).await;
     };
@@ -282,20 +277,12 @@ async fn media_call_invalid_answer_or_failed_peer_never_becomes_active() {
         };
         tokio::join!(client, remote);
         assert_eq!(state.closes.load(Ordering::SeqCst), 1);
-        let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(
-            rows.iter()
-                .map(|row| row["event"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["call.start_failed"]
-        );
+        let rows = trace_rows(&path);
+        assert_eq!((rows.len(), &rows[0]["event"]), (1, &json!("call.start_failed")));
         assert_eq!(rows[0]["stage"], "answer_received");
         assert_eq!(rows[0]["media_state"], "Connecting");
-        assert_eq!(rows[0].as_object().unwrap().len(), 5);
+        assert_eq!(rows[0]["cause"], media_error(error).to_string());
+        assert_eq!(rows[0].as_object().unwrap().len(), 6);
     }
 }
 
@@ -373,12 +360,15 @@ async fn media_call_cancelling_ice_then_cleanup_closes_generation_and_media() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn media_call_rejects_early_event_overflow_or_close_before_ice() {
-    for case in ["overflow", "closed", "failed"] {
+async fn media_call_rejects_early_event_overflow_close_or_error_before_ice_with_traced_cause() {
+    for cause in ["early_full", "realtime_closed", "peer_failed", "realtime_error"] {
         let (mut io, mut server) = fixture();
         let (peer, state, _tx) = peer(false, None);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("trace");
         let client = async {
             let mut call = MediaCall::new(&mut io, peer);
+            call.trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
             assert_eq!(
                 call.start(&options(), vec![], deadline()).await,
                 Err(Error::Unavailable)
@@ -387,26 +377,30 @@ async fn media_call_rejects_early_event_overflow_or_close_before_ice() {
         };
         let remote = async {
             start(&mut server).await;
-            match case {
-                "overflow" => {
+            match cause {
+                "early_full" => {
+                    let delta = json!({"threadId":"thread-1","role":"assistant","delta":"early"});
                     for _ in 0..33 {
-                        notification(
-                            &mut server,
-                            "thread/realtime/transcript/delta",
-                            json!({"threadId":"thread-1","role":"assistant","delta":"early"}),
-                        )
-                        .await;
+                        notification(&mut server, "thread/realtime/transcript/delta", delta.clone()).await;
                     }
                 }
-                "closed" => notification(&mut server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await,
-                _ => {
-                    state.states.send_replace(PeerState::Failed);
+                "realtime_closed" => {
+                    notification(&mut server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
                 }
+                "realtime_error" => {
+                    let error = json!({"threadId":"thread-1","message":"provider body"});
+                    notification(&mut server, "thread/realtime/error", error).await;
+                }
+                _ => _ = state.states.send_replace(PeerState::Failed),
             }
             std::future::pending::<()>().await;
         };
         tokio::select! { () = client => (), () = remote => unreachable!() }
         assert_eq!(state.closes.load(Ordering::SeqCst), 1);
+        let row = trace_rows(&path).pop().unwrap();
+        assert_eq!(row["event"], "call.start_failed");
+        assert_eq!(row["cause"], cause);
+        assert!(!row.to_string().contains("provider body"));
     }
 }
 

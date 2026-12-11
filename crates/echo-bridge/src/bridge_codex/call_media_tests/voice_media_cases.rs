@@ -119,11 +119,7 @@ async fn setup_stages_share_epoch_and_keep_only_completed_private_boundaries() {
         stop(&mut server).await;
     };
     tokio::join!(client, remote);
-    let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
-        .unwrap()
-        .lines()
-        .map(|row| serde_json::from_str(row).unwrap())
-        .collect();
+    let rows = trace_rows(&path);
     let stages = [
         ("call.peer_created", 7),
         ("call.offer_ready", 7),
@@ -238,11 +234,7 @@ async fn setup_thread_preparation_finishes_before_held_offer_and_realtime_waits_
         stop(&mut server).await;
     };
     tokio::join!(client, remote);
-    let rows: Vec<serde_json::Value> = std::fs::read_to_string(directory.path().join("trace"))
-        .unwrap()
-        .lines()
-        .map(|row| serde_json::from_str(row).unwrap())
-        .collect();
+    let rows = trace_rows(directory.path().join("trace"));
     assert_eq!(rows[0]["event"], "call.thread_started");
     assert_eq!(rows[0]["elapsed_ms"], 30);
     assert_eq!(rows[1]["event"], "call.offer_ready");
@@ -353,11 +345,7 @@ async fn setup_callback_recording_failure_returns_trace_after_cleanup_and_keeps_
         tokio::join!(client, remote);
         assert_eq!(state.closes.load(Ordering::SeqCst), 1);
         assert_eq!(std::fs::read(fault_path).unwrap(), b"prior record\n");
-        let rows: Vec<serde_json::Value> = std::fs::read_to_string(path)
-            .unwrap()
-            .lines()
-            .map(|row| serde_json::from_str(row).unwrap())
-            .collect();
+        let rows = trace_rows(path);
         assert_eq!(
             rows.iter()
                 .map(|row| row["event"].as_str().unwrap())
