@@ -31,7 +31,7 @@ pub(super) async fn timers_changed(timers: Option<&mut TimerWatch>) {
     if let Some(timers) = timers {
         let _ = timers.entries.changed().await;
     } else {
-        std::future::pending().await
+        std::future::pending::<()>().await;
     }
 }
 

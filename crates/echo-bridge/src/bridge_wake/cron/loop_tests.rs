@@ -189,7 +189,7 @@ async fn loop_cap_ends_loop_and_releases_hold() {
     );
 }
 
-fn conditional(timers: &Timers, port: Option<&SessionPort>, until: Value) -> Value {
+fn conditional(timers: &Timers, port: Option<&SessionPort>, until: &Value) -> Value {
     timers
         .runner_tool(
             "start_loop",
@@ -233,7 +233,7 @@ async fn loop_file_changes_emit_one_final_tick_with_facts() {
                     conditional(
                         &timers,
                         Some(&port),
-                        json!({"source":"file","path":"fixture","change":change})
+                        &json!({"source":"file","path":"fixture","change":change})
                     )["id"],
                     "w_1",
                 );
@@ -301,12 +301,12 @@ async fn loop_refuses_bad_inputs_and_rechecks_replaced_ancestors() {
                 (json!({"source":"cloud_task","task_id":"task_1"}), "unavailable"),
                 (json!({"source":"cloud_task","task_id":"../task"}), "bad_arguments"),
             ] {
-                assert_refused(&conditional(&timers, Some(&port), until), code);
+                assert_refused(&conditional(&timers, Some(&port), &until), code);
                 assert_eq!(port.loop_hold(), None);
             }
-            assert_refused(&conditional(&timers, None, file("fixture/file")), "no_session");
+            assert_refused(&conditional(&timers, None, &file("fixture/file")), "no_session");
             assert_refused(&arm(&timers, &port, 4, None), "period_too_short");
-            assert_eq!(conditional(&timers, Some(&port), file("fixture/file"))["id"], "w_1");
+            assert_eq!(conditional(&timers, Some(&port), &file("fixture/file"))["id"], "w_1");
             fs::rename(&dir, dir.with_file_name("retired")).unwrap();
             symlink(outside.path(), &dir).unwrap();
             assert_eq!(read_conditions(&timers, &voice, 1).await, 1);
@@ -339,6 +339,7 @@ mod cloud {
     use crate::bridge_cloud::Cloud;
     use echo_codex_embed::{
         CloudEnvironment, CloudError, CloudFuture, CloudTaskDetail, CloudTaskRow, CloudTasks, CreatedCloudTask,
+        DiffCounts,
     };
     use std::collections::VecDeque;
 
@@ -384,7 +385,7 @@ mod cloud {
                     title: String::new(),
                     attempt_status: "pending",
                     messages: vec![],
-                    diff: Default::default(),
+                    diff: DiffCounts::default(),
                     url: String::new(),
                 }))),
             }
@@ -412,7 +413,7 @@ mod cloud {
             |_| conditions,
             async |_, timers, voice, port, inbox| {
                 assert_eq!(
-                    conditional(&timers, Some(&port), json!({"source":"cloud_task","task_id":"task_1"}))["id"],
+                    conditional(&timers, Some(&port), &json!({"source":"cloud_task","task_id":"task_1"}))["id"],
                     "w_1"
                 );
                 assert_eq!(read_conditions(&timers, &voice, 14).await, 0);
@@ -457,7 +458,7 @@ mod cloud {
             |_| conditions,
             async |_, timers, voice, port, inbox| {
                 assert_eq!(
-                    conditional(&timers, Some(&port), json!({"source":"cloud_task","task_id":"task_1"}))["id"],
+                    conditional(&timers, Some(&port), &json!({"source":"cloud_task","task_id":"task_1"}))["id"],
                     "w_1"
                 );
                 advance(Duration::from_secs(15)).await;

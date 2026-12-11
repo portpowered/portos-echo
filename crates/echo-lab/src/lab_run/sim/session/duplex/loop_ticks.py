@@ -1,4 +1,30 @@
 """Strict fake-provider witness for in-session loop context and speech."""
+import json
+
+
+def realtime_offer(content_type, body):
+    boundary = content_type.split('boundary=', 1)[1].strip('"').encode()
+    parts = {}
+    for part in body.split(b'--' + boundary)[1:-1]:
+        head, _, data = part[2:-2].partition(b'\r\n\r\n')
+        name = head.decode().split('name="', 1)[1].split('"', 1)[0]
+        parts[name] = data.decode()
+    session = json.loads(parts['session'])
+    names = {tool['name'] for tool in session['tools']}
+    assert {'background_agent', 'set_timer', 'list_wakes', 'cancel_wake', 'stop_loop'} <= names, \
+        'missing realtime wake tools'
+    return parts['sdp']
+
+
+def realtime_delegate(connection, delegation, frame):
+    request = delegation['content'][0]['text']
+    frame(connection, {'type': 'conversation.item.input_audio_transcription.completed',
+                       'item_id': 'alarm-user', 'content_index': 0, 'transcript': request})
+    frame(connection, {'type': 'response.created', 'response': {'id': 'alarm-handoff'}})
+    frame(connection, {'type': 'conversation.item.done', 'item': {
+        'id': 'alarm-item', 'type': 'function_call', 'name': 'background_agent', 'call_id': 'alarm-delegate',
+        'arguments': json.dumps({'prompt': request})}})
+    frame(connection, {'type': 'response.done', 'response': {'id': 'alarm-handoff'}})
 
 
 def accept_loop(marker, connection, value, observed, frame, emit):

@@ -48,7 +48,7 @@ impl Provider {
         let (commands, receiver) = mpsc::channel(2);
         let (ticks, clock) = mpsc::channel(1);
         let (observe, observed) = watch::channel(
-            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"media_ready":false,"realtime_tool_outputs":[]}),
+            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
         );
         let task = tokio::spawn(owned(process, receiver, ticks, observe));
         Ok(Self {
@@ -287,18 +287,27 @@ async fn media_step(
 ) -> Result<Option<&'static str>, String> {
     let heard = step(peer).await?;
     while let Some(text) = peer.pop_text() {
-        if let Ok(message) = serde_json::from_str::<Value>(&text)
-            && message["type"] == "conversation.item.create"
-            && message["item"]["type"] == "function_call_output"
-        {
-            observed.send_modify(|state| {
-                if let Some(outputs) = state["realtime_tool_outputs"].as_array_mut() {
-                    outputs.push(message["item"].clone());
-                }
-            });
+        if let Ok(message) = serde_json::from_str::<Value>(&text) {
+            track_realtime(observed, &message);
         }
     }
     if heard { Ok(question.take()) } else { Ok(None) }
+}
+
+fn track_realtime(observed: &watch::Sender<Value>, message: &Value) {
+    let (kind, item) = match (message["type"].as_str(), message["item"]["type"].as_str()) {
+        (Some("conversation.item.create"), Some("function_call_output")) => ("realtime_tool_outputs", &message["item"]),
+        (Some("conversation.item.create"), Some("message")) if message["item"]["role"] == "user" => {
+            ("realtime_inputs", &message["item"]["content"][0]["text"])
+        }
+        (Some("response.create"), _) => ("realtime_responses", message),
+        _ => return,
+    };
+    observed.send_modify(|state| {
+        if let Some(entries) = state[kind].as_array_mut() {
+            entries.push(item.clone());
+        }
+    });
 }
 
 fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), String> {

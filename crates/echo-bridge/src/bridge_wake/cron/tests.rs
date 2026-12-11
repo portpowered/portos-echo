@@ -17,7 +17,7 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
         Limits::default(),
         TimeZone::get("Europe/London").unwrap(),
         Some((epoch, Instant::now())),
-        Duration::from_secs(1_800),
+        Duration::from_mins(30),
         super::condition::Conditions::default(),
     )
 }

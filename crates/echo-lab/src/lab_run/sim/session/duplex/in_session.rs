@@ -85,7 +85,7 @@ impl Driver for LoopJourney<'_> {
 
 async fn journey(options: &Options, outcome: Outcome, artifacts: &mut Artifacts) -> Result<Trace, String> {
     let max_fires = if outcome == Outcome::Cap { outcome.ticks() } else { 8 };
-    let fixture = json!({"loop_marker":PROMPT,"turns":[[
+    let fixture = json!({"loop_marker":PROMPT,"realtime_loop":outcome == Outcome::Voice,"turns":[[
         {"call":"start_loop","arguments":{
             "label":LABEL,"every_seconds":PERIOD_MS / 1_000,"prompt":PROMPT,"max_fires":max_fires
         }}, {"say":OPENING}
@@ -119,7 +119,7 @@ fn configure(root: &Path, outcome: Outcome) -> Result<(), String> {
     let text = if outcome == Outcome::Cap {
         text.replace("session_max_seconds = 600 ", "session_max_seconds = 12 ")
     } else {
-        text
+        text.replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
     };
     std::fs::write(path, text).map_err(|_| "capped loop: cannot configure session windows".into())
 }
@@ -135,26 +135,69 @@ async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String
     if output != Some(json!({"id":"w_1","label":LABEL,"every":"5 s"})) {
         return Err("capped loop: wrong provider arm result".into());
     }
-    play(world, 0, OPENING).await?;
-    for index in 1..=outcome.ticks() {
-        // Service both RTC peers between fake clock steps so the idle gap
-        // exercises the live run while its transport is still connected.
-        world
-            .wait(
-                "loop reply",
-                |world| world.provider.count("wake_responses") == index,
-                CLOCK_STEP_MS,
-            )
-            .await?;
-        let reply = format!("Loop check {index} completed.");
-        if world.provider.observed.borrow()["wake_responses"][index - 1] != reply {
-            return Err("capped loop: wrong provider tick response".into());
-        }
-        play(world, index, &reply).await?;
-    }
     if outcome == Outcome::Voice {
+        world
+            .wait("runner handback", |world| world.count("delegation.resolved") == 1, 20)
+            .await?;
+        play_realtime(world, 0, OPENING).await?;
+        for index in 1..=outcome.ticks() {
+            realtime_tick(world, index).await?;
+        }
         stop_from_voice(world).await?;
+    } else {
+        play(world, 0, OPENING).await?;
+        for index in 1..=outcome.ticks() {
+            live_tick(world, index).await?;
+        }
     }
+    settle(world).await?;
+    if outcome == Outcome::Voice {
+        let observed = world.provider.observed.borrow();
+        if !voice_completed(&observed) || observed["realtime_inputs"].as_array().map(Vec::len) != Some(outcome.ticks())
+        {
+            return Err("loop: wrong receipt or unexpected extra realtime tick".into());
+        }
+    }
+    Ok(())
+}
+
+async fn live_tick(world: &mut World, index: usize) -> Result<(), String> {
+    // Service both RTC peers between fake clock steps.
+    world
+        .wait(
+            "loop reply",
+            |world| world.provider.count("wake_responses") == index,
+            CLOCK_STEP_MS,
+        )
+        .await?;
+    let reply = format!("Loop check {index} completed.");
+    if world.provider.observed.borrow()["wake_responses"][index - 1] != reply {
+        return Err("capped loop: wrong provider tick response".into());
+    }
+    play(world, index, &reply).await
+}
+
+async fn realtime_tick(world: &mut World, index: usize) -> Result<(), String> {
+    world
+        .wait(
+            "realtime loop input and speech request",
+            |world| {
+                world.provider.count("realtime_inputs") == index && world.provider.count("realtime_responses") == index
+            },
+            CLOCK_STEP_MS,
+        )
+        .await?;
+    let expected = format!("{PROMPT} (tick {index})");
+    if !world.provider.observed.borrow()["realtime_inputs"][index - 1]
+        .as_str()
+        .is_some_and(|text| text.ends_with(&expected))
+    {
+        return Err(format!("alarm loop: wrong text at tick {index}"));
+    }
+    play_realtime(world, index, &format!("Loop check {index} completed.")).await
+}
+
+async fn settle(world: &mut World) -> Result<(), String> {
     world
         .wait(
             "normal idle settlement",
@@ -169,11 +212,7 @@ async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String
             |world| world.epoch() >= after_stop,
             CLOCK_STEP_MS,
         )
-        .await?;
-    if outcome == Outcome::Voice && !voice_completed(&world.provider.observed.borrow()) {
-        return Err("loop: the provider did not receive exactly one matching stop result".into());
-    }
-    Ok(())
+        .await
 }
 
 async fn stop_from_voice(world: &mut World) -> Result<(), String> {
@@ -205,10 +244,60 @@ async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String
     world.played(index, reply).await
 }
 
+async fn play_realtime(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
+    let id = format!("alarm-reply-{index}");
+    world
+        .provider
+        .control(Control::Realtime(
+            json!({"type":"output_audio_buffer.started","response_id":id}),
+        ))
+        .await?;
+    world
+        .provider
+        .control(Control::Events(
+            "alarm-transcript",
+            vec![
+                json!({"type":"response.created","response":{"id":id}}),
+                json!({"type":"response.output_audio_transcript.delta","item_id":id,"delta":reply}),
+            ],
+        ))
+        .await?;
+    let base = world.start_pcm(index).await?;
+    world.tail_pcm(base).await?;
+    world
+        .provider
+        .control(Control::Realtime(
+            json!({"type":"output_audio_buffer.stopped","response_id":id}),
+        ))
+        .await?;
+    world
+        .provider
+        .control(Control::Events(
+            "alarm-transcript-done",
+            vec![
+                json!({"type":"response.output_audio_transcript.done","item_id":id,"transcript":reply}),
+                json!({"type":"response.done","response":{"id":id}}),
+            ],
+        ))
+        .await?;
+    world
+        .wait(
+            "realtime device and bridge Played",
+            |world| {
+                world.count("reply.played") == index + 1
+                    && world.satellite.observed.borrow().replies_played() == index + 1
+            },
+            20,
+        )
+        .await
+}
+
 fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &mut Artifacts) -> Result<(), String> {
     let ticks = outcome.ticks();
     let reason = outcome.reason();
-    if snapshot["calls"] != 1 || snapshot["wake_items"] != ticks || snapshot["wake_speech_requests"] != ticks {
+    if snapshot["calls"] != 1
+        || (outcome == Outcome::Cap && (snapshot["wake_items"] != ticks || snapshot["wake_speech_requests"] != ticks))
+    {
         return Err(format!(
             "loop: expected {ticks} provider ticks and speech requests in one call"
         ));

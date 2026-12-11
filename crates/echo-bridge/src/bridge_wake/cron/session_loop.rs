@@ -1,5 +1,5 @@
 use super::{
-    Schedule, Timers,
+    Schedule, ScreenTimer, Timers,
     condition::{Condition, Poll, Reading},
     management::{bad_arguments, success, tool_result},
     timer_tool::{present, refusal, spoken_duration, valid_params},
@@ -34,6 +34,7 @@ pub(super) struct Loop {
 struct FinalTick {
     settled: Arc<AtomicBool>,
     condition_fired: bool,
+    screen: Option<ScreenTimer>,
 }
 
 #[derive(Clone, Copy)]
@@ -212,6 +213,11 @@ impl Timers {
             entry.final_tick = Some(FinalTick {
                 settled: settled.clone(),
                 condition_fired: matches!(reason, StopReason::Condition),
+                screen: matches!(reason, StopReason::Cap).then(|| ScreenTimer {
+                    id: due.id.clone(),
+                    label: due.label.clone().unwrap_or_default(),
+                    ends_at_ms: due.at.as_millisecond(),
+                }),
             });
             let world = self.world();
             Box::new(move |_, _| {
@@ -349,8 +355,12 @@ impl Timers {
 }
 
 impl Loop {
-    fn condition_fired(&self) -> bool {
+    pub(super) fn condition_fired(&self) -> bool {
         self.final_tick.as_ref().is_some_and(|tick| tick.condition_fired)
+    }
+
+    pub(super) fn screen_final_tick(&self) -> Option<ScreenTimer> {
+        self.final_tick.as_ref()?.screen.clone()
     }
 
     pub(super) fn condition_deadline(&self) -> Option<Instant> {

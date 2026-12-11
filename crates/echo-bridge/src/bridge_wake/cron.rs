@@ -61,7 +61,8 @@ pub(crate) struct ScreenTimer {
 
 impl Schedule {
     fn screen_timers(&self) -> Vec<ScreenTimer> {
-        self.cron
+        let mut timers: Vec<_> = self
+            .cron
             .list()
             .into_iter()
             .filter(|entry| matches!(entry.kind, "timer" | "loop"))
@@ -70,7 +71,10 @@ impl Schedule {
                 label: entry.label.unwrap_or_default(),
                 ends_at_ms: entry.next.as_millisecond(),
             })
-            .collect()
+            .chain(self.loops.values().filter_map(session_loop::Loop::screen_final_tick))
+            .collect();
+        timers.sort_unstable_by(|left, right| left.id.0.cmp(&right.id.0));
+        timers
     }
 }
 
@@ -124,7 +128,7 @@ impl Timers {
                 loops: BTreeMap::new(),
             }
         });
-        let screen = entries.as_ref().map(Schedule::screen_timers).unwrap_or_default();
+        let screen = entries.as_ref().map_or_else(|_| Vec::new(), Schedule::screen_timers);
         Self(Arc::new(State {
             entries: Mutex::new(entries),
             screen: watch::channel(screen).0,
@@ -152,16 +156,22 @@ impl Timers {
     pub(crate) fn stop_from_screen(&self, id: &super::WakeId) -> bool {
         self.modify(|schedule, _, now| {
             self.retire_loops(schedule, now);
-            let Some(entry) = schedule.cron.list().into_iter().find(|entry| &entry.id == id) else {
-                return Ok(false);
-            };
-            match entry.kind {
-                "loop" if schedule.loops.contains_key(id) => {
-                    self.retire_loop(schedule, id, session_loop::StopReason::Screen);
-                    Ok(true)
+            if let Some(entry) = schedule.loops.get(id) {
+                if entry.condition_fired() {
+                    return Ok(false);
                 }
-                "timer" => schedule.cron.try_cancel(id),
-                _ => Ok(false),
+                self.retire_loop(schedule, id, session_loop::StopReason::Screen);
+                return Ok(true);
+            }
+            if schedule
+                .cron
+                .list()
+                .iter()
+                .any(|entry| &entry.id == id && entry.kind == "timer")
+            {
+                schedule.cron.try_cancel(id)
+            } else {
+                Ok(false)
             }
         })
         .unwrap_or_default()

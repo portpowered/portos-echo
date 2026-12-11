@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
 from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
-from duplex.loop_ticks import accept_live_wake
+from duplex.loop_ticks import accept_live_wake, realtime_delegate, realtime_offer
 from photo_edit import provider as photo_edit
 
 answers = queue.Queue()
@@ -67,6 +67,7 @@ class Script:
             turns = [[{}, {'say': photo_edit.ANSWER}]]
         self.wake = turns.get('remote_start') if isinstance(turns, dict) else None
         self.loop_marker = turns.get('loop_marker') if isinstance(turns, dict) else None
+        self.realtime = isinstance(turns, dict) and turns.get('realtime_loop', False)
         self.turns = turns.get('turns', []) if isinstance(turns, dict) else turns
         self.live_wake = bool(self.loop_marker or (self.wake and turns.get('live')))
         self.step = 0
@@ -266,7 +267,10 @@ def time_reply(instructions, question, latest=None):
 
 
 def send_delegation(connection, value):
-    frame(connection, value)
+    if script.realtime:
+        realtime_delegate(connection, value['item'], frame)
+    else:
+        frame(connection, value)
     emit({'event': 'provider.delegation', 'delegation_id': value['item']['id'],
           'request': value['item']['content'][0]['text']})
 
@@ -332,7 +336,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(403, b'{}')
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        if self.path == '/v1/realtime/calls' and script.realtime:
+            sdp = realtime_offer(self.headers['Content-Type'], raw)
+            observed['calls'] += 1
+            emit({'event': 'provider.offer', 'offer': sdp})
+            self.respond(201, answers.get(timeout=20).encode(), 'application/sdp', '/v1/realtime/calls/rtc_local')
+            return
+        body = json.loads(raw)
         photo = getattr(script, 'photo', None)
         if photo and (self.path == '/mcp' or self.path.startswith('/v1/images/')):
             try:
@@ -375,7 +386,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if getattr(script, 'photo', None) and (data := photo_edit.account(self.path)) is not None:
             self.respond(200, json.dumps(data).encode())
             return
-        if self.path != '/v1/live/rtc_local':
+        if self.path != ('/v1/realtime?call_id=rtc_local' if script.realtime else '/v1/live/rtc_local'):
             self.do_CONNECT()
             return
         observed['sidebands'] += 1
@@ -385,7 +396,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Connection', 'Upgrade')
         self.send_header('Sec-WebSocket-Accept', base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
         self.end_headers()
-        frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
+        if script.realtime:
+            for kind in ('session.created', 'session.updated'):
+                frame(self.connection, {'type': kind, 'session': {'id': 'local-session', 'type': 'realtime'}})
+        else:
+            frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
             if getattr(script, 'wake', None) and not script.live_wake:
                 text = script.wake_answer
