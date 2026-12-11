@@ -275,6 +275,9 @@ impl Timers {
             } else {
                 schedule.cron.try_cancel(&id, None)?
             };
+            if cancelled {
+                self.world().timer_due.notify_one();
+            }
             Ok(success(json!({"id":id.0,"cancelled":cancelled})))
         }))
     }

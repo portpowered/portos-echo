@@ -192,7 +192,11 @@ fn configure_screen_services(
     trace: &Trace,
 ) -> Option<SettingsService> {
     let service = service.map(|host| host.with_screen_camera(screen).with_screen_commands(screen, trace));
-    screen.set_media(config, service.as_ref().and_then(SettingsService::own_camera));
+    let camera = service
+        .as_ref()
+        .and_then(SettingsService::own_camera)
+        .map(|camera| camera.with_screen_world(trace.world()));
+    screen.set_media(config, camera);
     service
 }
 
