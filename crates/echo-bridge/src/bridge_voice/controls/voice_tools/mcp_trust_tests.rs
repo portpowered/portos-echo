@@ -376,16 +376,18 @@ async fn t3_portos_own_snapshot_is_served_locally_and_other_targets_reach_portos
 /// comes back as one `InputImage` whose data URL holds the camera's exact
 /// bytes; the trace keeps the size and never the frame.
 #[tokio::test(start_paused = true)]
-async fn t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes() {
+async fn own_snapshot_output_carries_the_image() {
     use crate::bridge_endpoint::own_tests::{COMPACT, FRAME, FULL, JPEG, own_camera};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use echo_delegation::codex_dispatch::{Catalog, Dispatcher};
+    use std::{io::Write, os::unix::fs::PermissionsExt, path::Path};
     drive(async {
         let peer = TlsPeer::with_scopes(false, echo_config::McpConfig::default().scopes).await;
         let screen = Screen::bind(None).await.unwrap();
         let path = peer.directory.path().join("trace");
         let mut trace = Trace::open(&path, "api_key").unwrap();
         let (own, camera) = own_camera(Some(FULL));
+        let own = own.with_media(crate::media::MediaFiles::new(peer.directory.path()));
         let mut tools = Tools::new(&peer.config, Arc::new(|| 0)).with_own_camera(Some(own));
         tools.open(&peer.config, &screen, &mut trace, None).await.unwrap();
         relink(tools.runtime.as_ref().unwrap()).await;
@@ -413,9 +415,21 @@ async fn t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes() {
         let url = items[1]["imageUrl"].as_str().unwrap();
         let encoded = url.strip_prefix("data:image/jpeg;base64,").unwrap();
         assert_eq!(STANDARD.decode(encoded).unwrap(), JPEG);
+        let saved = &body["results"][0]["message"]["body"];
+        let file = Path::new(saved["path"].as_str().unwrap());
+        assert_eq!(file.parent().unwrap(), peer.directory.path().join("media/photos"));
+        assert_eq!(std::fs::read(file).unwrap(), STANDARD.decode(encoded).unwrap());
+        assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(camera.captures(), 1);
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(!raw.contains(FRAME) && !raw.contains("base64,"));
+        let saves: Vec<Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["event"] == "media.saved")
+            .map(|row| row["kind"].clone())
+            .collect();
+        assert_eq!(saves, [json!("photo")]);
         let local: Vec<Value> = raw
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -429,6 +443,11 @@ async fn t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes() {
         tools.close().await;
         // Port OS saw the link and its token, and no control call left the bridge.
         assert_eq!(peer.finish().await, json!({"link":1,"token":1,"catalog":0,"query":0}));
+        writeln!(
+            std::io::stdout(),
+            "S11 snapshot component: photo_receipts=1 tool_images=1 exact_jpeg_bytes=4 mode=0600"
+        )
+        .unwrap();
     })
     .await;
 }

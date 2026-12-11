@@ -18,6 +18,9 @@ use std::{
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
+#[path = "codex_journey/image_edit.rs"]
+mod image_edit;
+
 pub fn run(config: &str) -> Result {
     let config: Value = serde_json::from_str(config)?;
     let case = config["case"].as_str().ok_or("missing case")?;
@@ -29,10 +32,10 @@ pub fn run(config: &str) -> Result {
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
         .build()?
-        .block_on(Box::pin(probe(settings, case)))
+        .block_on(Box::pin(probe(settings, case, &config)))
 }
 
-async fn probe(settings: SupervisorConfig, case: &str) -> Result {
+async fn probe(settings: SupervisorConfig, case: &str, config: &Value) -> Result {
     let home = SupervisorConfig::new(settings.codex_home.clone());
     let mut supervisor = Supervisor::new_local(settings, Embedded)?;
     supervisor.start().await?;
@@ -49,6 +52,8 @@ async fn probe(settings: SupervisorConfig, case: &str) -> Result {
                 .any(|prefix| case.starts_with(prefix))
             {
                 failure(&mut supervisor, case).await
+            } else if image_edit::selected(case) {
+                image_edit::journey(&mut supervisor, &home.codex_home, config).await
             } else {
                 journey(&mut supervisor, case).await
             }
