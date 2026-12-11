@@ -191,21 +191,15 @@ export function mount(options: VrmOptions): VrmCharacter {
         const shown = [idle, out, play(show)].filter(
             (one) => one !== undefined,
         );
-        face.update(
-            simT,
-            dt,
-            P,
-            sm.expr,
-            sm.hlExpr,
-            mouth,
-            shown.some(setsBlink),
-        );
+        const held = shown.some(setsBlink);
+        face.update(simT, dt, P, sm.expr, sm.hlExpr, mouth, held);
         let gaze = face.gaze(P);
         for (const one of shown) {
             applyBones(boneLookup(vrm), one, mirror(vrm));
             if (face.em) applyExpressions(face.em, one, (n) => face.name(n));
             gaze = mixLook(one, gaze);
         }
+        face.blinkOver(held);
         face.talkOver(mouth.talk);
         vrm.humanoid.update();
         face.aim(camera, gaze);
