@@ -1,0 +1,14 @@
+id: wake-parked-file
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - press: wake
+  - expect_trace:
+      - "watch.armed {id: w_1, source: file, count: 1}"
+      - "session.parked {watches: 1, count: 1}"
+      - "watch.fired {id: w_1, source: file, count: 1}"
+      - "session.unparked {by: wake, count: 1}"
+      - "wake.delivered {origin: watch, via: start, count: 1}"
+budgets: {}
+negative: []

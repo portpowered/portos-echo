@@ -18,6 +18,29 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
+pub(super) struct MediaFence(Option<(Arc<crate::bridge_world::Controller>, u64)>);
+
+impl MediaFence {
+    pub(super) fn new(trace: Option<&Trace>) -> Result<Self, Reply> {
+        let Some(world) = trace.map(Trace::world) else {
+            return Ok(Self(None));
+        };
+        let stamp = world.camera_epoch().ok_or_else(camera_busy)?;
+        Ok(Self(Some((world, stamp))))
+    }
+
+    pub(super) fn check(&self) -> Result<(), Reply> {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|(world, stamp)| world.camera_epoch() != Some(*stamp))
+        {
+            return Err(camera_busy());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/media.rs"]
 mod media_tests;
@@ -94,6 +117,7 @@ impl Camera {
         if !body.is_object() || serde_json::from_value::<GetSnapshot>(body).is_err() {
             return Err(invalid());
         }
+        let media = MediaFence::new(trace)?;
         // No camera path is permanent; a stream the app has not attached
         // yet is the snapshot group's retryable refusal.
         let source = self.source.as_ref().ok_or_else(unsupported)?;
@@ -106,6 +130,7 @@ impl Camera {
         }
         let _capture = self.capture.try_lock().map_err(|_| camera_busy())?;
         let (sample, shutter) = capture(source.as_ref(), deadline, trace).await?;
+        media.check()?;
         // The T5 exposure check reads this row; it never holds pixels.
         let fields = serde_json::json!({"width": sample.width, "height": sample.height,
             "jpeg_bytes": sample.jpeg.len(), "capture": sample.capture});
@@ -113,6 +138,7 @@ impl Camera {
         let (snapshot, sampled_at_ms) = sample.encode()?;
         let reply = prepare(snapshot, sampled_at_ms);
         check_commit(source.as_ref(), &shutter, deadline, trace)?;
+        media.check()?;
         Ok(reply)
     }
 }

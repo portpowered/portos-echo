@@ -223,6 +223,12 @@ impl Source {
     /// Return whether this chunk was suppressed by the defensive mute gate.
     /// Adapter-suppressed chunks arrive separately as ordered device events.
     pub fn capture(&mut self, frame: Option<MicFrame>, port: &impl VoicePort) -> Result<bool, Error> {
+        if self.controller.parking() {
+            if frame.is_none() {
+                self.controller.microphone_ended();
+            }
+            return Ok(false);
+        }
         let Some(frame) = frame else {
             self.controller.microphone_ended();
             if self.silence.is_none() && crate::bridge_endpoint::remote_start::text() {
@@ -313,6 +319,9 @@ fn forward(controller: &Controller, stats: &mut Stats, frame: &PcmFrame, port: &
 }
 
 fn flush_uplink(controller: &Controller, port: &impl VoicePort) -> Result<(), Error> {
+    if controller.parking() {
+        return Ok(());
+    }
     while send_uplink(controller, controller.uplink(UplinkEvent::Writable), port)? {}
     Ok(())
 }

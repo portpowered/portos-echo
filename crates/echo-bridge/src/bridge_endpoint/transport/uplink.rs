@@ -17,10 +17,15 @@ impl Transport {
             Prepared::Snapshot {
                 body,
                 timeout,
+                busy,
+                fence,
                 received,
             } => {
                 let expires = received + CAPTURE_WINDOW;
-                if outbox.send(body, expires).await {
+                if fence.check().is_err() {
+                    commands::audit(self.trace.as_ref(), "get-snapshot", "CAMERA_BUSY", received);
+                    outbox.send(busy, deadline).await;
+                } else if outbox.send(body, expires).await {
                     commands::audit(self.trace.as_ref(), "get-snapshot", "OK", received);
                 } else {
                     sleep_until(expires).await;

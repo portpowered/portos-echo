@@ -189,6 +189,7 @@ where
         let stopped = std::cell::Cell::new(false);
         let killed = std::cell::Cell::new(false);
         let lease = admission.remote.as_ref().map(|remote| remote.lease.clone());
+        let opening_park = endpoint.is_some_and(Voice::park_opening);
         let result = Box::pin(serve_admitted(
             (client, &mut events, admission),
             io,
@@ -203,6 +204,16 @@ where
             && let Some(termination) = termination
         {
             termination.trip();
+        }
+        if opening_park
+            && endpoint.is_some_and(Voice::park_waiting)
+            && !killed.get()
+            && !endpoint.is_some_and(Voice::close_requested)
+        {
+            continue;
+        }
+        if result.is_ok() {
+            crate::bridge_wake::park::call_closed();
         }
         super::voice_kill::settle_admission(
             client,

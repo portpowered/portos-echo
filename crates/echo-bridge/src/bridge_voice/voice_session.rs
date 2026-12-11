@@ -296,6 +296,12 @@ where
 }
 
 pub(super) fn settled(result: Result<u64, Error>, cleanup: Result<(), Error>) -> Result<u64, Error> {
+    if result.is_err()
+        && cleanup.is_ok()
+        && let Some(voice) = crate::bridge_endpoint::voice::Voice::current().filter(|voice| voice.park_opening())
+    {
+        voice.reopen_failed();
+    }
     // A kill may resume only after successful cleanup. Preserve other original
     // failures, but never normalize cancellation over an unsuccessful stop.
     if matches!(result, Err(Error::Control | Error::SessionCeiling)) {
@@ -372,6 +378,9 @@ async fn drive<L: EchoLink>(
             observe(SessionNotice::ReplyCompleted(stats.clone()))?;
         }
         observe(SessionNotice::Completed(stats))?;
+        if crate::bridge_endpoint::voice::Voice::current().is_some_and(|voice| voice.has_park()) {
+            return Ok(completed);
+        }
         if super::prompts::changed() {
             // Retire this call so the next wake reads the new prompt.
             return Ok(completed);

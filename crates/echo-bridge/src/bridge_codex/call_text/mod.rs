@@ -362,14 +362,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.quiet_first_text = true;
     }
 
-    pub(crate) fn trace_wake_started(&mut self, origin: crate::bridge_wake::WakeOrigin) -> Result<(), Error> {
+    pub(crate) fn trace_wake_started(
+        &mut self,
+        origin: crate::bridge_wake::WakeOrigin,
+        session: Option<&str>,
+    ) -> Result<(), Error> {
         if let Some(trace) = &mut self.call.setup_trace {
             let run = trace.current_run()?;
-            trace.record(
-                "wake.delivered",
-                run.as_deref(),
-                json!({"origin":origin.name(),"via":"start"}),
-            )?;
+            let mut fields = json!({"origin":origin.name(),"via":"start"});
+            if let Some(session) = session {
+                fields["session_id"] = json!(session);
+            }
+            trace.record("wake.delivered", run.as_deref(), fields)?;
         }
         Ok(())
     }
