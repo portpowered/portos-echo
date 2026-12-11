@@ -92,7 +92,7 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
             .await
             .unwrap()
             .unwrap();
-        assert!(entries(&saved).is_empty());
+        assert_eq!(entries(&saved), Vec::<Value>::new());
         assert_live_timer_trace(&trace_path);
     })
     .await;
