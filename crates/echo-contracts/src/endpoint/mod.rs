@@ -13,13 +13,15 @@ pub use portos_types::endpoint::{
 };
 
 pub mod capability;
-pub mod reminders;
 pub mod screen;
-mod session;
 pub mod wire;
-pub use session::{
-    Delivery, EndSession, EndSessionReply, EndedReason, SessionEnded, StartSession, StartSessionReply, WhenActive,
+/// The assistant-session interface and the assistant state are Port OS's.
+pub use portos_session::{
+    AssistantState, Delivery, EndSession, EndSessionReply, EndedReason, MAX_SESSION_ID, SessionEnded, SessionOrigin,
+    StartSession, StartSessionReply, WhenActive,
 };
+/// The reminders-provider messages are Port OS's.
+pub use portos_types::endpoint::reminders;
 
 /// The `pluginId` of the Port OS Device plugin, used by the pairing exchange.
 pub const ECHO_PLUGIN_ID: &str = "port1/systems/zero/plugins/ba3ab3a3-c7ea-4eaa-90a7-4ecd28fe856f";
@@ -28,8 +30,6 @@ pub const ECHO_PLUGIN_ID: &str = "port1/systems/zero/plugins/ba3ab3a3-c7ea-4eaa-
 pub const RETIRED_PLUGIN_ID: &str = "port1/systems/zero/plugins/15badf8f-fe9b-4bf0-be33-2d7eb287f89f";
 /// The model the device identity and route declaration name.
 pub const ECHO_MODEL: &str = "Echo Show";
-/// Session ids are at most 128 characters on the wire.
-pub const MAX_SESSION_ID: usize = 128;
 
 #[derive(Deserialize)]
 pub struct SetVolume {
@@ -194,42 +194,6 @@ impl ErrorReply {
             (Some(id), Some(origin), _) => Some(format!("sessionId={id} origin={}", origin.wire())),
             (_, _, Some(field)) => Some(field.clone()),
             _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum AssistantState {
-    Idle,
-    Listening,
-    Thinking,
-    Speaking,
-    Muted,
-}
-
-impl AssistantState {
-    /// Listening, thinking and speaking describe an active session.
-    #[must_use]
-    pub fn active(self) -> bool {
-        matches!(self, Self::Listening | Self::Thinking | Self::Speaking)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum SessionOrigin {
-    Wake,
-    Remote,
-}
-
-impl SessionOrigin {
-    /// The origin as it is spelled on the wire.
-    #[must_use]
-    pub fn wire(self) -> &'static str {
-        match self {
-            Self::Wake => "WAKE",
-            Self::Remote => "REMOTE",
         }
     }
 }
