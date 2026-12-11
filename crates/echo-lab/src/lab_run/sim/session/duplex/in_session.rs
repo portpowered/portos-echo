@@ -14,6 +14,7 @@ const LABEL: &str = "Synthetic loop";
 const PROMPT: &str = "Synthetic loop marker.";
 const OPENING: &str = "The loop is armed.";
 const PERIOD_MS: u64 = 5_000;
+const CLOCK_STEP_MS: u64 = 100;
 const TICKS: usize = 3;
 
 pub struct CappedLoop<'a> {
@@ -98,7 +99,6 @@ fn configure(root: &Path) -> Result<(), String> {
 async fn turn_sequence(world: &mut World) -> Result<(), String> {
     world.satellite.wake().await?;
     world.connected().await?;
-    let armed_at = world.epoch();
     world.provider.control(Control::Delegate(0)).await?;
     world
         .wait("loop arm", |world| world.provider.count("models") == 2, 0)
@@ -109,10 +109,14 @@ async fn turn_sequence(world: &mut World) -> Result<(), String> {
     }
     play(world, 0, OPENING).await?;
     for index in 1..=TICKS {
-        let due = armed_at + PERIOD_MS * index as u64 + 100;
-        world.step(due.saturating_sub(world.epoch())).await?;
+        // Service both RTC peers between fake clock steps so the idle gap
+        // exercises the live run while its transport is still connected.
         world
-            .wait("loop reply", |world| world.provider.count("wake_responses") == index, 0)
+            .wait(
+                "loop reply",
+                |world| world.provider.count("wake_responses") == index,
+                CLOCK_STEP_MS,
+            )
             .await?;
         let reply = format!("Loop check {index} completed.");
         if world.provider.observed.borrow()["wake_responses"][index - 1] != reply {
@@ -121,9 +125,20 @@ async fn turn_sequence(world: &mut World) -> Result<(), String> {
         play(world, index, &reply).await?;
     }
     world
-        .wait("normal idle settlement", |world| world.count("session.ended") == 1, 100)
+        .wait(
+            "normal idle settlement",
+            |world| world.count("session.ended") == 1,
+            CLOCK_STEP_MS,
+        )
         .await?;
-    world.step(PERIOD_MS).await
+    let after_cap = world.epoch() + PERIOD_MS;
+    world
+        .wait(
+            "one period after cap",
+            |world| world.epoch() >= after_cap,
+            CLOCK_STEP_MS,
+        )
+        .await
 }
 
 async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
