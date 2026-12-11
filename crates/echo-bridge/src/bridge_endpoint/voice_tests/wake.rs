@@ -1,6 +1,56 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
+async fn start_session_while_live_is_delivered() {
+    live_start(json!({"reason":"fixture","initialText":"Wake marker","whenActive":"DELIVER"}), true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_session_while_live_refuse_keeps_busy() {
+    live_start(json!({"reason":"fixture","initialText":"Wake marker","whenActive":"REFUSE"}), false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_session_without_text_while_live_is_busy() {
+    live_start(json!({"reason":"fixture"}), false).await;
+}
+
+async fn live_start(payload: Value, delivered: bool) {
+    tokio::task::LocalSet::new()
+        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+            let home = tempfile::tempdir().unwrap();
+            let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+            mock.enable_endpoint_audience().unwrap();
+            let mut grant = registered(&mock, home.path()).await;
+            let mut gateway = Gateway::open(&mock).await;
+            let mut fixture = fixture(home.path(), &mock, &gateway, grant.grant.clone()).await;
+            fixture.settings.save(true, "Hall Echo").await;
+            gateway.assert_upgrade(CLAIMED).await;
+            let first = begin_text(
+                &gateway, &mock, &mut fixture.app, ("first", false, "first reply"), Duration::ZERO,
+            ).await;
+            let session = first["sessionId"].as_str().unwrap();
+            send(&gateway, &command("start-session", "live", DEVICE, &payload)).await;
+            let reply = outcome(&mock, "live").await;
+            if delivered {
+                assert_eq!(reply["startSession"]["delivery"], "DELIVERED", "{reply}");
+                assert_eq!(reply["startSession"]["sessionId"], session);
+            } else {
+                assert_eq!(reply, json!({"error":{"code":"BUSY","sessionId":session,"origin":"REMOTE"}}));
+                let raw = receipts(&mock).into_iter()
+                    .find(|receipt| receipt.correlation_token() == Some("live")).unwrap().json.unwrap();
+                assert_eq!(raw["header"]["name"], "error-dispatch");
+                assert_eq!(raw["payload"]["type"], "ENDPOINT_BUSY");
+            }
+            fixture.settings.close().await;
+            gateway.assert_disconnect().await;
+            grant.close().await;
+            assert_eq!(receipts(&mock).iter().filter(|reply| reply.correlation_token() == Some("live")).count(), 1);
+        })))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn idle_start_forwards_context_to_live_history() {
     tokio::task::LocalSet::new()
         .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
