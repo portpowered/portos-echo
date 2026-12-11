@@ -78,6 +78,7 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
         "remove_emote",
         "play_audio",
         "stop_audio",
+        "upload_file",
         "read_skill",
         "list_connections",
         "connect_service",

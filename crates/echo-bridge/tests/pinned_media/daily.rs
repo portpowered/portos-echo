@@ -272,7 +272,7 @@ fn session_tools() -> Vec<Value> {
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         crate::pinned_media::show_emotion_tool(),
     ];
-    tools.extend(crate::pinned_media::emote_and_audio_tools());
+    tools.extend(crate::pinned_media::emote_and_media_tools());
     tools
 }
 

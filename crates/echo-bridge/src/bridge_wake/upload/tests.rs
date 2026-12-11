@@ -36,7 +36,7 @@ impl Runner {
         config.mcp.server.clear();
         config.home = Some(echo_config::HomeConfig {
             dir: root.path().into(),
-            agent_tools: Default::default(),
+            agent_tools: echo_config::AgentTools::default(),
         });
         config.audit.log_dir = root.path().join("audit");
         let mut trace = Trace::open(&root.path().join("trace"), "api_key")
@@ -53,7 +53,7 @@ impl Runner {
         } else {
             session
         };
-        let mut dispatcher = Dispatcher::new(session, "thread".into()).unwrap();
+        let mut dispatcher = Dispatcher::new(session, catalog, "thread".into()).unwrap();
         dispatcher.start_turn("thread", "turn").unwrap();
         Self {
             dispatcher,
@@ -276,7 +276,7 @@ async fn upload_file_transport_failures() {
             runner.call(json!({"path":file,"upload_url":peer.origin})).await,
             (false, FAILED.into())
         );
-        assert_eq!(peer.requests.try_recv().ok().iter().count(), requests);
+        assert_eq!(usize::from(peer.requests.try_recv().is_ok()), requests);
         assert_eq!(peer.connections.load(Ordering::SeqCst), 1);
         assert_eq!(rows(&runner.raw_trace(), "media.uploaded").len(), 0);
     }

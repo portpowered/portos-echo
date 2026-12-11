@@ -76,7 +76,7 @@ impl Upload {
             .multipart(Form::new().part(request.field.clone(), part))
             .send()
             .await
-            .map_err(http_error)?;
+            .map_err(|error| http_error(&error))?;
         let status = response.status().as_u16();
         let secrets = request.reflections();
         let body = receipt_body(&mut response, secrets.expose()).await?;
@@ -98,7 +98,7 @@ impl Upload {
     }
 }
 
-fn http_error(error: reqwest::Error) -> ToolError {
+fn http_error(error: &reqwest::Error) -> ToolError {
     if error.is_timeout() {
         ToolError::Timeout
     } else {
@@ -111,7 +111,7 @@ async fn receipt_body(response: &mut Response, secrets: &[String]) -> Result<Str
     let limit = BODY_LIMIT + secrets.iter().map(String::len).max().unwrap_or_default();
     let mut body = Vec::new();
     while body.len() < limit {
-        let Some(chunk) = response.chunk().await.map_err(http_error)? else {
+        let Some(chunk) = response.chunk().await.map_err(|error| http_error(&error))? else {
             break;
         };
         body.extend_from_slice(&chunk[..chunk.len().min(limit - body.len())]);

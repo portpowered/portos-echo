@@ -2,7 +2,7 @@
 import json
 import struct
 from copy import deepcopy
-from audio_tools import AUDIO_TOOLS
+from audio_tools import MEDIA_TOOLS
 from emote_tools import EMOTE_TOOLS, lower_show_emotion
 from wake_tools import WAKE_TOOLS
 # The production bridge appends its two session builtins after MCP discovery,
@@ -13,7 +13,7 @@ SESSION_TOOLS = [
                      'required': ['seconds'], 'additionalProperties': False}},
     {'name': 'end_session', 'description': 'End this voice session now, stopping any reply and work still in progress.',
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
-] + EMOTE_TOOLS + AUDIO_TOOLS
+] + EMOTE_TOOLS + MEDIA_TOOLS
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS + WAKE_TOOLS]
 # Codex's own default tools, declared ahead of the bridge's catalog on a
 # conventional model (B2). Every other declaration is still compared exactly.
