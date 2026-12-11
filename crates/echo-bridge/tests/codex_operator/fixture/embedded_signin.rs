@@ -81,7 +81,7 @@ impl Issuer {
     async fn request(&self, path: &str, process: &mut Process) -> (TcpStream, String) {
         let receive = tokio::time::timeout(ISSUER_TIMEOUT, async {
             let mut stream = self.listener.accept().await.unwrap().0;
-            let (headers, body) = bridge_wire_auth::request_body(&mut stream).await;
+            let (headers, body) = bridge_wire_auth::request_body(&mut stream, "issuer").await;
             assert_eq!(headers.lines().next().unwrap(), format!("POST {path} HTTP/1.1"));
             (stream, body)
         });
@@ -232,7 +232,9 @@ pub(super) async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> 
                 }
                 accepted = listener.accept() => accepted.unwrap().0,
             };
-            let request = bridge_wire_auth::request(&mut stream).await;
+            let Some((request, _)) = bridge_wire_auth::next_request(&mut stream, "managed backend").await else {
+                continue;
+            };
             let route = request.lines().next().unwrap();
             let reply = match route {
                 "GET /backend-api/wham/config/bundle HTTP/1.1" => Ok(json!({})),
@@ -247,17 +249,24 @@ pub(super) async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> 
                 }
                 _ => Err(format!("unexpected managed account route: {route}")),
             };
-            respond(stream, 200, reply.unwrap()).await;
+            // The same account change can drop a read after it is sent; its reply then has no reader.
+            let _ = reply_with(stream, 200, reply.unwrap()).await;
         }
     })
 }
 
-async fn respond(mut stream: TcpStream, status: u16, reply: Value) {
+async fn respond(stream: TcpStream, status: u16, reply: Value) {
+    if let Err(error) = reply_with(stream, status, reply).await {
+        panic!("issuer: the bridge closed the connection before the {status} reply ({error})");
+    }
+}
+
+async fn reply_with(mut stream: TcpStream, status: u16, reply: Value) -> std::io::Result<()> {
     let body = reply.to_string();
     stream.write_all(format!(
         "HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    ).as_bytes()).await.unwrap();
+    ).as_bytes()).await
 }
 
 fn operator_config(root: &Path) -> PathBuf {

@@ -50,26 +50,52 @@ pub(super) async fn invoke(directory: &Path, args: &[&str], code: i32, stdout: &
     );
 }
 
-pub(super) async fn request(stream: &mut tokio::net::TcpStream) -> String {
-    request_body(stream).await.0
+/// Reads one request a fake server must answer, panicking with `server` and the cause if none arrives.
+pub(super) async fn request_body(stream: &mut tokio::net::TcpStream, server: &str) -> (String, String) {
+    next_request(stream, server)
+        .await
+        .unwrap_or_else(|| panic!("{server}: the bridge closed the connection before sending a request"))
 }
 
-pub(super) async fn request_body(stream: &mut tokio::net::TcpStream) -> (String, String) {
+/// Reads one HTTP request; `None` when the client closed the connection before sending a byte.
+///
+/// Embedded Codex drops an in-flight account read when the signed-in account changes
+/// (`read_account` selects on the owner generation). A read dropped after connecting but
+/// before writing closes an empty connection, and a long-lived fake must keep serving after it.
+/// A request cut off part way is a real failure: the panic names the server and what arrived.
+pub(super) async fn next_request(stream: &mut tokio::net::TcpStream, server: &str) -> Option<(String, String)> {
+    use std::io::ErrorKind::{ConnectionReset, UnexpectedEof};
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
-        bytes.push(stream.read_u8().await.unwrap());
-        assert!(bytes.len() < 16_384);
+        match stream.read_u8().await {
+            Ok(byte) => bytes.push(byte),
+            Err(error) if bytes.is_empty() && matches!(error.kind(), UnexpectedEof | ConnectionReset) => return None,
+            Err(error) => panic!(
+                "{server}: request header cut off after {} bytes ({error}); request line {:?}",
+                bytes.len(),
+                request_line(&bytes)
+            ),
+        }
+        assert!(bytes.len() < 16_384, "{server}: request header exceeds 16 KiB");
     }
-    let header = String::from_utf8(bytes).unwrap();
+    let header = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{server}: request header is not UTF-8"));
     let length: usize = header
         .lines()
         .filter_map(|line| line.split_once(':'))
         .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
         .map_or(0, |(_, value)| value.trim().parse().unwrap());
-    assert!(length < 16_384);
+    assert!(length < 16_384, "{server}: request body exceeds 16 KiB");
     let mut body = vec![0; length];
-    stream.read_exact(&mut body).await.unwrap();
-    (header, String::from_utf8(body).unwrap())
+    if let Err(error) = stream.read_exact(&mut body).await {
+        panic!("{server}: request body cut off ({error}); request line {:?}", request_line(header.as_bytes()));
+    }
+    let body = String::from_utf8(body).unwrap_or_else(|_| panic!("{server}: request body is not UTF-8"));
+    Some((header, body))
+}
+
+// Only the request line: headers carry (synthetic) bearer tokens.
+fn request_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).lines().next().unwrap_or_default().to_owned()
 }
 
 pub(super) fn fields(query: &str) -> std::collections::HashMap<String, String> {
