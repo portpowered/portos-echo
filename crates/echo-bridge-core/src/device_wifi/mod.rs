@@ -27,7 +27,9 @@ use wire::{Error, Operation, Reading, Request};
 
 static RADIO: Mutex<()> = Mutex::new(());
 
-pub(crate) fn screen_socket(local_provider: bool) -> Option<std::path::PathBuf> {
+/// The paired screen's Wi-Fi socket: the device socket on the Echo, the lab's fixture socket for a local provider.
+#[must_use]
+pub fn screen_socket(local_provider: bool) -> Option<std::path::PathBuf> {
     if cfg!(target_os = "android") {
         return Some(echo_device::WIFI_SOCKET.into());
     }
@@ -40,7 +42,9 @@ pub(crate) fn screen_socket(local_provider: bool) -> Option<std::path::PathBuf> 
 /// The Echo's own IPv4 address on its network: the source address the kernel picks for a route out.
 /// A UDP `connect` to TEST-NET-1 only selects that route; no packet is sent. Loopback and unspecified
 /// addresses are refused, so a phone is never sent to an address it cannot reach.
-pub(crate) fn wifi_ipv4() -> Result<Ipv4Addr, crate::Error> {
+/// # Errors
+/// [`crate::Error::Unavailable`] without a usable route.
+pub fn wifi_ipv4() -> Result<Ipv4Addr, crate::Error> {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| crate::Error::Unavailable)?;
     socket
         .connect((Ipv4Addr::new(192, 0, 2, 1), 9))
@@ -92,7 +96,7 @@ pub fn relay(path: Option<&Path>) -> echo_screen_server::WifiRelay {
 }
 
 /// Read only the association status for the setup presentation.
-pub(crate) async fn setup_step(path: Option<&Path>) -> echo_screen_contract::Step {
+pub async fn setup_step(path: Option<&Path>) -> echo_screen_contract::Step {
     use echo_screen_contract::Step;
     let bytes = wire::encode_request(&Request::Status);
     let reply = relay_request(path, &bytes).await;

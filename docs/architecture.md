@@ -102,7 +102,9 @@ command from its first argument:
 
 The `boot`, `install` and `exec` roles and the embedded screen APK live in the
 [echo-bridge-install](../crates/echo-bridge-install/src/lib.rs) library crate, linked into the same binary
-([ADR 0056](adr/0056-echo-bridge-library-crates.md)).
+([ADR 0056](adr/0056-echo-bridge-library-crates.md)). The bridge's bottom layer, its error type, the clock the
+models are told, the health listener, owner-only state files, Wi-Fi setup and local media, lives in the
+[echo-bridge-core](../crates/echo-bridge-core/src/lib.rs) library crate.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -778,7 +780,8 @@ writes the RTC. The core also measures its offset by SNTP against `[clock] serve
 `clock.interval_seconds`. One answer per synchronized server counts; the answers within 1 s of their median must be
 a majority and at least two. While the system clock is more than 2 s off, the call-start time both models are told
 and the UTC day of the daily cap use the measured time. Each measurement is traced as `clock.offset` without names
-or addresses. `clock check` only measures. Code: [bridge_time](../crates/echo-bridge/src/bridge_time/bridge_time.rs).
+or addresses. `clock check` only measures. Code: [measurement](../crates/echo-bridge/src/bridge_time/bridge_time.rs),
+[measured time](../crates/echo-bridge-core/src/bridge_time.rs).
 
 ### Screen and mouth state
 
@@ -844,6 +847,8 @@ otherwise; `xtask` is outside `crates/`.
 | echo-audio | [PCM conversion, Opus, queues](../crates/echo-audio/src/lib.rs) | [0008](adr/0008-echo-audio.md) | core |
 | echo-boot | [Slot selection, stop handshake, restart timing, firewall and Alexa policy](../crates/echo-boot/src/lib.rs) | [0039](adr/0039-a2-boot-supervision.md) | boot roles |
 | echo-bridge | [The executable: roles, orchestration, install](../crates/echo-bridge/src/lib.rs) | [0024](adr/0024-echo-bridge.md) | Echo (binary) |
+| echo-bridge-core | [The bridge's error type, clock, health listener, private files, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
+| echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
 | echo-camera | [Camera shutter observation](../crates/echo-camera/src/lib.rs) | [0033](adr/0033-native-camera-shutter.md) | core |
 | echo-codex | [Codex app-server JSON-RPC client and generation supervisor](../crates/echo-codex/src/lib.rs) | [0026](adr/0026-codex-client.md) | core |
 | echo-codex-embed | [In-process Codex app server, exec-server and declarations](../crates/echo-codex-embed/src/lib.rs) | [0043](adr/0043-embedded-codex.md) | core, exec role |

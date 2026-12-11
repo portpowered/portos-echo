@@ -1,0 +1,32 @@
+[package]
+name = "echo-bridge-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Health::offline for echo-bridge's own tests.
+fake = []
+
+[dependencies]
+echo-audio = { version = "0.1.0", path = "../echo-audio" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-device = { version = "0.1.0", path = "../echo-device" }
+echo-link = { version = "0.1.0", path = "../echo-link" }
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"

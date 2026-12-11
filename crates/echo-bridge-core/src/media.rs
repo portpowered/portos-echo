@@ -32,28 +32,31 @@ type Timestamp = SystemTime;
 type MediaError = io::Error;
 
 #[derive(Clone)]
-pub(crate) struct MediaFiles {
+pub struct MediaFiles {
     home: PathBuf,
 }
 
-pub(crate) struct MediaPath {
+pub struct MediaPath {
     pub file: PathBuf,
     pub url: String,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct SweepReport {
+pub struct SweepReport {
     removed: usize,
     bytes: u64,
 }
 
 impl MediaFiles {
-    pub(crate) fn new(home: &Path) -> Self {
+    #[must_use]
+    pub fn new(home: &Path) -> Self {
         Self { home: home.into() }
     }
 
-    pub(crate) fn save_photo(&self, jpeg: &[u8], at: Timestamp) -> Result<MediaPath, MediaError> {
-        let time = crate::bridge_voice::endpoint_timestamp(at)
+    /// # Errors
+    /// The I/O failure that kept the photo from being committed.
+    pub fn save_photo(&self, jpeg: &[u8], at: Timestamp) -> Result<MediaPath, MediaError> {
+        let time = crate::utc::endpoint_timestamp(at)
             .map_err(io::Error::other)?
             .replace(['-', ':'], "");
         let dir = self.directory("photos", true)?;
@@ -72,7 +75,9 @@ impl MediaFiles {
         Err(io::ErrorKind::AlreadyExists.into())
     }
 
-    pub(crate) fn save_image(&self, root: &Path, from: &Path) -> Result<MediaPath, MediaError> {
+    /// # Errors
+    /// The I/O failure that kept the image from being committed, or a refused source.
+    pub fn save_image(&self, root: &Path, from: &Path) -> Result<MediaPath, MediaError> {
         let name = from
             .file_name()
             .and_then(|name| name.to_str())
@@ -93,7 +98,8 @@ impl MediaFiles {
         Ok(self.path("images", name))
     }
 
-    pub(crate) fn resolve(&self, url_path: &str) -> Option<PathBuf> {
+    #[must_use]
+    pub fn resolve(&self, url_path: &str) -> Option<PathBuf> {
         let (dir, name) = parts(url_path)?;
         self.open(dir, name).ok()?;
         let path = self.path(dir, name).file;
@@ -102,7 +108,8 @@ impl MediaFiles {
         (canonical == home.join("media").join(dir).join(name)).then_some(canonical)
     }
 
-    pub(crate) fn sweep(&self, now: Timestamp) -> SweepReport {
+    #[must_use]
+    pub fn sweep(&self, now: Timestamp) -> SweepReport {
         let roots = DIRECTORIES.map(|dir| self.directory(dir, false).ok());
         let mut files = Vec::new();
         let mut report = SweepReport::default();
@@ -161,7 +168,7 @@ fn image_source(root: &Path, from: &Path, name: &str) -> io::Result<File> {
 }
 
 /// Run by the core ticker even while the trace queue and voice are idle.
-pub(crate) async fn sweep_on_tick(files: Option<MediaFiles>, now: impl Fn() -> Timestamp) {
+pub async fn sweep_on_tick(files: Option<MediaFiles>, now: impl Fn() -> Timestamp) {
     let Some(files) = files else {
         std::future::pending::<()>().await;
         return;

@@ -27,12 +27,71 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
 - **Bottom-up, one pull request at a time.** Each pull request moves one layer, lowers the `echo-bridge` ratchet in
   `crate-budgets.toml` to the new count, and updates `lanes.toml` and the docs. The moved crate must be within the
   ADR 0055 caps.
-- **Dependencies point down.** A moved crate never depends on `echo-bridge`. Where moved code called back into the
-  bridge, the bridge passes the call in, such as the boot launcher's clock sync. A test may still use
-  `echo-bridge` as a dev-dependency.
+- **No cycles, between crates or between modules.** Cargo already refuses a cycle between crates. Inside a crate,
+  a module references only modules in its own layer or below (see "Target layers"); files of one module may
+  reference each other. A cycle is broken in this order of preference:
+  1. **Move the item to where it belongs.** Data types, constants, catalogs and pure functions that a lower
+     module needs live in that lower layer.
+  2. **Split a module that mixes layers.** Its low part moves down and its high part stays.
+  3. **Invert with a port the lower layer owns.** When lower code must cause an effect above it, the lower layer
+     defines a trait or event (as `bridge_world`'s `CallPort` and `SessionPort` do) and the higher layer
+     implements it.
+  4. **Pass a function in** only when none of these fits, with a comment saying why.
+  A test may still use `echo-bridge` as a dev-dependency.
 - **The order.** First the binary's own roles, which use the library only in two places: `boot`, `install`,
-  `exec` and the embedded screen APK move to `echo-bridge-install`. Then the core types and the layers above them,
-  each within the cap.
+  `exec` and the embedded screen APK move to `echo-bridge-install`. Then the layers below, from the bottom up, one
+  pull request each. Each pull request breaks the cycles that cross its boundary, following the table below.
+- **The bottom layer, `echo-bridge-core`.** The `Error` type, the time the models are told (`bridge_time::now`, its
+  measured anchor and the simulation time), the UTC timestamp format, the health listener, owner-only file creation,
+  Wi-Fi setup and local media move to `echo-bridge-core`. The health listener reads the MCP grant through the
+  `McpGrant` trait, which the bridge's grant service implements. The trace, the SNTP measurement that reports to it
+  and the Codex Cloud tools stay in `echo-bridge` for now: the trace owns the session World
+  (`bridge_world::Controller`), which sits above this layer.
+
+## Target layers
+
+On 2026-12-11 (main `df02bc11`), 22 of `echo-bridge`'s top-level modules, 101,283 of its 103,914 `src` lines, were
+one strongly connected component: each could reach every other through `crate::` references. Only the time, Wi-Fi,
+audio and spine modules sat outside it. Ordered to need the fewest upward references, 63 of the 393 distinct items
+that production code uses across modules point upward. Breaking those 63 removes every cycle. The layers, bottom
+first; each crate stays within ADR 0055's 20,000-line cap:
+
+| Layer | Crate | Modules | About |
+| --- | --- | --- | --- |
+| 0 | `echo-bridge-core` | `Error`, time and UTC format, owner-only files, audio, Wi-Fi, media files, health, kill marker | 2k |
+| 1 | `echo-bridge-world` | session World, trace, screen model (the `Screen` handle, captions, reply lips), face catalog | 8k |
+| 2 | `echo-bridge-state` | state, connections, Port OS endpoint grant (`bridge_mcp`), Muse | 11k |
+| 2 | `echo-bridge-host` | settings, operator, command-line input, Codex host configuration, runner skills, prompts | 11k |
+| 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 13k |
+| 4 | `echo-bridge-endpoint` | Port OS endpoint, A2UI, vision | 19k |
+| 5 | `echo-bridge-codex` | the realtime and text call engine | 13k |
+| 6 | `echo-bridge-voice` (two crates) | the voice session owner, its tools, earcons and recovery | 26k |
+| 7 | `echo-bridge` | `main`, wiring, the simulated-clock driver | 2k |
+
+How each upward reference is broken:
+
+| From → to: items | Fix |
+| --- | --- |
+| wake, A2UI → endpoint: `voice::{Voice, ParkChanges, RemoteEnd, SCREEN_START_WINDOW, unavailable}`, `remote_start::WakeStart` | Split: the endpoint's admission hub (`voice.rs`, `voice/park.rs`, `remote_start.rs`) and the wakes' parking and inbox types become one admission module in layer 3, below wakes and the endpoint |
+| wake, vision → endpoint: `OwnCamera`, `camera_stream::*` | Split: the camera frame bus leaves the endpoint for layer 3 |
+| endpoint → voice: `Notice`, `ServeNotice`, `SessionNotice` | Move to the admission module |
+| endpoint, settings → voice: `Faces`, `Faces::offered` | Move: the face catalog goes to layer 1 |
+| endpoint, settings → voice: `connection::{paired, signin_completed}` | Invert: pairing and settings publish a sign-in event through the World; voice plays the earcon |
+| endpoint, A2UI, media → voice: `endpoint_timestamp`; codex → voice: `wake_time_context` | Move to core's `utc` (the first done in `echo-bridge-core`) |
+| world, operator, settings → runtime: `bridge_screen::{Screen, captions, caption_strip}`, `bridge_pacing::reply_lips::Lips` | Split: the screen model moves to layer 1; the screen server, which needs A2UI, Codex and the endpoint, stays above |
+| operator, settings, private → runtime: `bridge_kill` | Move to core |
+| muse → runtime: `bridge_muse_work::UNAVAILABLE` | Move to Muse |
+| codex → voice: `VoicePort` | Move: the port goes to Codex, which calls it; voice implements it |
+| codex, input, operator, notes → voice: `normalize_skill_arguments`, `RunnerSkills`, `default_session_catalog`, `prompts` | Move to layer 2 (host) |
+| connections, settings, operator → codex: `CURATED_APPS`, `config_edits`, `HostOptions`; operator → settings: `prepare_codex_env` | Move: the Codex host configuration joins `bridge_operator::codex_host` in layer 2 |
+| endpoint, vision, wake → codex: `MediaCall`, `Options`, `HeldReply`, `ClientTool` | Invert: a feature asks for a call through the World's `CallPort`; Codex implements it |
+| state → connections: `credentials::{adopt_legacy, file}` | Move: the credential file layout goes to state |
+| trace → wake, A2UI, endpoint: `cron::NAMES`, `upload::NAME`, `Seen`, `remote_start::remote` | Move to the trace: tool names, the seen-render hashes and the remote-start marker are what it records |
+| mcp → voice, runtime, Muse: `voice_entry::execute`, `Control`, `SIM_CLOCK` | Move: the simulated-clock driver (`bridge_mcp::bridge_clock`) is an entry point and goes to the binary |
+| mcp → settings: `openai_account::Account` | Invert: the endpoint grant's HTTP client reads the account token through a trait it owns |
+| input → mcp, operator, voice: `Settings::configured`, `validate_configured_origin`, `RunnerSkills` | Split: input only parses; the checks that need services move to the binary's wiring |
+
+A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
 ## Consequences
 
@@ -40,8 +99,12 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
 - `echo-bridge-install`'s one dev-dependency on `echo-bridge` (a migration test that reads the boot repair) means
   a bridge change still rebuilds install's test target. Moving `bridge_state` below it removes that.
 - `targeted.yml` runs the native install transaction tests from `echo-bridge-install`'s lib test target.
+- No module of `echo-bridge` may gain a new upward reference: a new feature that needs one moves the item first.
+- `echo-bridge-core`'s `fake` feature gives `echo-bridge`'s tests the offline health listener. The bridge's own
+  tests of its kill marker and trace file modes stay in `echo-bridge`, beside the code they cover.
 
 ## Packages covered
 
 - `echo-bridge`
+- `echo-bridge-core`
 - `echo-bridge-install`
