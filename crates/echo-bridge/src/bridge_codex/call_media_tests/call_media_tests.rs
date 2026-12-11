@@ -239,22 +239,13 @@ async fn media_call_early_events_flow_during_ice_and_survive_connection() {
     };
     let remote = async {
         start(&mut server).await;
-        notification(
-            &mut server,
-            "thread/realtime/transcript/done",
-            json!({"threadId":"thread-1","role":"assistant","text":"early"}),
-        )
-        .await;
+        let done = json!({"threadId":"thread-1","role":"assistant","text":"early"});
+        notification(&mut server, "thread/realtime/transcript/done", done).await;
         // Unknown requests must be serviced even before media connects.
-        write(
-            &mut server,
-            json!({"id":"unknown","method":"unknown/method","params":{}}),
-        )
-        .await;
-        assert_eq!(
-            read(&mut server).await,
-            json!({"id":"unknown","result":{"contentItems":[],"success":false}})
-        );
+        let unknown = json!({"id":"unknown","method":"unknown/method","params":{}});
+        write(&mut server, unknown).await;
+        let refused = json!({"id":"unknown","result":{"contentItems":[],"success":false}});
+        assert_eq!(read(&mut server).await, refused);
         state.states.send_replace(PeerState::Connected);
         stop(&mut server).await;
     };
