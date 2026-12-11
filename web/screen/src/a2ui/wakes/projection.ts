@@ -1,7 +1,7 @@
 import { render } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { countdown } from "./timer";
-import { VERSION, type Body } from "./wire";
+import { VERSION, type Body } from "../wire";
 
 interface Tile {
     id: string;

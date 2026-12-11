@@ -14,6 +14,7 @@ pub(super) enum Control {
     Audio(std::ops::Range<u16>),
     Transcripts(usize),
     Events(&'static str, Vec<Value>),
+    Realtime(Value),
     TimeQuestion(&'static str),
     TimeQuestionOnAudio(&'static str, oneshot::Sender<()>),
     MediaQuestion(&'static str),
@@ -47,7 +48,7 @@ impl Provider {
         let (commands, receiver) = mpsc::channel(2);
         let (ticks, clock) = mpsc::channel(1);
         let (observe, observed) = watch::channel(
-            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"media_ready":false}),
+            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"media_ready":false,"realtime_tool_outputs":[]}),
         );
         let task = tokio::spawn(owned(process, receiver, ticks, observe));
         Ok(Self {
@@ -205,7 +206,7 @@ async fn conversation(
             loop {
                 tokio::select! {
                     value = &mut line => break Some(value?),
-                    result = media_step(peer, &mut question), if !quiesced => {
+                    result = media_step(peer, &mut question, observed), if !quiesced => {
                         if peer.ready() {
                             observed.send_if_modified(|state| {
                                 let ready = state["media_ready"] == true;
@@ -252,6 +253,10 @@ async fn control(
         Some(Control::Delegate(turn)) => process.send(&json!({"delegate":turn})).await?,
         Some(Control::Transcripts(turn)) => process.send(&json!({"transcripts":turn})).await?,
         Some(Control::Events(tag, events)) => process.send(&json!({"tag":tag,"events":events})).await?,
+        Some(Control::Realtime(event)) => peer
+            .send_text(&event.to_string())
+            .await
+            .map_err(|error| format!("session: realtime event: {error}"))?,
         Some(Control::TimeQuestion(text)) => process.send(&json!({"time_question":text})).await?,
         Some(Control::MediaQuestion(text)) => process.send(&json!({"media_question":text})).await?,
         Some(Control::TimeQuestionOnAudio(text, armed)) => arm(question, text, armed)?,
@@ -275,12 +280,25 @@ fn arm(question: &mut Option<&'static str>, text: &'static str, armed: oneshot::
     Ok(())
 }
 
-async fn media_step(peer: &mut LivePeer, question: &mut Option<&'static str>) -> Result<Option<&'static str>, String> {
-    if step(peer).await? {
-        Ok(question.take())
-    } else {
-        Ok(None)
+async fn media_step(
+    peer: &mut LivePeer,
+    question: &mut Option<&'static str>,
+    observed: &watch::Sender<Value>,
+) -> Result<Option<&'static str>, String> {
+    let heard = step(peer).await?;
+    while let Some(text) = peer.pop_text() {
+        if let Ok(message) = serde_json::from_str::<Value>(&text)
+            && message["type"] == "conversation.item.create"
+            && message["item"]["type"] == "function_call_output"
+        {
+            observed.send_modify(|state| {
+                if let Some(outputs) = state["realtime_tool_outputs"].as_array_mut() {
+                    outputs.push(message["item"].clone());
+                }
+            });
+        }
     }
+    if heard { Ok(question.take()) } else { Ok(None) }
 }
 
 fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), String> {

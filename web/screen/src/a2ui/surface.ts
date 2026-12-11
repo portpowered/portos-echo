@@ -35,7 +35,7 @@ import { ingest } from "./basic/ingest";
 import { setImagePairing } from "./basic/image";
 import { shape } from "./basic/pictures";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
-import { showTimers, takeTimers, timerOnly } from "./wakes";
+import { showTimers, takeTimers, timerOnly } from "./wakes/projection";
 import {
     VERSION,
     a2uiActions,

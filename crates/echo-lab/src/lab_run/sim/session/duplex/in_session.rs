@@ -47,7 +47,7 @@ pub struct LoopJourney<'a> {
 }
 
 impl<'a> LoopJourney<'a> {
-    pub fn new(options: &'a Options, id: &Value) -> Result<Self, String> {
+    pub fn new(options: &'a Options, id: &str) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -94,7 +94,7 @@ async fn journey(options: &Options, outcome: Outcome, artifacts: &mut Artifacts)
         options,
         artifacts.root.join("loop.private"),
         &fixture,
-        configure,
+        |root| configure(root, outcome),
         false,
         Some(1_796_626_200),
     )
@@ -112,12 +112,15 @@ async fn journey(options: &Options, outcome: Outcome, artifacts: &mut Artifacts)
     Ok(trace)
 }
 
-fn configure(root: &Path) -> Result<(), String> {
+fn configure(root: &Path, outcome: Outcome) -> Result<(), String> {
     let path = root.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| "capped loop: missing fixture config")?;
-    let text = text
-        .replace("session_listen_seconds = 15 ", "session_listen_seconds = 3 ")
-        .replace("session_max_seconds = 600 ", "session_max_seconds = 12 ");
+    let text = text.replace("session_listen_seconds = 15 ", "session_listen_seconds = 3 ");
+    let text = if outcome == Outcome::Cap {
+        text.replace("session_max_seconds = 600 ", "session_max_seconds = 12 ")
+    } else {
+        text
+    };
     std::fs::write(path, text).map_err(|_| "capped loop: cannot configure session windows".into())
 }
 
@@ -159,29 +162,34 @@ async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String
             CLOCK_STEP_MS,
         )
         .await?;
-    let after_cap = world.epoch() + PERIOD_MS;
+    let after_stop = world.epoch() + PERIOD_MS;
     world
         .wait(
-            "one period after cap",
-            |world| world.epoch() >= after_cap,
+            "one period after stop",
+            |world| world.epoch() >= after_stop,
             CLOCK_STEP_MS,
         )
-        .await
+        .await?;
+    if outcome == Outcome::Voice && !voice_completed(&world.provider.observed.borrow()) {
+        return Err("loop: the provider did not receive exactly one matching stop result".into());
+    }
+    Ok(())
 }
 
 async fn stop_from_voice(world: &mut World) -> Result<(), String> {
     world
         .provider
-        .control(Control::Events(
-            "fourth-tick-stop",
-            vec![json!({
-                "type":"response.output_item.done",
-                "item":{"type":"function_call","name":"stop_loop","call_id":"alarm-stop","arguments":"{\"id\":\"w_1\"}"}
-            })],
-        ))
+        .control(Control::Realtime(json!({
+            "type":"response.output_item.done",
+            "item":{"type":"function_call","name":"stop_loop","call_id":"alarm-stop","arguments":"{\"id\":\"w_1\"}"}
+        })))
         .await?;
     world
-        .wait("voice stop settlement", |world| world.count("loop.stopped") == 1, 0)
+        .wait(
+            "voice stop settlement",
+            |world| world.count("loop.stopped") == 1 && world.provider.count("realtime_tool_outputs") == 1,
+            0,
+        )
         .await
 }
 
@@ -204,9 +212,6 @@ fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &
         return Err(format!(
             "loop: expected {ticks} provider ticks and speech requests in one call"
         ));
-    }
-    if outcome == Outcome::Voice && !voice_completed(snapshot) {
-        return Err("loop: the provider did not receive exactly one matching stop result".into());
     }
     let selectors = json!([
         "loop.started {id: w_1, every_s: 5}",
@@ -244,13 +249,12 @@ fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &
     Ok(())
 }
 
-fn voice_completed(snapshot: &Value) -> bool {
-    let results = snapshot["time_wire"]
+fn voice_completed(observed: &Value) -> bool {
+    let results = observed["realtime_tool_outputs"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|row| &row["item"]["item"])
-        .filter(|item| item["type"] == "function_call_output" && item["call_id"] == "alarm-stop")
+        .filter(|item| item["call_id"] == "alarm-stop")
         .map(|item| oracle::decode(&item["output"]))
         .collect::<Vec<_>>();
     results == [Some(json!({"stopped":["w_1"]}))]

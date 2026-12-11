@@ -92,5 +92,4 @@ async fn screen_stop_action_stops_loop() {
     })
     .await;
     assert_eq!(stops, [("w_1".into(), "screen".into())]);
-    println!("screen: w_1 stopped by screen once; w_2 survived then cancelled; four stale/mismatched actions refused");
 }

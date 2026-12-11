@@ -172,6 +172,7 @@ test("armed Timer tiles show a countdown and stop only their own wake", async (t
     await alarmStop.waitFor();
     assert.equal(await alarm.getByRole("timer").textContent(), "0:03");
     await page.setViewportSize({ width: 360, height: 600 });
+    await panel.and(page.locator('[data-placed="full"]')).waitFor();
     const box = await teaStop.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 360);
     await alarmStop.tap();

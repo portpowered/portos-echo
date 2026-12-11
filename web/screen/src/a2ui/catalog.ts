@@ -8,7 +8,7 @@ import { Catalog, type ComponentApi } from "@a2ui/web_core";
 import { EchoCameraStream } from "./camera/stream";
 import { EchoGallery } from "./gallery";
 import { EchoMap } from "./map";
-import { EchoTimer } from "./timer";
+import { EchoTimer } from "./wakes/timer";
 import { EchoWebVideo } from "./webvideo";
 
 export const ECHO_CATALOG = "urn:portos:echo:a2ui:catalog:v1";

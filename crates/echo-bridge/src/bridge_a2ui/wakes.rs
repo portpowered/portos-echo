@@ -105,8 +105,7 @@ fn tile(id: String, entry: &ScreenTimer) -> Component {
         },
         kind: Kind::Timer(Timer {
             label: Dynamic::Literal(entry.label.clone()),
-            // Millisecond epoch values for supported timestamps fit exactly in a JS number.
-            ends_at_ms: Dynamic::Literal(entry.ends_at_ms as f64),
+            ends_at_ms: Dynamic::Literal(serde_json::Number::from(entry.ends_at_ms).as_f64().unwrap_or_default()),
             action: Some(Action::Event(EventAction {
                 event: ActionEvent {
                     name: STOP.into(),

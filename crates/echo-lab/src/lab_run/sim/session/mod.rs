@@ -28,6 +28,21 @@ use serde_json::{Value, json};
 pub const FIRST: &str = super::m3::FIRST;
 pub const SECOND: &str = super::m3::SECOND;
 
+pub(in crate::lab_run) fn wake_driver<'a>(
+    options: &'a Options,
+    id: Option<&str>,
+) -> Option<Result<Box<dyn Driver + 'a>, String>> {
+    match id? {
+        wake::ID => Some(wake::RemoteWake::new(options).map(|driver| Box::new(driver) as _)),
+        wake_live::ID => Some(wake_live::RemoteLive::new(options).map(|driver| Box::new(driver) as _)),
+        timer::ID => Some(timer::DurableTimer::new(options).map(|driver| Box::new(driver) as _)),
+        id @ (in_session::ID | in_session::ALARM_ID) => {
+            Some(in_session::LoopJourney::new(options, id).map(|driver| Box::new(driver) as _))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Journey {
     Turns,
