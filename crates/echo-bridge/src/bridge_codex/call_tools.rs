@@ -378,7 +378,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         &mut self,
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
-    ) -> Result<crate::bridge_voice::WakeReply, Error> {
+    ) -> Result<crate::bridge_wake::WakeReply, Error> {
         self.wakes
             .deliver(async |wake| self.port.send_wake(wake, deadline, cancelled).await)
             .await

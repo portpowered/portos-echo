@@ -22,6 +22,11 @@ pub(crate) enum Settlement {
 
 pub(super) type Receipt = Box<dyn FnOnce(Wake, Settlement) + Send>;
 
+pub enum WakeReply {
+    None,
+    Prompt(Option<LoopCapture>),
+}
+
 /// The capture authority of one armed loop, revoked when the scheduler retires it.
 #[derive(Clone)]
 pub struct LoopCapture {
@@ -248,8 +253,8 @@ impl CallInbox {
     pub(crate) async fn deliver(
         &self,
         send: impl AsyncFnOnce(&Wake) -> Result<(), crate::Error>,
-    ) -> Result<crate::bridge_voice::WakeReply, crate::Error> {
-        use crate::{Error, bridge_voice::WakeReply};
+    ) -> Result<WakeReply, crate::Error> {
+        use crate::Error;
         let Some(mut pending) = self.take() else {
             return Ok(WakeReply::None);
         };

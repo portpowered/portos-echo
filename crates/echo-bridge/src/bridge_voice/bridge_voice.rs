@@ -44,11 +44,11 @@ mod voice_tools;
 mod voice_view;
 #[path = "recovery/voice_wait.rs"]
 mod voice_wait;
+pub use crate::bridge_wake::WakeReply;
 pub use voice_admission::{ServeNotice, ServeOptions, serve};
 pub use voice_config::Configured;
 pub use voice_entry::execute_process;
 pub use voice_host::{HostOptions, with_device};
-pub use voice_listen::wake::WakeReply;
 pub use voice_runtime::{RuntimeCompletion, RuntimeOptions, execute, execute_with_settings};
 pub use voice_session::{
     ConversationOptions, SessionNotice, SessionOptions, conversation, open_conversation, tool_conversation,

@@ -187,7 +187,12 @@ fn run<'a>(
                 port,
                 (options(None), Instant::now(), Some(session)),
                 pending(),
-                |notice| seen.observe(notice),
+                move |notice| {
+                    if matches!(notice, Notice::LoopMicOpened) {
+                        seen.opened.set(seen.opened.get() + 1);
+                    }
+                    Ok(())
+                },
             )),
     )
 }
@@ -235,15 +240,6 @@ struct Seen {
     stop: RefCell<Option<String>>,
 }
 
-impl Seen {
-    fn observe(&self, notice: Notice) -> Result<(), Error> {
-        if matches!(notice, Notice::LoopMicOpened) {
-            self.opened.set(self.opened.get() + 1);
-        }
-        Ok(())
-    }
-}
-
 struct TestVoice<'a> {
     inbox: CallInbox,
     media: mpsc::Receiver<MediaEvent>,
@@ -251,14 +247,14 @@ struct TestVoice<'a> {
     stop: Option<(ClientTool, Arc<()>, String)>,
 }
 
-impl VoicePort for TestVoice<'_> {
+impl<'a> VoicePort for TestVoice<'a> {
     fn bind_session(&mut self, run: Option<Arc<()>>) {
         self.inbox.bind_run(run);
     }
     fn wake_pending(&self) -> bool {
         self.inbox.pending()
     }
-    fn wake_ready(&self) -> impl Future<Output = ()> + use<> {
+    fn wake_ready(&self) -> impl Future<Output = ()> + use<'a> {
         self.inbox.ready()
     }
     async fn deliver_wake(
@@ -301,6 +297,8 @@ fn pump<F: Future>(mut work: Pin<&mut F>) {
 }
 
 fn start_reply<W: Future>(work: &mut Pin<Box<W>>, input: &mpsc::Sender<MediaEvent>, observer: &Observer) -> usize {
+    // The fake provider answers after the bridge has delivered the tick.
+    pump(work.as_mut());
     let stops = observer.commands().iter().filter(|cmd| **cmd == Command::Stop).count();
     input
         .try_send(MediaEvent::control(Event::ReplyDone {

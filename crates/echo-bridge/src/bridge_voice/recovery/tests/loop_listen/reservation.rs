@@ -57,18 +57,22 @@ async fn wake_loop_listen_window_and_stale_response() {
                         assert!(!work.await);
                     }
                     assert_eq!(opened.get(), 1);
-                    let uplink = VoiceInput::default();
-                    advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
-                    assert!(!source.retire_expired_loop_capture());
-                    advance(Duration::from_millis(1)).await;
-                    source.capture(Some(spoken_frame()), &uplink).unwrap();
-                    assert!(source.controller.microphone_finished());
-                    assert_eq!(uplink.0.get(), 0);
+                    window_expires(&mut source).await;
                     drop(lifetime);
                 }
             })
             .await;
     }
+}
+
+async fn window_expires(source: &mut Source) {
+    let uplink = VoiceInput::default();
+    advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
+    assert!(!source.retire_expired_loop_capture());
+    advance(Duration::from_millis(1)).await;
+    source.capture(Some(spoken_frame()), &uplink).unwrap();
+    assert!(source.controller.microphone_finished());
+    assert_eq!(uplink.0.get(), 0);
 }
 
 async fn acquire(
