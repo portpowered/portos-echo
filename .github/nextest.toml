@@ -17,6 +17,10 @@ retries = 0
 test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 1, grace-period = "0s" }
 
+# `cargo xtask test-budget` sums this report per crate (crate-budgets.toml, docs/adr/0055-crate-budgets.md).
+[profile.ci.junit]
+path = "junit.xml"
+
 [[profile.ci.overrides]]
 filter = '''
 package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)

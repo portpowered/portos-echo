@@ -29,8 +29,8 @@ check exists, the coordinator checks it by hand.
   `expect`,
   `panic!`, `todo!`, `dbg!` or `println!` outside tests and `xtask`. Functions of at most 60 lines.
 - **Shape:** files of at most 500 lines; at most 10 files per module directory, tests included; the crate set
-  equals the list in `lanes.toml`. Each crate stays within the Rust line caps in `crate-budgets.toml`
-  ([ADR 0055](../adr/0055-crate-budgets.md)).
+  equals the list in `lanes.toml`. Each crate stays within the Rust line and unit-test time caps in
+  `crate-budgets.toml` ([ADR 0055](../adr/0055-crate-budgets.md)).
 - **Layering:** `echo-contracts`, `echo-config` and `echo-screen-contract` have no network, hardware or
   async-runtime dependencies. `echo-wyoming`, `echo-audio` and `echo-live` never depend on `agent-*` or `mcp-*`.
   Port OS OAuth types live only in `echo-mcp-auth`; the ChatGPT sign-in runs only through the Codex app server.
