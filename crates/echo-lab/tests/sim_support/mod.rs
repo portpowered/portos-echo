@@ -212,6 +212,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            cli_owner::print_stderr_tails(&self.0);
+        }
         let _ = fs::remove_dir_all(&self.0);
     }
 }

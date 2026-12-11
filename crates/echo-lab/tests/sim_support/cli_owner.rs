@@ -49,6 +49,29 @@ pub fn selected(root: &Path, original: &str) -> String {
     target.to_str().unwrap().into()
 }
 
+/// The runner never publishes a bridge child's stderr; the selected adapter keeps it beside its
+/// receipt. A failing test prints each one's tail.
+pub fn print_stderr_tails(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root.join("owners")) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.extension().is_none_or(|extension| extension != "stderr") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+        let lines: Vec<_> = text.lines().collect();
+        let tail = &lines[lines.len().saturating_sub(40)..];
+        eprintln!(
+            "--- bridge child stderr {} (last {} of {} lines) ---\n{}",
+            path.display(),
+            tail.len(),
+            lines.len(),
+            tail.join("\n")
+        );
+    }
+}
+
 pub fn assert_closed(root: &Path) {
     let directory = root.join("owners");
     let mut count = 0;
