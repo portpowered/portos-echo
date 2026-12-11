@@ -37,7 +37,9 @@ pub(in crate::lab_run) fn wake_driver<'a>(
     match id? {
         wake::ID => Some(wake::RemoteWake::new(options).map(|driver| Box::new(driver) as _)),
         wake_live::ID => Some(wake_live::RemoteLive::new(options).map(|driver| Box::new(driver) as _)),
-        watch_file::ID => Some(watch_file::FileWatch::new(options).map(|driver| Box::new(driver) as _)),
+        id @ (watch_file::ID | watch_file::PARK_ID) => {
+            Some(watch_file::FileWatch::new(options, id).map(|driver| Box::new(driver) as _))
+        }
         timer::ID => Some(timer::DurableTimer::new(options).map(|driver| Box::new(driver) as _)),
         id @ (in_session::ID | in_session::ALARM_ID) => {
             Some(in_session::LoopJourney::new(options, id).map(|driver| Box::new(driver) as _))

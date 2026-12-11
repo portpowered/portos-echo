@@ -24,6 +24,14 @@ pub(super) async fn select_admission<L: EchoLink, R: AsyncRead + Unpin, W: Async
                 let wake = result?;
                 if wake.is_some() { connection::settle(events, muted, observe).await?; }
                 if wake.is_some() && *muted { continue; }
+                if wake.is_some()
+                    && let Some((voice, _)) = remote
+                    && voice.has_park()
+                    && voice.claim_park(None, crate::bridge_wake::park::By::WakeWord).is_none()
+                {
+                    client.end_run().await?;
+                    continue;
+                }
                 return Ok(wake.map(Admission::wake));
             }
             start = remote_admission::next(remote.map(|(endpoint, _)| endpoint), remote.is_some()) => start,

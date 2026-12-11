@@ -25,7 +25,10 @@ pub(super) fn listen_lapsed(
 ) -> Option<Result<bool, Error>> {
     match source.controller.wait_expired(wait, due, source.reply.voiced(), true) {
         Ok(SessionOutcome::Applied) => None,
-        Ok(SessionOutcome::WaitExpired) if wait == SessionWait::Listen => Some(Ok(false)),
+        Ok(SessionOutcome::WaitExpired) if wait == SessionWait::Listen => {
+            crate::bridge_wake::park::request(&source.controller);
+            Some(Ok(false))
+        }
         Ok(SessionOutcome::WaitExpired) => Some(Err(error(wait))),
         Err(error) => Some(Err(error)),
         _ => Some(Err(Error::Control)),

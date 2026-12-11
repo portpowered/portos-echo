@@ -57,6 +57,7 @@ pub(crate) struct OwnCamera {
     media: Option<MediaFiles>,
     /// The call's camera view settings, only while it may stream.
     vision: Option<echo_config::VisionConfig>,
+    screen_world: Option<std::sync::Arc<crate::bridge_world::Controller>>,
 }
 
 impl OwnCamera {
@@ -66,11 +67,17 @@ impl OwnCamera {
             endpoint,
             media: None,
             vision: None,
+            screen_world: None,
         }
     }
 
     pub(crate) fn with_media(mut self, media: MediaFiles) -> Self {
         self.media = Some(media);
+        self
+    }
+
+    pub(crate) fn with_screen_world(mut self, world: std::sync::Arc<crate::bridge_world::Controller>) -> Self {
+        self.screen_world = Some(world);
         self
     }
 
@@ -170,6 +177,9 @@ impl OwnCamera {
 
     /// Capture under the endpoint camera's rules and answer as Port OS would.
     pub(crate) async fn serve(&self, target: &str, payload: Value, trace: Option<&Trace>) -> ToolResult {
+        if super::MediaFence::new(trace).is_err() {
+            return refused("CAMERA_BUSY");
+        }
         if let Some((snapshot, sampled_at_ms)) = self.streamed(&payload, trace) {
             return self.answer(target, snapshot, sampled_at_ms, trace).await;
         }
@@ -234,6 +244,13 @@ impl OwnCamera {
 
 impl echo_screen_server::media::LatestFrame for OwnCamera {
     fn latest(&self) -> Option<Vec<u8>> {
+        if self
+            .screen_world
+            .as_ref()
+            .is_some_and(|world| world.camera_epoch().is_none())
+        {
+            return None;
+        }
         let frame = self.camera.streamed.newest(STREAMED_FRESH)?;
         let source = self.camera.source.as_ref()?;
         (source.shutter_now() == super::Shutter::Open).then(|| frame.jpeg.clone())
