@@ -182,8 +182,7 @@ impl Runtime {
         let camera = snapshot::observe(self.transport.camera.source.clone(), trace.clone());
         let observed = async { tokio::join!(status, camera).0 };
         self.transport.trace = trace;
-        // The pairing supervisor is large even when the Settings work is boxed.
-        // Allocate it before either task-local scope holds it by value.
+        // Box the pairing supervisor before the task-local scopes hold it by value.
         let pairing = Box::pin(self.supervise(work, current_grant));
         let supervised = commands::reminder_owner::scope(voice::CURRENT.scope(voice::Voice::default(), pairing));
         tokio::pin!(supervised);
