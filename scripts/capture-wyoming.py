@@ -104,18 +104,16 @@ class Session:
         self.stop_feed = threading.Event()
         self.feeder = None
     def stage(self):
+        """Run the pinned host in place; only its working folder is this session's own.
+        The host is the debug echo-bridge (377 MiB): a copy per session, read twice to hash,
+        took 1.1 s alone and 7 s beside the bridge T3 suite, inside the scenario deadline."""
         pinned = Path(subprocess.check_output(
             ["sh", str(ROOT / "scripts/hassmic-host.sh"), "path"], text=True,
             timeout=20).strip())
+        if pinned.resolve() == Path("/mnt") or Path("/mnt") in pinned.resolve().parents:
+            raise RuntimeError("host requires Linux storage")
         self.staged = tempfile.TemporaryDirectory(prefix="hassmic-exec-", dir="/tmp")
-        folder = Path(self.staged.name).resolve()
-        if folder == Path("/mnt") or Path("/mnt") in folder.parents:
-            raise RuntimeError("stage requires Linux storage")
-        binary = folder / "hassmic-host"
-        shutil.copy2(pinned, binary)
-        if hashlib.sha256(binary.read_bytes()).digest() != hashlib.sha256(pinned.read_bytes()).digest():
-            raise RuntimeError("stage hash mismatch")
-        return binary
+        return pinned
     def mark(self, name, at=None):
         self.marks.append((name, (time.monotonic() if at is None else at) - self.started))
     def timeline(self):
@@ -169,11 +167,11 @@ class Session:
             self.feeder = threading.Thread(target=self.feed, daemon=True)
             self.feeder.start()
             binary = self.stage()
-            self.mark(f"staged({binary.stat().st_size >> 20}MiB)")
+            self.mark("staged")
             self.proc = subprocess.Popen(
                 [str(binary), "-P", "wyoming",
                  "-D", "-p", str(port), "-n", "Capture Echo"],
-                cwd=binary.parent, env=env, stdout=subprocess.DEVNULL,
+                cwd=self.staged.name, env=env, stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE, start_new_session=True, preexec_fn=parent_death_guard())
             self.mark("spawned")
             while self.sock is None:
