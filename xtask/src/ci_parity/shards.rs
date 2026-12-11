@@ -141,6 +141,11 @@ pub(super) const CHANGES: &str = "  changes:
 ";
 const FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.code != 'false'\n";
 const ARMV7_FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.armv7 != 'false'\n";
+// The warm host build runs only on main, which saves its cache; elsewhere the setup action would idle.
+const WARM_HOST: &str =
+    "    needs: [changes]\n    if: needs.changes.outputs.code != 'false' && github.ref == 'refs/heads/main'\n";
+// Host jobs wait for main's warm build, whatever its result, and start with `changes` everywhere else.
+const AFTER_WARM_HOST: &str = "    needs: [changes, warm-embedded-host]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n";
 
 // Every gate job starts at once: with the short gates in one job, the first wave fits the runners.
 pub(super) fn deferral(name: &str) -> &'static str {
@@ -179,9 +184,10 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
     });
     let needs = match id {
         "test-unit-rust" | "test-unit-screen" | "test-sim-suites" | "test-sim-host" | "build-host-workspace" => {
-            "    needs: [warm-embedded-host]\n"
+            AFTER_WARM_HOST
         }
-        "warm-embedded-host" | "test-echo-install-parts" => FILTERED,
+        "warm-embedded-host" => WARM_HOST,
+        "test-echo-install-parts" => FILTERED,
         "warm-embedded-armv7" => ARMV7_FILTERED,
         _ => "",
     };

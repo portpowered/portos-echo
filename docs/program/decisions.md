@@ -22,6 +22,9 @@ one after the other. `test-contract` and `test-concurrency` leave CI: `test-unit
 run, with the same features, and the Make targets stay for local use. A PR run drops from 24 jobs to 15, so no gate
 waits for `build-host-workspace` any more, and each merged job no longer pays its own runner start, checkout and
 setup (30 to 60 s each, PR run 48711391816). The required check names in `branch-protection.md` change with it.
+The warm host build now runs only on main, the one branch that saves its cache; on a pull request it only
+idled, and its runner start held up every host job by about 30 s. The host jobs need `changes` and the warm build,
+and run whatever the warm build's result.
 
 On 2026-12-10 the coordinator changed how CI's two embedded build caches are kept, within the owner's CI speed
 lane ("caches that actually hit"). Main now saves one entry per commit. Every job restores the newest entry with

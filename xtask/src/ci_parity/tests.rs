@@ -126,7 +126,9 @@ fn sim_gates_run_their_whole_make_target_in_one_job() {
         (suites, "-k test-sim-suites", "-k test-sim-suites || true"),
         (suites, "        run: sh scripts/screen-chromium.sh\n", ""),
         (suites, "name: e2e-captions-evidence-", "name: other-evidence-"),
-        (suites, "needs: [warm-embedded-host]", "needs: [changes]"),
+        (suites, "needs: [changes, warm-embedded-host]", "needs: [changes]"),
+        (suites, "${{ !cancelled() && ", "${{ "),
+        (suites, "    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n", ""),
         (host, "run: make test-sim-host", "run: make test-sim-host || true"),
         (host, "    timeout-minutes: 20\n", "    timeout-minutes: 15\n"),
     ] {
@@ -452,7 +454,19 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
     }
     let skip = "needs.changes.outputs.code != 'false'";
     let [host, armv7] = shards::warm_builds().map(|(_, block)| block);
-    let code_jobs = [host, shards::part("test-echo-install-parts"), gate_job("lint-rust")];
+    // Only main runs the warm host build, which saves its cache; a pull request's would idle.
+    let main_only = " && github.ref == 'refs/heads/main'";
+    assert!(evaluate(&makefile, &workflow.replace(&host, &host.replace(main_only, ""))).is_err());
+    let code_jobs = [
+        host,
+        shards::part("test-echo-install-parts"),
+        shards::part("test-unit-rust"),
+        shards::part("test-unit-screen"),
+        shards::part("build-host-workspace"),
+        shards::single("test-sim-suites").unwrap(),
+        shards::single("test-sim-host").unwrap(),
+        gate_job("lint-rust"),
+    ];
     for block in &code_jobs {
         assert!(block.contains(skip), "{block}");
         assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());

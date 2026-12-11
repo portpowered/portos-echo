@@ -45,7 +45,7 @@ jobs:
   warm-embedded-host:
     name: Warm embedded host build
     needs: [changes]
-    if: needs.changes.outputs.code != 'false'
+    if: needs.changes.outputs.code != 'false' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -86,7 +86,8 @@ jobs:
           retention-days: 1
   test-unit-rust:
     name: test-unit-rust
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -103,7 +104,8 @@ jobs:
         run: make test-unit-rust
   test-unit-screen:
     name: test-unit-screen
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -169,7 +171,8 @@ jobs:
           if-no-files-found: error
   build-host-workspace:
     name: build-host-workspace
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -250,7 +253,8 @@ jobs:
         run: test '${{ needs.test-unit-rust.result }}' = success && test '${{ needs.test-unit-screen.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
   test-sim-suites:
     name: test-sim-suites
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -300,7 +304,8 @@ jobs:
           if-no-files-found: error
   test-sim-host:
     name: test-sim-host
-    needs: [warm-embedded-host]
+    needs: [changes, warm-embedded-host]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
