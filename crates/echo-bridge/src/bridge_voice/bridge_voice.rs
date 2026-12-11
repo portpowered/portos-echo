@@ -21,7 +21,7 @@ mod tool_ledger;
 mod tool_policy;
 mod voice_admission;
 #[cfg(test)]
-pub(crate) use voice_admission::endpoint_fixture;
+pub(crate) use voice_admission::{endpoint_fixture, timer_generation_fixture};
 #[path = "controls/voice_config.rs"]
 mod voice_config;
 #[cfg(test)]

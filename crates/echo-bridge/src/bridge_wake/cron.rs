@@ -16,7 +16,7 @@ mod session_watch;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::quiet_timer_fixture;
+pub(crate) use tests::{fixture_at as timer_fixture_at, quiet_timer_fixture};
 #[cfg(test)]
 #[path = "cron/tests/delivery.rs"]
 mod delivery_tests;
