@@ -140,7 +140,7 @@ fn assert_pending<F: Future>(future: Pin<&mut F>) {
 
 fn mic_start(voice: &Voice, lease: watch::Receiver<()>) -> impl Future<Output = Reply> + '_ {
     voice.observe(&ServeNotice::Ready).unwrap();
-    voice.start_for_screen(
+    voice.submit(
         StartSession {
             initial_text: None,
             listen: true,
@@ -148,7 +148,9 @@ fn mic_start(voice: &Voice, lease: watch::Receiver<()>) -> impl Future<Output = 
             context: None,
             when_active: WhenActive::Deliver,
         },
+        Instant::now(),
         lease,
+        (Some(crate::bridge_endpoint::voice::SCREEN_START_WINDOW), None),
     )
 }
 

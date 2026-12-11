@@ -1,4 +1,6 @@
 //! Keep capture and the run owned while a settled reply waits for activity.
+#[path = "voice_listen/wake.rs"]
+mod wake;
 use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
 use crate::bridge_speaker::Speaker;
 use echo_core_api::{ReplyFrame, SessionOutcome, SessionTurnEvent, SessionWait};
@@ -183,7 +185,7 @@ async fn after_reply<L: EchoLink>(
             return Ok(false);
         }
     }
-    if !followup && !source.controller.dispatch_waiting() && !port.connect_waiting() {
+    if !followup && !source.controller.dispatch_waiting() && !port.connect_waiting() && !port.wake_pending() {
         return Ok(false);
     }
     source.controller.listen_after_reply(window(source, options)?)?;
@@ -334,14 +336,14 @@ async fn listen<E: LinkEvents>(
         // A granted extension moves the deadline; a requested end closes now.
         let idle = source.controller.idle_deadline().ok_or(Error::Input)?;
         let delegated = source.controller.dispatch_waiting();
-        let (mut deadline, mut expiry) = super::voice_wait::listening(source, idle);
-        if holding && expiry == SessionWait::Listen {
-            (deadline, expiry) = (source.controller.run_ceiling(), SessionWait::Ceiling);
-        }
-        if source.controller.ending() || (!followup && !delegated && !holding) {
+        let (deadline, expiry) = listen_deadline(source, idle, holding);
+        let wake_boundary = wake::at_boundary(source);
+        let listening = followup || delegated || holding || (wake_boundary && port.wake_pending());
+        if source.controller.ending() || !listening {
             return Ok(false);
         }
-        tokio::select! {
+        let wake_ready = port.wake_ready();
+        let wake = tokio::select! {
             biased;
             () = cancelled.as_mut() => return Err(Error::Control),
             () = crate::bridge_endpoint::voice::ending() => {
@@ -354,15 +356,30 @@ async fn listen<E: LinkEvents>(
             () = crate::bridge_settings::settings_restart::requested(), if !source.controller.dispatch_in_flight() => return Ok(false),
             () = until(deadline) => {
                 if let Some(expiry) = super::voice_wait::listen_lapsed(source, deadline, expiry) { return expiry; }
+                false
             },
             result = listening_step((events, microphone), port, source, &mut turn_started, observe) => {
                 if result? { return Ok(true); }
+                false
             },
+            () = wake_ready, if wake_boundary => true,
             // Keep the same clock owner across replies. Acknowledge only after
             // due idle expiry, cancellation and ready capture/control work.
-            () = clock_step(drain) => {},
+            () = clock_step(drain) => false,
+        };
+        if wake && wake::deliver(port, source, cancelled.as_mut()).await? {
+            return Ok(true);
         }
         tokio::task::yield_now().await;
+    }
+}
+
+fn listen_deadline(source: &Source, idle: Instant, holding: bool) -> (Option<Instant>, SessionWait) {
+    let (deadline, expiry) = super::voice_wait::listening(source, idle);
+    if holding && expiry == SessionWait::Listen {
+        (source.controller.run_ceiling(), SessionWait::Ceiling)
+    } else {
+        (deadline, expiry)
     }
 }
 

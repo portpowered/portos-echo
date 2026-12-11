@@ -3,7 +3,6 @@ use crate::bridge_trace::Trace;
 use echo_contracts::secret::Secret;
 use echo_screen_contract::a2ui::ActionReport;
 use serde_json::{Value, json};
-
 const BASIC: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"; // lint-rules: allow-literal A2UI basic catalog identifier, never fetched
 const PICTURE: &str = "https://images.e2e.test/panda-1.png"; // lint-rules: allow-literal synthetic image URL, never fetched
 
@@ -386,10 +385,10 @@ async fn an_action_goes_to_a_bound_call_and_is_refused_with_no_call_or_voice() {
         .await;
     let taken = inbox.recv().await;
     assert_eq!(
-        taken.text,
+        taken.wake.text,
         r#"Screen action next_step on surface recipe. Context: {"from":1}. Screen data: {"title":"Red pandas"}"#
     );
-    inbox.delivered(&taken);
+    taken.settle(crate::bridge_wake::Settlement::Delivered);
     world.a2ui.received(action("next_step", "gone", &json!({}))).await;
     world.a2ui.received(action("next_step", "recipe", &json!({}))).await;
     inbox.bind(false);
@@ -478,8 +477,9 @@ async fn a_refused_embed_reaches_only_the_running_call() {
     world.a2ui.received(refused("other")).await;
     world.a2ui.received(refused("video")).await;
     let note = inbox.recv().await;
-    assert!(note.text.starts_with("Screen note EMBED_REFUSED on surface video:"));
-    inbox.delivered(&note);
+    let prefix = "Screen note EMBED_REFUSED on surface video:";
+    assert!(note.wake.text.starts_with(prefix));
+    note.settle(crate::bridge_wake::Settlement::Delivered);
     inbox.bind(false);
     assert_eq!(
         world.rows("a2ui.action"),
@@ -494,7 +494,7 @@ async fn a_refused_embed_reaches_only_the_running_call() {
             .all(|row| row["report"] == "embed_refused")
     );
 }
-
 mod placement;
 mod recipes;
+mod route_witness;
 mod scroll;
