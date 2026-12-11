@@ -123,10 +123,13 @@ async fn prompted_cli(json: bool) -> Result {
     let instruction = lines.next_line().await?.ok_or("missing instruction")?;
     assert_public(&instruction);
     assert!(instruction.contains("Say Computer near the Echo."));
-    fs::write(
-        fixture.0.join("confirm-evidence"),
-        "wake=confirmed\nlink=connected\nrun=started\n",
-    )?;
+    // The CLI keeps polling confirm-check and each poll's fake adb reads this
+    // file. fs::write truncates it first, so a poll could read it empty and
+    // refuse the wake: write a sibling and rename it over instead.
+    let evidence = fixture.0.join("confirm-evidence");
+    let next = evidence.with_extension("next");
+    fs::write(&next, "wake=confirmed\nlink=connected\nrun=started\n")?;
+    fs::rename(next, evidence)?;
     let result = lines.next_line().await?.ok_or("missing result")?;
     assert_public(&result);
     if json {
