@@ -25,8 +25,8 @@ pub(super) async fn body(
         };
         bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
     }
-    let width = source.match_width();
-    let mut receipt = Receipt::new(utf8_prefix(&bytes), secrets, width);
+    let width = source.minimum_match();
+    let mut receipt = Receipt::new(utf8_prefix(&bytes), secrets, width, bytes.len() == limit);
     let Some(found) = source.matches(&receipt.needles(width)).await else {
         // An early response or a concurrent file change can leave the sent bytes unverified.
         return Ok(String::new());
@@ -34,7 +34,7 @@ pub(super) async fn body(
     let reflected: Vec<_> = receipt
         .candidates
         .iter()
-        .filter(|candidate| candidate.windows(width).any(|word| found.contains(word)))
+        .filter(|candidate| candidate.spellings.iter().any(|bytes| found.contains(bytes.as_slice())))
         .map(|candidate| candidate.span.clone())
         .collect();
     for span in reflected {
@@ -49,27 +49,33 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn text(span: Range<usize>, text: &str) -> Self {
+    fn text(span: Range<usize>, text: &str, truncated: bool) -> Self {
         let mut spellings = vec![text.as_bytes().to_vec()];
         if !text.is_ascii()
             && let Some(bytes) = text.chars().map(|ch| u8::try_from(u32::from(ch)).ok()).collect()
         {
             spellings.push(bytes);
         }
-        for token in text.split(|ch: char| !(ch.is_ascii_alphanumeric() || "+/-_".contains(ch))) {
-            if let Ok(bytes) = hex::decode(&token[..token.len() & !1]) {
+        // Match complete words in prose as well as complete values (e.g. "echo: <bytes>").
+        spellings.extend(
+            text.split_whitespace()
+                .filter(|word| *word != text)
+                .map(|word| word.as_bytes().to_vec()),
+        );
+        let mut tokens = text
+            .split(|ch: char| !(ch.is_ascii_alphanumeric() || "+/-_".contains(ch)))
+            .peekable();
+        while let Some(token) = tokens.next() {
+            let partial = truncated && tokens.peek().is_none();
+            let hex_len = if partial { token.len() & !1 } else { token.len() };
+            if let Ok(bytes) = hex::decode(&token[..hex_len]) {
                 spellings.push(bytes);
             }
-            // An encoded reflection may continue beyond the response lookahead.
-            if let Some(bytes) = decode_base64(token) {
+            if let Some(bytes) = decode_base64(token, partial) {
                 spellings.push(bytes);
             }
         }
         Self { span, spellings }
-    }
-
-    fn windows(&self, width: usize) -> impl Iterator<Item = &[u8]> {
-        self.spellings.iter().flat_map(move |bytes| bytes.windows(width))
     }
 }
 
@@ -80,7 +86,7 @@ struct Receipt<'a> {
 }
 
 impl<'a> Receipt<'a> {
-    fn new(text: &'a str, secrets: &[String], width: usize) -> Self {
+    fn new(text: &'a str, secrets: &[String], width: usize, truncated: bool) -> Self {
         let end = text.floor_char_boundary(BODY_LIMIT.min(text.len()));
         let mut receipt = Self {
             text,
@@ -93,14 +99,14 @@ impl<'a> Receipt<'a> {
             }
         }
         if text.trim_start().starts_with(['{', '[', '"']) {
-            receipt.collect_json(secrets, width);
+            receipt.collect_json(secrets, width, truncated);
         } else if width != 0 {
-            receipt.candidates.push(Candidate::text(0..end, text));
+            receipt.candidates.push(Candidate::text(0..end, text, truncated));
         }
         receipt
     }
 
-    fn collect_json(&mut self, secrets: &[String], width: usize) {
+    fn collect_json(&mut self, secrets: &[String], width: usize, truncated: bool) {
         let mut offset = 0;
         while let Some(next) = self.text[offset..].find(['"', '[']) {
             let start = offset + next + 1;
@@ -114,7 +120,8 @@ impl<'a> Receipt<'a> {
                 match decode_string(&rest[..len]) {
                     Some(decoded) if !secrets.iter().any(|secret| decoded.contains(secret)) => {
                         if width != 0 {
-                            self.candidates.push(Candidate::text(span, &decoded));
+                            self.candidates
+                                .push(Candidate::text(span, &decoded, truncated && len == rest.len()));
                         }
                     }
                     _ => self.hide(span),
@@ -137,7 +144,8 @@ impl<'a> Receipt<'a> {
     fn needles(&self, width: usize) -> HashSet<&[u8]> {
         self.candidates
             .iter()
-            .flat_map(|candidate| candidate.windows(width))
+            .flat_map(|candidate| candidate.spellings.iter().map(Vec::as_slice))
+            .filter(|bytes| bytes.len() >= width)
             .collect()
     }
 
@@ -161,14 +169,21 @@ fn utf8_prefix(bytes: &[u8]) -> &str {
     }
 }
 
-fn decode_base64(token: &str) -> Option<Vec<u8>> {
+fn decode_base64(token: &str, partial: bool) -> Option<Vec<u8>> {
     let decode = |token| {
         STANDARD_NO_PAD
             .decode(token)
             .or_else(|_| URL_SAFE_NO_PAD.decode(token))
             .ok()
     };
-    decode(token).or_else(|| decode(&token[..token.len() / 4 * 4]))
+    decode(token).or_else(|| {
+        // A token cut by the lookahead may end in an unfinished base64 group.
+        if partial {
+            decode(&token[..token.len() / 4 * 4])
+        } else {
+            None
+        }
+    })
 }
 
 fn string_end(text: &str) -> usize {
@@ -222,17 +237,20 @@ fn byte_array(text: &str) -> Option<(usize, Vec<u8>)> {
 fn upload_file_receipt_boundary() {
     let secrets = ["fixture-secret".into()];
     let exact = "x".repeat(BODY_LIMIT);
-    assert_eq!(Receipt::new(&exact, &secrets, 0).render(), exact);
+    assert_eq!(Receipt::new(&exact, &secrets, 0, false).render(), exact);
     let prefix = "x".repeat(BODY_LIMIT - 5);
     assert_eq!(
-        Receipt::new(&format!("{prefix}fixture-secret"), &secrets, 0).render(),
+        Receipt::new(&format!("{prefix}fixture-secret"), &secrets, 0, false).render(),
         prefix
     );
     assert_eq!(
-        Receipt::new(&format!("{prefix}日本"), &[], 0).render(),
+        Receipt::new(&format!("{prefix}日本"), &[], 0, false).render(),
         format!("{prefix}日")
     );
     let prefix = " ".repeat(BODY_LIMIT - 5);
     let escaped = format!(r#"{prefix}"f\u0069xture-secret""#);
-    assert_eq!(Receipt::new(&escaped, &secrets, 0).render(), format!("{prefix}\""));
+    assert_eq!(
+        Receipt::new(&escaped, &secrets, 0, false).render(),
+        format!("{prefix}\"")
+    );
 }

@@ -6,7 +6,7 @@ use reqwest::{Body, multipart::Part};
 use rustix::fs::{self, Mode, OFlags};
 use sha2::{Digest as _, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     path::{Component, Path},
 };
@@ -95,36 +95,52 @@ fn upload_body(file: std::fs::File, length: u64) -> Result<(Body, Source), ToolE
 }
 
 impl Source {
-    pub(super) fn match_width(&self) -> usize {
+    pub(super) fn minimum_match(&self) -> usize {
         usize::try_from(self.length).unwrap_or(usize::MAX).min(MATCH_BYTES)
     }
 
     /// Use the admitted descriptor and verify the bytes against the finished upload stream.
     pub(super) async fn matches<'a>(&mut self, pending: &HashSet<&'a [u8]>) -> Option<HashSet<&'a [u8]>> {
-        if pending.is_empty() {
+        let Some(longest) = pending.iter().map(|bytes| bytes.len()).max() else {
             return Some(HashSet::new());
+        };
+        let width = self.minimum_match();
+        let mut by_prefix: HashMap<&[u8], Vec<&[u8]>> = HashMap::new();
+        for &needle in pending {
+            by_prefix.entry(&needle[..width]).or_default().push(needle);
         }
         let digest = self.digest.try_recv().ok()?;
         self.file.rewind().await.ok()?;
         let mut hash = Sha256::new();
-        let mut buffer = vec![0; CHUNK_BYTES + MATCH_BYTES - 1];
+        let overlap = longest - 1;
+        let mut buffer = vec![0; CHUNK_BYTES + overlap];
         let mut carry = 0;
         let mut remaining = self.length;
         let mut found = HashSet::new();
-        let width = self.match_width();
         while remaining != 0 {
             let read = chunk_len(remaining);
             let end = carry + read;
             self.file.read_exact(&mut buffer[carry..end]).await.ok()?;
             hash.update(&buffer[carry..end]);
-            found.extend(
-                buffer[..end]
-                    .windows(width)
-                    .filter_map(|word| pending.get(word).copied()),
-            );
-            carry = end.min(width - 1);
-            buffer.copy_within(end - carry..end, 0);
             remaining -= read as u64;
+            // Keep starts that may need bytes from the next read to match a full candidate.
+            let starts = if remaining == 0 {
+                end
+            } else {
+                end.saturating_sub(overlap)
+            };
+            for (start, prefix) in buffer[..end].windows(width).take(starts).enumerate() {
+                if let Some(needles) = by_prefix.get(prefix) {
+                    found.extend(
+                        needles
+                            .iter()
+                            .copied()
+                            .filter(|needle| buffer[start..end].starts_with(needle)),
+                    );
+                }
+            }
+            carry = end - starts;
+            buffer.copy_within(starts..end, 0);
         }
         (hash.finalize()[..] == digest.expose()[..]).then_some(found)
     }

@@ -110,7 +110,7 @@ impl Runner {
     }
 }
 
-fn assert_part(observed: &Observed, field: &str, file: &Path, mime: &str, header: Option<&str>) {
+fn assert_part(observed: &Observed, field: &str, file: &Path, mime: &str, header: Option<&str>, bytes: &[u8]) {
     assert_eq!(observed.method, "POST");
     assert_eq!(observed.uri.path_and_query().unwrap().as_str(), TARGET);
     let found = observed
@@ -127,7 +127,7 @@ fn assert_part(observed: &Observed, field: &str, file: &Path, mime: &str, header
         file.file_name().unwrap().to_str().unwrap()
     );
     let close = format!("\r\n--{boundary}--\r\n");
-    assert_eq!(observed.body, [part.as_bytes(), BYTES, close.as_bytes()].concat());
+    assert_eq!(observed.body, [part.as_bytes(), bytes, close.as_bytes()].concat());
 }
 
 fn receipt(status: u16, body: &str) -> (bool, String) {
@@ -165,6 +165,7 @@ async fn uploads_multipart_with_headers() {
         &photo.file,
         "image/jpeg",
         Some(HEADER),
+        BYTES,
     );
     assert_eq!(peer.connections.load(Ordering::SeqCst), 1);
     assert!(peer.requests.try_recv().is_err());
@@ -175,24 +176,34 @@ async fn uploads_multipart_with_headers() {
 
 #[tokio::test]
 async fn upload_file_workspace() {
-    let mut peer = Peer::start(Reply::Complete(StatusCode::NO_CONTENT, Body::empty(), None)).await;
-    let mut runner = Runner::new(Some(peer.ca.clone())).await;
-    let file = runner.workspace();
-    let result = runner
-        .call(json!({"path":"workspace/fixture.bin","upload_url":format!("{}{}", peer.origin, TARGET),"field":"asset"}))
-        .await;
-    assert_eq!(result, receipt(204, ""));
-    assert_part(
-        &peer.requests.try_recv().unwrap(),
-        "asset",
-        &file,
-        "application/octet-stream",
-        None,
-    );
-    assert_eq!(peer.connections.load(Ordering::SeqCst), 1);
-    assert!(peer.requests.try_recv().is_err());
+    let mut overlap = vec![b'.'; 48];
+    overlap.extend_from_slice(b"download");
+    let state = r#"{"state":"uploaded"}"#;
+    for (status, response, bytes) in [
+        (StatusCode::NO_CONTENT, "", BYTES),
+        (StatusCode::CREATED, state, overlap.as_slice()),
+    ] {
+        let mut peer = Peer::start(Reply::Complete(status, Body::from(response), None)).await;
+        let mut runner = Runner::new(Some(peer.ca.clone())).await;
+        let file = runner.workspace();
+        std::fs::write(&file, bytes).unwrap();
+        let result = runner
+            .call(json!({"path":"workspace/fixture.bin","upload_url":format!("{}{}", peer.origin, TARGET),"field":"asset"}))
+            .await;
+        assert_eq!(result, receipt(status.as_u16(), response));
+        assert_part(
+            &peer.requests.try_recv().unwrap(),
+            "asset",
+            &file,
+            "application/octet-stream",
+            None,
+            bytes,
+        );
+        assert_eq!(peer.connections.load(Ordering::SeqCst), 1);
+        assert!(peer.requests.try_recv().is_err());
+    }
     output(
-        "POSTs=1 parts=1 field=asset basename=fixture.bin MIME=application/octet-stream bytes=4 custom_headers=0 status=204 body_bytes=0",
+        "POSTs=1 parts=1 field=asset basename=fixture.bin MIME=application/octet-stream custom_headers=0 each; bytes=4 status=204 body_bytes=0; bytes=56 status=201 body.state=uploaded with source overlap=load",
     );
 }
 
@@ -333,8 +344,8 @@ async fn trace_has_no_url() {
     let reflected = r#"{"path":"\/fixture-upload","query":"fixture-\u0071uery",
         "header":"fixture-\u0068eader","literal":"fixture-header","raw":"Z7mQ","encoded":"data:image/jpeg;base64,WjdtUQ==",
         "hex":"5a376d51","bytes":[90, 55, 109, 81],"kept":"ok""#;
-    let late =
-        json!({"late":format!("echo: {LATE}"), "late_b64":encoded, "late_hex":hex, "late_array":LATE.as_bytes()});
+    let late = json!({"late":format!("echo: {LATE}"), "late_b64":encoded, "late_hex":hex,
+        "late_array":&fixture[OFFSET - 1..]});
     let reflected = format!("{reflected},{}", &late.to_string()[1..]);
     let mut peer = Peer::start(Reply::Complete(StatusCode::CREATED, Body::from(reflected), None)).await;
     let mut runner = Runner::new(Some(peer.ca.clone())).await;
