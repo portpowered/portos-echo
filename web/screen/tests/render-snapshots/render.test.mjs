@@ -235,6 +235,8 @@ test("render: idle to speaking glides from any point of the idle loop, five time
     const page = await openScreen(t, { pack: { id, dir, manifest } });
     const runs = await glideRuns(page, emit, hold);
     for (const run of runs) {
+        // The new clip eases in while the old one fades out above it.
+        assert.equal(run.glides, 2, JSON.stringify(run));
         assert.ok(run.jump <= 24, `centroid jumped ${JSON.stringify(run)}`);
         assert.equal(run.ended, "speaking.webm", JSON.stringify(run));
     }

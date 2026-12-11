@@ -147,29 +147,72 @@ export const emit = (page, state) =>
         JSON.stringify({ seq: ++seq, state }),
     );
 
-// Wait until `clip` owns the stage, finish any glide, then hold one frame.
-export async function hold(page, clip, frame = 0) {
-    await page.waitForFunction(
+// Stop `clip` where it is revealed, and its glide with it. The page plays a
+// shown clip on in real time and replays an ended loop in a new element
+// (src/packs/media.ts), so a test that waits for a clip and then pauses it
+// can find it ended, pause and seek that element while the replay takes its
+// place, and photograph the replay at whatever frame it reached: on a busy
+// runner the speaking face was shot with its mouth shut (2026-12-11). A
+// mutation observer runs in the very task that reveals the clip, before a
+// frame is drawn or the clip can end; a clip already shown is stopped now
+// unless it has ended, in which case its replay is stopped instead.
+export function freeze(page, clip) {
+    return page.evaluate((clip) => {
+        const stop = (video) => {
+            if (
+                !video.matches(".pack-stage video") ||
+                video.hidden ||
+                "leaving" in video.dataset ||
+                !video.dataset.clip ||
+                !new URL(video.dataset.clip).pathname.endsWith(`/${clip}`) ||
+                video.ended
+            )
+                return;
+            video.pause();
+            for (const node of video.parentElement.children)
+                for (const animation of node.getAnimations()) animation.pause();
+        };
+        window.freezer?.disconnect();
+        window.freezer = new MutationObserver((records) => {
+            for (const { target } of records) stop(target);
+        });
+        window.freezer.observe(document.body, {
+            subtree: true,
+            attributeFilter: ["hidden"],
+        });
+        for (const video of document.querySelectorAll("video")) stop(video);
+    }, clip);
+}
+
+// The shown, stopped element of `clip`: one that is paused before its end
+// never ends, so no replay can take its place.
+export function frozen(page, clip) {
+    return page.waitForFunction(
         (clip) =>
             [
                 ...document.querySelectorAll(
                     ".pack-stage video:not([hidden]):not([data-leaving])",
                 ),
-            ].some(
+            ].find(
                 (video) =>
                     new URL(video.dataset.clip).pathname.endsWith(`/${clip}`) &&
-                    video.readyState >= 2,
+                    video.readyState >= 2 &&
+                    video.paused &&
+                    !video.ended,
             ),
         clip,
     );
-    await page.evaluate(
-        async (time) => {
+}
+
+// Wait until `clip` owns the stage, finish any glide, then hold one frame.
+export async function hold(page, clip, frame = 0) {
+    await freeze(page, clip);
+    const video = await frozen(page, clip);
+    await video.evaluate(
+        async (video, time) => {
+            window.freezer.disconnect();
             for (const animation of document.getAnimations())
                 animation.finish();
-            const video = document.querySelector(
-                ".pack-stage video:not([hidden]):not([data-leaving])",
-            );
-            video.pause();
             await new Promise((resolve) => {
                 video.addEventListener("seeked", resolve, { once: true });
                 video.currentTime = time;
@@ -179,6 +222,7 @@ export async function hold(page, clip, frame = 0) {
         },
         (frame + 0.5) / 30,
     );
+    await video.dispose();
 }
 
 // Bounding boxes, in CSS px, of the bright face pixels of the shown frame:
