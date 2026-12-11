@@ -347,8 +347,8 @@ export async function provider(t, remoteBinary) {
         assert.deepEqual(failures, [], "the provider saw only scripted turns");
     });
 
-    async function live() {
-        await waitFor(() => calls.length > 0);
+    async function live(count = 1) {
+        await waitFor(() => calls.length >= count);
         const call = calls.at(-1);
         await call.ready;
         return call.sideband.promise;
@@ -371,8 +371,8 @@ export async function provider(t, remoteBinary) {
             };
         },
         /** Resolves when the latest Live call has media and its sideband. */
-        async connected() {
-            await live();
+        async connected(count) {
+            await live(count);
         },
         /** The function tools the runner offered its model, last turn. */
         tools: () => tools,

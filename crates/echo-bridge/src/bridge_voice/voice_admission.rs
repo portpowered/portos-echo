@@ -189,6 +189,7 @@ where
         let stopped = std::cell::Cell::new(false);
         let killed = std::cell::Cell::new(false);
         let lease = admission.remote.as_ref().map(|remote| remote.lease.clone());
+        let opening_park = endpoint.is_some_and(Voice::park_opening);
         let result = Box::pin(serve_admitted(
             (client, &mut events, admission),
             io,
@@ -208,7 +209,7 @@ where
             client,
             io,
             result,
-            (killed.get(), stopped.get()),
+            (killed.get(), stopped.get(), opening_park),
             endpoint,
             &mut gate,
             &mut publish,
@@ -311,24 +312,22 @@ where
         tools.budget.check_call()?;
         tools.offer_screen().await;
     }
-    observe(ServeNotice::Listening)?;
-    if !crate::bridge_endpoint::remote_start::remote() {
-        super::earcon::start()?;
-    }
+    announce_admission(observe)?;
     let deadline = Instant::now()
         .checked_add(options.connect_timeout)
         .ok_or(Error::Input)?;
     let mut setup_observer = |notice| observe(ServeNotice::Session(notice));
     let (mut media, instructions) = tokio::select! {
         biased;
-        () = cancelled.as_mut() => return Err(Error::Control),
-        () = crate::bridge_endpoint::voice::ending() => return Err(Error::Control),
+        () = cancelled.as_mut() => Err(Error::Control),
+        () = crate::bridge_endpoint::voice::ending() => Err(Error::Control),
         result = super::earcon::negotiating(device.1, super::earcon::capture_during(&mut device.2, async {
             let instructions = admitted_instructions(&options.call, tools.as_deref(), clock, &mut trace)?;
             let media = timeout_at(deadline, peer()).await.map_err(|_| Error::Deadline)??;
             Ok::<_, Error>((media, instructions))
-        }), &mut setup_observer) => result?,
-    };
+        }), &mut setup_observer) => result,
+    }
+    .inspect_err(|_| crate::bridge_wake::park::resume_failed())?;
     super::voice_session::peer_created(&mut media, &mut trace).await?;
     let options_call = options.conversation((&instructions.0, &instructions.1), deadline);
     let mut observer = |notice| {
@@ -362,6 +361,14 @@ where
     Box::pin(super::call_audio::around(link, config, trace, Box::pin(call)))
         .await
         .map(|_| ())
+}
+
+fn announce_admission(observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>) -> Result<(), Error> {
+    observe(ServeNotice::Listening)?;
+    if !crate::bridge_endpoint::remote_start::remote() {
+        super::earcon::start()?;
+    }
+    Ok(())
 }
 
 fn admitted_instructions(

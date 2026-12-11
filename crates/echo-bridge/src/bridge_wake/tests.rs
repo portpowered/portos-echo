@@ -183,7 +183,11 @@ async fn idle_wake_starts_a_session_with_params_block() {
     let inbox = WakeInbox::new(voice.clone(), receiver, None);
     let admit = async {
         let start = voice.next_start().await;
-        assert_eq!(start.payload.initial_text.as_deref(), Some(TEXT));
+        let text = start.payload.initial_text.as_deref().unwrap();
+        assert_eq!(
+            super::park::opening_text(text, start.payload.context.as_ref(), false),
+            TEXT
+        );
         assert!(!start.payload.listen);
         start.refuse(Reply::StartSession(StartSessionReply::admitted(
             "synthetic-session",

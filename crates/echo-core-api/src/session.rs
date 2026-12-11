@@ -55,6 +55,13 @@ pub enum SessionEvent {
     RunReleased {
         session: SessionHandle,
     },
+    Parked {
+        session: SessionHandle,
+        until: Instant,
+    },
+    Unparked {
+        session: SessionHandle,
+    },
     LoopHold {
         session: SessionHandle,
         until: Option<Duration>,
@@ -87,6 +94,8 @@ impl SessionEvent {
             | Self::Deadline { session, .. }
             | Self::ExplicitEnd { session }
             | Self::RunReleased { session }
+            | Self::Parked { session, .. }
+            | Self::Unparked { session }
             | Self::LoopHold { session, .. }
             | Self::Run { session, .. }
             | Self::Tool(SessionToolEvent::Started { session, .. } | SessionToolEvent::Ended { session, .. }) => {

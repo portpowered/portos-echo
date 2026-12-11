@@ -5,6 +5,7 @@ interface TimerProps {
     label: string;
     endsAtMs: number;
     action?: () => void;
+    actionLabel?: string;
 }
 
 class EchoCountdown extends LitElement {
@@ -12,10 +13,12 @@ class EchoCountdown extends LitElement {
         label: {},
         endsAtMs: { type: Number },
         stop: { attribute: false },
+        actionLabel: { attribute: false },
     };
     declare label: string;
     declare endsAtMs: number;
     declare stop: (() => void) | undefined;
+    declare actionLabel: string | undefined;
     private next: number | undefined;
 
     override createRenderRoot() {
@@ -53,7 +56,7 @@ class EchoCountdown extends LitElement {
             ${
                 this.stop
                     ? html`<button type="button" @click=${this.stop}>
-                          Stop
+                          ${this.actionLabel ?? "Stop"}
                       </button>`
                     : nothing
             }`;
@@ -62,11 +65,17 @@ class EchoCountdown extends LitElement {
 
 customElements.define("echo-countdown", EchoCountdown);
 
-export function countdown({ label, endsAtMs, action }: TimerProps) {
+export function countdown({
+    label,
+    endsAtMs,
+    action,
+    actionLabel,
+}: TimerProps) {
     return html`<echo-countdown
         .label=${label}
         .endsAtMs=${endsAtMs}
         .stop=${action}
+        .actionLabel=${actionLabel}
     ></echo-countdown>`;
 }
 

@@ -237,6 +237,25 @@ async fn t1_vision_sends_the_newest_frame_every_second_and_keeps_the_newest_thre
     assert_eq!(last.1["sends"], sends);
 }
 
+#[tokio::test(start_paused = true)]
+async fn park_policy_drops_queued_image_items_when_the_run_closes() {
+    let (source, channel) = (Source::new(), Channel::new(65_536));
+    speech_scope(async {
+        source.push(1);
+        run(true);
+        let look = LOOK.with(watch::Sender::subscribe);
+        let mut view = spawn(source.clone(), config(), (channel.clone(), look), None);
+        view.shown.wait_for(|shown| *shown).await.unwrap();
+        assert_eq!(ids(&channel.sent()), ["vis_1"]);
+        source.push(2);
+        run(false);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        view.finish().await;
+        assert_eq!(ids(&channel.sent()), ["vis_1"]);
+    })
+    .await;
+}
+
 /// The app's own once-a-second frames land just after the view's tick: each
 /// goes as it comes, so no second is skipped as a duplicate.
 #[tokio::test(start_paused = true)]

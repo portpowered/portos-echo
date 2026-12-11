@@ -127,7 +127,6 @@ impl Drop for Vision {
     }
 }
 
-#[cfg(test)]
 impl Vision {
     /// End the view as the call would and wait for its last trace row.
     pub(crate) async fn finish(mut self) {
@@ -139,6 +138,7 @@ impl Vision {
     }
 
     /// Wait for the view to end by itself; whether it ended cleanly.
+    #[cfg(test)]
     pub(crate) async fn ended(mut self) -> bool {
         match self.task.take() {
             Some(task) => task.await.is_ok(),

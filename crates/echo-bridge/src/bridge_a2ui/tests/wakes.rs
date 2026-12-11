@@ -39,9 +39,9 @@ fn assert_routes(world: &World) {
 async fn screen_stop_action_stops_loop() {
     let stops = crate::bridge_wake::cron::with_loop_fixture(async |_, timers, voice, port, inbox| {
         let world = world(300).await;
-        world.a2ui.attach_timers(Some(timers.clone()));
+        world.a2ui.attach_timers(Some(timers.clone()), Some(voice.clone()));
         world.a2ui.attach_voice(voice.clone());
-        let mut watch = TimerWatch::new(timers.clone());
+        let mut watch = TimerWatch::new(world.a2ui.inner.timer_owner.borrow().clone().unwrap());
         let call = async |name, args| {
             let run = Some(port.token());
             timers.runner_tool(name, &args, run).await.unwrap().unwrap().content

@@ -162,6 +162,37 @@ async fn snapshot_rechecks_shutter_after_preparing_the_report() {
     assert_eq!(recovered.data, JPEG);
 }
 
+#[tokio::test(start_paused = true)]
+async fn snapshot_park_policy_refuses_current_and_inflight_capture() {
+    let home = tempfile::tempdir().unwrap();
+    let trace = crate::bridge_trace::Trace::open(&home.path().join("trace"), "test").unwrap();
+    let world = trace.world();
+    let run = crate::bridge_world::scope(world, None, async {
+        crate::bridge_world::SessionPort::open(Instant::now(), None).unwrap()
+    })
+    .await;
+    let source = CameraPeer::open();
+    source.mode(Capture::Held);
+    let mut camera = Camera::default();
+    camera.source = Some(source.clone());
+    let in_flight = camera.reply(json!({}), Instant::now(), Some(&trace), |snapshot, _| {
+        snapshot.data.len()
+    });
+    let park = async {
+        source.started(1).await;
+        assert!(run.park(Instant::now() + Duration::from_mins(1)).is_some());
+    };
+    let (result, ()) = tokio::join!(in_flight, park);
+    assert_eq!(result.unwrap_err().code(), "CAMERA_BUSY");
+    let result = camera
+        .reply(json!({}), Instant::now(), Some(&trace), |snapshot, _| {
+            snapshot.data.len()
+        })
+        .await;
+    assert_eq!(result.unwrap_err().code(), "CAMERA_BUSY");
+    assert_eq!(source.captures.load(Ordering::SeqCst), 1);
+}
+
 /// The app's capture report reaches the trace beside the JPEG size; the frame never does.
 #[tokio::test(start_paused = true)]
 async fn snapshot_traces_the_capture_report_and_size_never_the_frame() {

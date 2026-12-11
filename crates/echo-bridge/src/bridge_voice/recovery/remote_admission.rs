@@ -103,14 +103,15 @@ pub(super) async fn prepare<L: EchoLink>(
     if start.cancelled() {
         return Ok(None);
     }
-    let (muted, gate) = policy;
-    gate.sync(observe)?;
-    if let Some(outcome) = endpoint.start_refusal() {
-        start.refuse(outcome);
-        return Ok(None);
-    }
+    policy.1.sync(observe)?;
     if start.payload.initial_text.is_some() {
-        let id = endpoint.begin_remote(start.text_state())?;
+        let id = match endpoint.begin_start(start.text_state(), start.owner.as_ref()) {
+            Ok(id) => id,
+            Err(outcome) => {
+                start.refuse(outcome);
+                return Ok(None);
+            }
+        };
         let followup = start.payload.listen && options.remote_mic;
         return Ok(Some(Admission {
             microphone: (options.silent)(),
@@ -118,16 +119,32 @@ pub(super) async fn prepare<L: EchoLink>(
             followup,
         }));
     }
+    prepare_capture(link, (endpoint, start), options, policy, observe).await
+}
+
+async fn prepare_capture<L: EchoLink>(
+    link: (&L, &mut L::Events),
+    (endpoint, start): (&Voice, Start),
+    options: &Options<DeviceRun<L>>,
+    policy: (&mut bool, &mut Gate<'_>),
+    observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
+) -> Result<Option<Admission<DeviceRun<L>>>, Error> {
     if !options.remote_mic {
         // The configured Wyoming peer has no correlated capture: not a transient state.
         start.refuse(refusal("NOT_SUPPORTED"));
         return Ok(None);
     }
-    let id = endpoint.begin_remote(AssistantState::Listening)?;
+    let id = match endpoint.begin_start(AssistantState::Listening, start.owner.as_ref()) {
+        Ok(id) => id,
+        Err(outcome) => {
+            start.refuse(outcome);
+            return Ok(None);
+        }
+    };
     let stopped = match capture(
         (link.0, &mut *link.1),
         &start,
-        (muted, gate),
+        policy,
         crate::bridge_endpoint::voice::ending(),
         observe,
     )
@@ -144,7 +161,14 @@ pub(super) async fn prepare<L: EchoLink>(
         }
         stopped => stopped,
     };
-    endpoint.remote_failed();
+    if endpoint.park_opening() {
+        endpoint.reopen_failed();
+        if endpoint.close_requested() {
+            endpoint.close_finished();
+        }
+    } else {
+        endpoint.remote_failed();
+    }
     match stopped? {
         Capture::Wake(microphone, outcome) => {
             start.refuse(outcome);
