@@ -90,6 +90,15 @@ impl Fixture {
     async fn connect(&mut self, settings: &Settings) {
         settings.save(true, "Hall Echo").await;
         self.gateway.assert_upgrade(CLAIMED).await;
+        // Port OS's Device profile does not admit reminders-provider yet, so the
+        // Echo does not declare it (`commands::capabilities`). These tests stand
+        // in for a Port OS that does: the declared route also lists it.
+        self.gateway.declared().await;
+        let reminders = format!("{CAPABILITY_PREFIX}reminders-provider");
+        let mut state = self.mock.state.lock().unwrap();
+        for interfaces in state.endpoint.declared_routes.values_mut() {
+            interfaces.insert(reminders.clone());
+        }
     }
 
     async fn close_owner(&mut self, owner: Owner) {
