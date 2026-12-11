@@ -1,5 +1,6 @@
 //! Follow-up capture at the settled reply boundary.
 use super::{Duration, EchoLink, Error, Future, Instant, LinkEvents, Notice, Options, Source};
+use echo_link::MicrophoneRun;
 
 pub(in crate::bridge_voice) fn loop_window(source: &Source, options: &Options) -> Option<Duration> {
     options
