@@ -57,33 +57,6 @@ jobs:
         with:
           target: build-host
           warm: 'true'
-  warm-embedded-armv7:
-    name: Warm embedded ARMv7 build
-    needs: [changes]
-    if: needs.changes.outputs.armv7 != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: build-echo
-          warm: 'true'
-      - name: Record ARMv7 build identity
-        run: |
-          stage="$RUNNER_TEMP/echo-armv7-prebuilt"
-          install -D -m 755 target/armv7-linux-androideabi/ci/echo-bridge "$stage/echo-bridge"
-          git rev-parse HEAD > "$stage/source"
-          sha256sum "$stage/echo-bridge" | cut -d ' ' -f 1 > "$stage/sha256"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: prepared-echo-bridge-armv7-${{ github.sha }}
-          path: ${{ runner.temp }}/echo-armv7-prebuilt/
-          if-no-files-found: error
-          retention-days: 1
   test-unit-rust:
     name: test-unit-rust
     needs: [changes, warm-embedded-host]
@@ -174,7 +147,7 @@ jobs:
     needs: [changes, warm-embedded-host]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -183,28 +156,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           target: build-host
-      - name: build-host-workspace
-        run: make build-host-workspace
-  test-echo-install-parts:
-    name: test-echo-install ${{ matrix.shard }}/2
-    needs: [changes]
-    if: needs.changes.outputs.code != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - name: test-echo-install
-        run: make test-echo-install ECHO_INSTALL_PART=${{ matrix.shard }}/2
+      - name: build-host
+        run: make build-host
   checks:
     name: checks
     runs-on: ubuntu-latest
@@ -321,28 +274,34 @@ jobs:
         run: make test-sim-host
   build-host:
     name: build-host
-    needs: [changes, build-host-workspace, test-echo-install-parts]
+    needs: [changes, build-host-workspace]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: build-host
-        run: test '${{ needs.build-host-workspace.result }}' = success && test '${{ needs.test-echo-install-parts.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
+        run: test '${{ needs.build-host-workspace.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
   build-echo:
     name: build-echo
-    needs: [changes, warm-embedded-armv7]
-    if: ${{ !cancelled() && needs.changes.outputs.armv7 != 'false' }}
+    needs: [changes]
+    if: needs.changes.outputs.armv7 != 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: ./.github/actions/setup
         with:
-          name: prepared-echo-bridge-armv7-${{ github.sha }}
-          path: ${{ runner.temp }}/echo-armv7-prebuilt
+          target: build-echo
+          warm: 'true'
+      - name: Record ARMv7 build identity
+        run: |
+          stage="$RUNNER_TEMP/echo-armv7-prebuilt"
+          install -D -m 755 target/armv7-linux-androideabi/ci/echo-bridge "$stage/echo-bridge"
+          git rev-parse HEAD > "$stage/source"
+          sha256sum "$stage/echo-bridge" | cut -d ' ' -f 1 > "$stage/sha256"
       - name: build-echo
         env:
           ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt

@@ -101,20 +101,15 @@ fn shards_cover_every_partition_exactly_once() {
             "make test-unit-python test-unit-screen",
             "make test-unit-screen",
         ),
-        (
-            "build-host-workspace",
-            "make build-host-workspace",
-            "make build-host-workspace || true",
-        ),
-        (
-            "test-echo-install-parts",
-            "ECHO_INSTALL_PART=${{ matrix.shard }}/2",
-            "ECHO_INSTALL_PART=1/2",
-        ),
+        // One job runs all of build-host: the workspace build and the installer tests.
+        ("build-host-workspace", "make build-host\n", "make build-host || true\n"),
+        ("build-host-workspace", "make build-host\n", "make test-echo-install\n"),
+        ("build-host-workspace", "timeout-minutes: 15", "timeout-minutes: 10"),
     ] {
         let block = shards::part(part);
         assert_job_rejected(&workflow, &block, &block.replace(from, to), part);
     }
+    assert!(!workflow.contains("matrix") && !workflow.contains("test-echo-install-parts"));
 }
 #[test]
 fn sim_gates_run_their_whole_make_target_in_one_job() {
@@ -145,10 +140,7 @@ fn sim_gates_run_their_whole_make_target_in_one_job() {
 fn make_targets_of_split_gates_equal_their_parts() {
     let (makefile, workflow) = fixture();
     for rule in shards::MAKE_SPLITS {
-        let unsharded = rule
-            .replace(" $(NEXTEST_SHARD)", "")
-            .replace(" $(SCENARIO_SHARD)", "")
-            .replace(" $(if $(ECHO_INSTALL_PART),--part $(ECHO_INSTALL_PART))", "");
+        let unsharded = rule.replace(" $(NEXTEST_SHARD)", "").replace(" $(SCENARIO_SHARD)", "");
         for changed in [String::new(), format!("{rule}{rule}"), unsharded]
             .into_iter()
             .filter(|changed| changed != rule)
@@ -174,6 +166,10 @@ fn make_targets_of_split_gates_equal_their_parts() {
         (
             "build-host: build-host-workspace test-echo-install",
             "build-host: build-host-workspace",
+        ),
+        (
+            "python tests/test_echo_install.py\n",
+            "python tests/test_echo_install.py --part 1/2\n",
         ),
         (
             "--partition $(NEXTEST_PARTITION) --no-tests=pass",
@@ -239,20 +235,27 @@ fn rust_and_sim_jobs_use_the_embedded_codex_without_credentials() {
 fn echo_gate_requires_exact_provisioning_build_and_publication() {
     let (makefile, workflow) = fixture();
     let echo = job("build-echo", "build-echo");
+    // One job compiles, stages, verifies and publishes the ARMv7 bridge: no warm job, no hand-off.
+    assert!(!workflow.contains("warm-embedded-armv7") && !workflow.contains("download-artifact"));
+    assert!(!workflow.contains("prepared-echo-bridge") && echo.contains("    needs: [changes]\n"));
     for changed in [
         String::new(),
         format!("{echo}{echo}"),
         echo.replace("    name: build-echo", "    if: false\n    name: build-echo"),
         echo.replace("run: make build-echo", "run: make build-echo || true"),
         echo.replace("armv7-linux-androideabi", "aarch64-linux-android"),
-        echo.replace("    needs: [changes, warm-embedded-armv7]\n", ""),
-        echo.replace("prepared-echo-bridge-armv7-${{ github.sha }}", "stale-echo-bridge"),
+        echo.replace("    needs: [changes]\n", ""),
+        echo.replace("needs: [changes]", "needs: [changes, warm-embedded-armv7]"),
+        echo.replace("          warm: 'true'\n", ""),
+        echo.replace("    timeout-minutes: 45\n", "    timeout-minutes: 10\n"),
+        echo.replace("git rev-parse HEAD", "echo stale"),
         echo.replace("          if-no-files-found: error\n", ""),
         echo.replace("crates/echo-bridge/Cargo.toml", "crates/other/Cargo.toml"),
         echo.replace("target/armv7-linux-androideabi/ci/echo-bridge", "target/stale"),
         echo.replace("          ECHO_CARGO_PROFILE: ci\n", ""),
         echo.replace("ECHO_CARGO_PROFILE: ci", "ECHO_CARGO_PROFILE: release"),
     ] {
+        assert_ne!(changed, echo);
         assert!(evaluate(&makefile, &workflow.replace(&echo, &changed)).is_err());
     }
     assert!(evaluate(&makefile.replace(" build-echo", ""), &workflow).is_err());
@@ -460,26 +463,24 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
         assert_job_rejected(&workflow, shards::CHANGES, &changed, "changes");
     }
     let skip = "needs.changes.outputs.code != 'false'";
-    let [host, armv7] = shards::warm_builds().map(|(_, block)| block);
+    let (_, host) = shards::warm_host();
     // Only main runs the warm host build, which saves its cache; a pull request's would idle.
     let main_only = " && github.ref == 'refs/heads/main'";
     assert!(evaluate(&makefile, &workflow.replace(&host, &host.replace(main_only, ""))).is_err());
     let mut code_jobs = vec![host, gate_job("lint-rust")];
     code_jobs.extend(["test-sim-suites", "test-sim-host"].map(|gate| shards::single(gate).unwrap()));
-    code_jobs.extend(["test-echo-install-parts", "test-unit-rust"].map(shards::part));
-    code_jobs.extend(["test-unit-screen", "build-host-workspace"].map(shards::part));
+    code_jobs.extend(["test-unit-rust", "test-unit-screen", "build-host-workspace"].map(shards::part));
     for block in &code_jobs {
         assert!(block.contains(skip), "{block}");
         assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
     }
-    // The ARMv7 build and its gate skip on their own, narrower filter.
+    // The ARMv7 build, in its gate's job, skips on its own, narrower filter.
     let armv7_skip = "needs.changes.outputs.armv7 != 'false'";
-    for block in [armv7, gate_job("build-echo")] {
-        assert!(block.contains(armv7_skip) && !block.contains(skip), "{block}");
-        for weaker in ["true", skip] {
-            let changed = workflow.replace(&block, &block.replace(armv7_skip, weaker));
-            assert!(evaluate(&makefile, &changed).is_err());
-        }
+    let echo = gate_job("build-echo");
+    assert!(echo.contains(armv7_skip) && !echo.contains(skip), "{echo}");
+    for weaker in ["true", skip] {
+        let changed = workflow.replace(&echo, &echo.replace(armv7_skip, weaker));
+        assert!(evaluate(&makefile, &changed).is_err());
     }
     assert!(!gate_job("checks").contains("changes"), "checks always runs");
     for (from, to) in [
