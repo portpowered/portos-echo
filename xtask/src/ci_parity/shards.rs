@@ -58,7 +58,7 @@ const PYTHON: &str = "      - uses: actions/setup-python@a26af69be951a213d495a4c
 const ARMV7_STAGE: &str = "      - name: Record ARMv7 build identity
         run: |
           stage=\"$RUNNER_TEMP/echo-armv7-prebuilt\"
-          install -D -m 755 target/armv7-linux-androideabi/release/echo-bridge \"$stage/echo-bridge\"
+          install -D -m 755 target/armv7-linux-androideabi/ci/echo-bridge \"$stage/echo-bridge\"
           git rev-parse HEAD > \"$stage/source\"
           sha256sum \"$stage/echo-bridge\" | cut -d ' ' -f 1 > \"$stage/sha256\"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

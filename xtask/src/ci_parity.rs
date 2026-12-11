@@ -41,7 +41,7 @@ fn job(name: &str, target: &str) -> String {
         shards::setup(target, false)
     };
     let environment = if name == "build-echo" {
-        "        env:\n          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt\n"
+        "        env:\n          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt\n          ECHO_CARGO_PROFILE: ci\n"
     } else {
         ""
     };
@@ -54,7 +54,7 @@ fn job(name: &str, target: &str) -> String {
         block = block.replace(&step, &format!("{}{step}", shards::SCREEN));
     }
     if name == "build-echo" {
-        block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-${{ github.sha }}\n          path: target/armv7-linux-androideabi/release/echo-bridge\n          if-no-files-found: error\n");
+        block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-ci-${{ github.sha }}\n          path: target/armv7-linux-androideabi/ci/echo-bridge\n          if-no-files-found: error\n");
     }
     block
 }

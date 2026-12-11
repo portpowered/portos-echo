@@ -75,7 +75,7 @@ jobs:
       - name: Record ARMv7 build identity
         run: |
           stage="$RUNNER_TEMP/echo-armv7-prebuilt"
-          install -D -m 755 target/armv7-linux-androideabi/release/echo-bridge "$stage/echo-bridge"
+          install -D -m 755 target/armv7-linux-androideabi/ci/echo-bridge "$stage/echo-bridge"
           git rev-parse HEAD > "$stage/source"
           sha256sum "$stage/echo-bridge" | cut -d ' ' -f 1 > "$stage/sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -488,11 +488,12 @@ jobs:
       - name: build-echo
         env:
           ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt
+          ECHO_CARGO_PROFILE: ci
         run: make build-echo
       - name: Publish Echo bridge
         if: hashFiles('crates/echo-bridge/Cargo.toml') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: echo-bridge-armv7-android-${{ github.sha }}
-          path: target/armv7-linux-androideabi/release/echo-bridge
+          name: echo-bridge-armv7-android-ci-${{ github.sha }}
+          path: target/armv7-linux-androideabi/ci/echo-bridge
           if-no-files-found: error

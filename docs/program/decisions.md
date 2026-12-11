@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 10
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,16 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-10 the owner, through the coordinator, approved a cheap ARMv7 profile for pull request and main CI,
+toward a PR CI wall clock of about 5 minutes with less compute. CI builds `echo-bridge` for ARMv7 in the `ci`
+profile of `.cargo/config.toml`: the release cfg and features without optimisation. `release.yml` and the
+targeted release bundle keep the full `dist` build, and device builds keep `dist` or `release`. CI no longer
+catches optimiser-only failures: an LLVM crash or link failure at `-O`, a miscompile, undefined behaviour that
+only shows when optimised, and optimised size or speed. `release.yml`, the weekly `Build Echo bridge ARMv7`
+workflow (release profile) and the coordinator's dist device builds still cover those. CI never ran the ARMv7
+binary, so no runtime coverage is lost. The CI artifact is renamed `echo-bridge-armv7-android-ci-<sha>`;
+nothing downloads it. Measurements are in `baselines.md`, "CI ARMv7 build profile".
 
 On 2026-12-06 at about 00:05 PST the owner removed the standing quiet-hours rule, "no audio on household
 devices before 09:00 local". Their words: "just do it now plz", then "remove that withstanding rule wherever it is
