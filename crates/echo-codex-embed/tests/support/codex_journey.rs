@@ -5,7 +5,7 @@ use echo_codex::{
         Account, AccountRead, AccountReadResult, LoginResult, Message, RealtimeStart, ThreadId, ThreadStartResult,
         ToolCall, ToolContent, ToolResult, TurnInterrupt,
     },
-    codex_supervisor::{LocalHome, ProcessError, Supervisor, SupervisorConfig},
+    codex_supervisor::{HomeMode, LocalHome, ProcessError, Supervisor, SupervisorConfig},
 };
 use echo_codex_embed::Embedded;
 use serde_json::{Value, json};
@@ -18,21 +18,29 @@ use std::{
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
+#[path = "codex_journey/image_edit.rs"]
+mod image_edit;
+
 pub fn run(config: &str) -> Result {
     let config: Value = serde_json::from_str(config)?;
     let case = config["case"].as_str().ok_or("missing case")?;
     let home = PathBuf::from(config["home"].as_str().ok_or("missing home")?);
     let mut settings = SupervisorConfig::new(home);
     settings.config_overrides = serde_json::from_value(config["overrides"].clone())?;
+    if image_edit::selected(case) {
+        settings.home_mode = HomeMode::Chatgpt;
+        let home = LocalHome::reserve(&settings)?;
+        image_edit::seed_auth(home.path(), &config["auth"])?;
+    }
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
         .build()?
-        .block_on(Box::pin(probe(settings, case)))
+        .block_on(Box::pin(probe(settings, case, &config)))
 }
 
-async fn probe(settings: SupervisorConfig, case: &str) -> Result {
+async fn probe(settings: SupervisorConfig, case: &str, config: &Value) -> Result {
     let home = SupervisorConfig::new(settings.codex_home.clone());
     let mut supervisor = Supervisor::new_local(settings, Embedded)?;
     supervisor.start().await?;
@@ -49,6 +57,8 @@ async fn probe(settings: SupervisorConfig, case: &str) -> Result {
                 .any(|prefix| case.starts_with(prefix))
             {
                 failure(&mut supervisor, case).await
+            } else if image_edit::selected(case) {
+                image_edit::journey(&mut supervisor, &home.codex_home, config).await
             } else {
                 journey(&mut supervisor, case).await
             }

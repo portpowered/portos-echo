@@ -18,7 +18,7 @@ fn resolve_refuses_escape() {
     let source = home.path().join("test.png");
     let png = b"\x89PNG\r\n\x1a\n";
     std::fs::write(&source, png).unwrap();
-    let copied = store.save_image(&source).unwrap();
+    let copied = store.save_image(home.path(), &source).unwrap();
     assert_eq!(copied.url, "/media/images/test.png");
     assert_eq!(copied.file, home.path().join("media/images/test.png"));
     assert_eq!(store.resolve(&copied.url).as_ref(), Some(&copied.file));
@@ -28,7 +28,7 @@ fn resolve_refuses_escape() {
     );
     assert_eq!(store.read(&copied.url).as_deref(), Some(&png[..]));
     assert_eq!(
-        store.save_image(&source).err().unwrap().kind(),
+        store.save_image(home.path(), &source).err().unwrap().kind(),
         io::ErrorKind::AlreadyExists
     );
     symlink("/etc/hosts", home.path().join("media/images/escape.png")).unwrap();
