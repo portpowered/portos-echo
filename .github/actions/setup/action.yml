@@ -109,13 +109,15 @@ runs:
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
       if: steps.codex.outputs.profile == ''
       with:
-        # The virtual workspace root is absent from rust-cache's package manifests.
-        key: ${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
         # One cache per group instead of one per job keeps the repository's cache under its
-        # limit, so the embedded build caches are not evicted.
+        # limit, so the embedded build caches are not evicted. With a shared key, rust-cache
+        # ignores its `key` input.
         shared-key: ${{ steps.codex.outputs.rust-group }}
-        # The pinned toolchain is in the key, independent of runner image rollouts.
-        add-rust-environment-hash-key: false
+        # Ends the key with a hash of the lockfile, manifests and compiler, so main saves a new
+        # entry when they change and a job restores the newest one of its group. Without it the
+        # key never changed, main never saved again, and every job rechecked all crates that had
+        # changed since the first save (lint-rust: 470 of 509).
+        add-rust-environment-hash-key: true
         save-if: ${{ steps.codex.outputs.rust-save == 'true' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
       if: steps.embedded-lookup.outputs.cache-hit != 'true' && steps.codex.outputs.idle != 'true'

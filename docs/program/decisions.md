@@ -25,6 +25,9 @@ setup (30 to 60 s each, PR run 48711391816). The required check names in `branch
 The warm host build now runs only on main, the one branch that saves its cache; on a pull request it only
 idled, and its runner start held up every host job by about 30 s. The host jobs need `changes` and the warm build,
 and run whatever the warm build's result.
+The rust-cache groups (`xtask`, `lint-rust`) had one fixed key since 2026-12-04, so main never saved them again
+and lint-rust's clippy rechecked 470 of its 509 crates on every run. Their keys now end with rust-cache's hash of
+the lockfile, manifests and compiler, and a job restores the newest entry of its group.
 
 On 2026-12-10 the coordinator changed how CI's two embedded build caches are kept, within the owner's CI speed
 lane ("caches that actually hit"). Main now saves one entry per commit. Every job restores the newest entry with
