@@ -102,7 +102,15 @@ The settlement adds cut debt without a device event. The replacement's
 
 Reply explores one duplex run, two user cut opportunities, up to three reply
 generations, a pacer queue of zero to two frames, and timers of up to four
-logical ticks. Generation tags identify an in-flight frame across a cut.
+logical ticks. One in-flight frame can outlast a cut. The pacer checks its
+generation on admission and carries that tag through the FIFO and staging.
+A full FIFO evicts its oldest frame on an accepted push. Audible input can
+reset the barge-in quiet timer even when forwarding is held and both the
+receive slot and FIFO are full. Continued audible input lets the attempt
+expire without a cut. `PacerFramesMatchReply` checks the queued and staged
+tags, and `FullQueueCanStillObserveAudio` checks that an audible arrival can
+reset quiet at capacity while barge-in is armed.
+
 The device FIFO records which play emitted each acknowledgment. The session
 attributes acknowledgments using earcon ownership and its cut-receipt count.
 Settling a cut adds debt only when reply playback started and the session
@@ -119,7 +127,7 @@ be classified as a runtime finding.
 | --- | --- | --- |
 | `ReplyStart`, `ReplyEnd`, `SpeechSign`, `SpeechEnd` | `echo-bridge/src/bridge_voice/bridge_voice.rs`, `echo-sub-session/src/turn.rs` | Apply ordered Realtime notices and hand off speech to the floor |
 | `Cut`, `CutSettled`, `DeliverPlayed` | `echo-sub-session/src/{barge,run}.rs`, `echo-bridge/src/bridge_voice/{bridge_voice.rs,voice_source.rs,controls/voice_listen.rs}` | Spend one turn's cut, report whether reply playback started, and consume delayed receipt debt |
-| `CallAudio`, `QueueFrame`, `StageFrame`, `SendFrame`, `StopOutput` | `echo-bridge/src/bridge_codex/call_audio.rs`, `echo-sub-pacer/src/lib.rs` | Fence receive generations, stage PCM, and drain the admitted tail |
+| `CallAudio`, `QueueFrame`, `StageFrame`, `SendFrame`, `StopOutput` | `echo-bridge/src/bridge_codex/call_audio.rs`, `echo-bridge/src/bridge_voice/voice_source.rs`, `echo-sub-pacer/src/{lib,ring}.rs` | Fence receive generations, observe audibility before queue push, evict the oldest frame at capacity, stage PCM, and drain the admitted tail |
 | `EarconStart`, `PlayStart`, `DevicePlayed`, `PlayFailed` | `echo-bridge/src/bridge_voice/{earcon/earcon.rs,bridge_voice.rs}`, `echo-wyoming/src/wyoming_session.rs` | Serialize speaker operations and deliver a single terminal outcome |
 | `BargeTick`, `BargeExpires`, `HandBack`, `WaitTick` | `echo-sub-session/src/{barge,wait}.rs` | Apply logical quiet, barge, idle, and hand-back waits |
 | `BeginClose`, `CaptureEnded`, `FinishClose` | `echo-sub-session/src/run.rs`, `echo-bridge/src/bridge_voice/voice_session.rs` | End the device run, drain capture, and record closure |

@@ -9,7 +9,7 @@ ReplyIds == 1..(MaxTurns + 1)
 PlayIds == ReplyIds \cup {Earcon}
 Terminal == {"Played", "Cut", "Failed"}
 ClearBarge == [elapsed |-> 0, quiet |-> 0, armed |-> FALSE]
-EmptyAudio == [depth |-> 0, staged |-> NoFrame]
+EmptyAudio == [queued |-> <<>>, staged |-> NoFrame]
 FirstReply == [id |-> 0, input |-> "Idle", sent |-> FALSE]
 
 VARIABLES phase, reply, receipt, cutReceipts, floor, cuts, barge, receive, audio,
@@ -55,9 +55,11 @@ ReplyStart ==
     /\ UNCHANGED <<cutReceipts, floor, cuts, barge, receive, audio, earcon, speaker, plays, wire,
                    lastPlayed, micFinished>>
 
+\* Track one frame in flight. Further arrivals can still reset quiet while
+\* that frame is pending, even when the pacer is full and forwarding is held.
 CallAudio(audible) ==
-    /\ Accepting /\ reply.input = "Open" /\ receive = NoFrame
-    /\ receive' = reply.id
+    /\ Accepting /\ reply.input = "Open"
+    /\ receive' = IF receive = NoFrame THEN reply.id ELSE receive
     /\ barge' = IF audible /\ barge.armed THEN [barge EXCEPT !.quiet = 0] ELSE barge
     /\ UNCHANGED <<phase, reply, receipt, cutReceipts, floor, cuts, audio, earcon, speaker, plays, wire,
                    lastPlayed, idle, handBack, micFinished>>
@@ -131,15 +133,16 @@ CurrentFrame == Accepting /\ receive = reply.id
 
 QueueFrame ==
     /\ receive # NoFrame
-    /\ IF CurrentFrame THEN audio.depth < MaxQueue ELSE TRUE
-    /\ audio' = IF CurrentFrame THEN [audio EXCEPT !.depth = @ + 1] ELSE audio
+    /\ audio' = IF CurrentFrame
+                THEN [audio EXCEPT !.queued = Append(IF Len(@) = MaxQueue THEN Tail(@) ELSE @, receive)]
+                ELSE audio
     /\ receive' = NoFrame
     /\ UNCHANGED <<phase, reply, receipt, cutReceipts, floor, cuts, barge, earcon, speaker,
                    plays, wire, lastPlayed, idle, handBack, micFinished>>
 
 StageFrame ==
-    /\ Accepting /\ audio.depth > 0 /\ audio.staged = NoFrame /\ ~barge.armed
-    /\ audio' = [depth |-> audio.depth - 1, staged |-> reply.id]
+    /\ Accepting /\ Len(audio.queued) > 0 /\ audio.staged = NoFrame /\ ~barge.armed
+    /\ audio' = [queued |-> Tail(audio.queued), staged |-> Head(audio.queued)]
     /\ UNCHANGED <<phase, reply, receipt, cutReceipts, floor, cuts, barge, receive, earcon,
                    speaker, plays, wire, lastPlayed, idle, handBack, micFinished>>
 
@@ -287,9 +290,13 @@ Spec ==
 
 OneCutPerUserTurn == \A turn \in 1..MaxTurns : cuts[turn] <= 1
 DelayedReceiptNeverCompletesReplacement == lastPlayed.expected = lastPlayed.applied
-NoAudioQueuedWhileRefusing ==
-    /\ ~Accepting => audio = EmptyAudio
+NoAudioQueuedWhileRefusing == ~Accepting => audio = EmptyAudio
+PacerFramesMatchReply ==
+    /\ \A slot \in 1..Len(audio.queued) : audio.queued[slot] = reply.id
     /\ audio.staged # NoFrame => audio.staged = reply.id
+FullQueueCanStillObserveAudio ==
+    (Accepting /\ reply.input = "Open" /\ barge.armed /\ Len(audio.queued) = MaxQueue)
+    => ENABLED (CallAudio(TRUE) /\ barge'.quiet = 0)
 OneSpeakerOwner == Cardinality(speaker) <= 1
 EveryPlayOneOutcome ==
     \A id \in PlayIds :
