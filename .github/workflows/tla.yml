@@ -10,8 +10,9 @@ on:
       - 'crates/echo-bridge/src/bridge_voice/controls/world/session.rs'
       - 'crates/echo-bridge/src/bridge_trace.rs'
       - 'crates/echo-bridge/src/bridge_endpoint/snapshot/**'
-      - 'crates/echo-core-api/src/session.rs'
-      - 'crates/echo-core-api/src/timers.rs'
+      # The session model, the session and timers reducers and the cron service come from
+      # portos-rs at the rev the root Cargo.toml pins (ADR 0046).
+      - 'Cargo.toml'
       - 'crates/echo-sub-call/src/**'
       - 'crates/echo-sub-session/src/**'
       - 'crates/echo-sub-timers/src/**'

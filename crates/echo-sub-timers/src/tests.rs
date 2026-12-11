@@ -1,54 +1,15 @@
 use super::*;
-use echo_core_api::{CORE_TICK, Clock, PausedClock, WakeId};
+use echo_core_api::{Clock, PausedClock, TimersCommand, TimersEvent, TimersView, WakeId};
 use std::time::UNIX_EPOCH;
 
-fn tick(state: &mut State, clock: &PausedClock) {
-    Timers::on_tick(state, clock.now(), &mut Commands::default());
-    assert_eq!(Timers::check(state), Ok(()));
-}
-
 #[test]
-fn the_core_tick_runs_at_its_deadline_and_no_sooner_than_one_period_after_the_last() {
+fn timers_events_reach_the_reducer_and_the_tick_is_recorded() {
     let mut clock = PausedClock::new(UNIX_EPOCH);
     let mut state = State::default();
-    assert_eq!(Timers::check(&state), Ok(()));
-    let due = Duration::from_millis(30);
-    // Before any tick, a deadline is served when it falls due.
-    assert_eq!(state.view().next_tick(due), due);
-    clock.advance(due);
-    tick(&mut state, &clock);
-    assert_eq!(
-        state.view(),
-        TimersView {
-            ticks: 1,
-            last: Some(due),
-        }
-    );
-    // A deadline 10 ms later waits for the 10 Hz spacing.
-    assert_eq!(
-        state.view().next_tick(Duration::from_millis(40)),
-        Duration::from_millis(130)
-    );
-    // A later deadline is served on time.
-    let later = Duration::from_millis(500);
-    assert_eq!(state.view().next_tick(later), later);
-    clock.advance(CORE_TICK);
-    tick(&mut state, &clock);
-    assert_eq!(
-        state.view(),
-        TimersView {
-            ticks: 2,
-            last: Some(Duration::from_millis(130)),
-        }
-    );
-    assert_eq!(Timers::next_deadline(&state), None);
-}
-
-#[test]
-fn due_emits_one_deliver_wake() {
-    let clock = PausedClock::new(UNIX_EPOCH);
-    let mut state = State::default();
     let mut out = Commands::default();
+    Timers::on_event(&mut state, &mut Event::TraceFailed, clock.now(), &mut out);
+    assert_eq!(out.take_timer(), None);
+
     let id = WakeId("w_7".into());
     let mut due = Event::Timers(TimersEvent::Due {
         id: &id,
@@ -56,35 +17,22 @@ fn due_emits_one_deliver_wake() {
     });
     Timers::on_event(&mut state, &mut due, clock.now(), &mut out);
     assert_eq!(out.take_timer(), Some(TimersCommand::DeliverWake { id }));
-    assert_eq!(out.take_timer(), None);
-}
-
-#[test]
-fn session_end_emits_cancel_session() {
-    let clock = PausedClock::new(UNIX_EPOCH);
-    let mut state = State::default();
-    let mut out = Commands::default();
-    Timers::on_event(
-        &mut state,
-        &mut Event::Timers(TimersEvent::SessionEnded),
-        clock.now(),
-        &mut out,
-    );
+    let mut ended = Event::Timers(TimersEvent::SessionEnded);
+    Timers::on_event(&mut state, &mut ended, clock.now(), &mut out);
     assert_eq!(out.take_timer(), Some(TimersCommand::CancelSession));
-    assert_eq!(out.take_timer(), None);
-}
 
-#[test]
-fn next_deadline_is_earliest_due() {
-    let mut clock = PausedClock::new(UNIX_EPOCH);
-    let mut state = State::default();
-    state.set_deadline(Some(Duration::from_secs(60)));
-    let earliest = Duration::from_secs(10);
-    state.set_deadline(Some(earliest));
-    assert_eq!(Timers::next_deadline(&state), Some(earliest));
-    tick(&mut state, &clock);
-    assert_eq!(Timers::next_deadline(&state), Some(earliest));
-    clock.advance(earliest);
-    tick(&mut state, &clock);
+    let deadline = Duration::from_millis(30);
+    state.set_deadline(Some(deadline));
+    assert_eq!(Timers::next_deadline(&state), Some(deadline));
+    clock.advance(deadline);
+    Timers::on_tick(&mut state, clock.now(), &mut out);
+    assert_eq!(
+        state.view(),
+        TimersView {
+            ticks: 1,
+            last: Some(deadline),
+        }
+    );
     assert_eq!(Timers::next_deadline(&state), None);
+    assert_eq!(Timers::check(&state), Ok(()));
 }

@@ -1,67 +1,41 @@
-//! The core tick's own record.
+//! World's timers subsystem: the portos-rs core tick reducer (ADR 0046) on
+//! [`Event::Timers`].
 //!
 //! World runs the core tick at the earliest deadline its subsystems report and
-//! never more often than once per `CORE_TICK`. This reducer counts the ticks
+//! never more often than once per `CORE_TICK`. The reducer counts the ticks
 //! and keeps the last one, which spaces the next.
-use echo_core_api::{
-    Broken, CommandKind, Commands, Event, EventKind, Now, Subsystem, TimersCommand, TimersEvent, TimersView,
-};
+use echo_core_api::{Broken, CommandKind, Commands, Event, EventKind, Now, Reducer, Subsystem};
 use std::time::Duration;
 
+pub use portos_timers::State;
+
 pub struct Timers;
-
-#[derive(Debug, Default)]
-pub struct State {
-    view: TimersView,
-    deadline: Option<Duration>,
-}
-
-impl State {
-    #[must_use]
-    pub fn view(&self) -> TimersView {
-        self.view
-    }
-
-    /// Project the earliest deadline from the service that owns the timer entries.
-    pub fn set_deadline(&mut self, deadline: Option<Duration>) {
-        self.deadline = deadline;
-    }
-}
 
 impl Subsystem for Timers {
     type State = State;
     const INPUTS: &'static [EventKind] = &[EventKind::Timers];
     const OUTPUTS: &'static [CommandKind] = &[CommandKind::DeliverWake, CommandKind::CancelSession];
 
-    fn on_event(_state: &mut State, event: &mut Event<'_>, _now: Now, out: &mut Commands) {
-        match event {
-            Event::Timers(TimersEvent::Due { id, .. }) => out.timer(TimersCommand::DeliverWake { id: (*id).clone() }),
-            Event::Timers(TimersEvent::SessionEnded) => out.timer(TimersCommand::CancelSession),
-            _ => {}
+    fn on_event(state: &mut State, event: &mut Event<'_>, now: Now, out: &mut Commands) {
+        if let Event::Timers(event) = event {
+            let mut command = None;
+            portos_timers::Timers::on_event(state, event, now, &mut command);
+            if let Some(command) = command {
+                out.timer(command);
+            }
         }
     }
 
     fn on_tick(state: &mut State, now: Now, _out: &mut Commands) {
-        state.view.ticks = state.view.ticks.saturating_add(1);
-        state.view.last = Some(now.monotonic);
-        if state.deadline.is_some_and(|due| due <= now.monotonic) {
-            state.deadline = None;
-        }
+        portos_timers::Timers::on_tick(state, now, &mut None);
     }
 
     fn next_deadline(state: &State) -> Option<Duration> {
-        state.deadline
+        portos_timers::Timers::next_deadline(state)
     }
 
     fn check(state: &State) -> Result<(), Broken> {
-        if state.view.last.is_some() != (state.view.ticks > 0) {
-            return Err(Broken {
-                field: "timers.last",
-                expected: "present exactly after the first tick",
-                actual: "mismatch",
-            });
-        }
-        Ok(())
+        portos_timers::Timers::check(state)
     }
 }
 

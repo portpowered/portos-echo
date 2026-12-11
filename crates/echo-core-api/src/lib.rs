@@ -4,9 +4,7 @@ mod delegation;
 mod device;
 mod pacer;
 mod portos;
-mod session;
 mod support;
-mod timers;
 mod trace;
 
 pub use call::*;
@@ -17,9 +15,12 @@ pub use portos::*;
 pub use support::backoff::Backoff;
 // The clock seam is shared with every Port OS client.
 pub use portos_types::clock::{Clock, Now, PausedClock, SystemClock};
-pub use session::*;
+// The session model and the core tick's vocabulary come from portos-rs (ADR 0046).
+pub use portos_session::model::*;
+pub use portos_timers::{CORE_TICK, TimersCommand, TimersEvent, TimersView, WakeId, WakeIdRef};
+// The reducer contract the moved reducers implement; World adapts them as subsystems.
+pub use portos_types::reducer::{Broken, Reducer};
 pub use support::rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
-pub use timers::{CORE_TICK, TimersCommand, TimersEvent, TimersView, WakeId, WakeIdRef};
 pub use trace::{PendingTrace, TraceDrain, TraceFailure, TraceRow};
 
 use std::time::Duration;
@@ -180,14 +181,6 @@ impl Commands {
     pub fn take_timer(&mut self) -> Option<TimersCommand> {
         self.timers.take()
     }
-}
-
-/// One safe invariant failure, with no transport or customer payloads.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Broken {
-    pub field: &'static str,
-    pub expected: &'static str,
-    pub actual: &'static str,
 }
 
 pub trait Subsystem {

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 10
+last modified: 2026, december, 11
 status: survey; merged into the wakes plan, Part 2
 ---
 
@@ -37,6 +37,11 @@ and the camera, install and peripheral code. Paths are relative to `crates/`.
 
 "Confirmed" means I re-read the code and the sequence is reachable in the reducer or loop as written. Whether
 production sends that exact sequence is not proven. Everything else is a suspicion from reading.
+
+The paths and line numbers are those of 2026-12-09. The session, delegation and timers reducers and the cron service
+have since moved to portos-rs (ADR 0046): `echo-sub-session`'s `run.rs`, `turn.rs`, `barge.rs` and `dispatch.rs` are
+now `portos-session/src/reducer/`, and `echo-sub-delegation`'s reducer is `portos-session/src/delegation.rs`. The
+`echo-sub-*` crates keep the World adapters.
 
 | # | Where | Finding | Status |
 | --- | --- | --- | --- |

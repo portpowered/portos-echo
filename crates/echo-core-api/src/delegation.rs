@@ -4,120 +4,28 @@
 //! request of the bound tool session. The tools reducer owns the daily turn
 //! budget and the in-flight tool effects. Services keep the dispatcher, the
 //! transport ids, the ledger file and every task handle.
-use std::{num::NonZeroU64, time::Duration};
+use std::num::NonZeroU64;
 
-/// How long a refused or ended delegated turn has to acknowledge its interrupt.
-pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
-
-/// The longest turn id World keeps; longer ids are never admitted upstream.
-pub const MAX_TURN_ID: usize = 256;
-
-/// In-flight tool effects World tracks; four times the MCP client's sixteen
-/// request slots, so overlapping calls keep running as before.
-pub const MAX_EFFECTS: usize = 64;
-
-/// One bound tool session, the dispatcher generation of one connected call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DelegationHandle(pub NonZeroU64);
-
-/// What the one pending tool request runs.
+/// What the one pending tool request runs: a dispatched tool, or the Muse
+/// gadget's local work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolWork {
     Dispatch,
     Muse,
 }
 
-#[derive(Clone, Copy)]
-pub enum DelegationEvent<'a> {
-    /// A tool session binds; the previous generation retires.
-    Bind,
-    Release {
-        call: DelegationHandle,
-    },
-    /// The dispatcher admitted this turn.
-    TurnStarted {
-        call: DelegationHandle,
-        turn: &'a str,
-    },
-    /// The daily budget refused the admitted turn.
-    BudgetRefused {
-        call: DelegationHandle,
-    },
-    /// The dispatcher accepted completion of this turn.
-    TurnFinished {
-        call: DelegationHandle,
-        turn: &'a str,
-    },
-    /// A completion for this turn arrived while a request is pending.
-    TurnCompleting {
-        call: DelegationHandle,
-        turn: &'a str,
-    },
-    ToolRequested {
-        call: DelegationHandle,
-        work: ToolWork,
-    },
-    /// The pending request waits for the run owner's session answer.
-    SessionRequested {
-        call: DelegationHandle,
-    },
-    CancelRequested {
-        call: DelegationHandle,
-    },
-    /// The pending request's work finished or was cancelled.
-    Settled {
-        call: DelegationHandle,
-        request: u64,
-    },
-}
+// The delegated turn's vocabulary comes from portos-rs (ADR 0046), over Echo's
+// kinds of tool work.
+pub use portos_session::delegation::{
+    DelegationCommand, DelegationCommands, DelegationHandle, INTERRUPT_GRACE, MAX_TURN_ID,
+};
+pub type DelegationEvent<'a> = portos_session::delegation::DelegationEvent<'a, ToolWork>;
+pub type PendingTool = portos_session::delegation::PendingTool<ToolWork>;
+pub type DelegationView = portos_session::delegation::DelegationView<ToolWork>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DelegationCommand {
-    /// Interrupt the active turn once; acknowledge by `due` (World monotonic time).
-    Interrupt {
-        call: DelegationHandle,
-        due: Duration,
-    },
-    Dispatch {
-        call: DelegationHandle,
-        request: u64,
-    },
-    Cancel {
-        call: DelegationHandle,
-        request: u64,
-    },
-    Answer {
-        call: DelegationHandle,
-        request: u64,
-    },
-}
-
-#[derive(Default)]
-pub struct DelegationCommands {
-    pub command: Option<DelegationCommand>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingTool {
-    pub request: u64,
-    pub work: ToolWork,
-    pub session_answer: bool,
-    pub cancelled: bool,
-    pub turn: String,
-    pub cancelled_at: Option<Duration>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DelegationView {
-    pub handle: Option<DelegationHandle>,
-    pub turn_active: bool,
-    pub turns: u64,
-    pub refused: bool,
-    pub interrupt_due: Option<Duration>,
-    pub pending: Option<PendingTool>,
-    pub answered: u64,
-    pub ignored: u64,
-}
+/// In-flight tool effects World tracks; four times the MCP client's sixteen
+/// request slots, so overlapping calls keep running as before.
+pub const MAX_EFFECTS: usize = 64;
 
 /// One daily budget generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -56,7 +56,9 @@ watch. Both policy settings are checked while owner confirmation is pending.
 The bounds abstract real durations, queueing, timer persistence, shutter and
 sensor behavior, and media transport.
 
-Paths below are under `crates/`. Planned owners refer to the
+Paths below are under `crates/`. Paths that start `portos-rs:` are under
+portos-rs's `crates/`, at the revision the root `Cargo.toml` pins (ADR 0046).
+Planned owners refer to the
 [implementation plan](../../docs/superpowers/plans/2026-12-09-wakes-loops-media-bus.md).
 
 | Model | Rust path | Role |
@@ -64,9 +66,9 @@ Paths below are under `crates/`. Planned owners refer to the
 | `WakeWord`, `StartSession`, `EndSession` | `echo-bridge/src/bridge_endpoint/{voice.rs,remote_start.rs}` | Current admission and end requests |
 | `OpenCall`, `CloseTo` | `echo-bridge/src/bridge_voice/controls/world/session.rs`, `echo-sub-call/src/**` | Current call effects and lifecycle reducer |
 | `DeliverWake`, `InjectWhileActive` | `echo-bridge/src/bridge_codex/call_text/**`, `echo-bridge/src/bridge_wake/**` | Current text delivery and planned wake inbox (Task 3) |
-| `Tick`, `TimerDue`, `LoopTick`, `WatchFires`, `Arm`, `Cancel` | `echo-core-api/src/timers.rs`, `echo-sub-timers/src/**`, `echo-svc-cron/src/**`, `echo-config/src/config_wakes/**` | Current timer events and reducer, planned cron and wake limits (Tasks 5–7) |
-| `GoIdle`, `Park`, `ParkCap`, `EndSession` | `echo-core-api/src/session.rs`, `echo-sub-session/src/**`, `echo-bridge/src/bridge_wake/**`, `echo-config/src/config_wakes/**` | Session events and idle rules, planned park transitions and cap (Task 18) |
-| `cameraOn`, presence `WatchFires` | `echo-bridge/src/bridge_endpoint/snapshot/**`, `echo-svc-cron/src/**`, `echo-bridge/src/bridge_wake/**` | Current camera stream and planned presence hold (Task 19) |
+| `Tick`, `TimerDue`, `LoopTick`, `WatchFires`, `Arm`, `Cancel` | `portos-rs:portos-timers/src/**`, `echo-sub-timers/src/**`, `portos-rs:portos-cron/src/**`, `echo-svc-cron/src/**`, `echo-config/src/config_wakes/**` | Current timer events and reducer, planned cron and wake limits (Tasks 5–7) |
+| `GoIdle`, `Park`, `ParkCap`, `EndSession` | `portos-rs:portos-session/src/{model,reducer}.rs`, `portos-rs:portos-session/src/reducer/**`, `echo-bridge/src/bridge_wake/**`, `echo-config/src/config_wakes/**` | Session events and idle rules, planned park transitions and cap (Task 18) |
+| `cameraOn`, presence `WatchFires` | `echo-bridge/src/bridge_endpoint/snapshot/**`, `portos-rs:portos-cron/src/presence.rs`, `echo-bridge/src/bridge_wake/**` | Current camera stream and planned presence hold (Task 19) |
 | Wake and session trace observations | `echo-bridge/src/bridge_trace.rs` | Bridge trace writer |
 
 ## Run Reply
@@ -125,12 +127,12 @@ be classified as a runtime finding.
 
 | Model | Rust path under `crates/` | Role |
 | --- | --- | --- |
-| `ReplyStart`, `ReplyEnd`, `SpeechSign`, `SpeechEnd` | `echo-bridge/src/bridge_voice/bridge_voice.rs`, `echo-sub-session/src/turn.rs` | Apply ordered Realtime notices and hand off speech to the floor |
-| `Cut`, `CutSettled`, `DeliverPlayed` | `echo-sub-session/src/{barge,run}.rs`, `echo-bridge/src/bridge_voice/{bridge_voice.rs,voice_source.rs,controls/voice_listen.rs}` | Spend one turn's cut, report whether reply playback started, and consume delayed receipt debt |
+| `ReplyStart`, `ReplyEnd`, `SpeechSign`, `SpeechEnd` | `echo-bridge/src/bridge_voice/bridge_voice.rs`, `portos-rs:portos-session/src/reducer/turn.rs` | Apply ordered Realtime notices and hand off speech to the floor |
+| `Cut`, `CutSettled`, `DeliverPlayed` | `portos-rs:portos-session/src/reducer/{barge,run}.rs`, `echo-bridge/src/bridge_voice/{bridge_voice.rs,voice_source.rs,controls/voice_listen.rs}` | Spend one turn's cut, report whether reply playback started, and consume delayed receipt debt |
 | `CallAudio`, `QueueFrame`, `StageFrame`, `SendFrame`, `StopOutput` | `echo-bridge/src/bridge_codex/call_audio.rs`, `echo-bridge/src/bridge_voice/voice_source.rs`, `echo-sub-pacer/src/{lib,ring}.rs` | Fence receive generations, observe audibility before queue push, evict the oldest frame at capacity, stage PCM, and drain the admitted tail |
 | `EarconStart`, `PlayStart`, `DevicePlayed`, `PlayFailed` | `echo-bridge/src/bridge_voice/{earcon/earcon.rs,bridge_voice.rs}`, `echo-wyoming/src/wyoming_session.rs` | Serialize speaker operations and deliver a single terminal outcome |
-| `BargeTick`, `BargeExpires`, `HandBack`, `WaitTick` | `echo-sub-session/src/{barge,wait}.rs` | Apply logical quiet, barge, idle, and hand-back waits |
-| `BeginClose`, `CaptureEnded`, `FinishClose` | `echo-sub-session/src/run.rs`, `echo-bridge/src/bridge_voice/voice_session.rs` | End the device run, drain capture, and record closure |
+| `BargeTick`, `BargeExpires`, `HandBack`, `WaitTick` | `portos-rs:portos-session/src/reducer/{barge,wait}.rs` | Apply logical quiet, barge, idle, and hand-back waits |
+| `BeginClose`, `CaptureEnded`, `FinishClose` | `portos-rs:portos-session/src/reducer/run.rs`, `echo-bridge/src/bridge_voice/voice_session.rs` | End the device run, drain capture, and record closure |
 
 The [two-turn simulation](../../tests/scenarios/session-two-turns.yaml) exercises
 one admitted run through the regular reply, pacer, and Wyoming paths. It checks
