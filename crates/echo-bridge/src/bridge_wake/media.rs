@@ -72,17 +72,13 @@ impl MediaFiles {
         Err(io::ErrorKind::AlreadyExists.into())
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task 11 copies generated images through this store seam")
-    )]
-    pub(crate) fn save_image(&self, from: &Path) -> Result<MediaPath, MediaError> {
+    pub(crate) fn save_image(&self, root: &Path, from: &Path) -> Result<MediaPath, MediaError> {
         let name = from
             .file_name()
             .and_then(|name| name.to_str())
             .filter(|name| permitted("images", name))
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let source = regular(File::from(fs::open(from, READ, Mode::empty())?))?;
+        let source = image_source(root, from, name)?;
         let dir = self.directory("images", true)?;
         let mut stage = Staged::new(&dir)?;
         let copied = io::copy(&mut source.take(CAPACITY + 1), &mut stage.file)?;
@@ -143,6 +139,25 @@ impl MediaFiles {
         let root = self.directory(dir, false)?;
         regular(File::from(fs::openat(&root, name, READ, Mode::empty())?))
     }
+}
+
+fn image_source(root: &Path, from: &Path, name: &str) -> io::Result<File> {
+    let relative = from.strip_prefix(root).map_err(|_| io::ErrorKind::PermissionDenied)?;
+    let parents = relative.parent().ok_or(io::ErrorKind::PermissionDenied)?;
+    let mut dir = fs::open(root, DIRECTORY, Mode::empty())?;
+    // Open each directory relative to its predecessor so replacing a path
+    // component with a symlink cannot escape the owned Codex home.
+    for component in parents.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        };
+        dir = fs::openat(&dir, part, DIRECTORY, Mode::empty())?;
+    }
+    let file = regular(File::from(fs::openat(&dir, name, READ, Mode::empty())?))?;
+    if rustix::fs::fstat(&file)?.st_nlink != 1 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(file)
 }
 
 /// Run by the core ticker even while the trace queue and voice are idle.
