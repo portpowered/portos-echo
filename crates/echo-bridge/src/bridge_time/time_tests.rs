@@ -63,7 +63,9 @@ async fn t3_time_startup_measures_traces_and_corrects_a_clock_that_is_behind() {
     drop(watch);
 }
 
-#[tokio::test]
+// Paused: each attempt's 1.5 s reply timeout elapses on the test clock once the
+// silent loopback server has taken the request.
+#[tokio::test(start_paused = true)]
 async fn t3_time_unreachable_servers_change_nothing_and_say_unsynced_once() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
