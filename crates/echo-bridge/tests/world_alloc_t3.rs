@@ -9,6 +9,8 @@ mod core;
 mod device;
 #[path = "world_alloc_t3/media.rs"]
 mod media;
+#[path = "../src/bridge_voice/mic/mod.rs"]
+mod mic;
 #[path = "../src/bridge_runtime/bridge_pacing/reply_lips.rs"]
 mod reply_lips;
 #[path = "world_alloc_t3/screen.rs"]
@@ -81,8 +83,9 @@ fn t3_world_audio_after_warmup() {
     let playback = device.playback_row(&runtime, &world, &mut screen);
     runtime.block_on(screen.close());
     let barge = core::barge(&runtime, &world);
+    let tap = mic_tap();
     driver.abort();
-    let rows = [capture, uplink, downlink, pacing, voiced, playback, mute, barge];
+    let rows = [capture, uplink, downlink, pacing, voiced, playback, mute, barge, tap];
     for row in &rows {
         writeln!(
             std::io::stdout().lock(),
@@ -97,5 +100,35 @@ fn t3_world_audio_after_warmup() {
     }
     for row in rows {
         assert_eq!(row.core, 0, "{} core allocations", row.path);
+    }
+}
+
+fn mic_tap() -> ResultRow {
+    let mut tap = mic::MicTap::default();
+    let mut reader = tap.subscribe();
+    let frames: Vec<_> = (1..=i16::try_from(FRAMES).unwrap())
+        .map(|marker| [marker; 320])
+        .collect();
+    let counts = allocation_counter::measure(|| {
+        for frame in &frames {
+            if tap.has_subscriber() {
+                tap.publish(frame);
+            }
+        }
+    });
+    let held: Vec<_> = std::iter::from_fn(|| reader.try_recv()).collect();
+    assert_eq!((tap.publish_calls, held.len(), reader.dropped()), (FRAMES, 50, 450));
+    assert_eq!(held, frames[FRAMES - 50..]);
+    writeln!(
+        std::io::stdout().lock(),
+        "MIC-05 held=50 dropped=450 first=451 last=500"
+    )
+    .unwrap();
+    ResultRow {
+        path: "mic_tap",
+        fence: "publish_with_reader",
+        steps: tap.publish_calls,
+        core: counts.count_total,
+        outside: 0,
     }
 }
