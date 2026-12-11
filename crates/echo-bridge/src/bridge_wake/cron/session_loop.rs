@@ -105,7 +105,7 @@ impl Timers {
             return Ok(no_session());
         }
         let condition = match args.until.take() {
-            Some(until) => match self.0.conditions.arm(until).await {
+            Some(until) => match self.0.conditions.arm(until, self.0.presence_camera.is_some()).await {
                 Ok(condition) => Some(condition),
                 Err(refused) => return Ok(refused),
             },
@@ -188,6 +188,7 @@ impl Timers {
         let result = self.modify(|schedule, wall, now| {
             self.retire_loops(schedule, now);
             self.retire_watches(schedule);
+            self.poll_presence(schedule, voice, wall, now);
             let (mut due, missed) = schedule.cron.try_take_due(wall)?;
             due.retain_mut(|due| {
                 if due.kind == "watch" {
@@ -290,19 +291,33 @@ impl Timers {
                 self.watch_read(schedule, voice, id, reading, wall);
                 return Ok(());
             }
-            if let Some(entry) = schedule.loops.get_mut(id)
-                && let Some(facts) = entry
-                    .condition
-                    .as_mut()
-                    .and_then(|condition| condition.complete(reading, false))
-                && let Some(mut due) = schedule.cron.finish_loop(id, wall)
+            if let Some(facts) = schedule
+                .loops
+                .get_mut(id)
+                .and_then(|entry| entry.condition.as_mut())
+                .and_then(|condition| condition.complete(reading, false))
             {
-                due.params = super::super::text::wake_params(due.params, Some(facts));
-                self.post_tick(entry, voice, &mut due, StopReason::Condition);
+                self.finish_condition_loop(schedule, voice, id, wall, facts);
                 self.retire_loops(schedule, now);
             }
             Ok(())
         });
+    }
+
+    pub(super) fn finish_condition_loop(
+        &self,
+        schedule: &mut Schedule,
+        voice: &Voice,
+        id: &WakeId,
+        wall: Timestamp,
+        facts: Value,
+    ) {
+        if let Some(entry) = schedule.loops.get_mut(id)
+            && let Some(mut due) = schedule.cron.finish_loop(id, wall)
+        {
+            due.params = super::super::text::wake_params(due.params, Some(facts));
+            self.post_tick(entry, voice, &mut due, StopReason::Condition);
+        }
     }
 
     pub(super) fn retire_loops(&self, schedule: &mut Schedule, now: Instant) {
@@ -376,6 +391,14 @@ impl Timers {
 }
 
 impl Loop {
+    pub(super) fn presence(&self) -> bool {
+        self.condition.as_ref().is_some_and(Condition::presence)
+    }
+
+    pub(super) fn presence_facts(&self, motion: &super::presence::Motion) -> Option<echo_svc_cron::presence::Facts> {
+        self.condition.as_ref()?.presence_facts(motion)
+    }
+
     pub(super) fn condition_fired(&self) -> bool {
         self.final_tick.as_ref().is_some_and(|tick| tick.condition_fired)
     }

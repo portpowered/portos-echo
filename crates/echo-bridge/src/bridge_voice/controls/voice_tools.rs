@@ -292,7 +292,7 @@ impl Tools {
         self.faces = emotion::Faces::offered(screen, trace).map(|faces| faces.voiced(config.live.protocol));
         self.connections = connections::Offer::open(config, screen, trace);
         self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());
-        self.timers = cron::Timers::configured(config, trace, self.cloud.clone());
+        self.timers = cron::Timers::configured(config, trace, self.cloud.clone(), self.own_camera.as_ref());
         self.attach_screen_owners();
         Ok(())
     }

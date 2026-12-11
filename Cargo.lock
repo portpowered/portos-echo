@@ -5654,6 +5654,7 @@ dependencies = [
  "tokio-tungstenite 0.29.0",
  "toml 0.9.11+spec-1.1.0",
  "x509-parser 0.18.1",
+ "zune-jpeg",
 ]
 
 [[package]]

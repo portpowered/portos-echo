@@ -47,6 +47,7 @@ fn config_wakes_defaults_when_table_or_keys_are_absent() {
         missed_grace_seconds: 300,
         park_max_minutes: 120,
         park_presence_camera: true,
+        motion_threshold: MotionThreshold(6.0f64.to_bits()),
     };
     assert_eq!(BridgeConfig::from_toml_str(BASE).unwrap().wakes, defaults);
     assert_eq!(
@@ -100,5 +101,27 @@ fn config_wakes_bounds_every_key() {
             let error = read(&format!("{key}={invalid}")).unwrap_err().to_string();
             assert!(error.contains(&format!("wakes.{key}")), "{error}");
         }
+    }
+}
+
+#[test]
+fn config_wakes_motion_threshold_config() {
+    let read = |value| BridgeConfig::from_toml_str(&format!("{BASE}\n[wakes]\nmotion_threshold={value}"));
+    assert_eq!(
+        BridgeConfig::from_toml_str(BASE)
+            .unwrap()
+            .wakes
+            .motion_threshold
+            .value(),
+        6.0
+    );
+    assert_eq!(read("7.5").unwrap().wakes.motion_threshold.value(), 7.5);
+    for invalid in ["\"high\"", "-0.1", "255.1", "inf", "nan"] {
+        assert!(
+            read(invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("wakes.motion_threshold")
+        );
     }
 }

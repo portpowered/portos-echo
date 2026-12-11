@@ -10,7 +10,7 @@ mod sign_in;
 mod snapshot;
 #[cfg(test)]
 pub(crate) use snapshot::own_tests;
-pub(crate) use snapshot::{OwnCamera, stream as camera_stream};
+pub(crate) use snapshot::{OwnCamera, presence_fixture, stream as camera_stream};
 #[path = "screen/commands.rs"]
 mod screen;
 pub(crate) use screen::ScreenCommands;

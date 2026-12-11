@@ -106,8 +106,13 @@ pub(crate) fn resume(
     voice: &crate::bridge_endpoint::voice::Voice,
     state: echo_contracts::endpoint::AssistantState,
 ) -> Result<(), crate::Error> {
-    if let Some((timers, owner)) = Timers::current().zip(voice.park_scope()) {
+    let timers = Timers::current();
+    if let Some((timers, owner)) = timers.as_ref().zip(voice.park_scope()) {
         timers.resume_watches(&owner);
     }
-    voice.resumed(state)
+    voice.resumed(state)?;
+    if let Some(timers) = timers {
+        timers.refresh_presence_after_resume();
+    }
+    Ok(())
 }

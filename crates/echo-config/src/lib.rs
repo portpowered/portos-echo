@@ -36,7 +36,7 @@ pub use config_settings::{
     EffectiveConfig, SettingsLive, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools,
 };
 pub use config_voice::VoiceConfig;
-pub use config_wakes::WakesConfig;
+pub use config_wakes::{MotionThreshold, WakesConfig};
 
 #[cfg(test)]
 mod config_rule_tests;

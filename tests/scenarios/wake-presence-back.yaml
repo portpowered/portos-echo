@@ -1,0 +1,17 @@
+id: wake-presence-back
+milestone: M3
+tiers: [T3]
+setup: {}
+# The simulated model arms watch.on for an arrival and waits for the session to park.
+# The driver supplies flat JPEGs for 40 s of fake time, then alternating motion frames.
+steps:
+  - press: wake
+  - expect_trace:
+      - "watch.armed {id: w_1, source: presence, count: 1}"
+      - "session.parked {watches: 1, count: 1}"
+      - "watch.fired {id: w_1, source: presence, method: motion, count: 1}"
+  - expect_trace:
+      - "session.unparked {by: wake, count: 1}"
+      - "wake.delivered {origin: watch, via: start, count: 1}"
+budgets: {}
+negative: []

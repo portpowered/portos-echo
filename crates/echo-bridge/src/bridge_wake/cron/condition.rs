@@ -1,9 +1,13 @@
+use super::presence::Motion;
 use super::{management::bad_arguments, timer_tool::refusal};
 use crate::{bridge_cloud::Cloud, bridge_operator::codex_host::exec_capability};
 use echo_agent_api::ToolResult;
 use echo_codex_embed::{ExecMetadata, FileMetadata};
 use echo_config::{BridgeConfig, CodexExec};
-use echo_svc_cron::{FileChange, WakeId, WatchSpec};
+use echo_svc_cron::{
+    FileChange, WakeId, WatchSpec,
+    presence::{Facts, PresenceState},
+};
 use futures_util::future::{AbortHandle, Abortable};
 use rustix::{
     fs::{self, AtFlags, FileType, Mode, OFlags},
@@ -67,6 +71,11 @@ enum Probe {
         cloud: Cloud,
         task_id: String,
     },
+    Presence {
+        state: PresenceState,
+        min_absent: Duration,
+        armed_at: Instant,
+    },
 }
 
 #[derive(Deserialize)]
@@ -81,14 +90,9 @@ enum Args {
     },
     Portos(PortosArgs),
     Presence {
-        #[serde(rename = "state")]
-        _state: PresenceState,
-        #[serde(
-            rename = "min_absent_seconds",
-            default,
-            deserialize_with = "super::timer_tool::present"
-        )]
-        _min_absent_seconds: Option<u64>,
+        state: PresenceState,
+        #[serde(default, deserialize_with = "super::timer_tool::present")]
+        min_absent_seconds: Option<u64>,
     },
 }
 
@@ -109,15 +113,6 @@ enum PortosArgs {
         #[serde(rename = "event")]
         _event: String,
     },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum PresenceState {
-    Present,
-    Arrived,
-    Left,
-    Looking,
 }
 
 #[derive(Clone)]
@@ -158,6 +153,8 @@ enum Observation {
     Cloud(Option<&'static str>),
 }
 
+type ProbeRead = Pin<Box<dyn Future<Output = Result<Observation, Errno>> + Send>>;
+
 pub(super) type Poll = Pin<Box<dyn Future<Output = Option<(WakeId, Reading)>> + Send>>;
 
 impl Conditions {
@@ -173,7 +170,7 @@ impl Conditions {
         Self { home, cloud, workspace }
     }
 
-    pub(super) async fn arm(&self, value: Value) -> Result<Condition, ToolResult> {
+    pub(super) async fn arm(&self, value: Value, camera: bool) -> Result<Condition, ToolResult> {
         let probe = match serde_json::from_value(value).map_err(|_| bad_arguments())? {
             Args::File { path, change } => {
                 let home = self.home.as_deref().ok_or_else(unavailable)?;
@@ -198,6 +195,23 @@ impl Conditions {
                 let cloud = self.cloud.clone().ok_or_else(unavailable)?;
                 Probe::Cloud { cloud, task_id }
             }
+            Args::Presence {
+                state: PresenceState::Looking | PresenceState::Present,
+                ..
+            } => {
+                return Err(refusal(
+                    "unavailable",
+                    "The camera can check arrived and left with motion detection.",
+                ));
+            }
+            Args::Presence {
+                state,
+                min_absent_seconds,
+            } if camera => Probe::Presence {
+                state,
+                min_absent: Duration::from_secs(min_absent_seconds.unwrap_or(30)),
+                armed_at: Instant::now(),
+            },
             Args::Portos(PortosArgs::Attribute { .. } | PortosArgs::Event { .. }) | Args::Presence { .. } => {
                 return Err(unavailable());
             }
@@ -220,6 +234,10 @@ impl Condition {
             Probe::Cloud { task_id, .. } => WatchSpec::CloudTask {
                 task_id: task_id.clone(),
             },
+            Probe::Presence { state, min_absent, .. } => WatchSpec::Presence {
+                state: *state,
+                min_absent: *min_absent,
+            },
         }
     }
 
@@ -227,22 +245,39 @@ impl Condition {
         match self.probe {
             Probe::File { .. } => "file",
             Probe::Cloud { .. } => "cloud_task",
+            Probe::Presence { .. } => "presence",
         }
     }
 
+    pub(super) fn presence(&self) -> bool {
+        matches!(self.probe, Probe::Presence { .. })
+    }
+
+    pub(super) fn presence_facts(&self, motion: &Motion) -> Option<Facts> {
+        let Probe::Presence {
+            state,
+            min_absent,
+            armed_at,
+        } = self.probe
+        else {
+            return None;
+        };
+        motion.check(state, armed_at, min_absent)
+    }
+
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.pending.is_none().then_some(self.next)
+        (!self.presence() && self.pending.is_none()).then_some(self.next)
     }
 
     pub(super) fn start(&mut self, id: &WakeId, now: Instant) -> Option<Poll> {
         if self.deadline().is_none_or(|at| at > now) {
             return None;
         }
+        let read = self.probe.read()?;
         let id = id.clone();
         let (abort, registration) = AbortHandle::new_pair();
         self.pending = Some(abort);
         self.next = now + self.probe.period();
-        let read = self.probe.read();
         Some(Box::pin(async move {
             let result = Abortable::new(read, registration).await.ok()?;
             Some((id, Reading(result)))
@@ -287,11 +322,12 @@ impl Probe {
         match self {
             Self::File { .. } => FILE_PERIOD,
             Self::Cloud { .. } => CLOUD_PERIOD,
+            Self::Presence { .. } => Duration::ZERO,
         }
     }
 
-    fn read(&self) -> Pin<Box<dyn Future<Output = Result<Observation, Errno>> + Send>> {
-        match self {
+    fn read(&self) -> Option<ProbeRead> {
+        let read: ProbeRead = match self {
             Self::File { target, .. } => {
                 let target = target.clone();
                 Box::pin(async move { target.read().await.map(Observation::File) })
@@ -306,7 +342,9 @@ impl Probe {
                     Ok(Observation::Cloud(status))
                 })
             }
-        }
+            Self::Presence { .. } => return None,
+        };
+        Some(read)
     }
 }
 

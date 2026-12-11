@@ -9,6 +9,8 @@ mod park_tests;
 #[cfg(test)]
 pub(crate) use loop_tests::{fixture_run as with_loop_fixture, poll_fixture as poll_loop_fixture};
 mod management;
+#[path = "presence/mod.rs"]
+mod presence;
 mod session_loop;
 mod session_watch;
 #[cfg(test)]
@@ -54,6 +56,8 @@ struct State {
     park_max: Duration,
     voice: OnceLock<Voice>,
     conditions: condition::Conditions,
+    presence_camera: Option<crate::bridge_endpoint::camera_stream::FrameBus>,
+    wakes: echo_config::WakesConfig,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
 }
@@ -64,6 +68,7 @@ struct Schedule {
     watches: BTreeMap<super::WakeId, session_watch::Watch>,
     pending: VecDeque<(PendingWake, RemoteEnd)>,
     watch_deliveries: Option<(RemoteEnd, usize)>,
+    presence: Option<presence::Motion>,
 }
 
 tokio::task_local! { static CURRENT: Timers; }
@@ -79,6 +84,7 @@ pub(crate) struct ScreenTimer {
 pub(crate) struct ScreenWakes {
     pub(crate) timers: Vec<ScreenTimer>,
     watched: Vec<super::WakeId>,
+    camera_covered: bool,
 }
 
 impl Schedule {
@@ -86,6 +92,7 @@ impl Schedule {
         ScreenWakes {
             timers: self.screen_timers(),
             watched: self.watches.keys().cloned().collect(),
+            camera_covered: self.presence.as_ref().is_some_and(|motion| motion.covered),
         }
     }
 
@@ -112,6 +119,7 @@ impl Timers {
         config: &BridgeConfig,
         trace: &Trace,
         cloud: Option<crate::bridge_cloud::Cloud>,
+        camera: Option<&crate::bridge_endpoint::OwnCamera>,
     ) -> Option<Self> {
         let private = crate::bridge_state::private_dir()?;
         let limits = Limits {
@@ -135,7 +143,14 @@ impl Timers {
             Duration::from_secs(u64::from(config.wakes.loop_max_minutes) * 60),
             condition::Conditions::configured(config, cloud),
         );
-        Arc::get_mut(&mut timers.0)?.park_max = Duration::from_secs(u64::from(config.wakes.park_max_minutes) * 60);
+        let state = Arc::get_mut(&mut timers.0)?;
+        state.park_max = Duration::from_secs(u64::from(config.wakes.park_max_minutes) * 60);
+        let fixture = crate::bridge_endpoint::presence_fixture::CAMERA
+            .try_with(Arc::clone)
+            .ok();
+        let synthetic = fixture.map(crate::bridge_endpoint::presence_fixture::FakeCamera::own);
+        state.presence_camera = synthetic.as_ref().or(camera).and_then(presence::bus);
+        state.wakes = config.wakes;
         Some(timers)
     }
 
@@ -157,12 +172,14 @@ impl Timers {
                 watches: BTreeMap::new(),
                 pending: VecDeque::new(),
                 watch_deliveries: None,
+                presence: None,
             }
         });
         let screen = entries.as_ref().map_or_else(
             |_| ScreenWakes {
                 timers: Vec::new(),
                 watched: Vec::new(),
+                camera_covered: false,
             },
             Schedule::screen_wakes,
         );
@@ -175,6 +192,8 @@ impl Timers {
             loop_max,
             park_max: Duration::from_secs(u64::from(echo_config::WakesConfig::default().park_max_minutes) * 60),
             conditions,
+            presence_camera: None,
+            wakes: echo_config::WakesConfig::default(),
             voice: OnceLock::new(),
         }))
     }
@@ -252,8 +271,10 @@ impl Timers {
             };
             instant.checked_add(wait)
         });
+        let presence = self.presence_deadline(schedule, instant);
         let deadline = deadline
             .into_iter()
+            .chain(presence)
             .chain(schedule.loops.values().map(|entry| entry.cap))
             .chain(
                 schedule

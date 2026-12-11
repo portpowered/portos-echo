@@ -645,6 +645,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `wakes.loop_max_minutes` | Integer 1–120, default 30. Maximum loop duration in minutes. | restart / no |
 | `wakes.park_max_minutes` | Integer 1–480, default 120. Maximum time a session with only watches armed can remain parked. | restart / no |
 | `wakes.park_presence_camera` | Boolean, default true. An armed presence watch may hold local detection while parked with a known-open shutter. Parked sessions send no camera frames. | restart / no |
+| `wakes.motion_threshold` | Finite number from 0.0 to 255.0, default 6.0. A JPEG sample counts as motion when its mean luma change is above this threshold. | restart / no |
 | `wakes.missed_grace_seconds` | Integer 1–1200, default 300. Recover a durable wake when it is less than this many seconds overdue at startup. | restart / no |
 | `agent` | Required delegated-task policy table. | restart / no |
 | `agent.backend` | Removed. Delete this key and configure the optional `[muse]` table to enable Muse. | rejected |

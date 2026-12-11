@@ -61,13 +61,19 @@ impl Timers {
             let watch = schedule.watches.get(&entry.id)?;
             watch.belongs_to(&owner).then_some(entry.label.unwrap_or(entry.id.0))
         })?;
+        let covered = schedule.presence.as_ref().is_some_and(|motion| motion.covered)
+            && schedule
+                .watches
+                .values()
+                .any(|watch| watch.belongs_to(&owner) && watch.condition.presence());
+        let status = if covered { " (camera covered)" } else { "" };
         let ends = timestamp(self.0.clock)
             .ok()?
             .checked_add(deadline.saturating_duration_since(Instant::now()))
             .ok()?;
         Some(ScreenTimer {
             id: WakeId(format!("park-{run}")),
-            label: format!("Waiting: {label}"),
+            label: format!("Waiting: {label}{status}"),
             ends_at_ms: ends.as_millisecond(),
         })
     }
@@ -82,7 +88,7 @@ impl Timers {
         let Some(token) = run.filter(|token| self.watch_run_active(token)) else {
             return Ok(no_session());
         };
-        let condition = match self.0.conditions.arm(args.on).await {
+        let condition = match self.0.conditions.arm(args.on, self.0.presence_camera.is_some()).await {
             Ok(condition) => condition,
             Err(refused) => return Ok(refused),
         };
@@ -116,7 +122,7 @@ impl Timers {
                 run_id: self.0.trace.current_run().ok().flatten(),
                 condition,
             };
-            self.record_watch(&watch, &id, "watch.armed");
+            self.record_watch(&watch, &id, "watch.armed", None);
             schedule.watches.insert(id.clone(), watch);
             Ok(success(json!({"id":id.0,"label":args.label,"state":"armed"})))
         }))
@@ -180,7 +186,8 @@ impl Timers {
         if watch.owner.is_none() && !self.watch_run_active(&watch.token) {
             return;
         }
-        self.record_watch(&watch, &due.id, "watch.fired");
+        let method = facts.as_ref().and_then(|facts| facts["presence"]["method"].as_str());
+        self.record_watch(&watch, &due.id, "watch.fired", method);
         let wake = Wake {
             origin: WakeOrigin::Watch,
             text: text::scheduled_text(due, &self.0.zone),
@@ -210,12 +217,12 @@ impl Timers {
         }
     }
 
-    fn record_watch(&self, watch: &Watch, id: &WakeId, event: &str) {
-        let _ = self.0.trace.clone().record(
-            event,
-            watch.run_id.as_deref(),
-            json!({"id":id.0,"source":watch.condition.source()}),
-        );
+    fn record_watch(&self, watch: &Watch, id: &WakeId, event: &str, method: Option<&str>) {
+        let mut fields = json!({"id":id.0,"source":watch.condition.source()});
+        if let Some(method) = method {
+            fields["method"] = json!(method);
+        }
+        let _ = self.0.trace.clone().record(event, watch.run_id.as_deref(), fields);
     }
 
     pub(in crate::bridge_wake) fn request_park(&self, port: &SessionPort) {
@@ -305,6 +312,12 @@ impl Timers {
             Ok(lines.trim_end().to_owned())
         })
         .unwrap_or_default()
+    }
+
+    pub(in crate::bridge_wake) fn refresh_presence_after_resume(&self) {
+        if self.0.presence_camera.is_some() {
+            self.world().timer_due.notify_one();
+        }
     }
 
     pub(in crate::bridge_wake) fn resume_watches(&self, owner: &RemoteEnd) {

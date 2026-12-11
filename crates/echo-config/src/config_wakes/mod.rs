@@ -1,6 +1,17 @@
 //! Bounds on the bridge's wake scheduler. This configuration owns no I/O.
 use crate::{ConfigError, config_decode::Fields};
 
+/// A finite JPEG luma delta in 0..=255, with exact TOML precision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MotionThreshold(u64);
+
+impl MotionThreshold {
+    #[must_use]
+    pub const fn value(self) -> f64 {
+        f64::from_bits(self.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WakesConfig {
     pub max_durable: u32,
@@ -10,6 +21,7 @@ pub struct WakesConfig {
     pub missed_grace_seconds: u32,
     pub park_max_minutes: u32,
     pub park_presence_camera: bool,
+    pub motion_threshold: MotionThreshold,
 }
 
 impl Default for WakesConfig {
@@ -22,6 +34,7 @@ impl Default for WakesConfig {
             missed_grace_seconds: 300,
             park_max_minutes: 120,
             park_presence_camera: true,
+            motion_threshold: MotionThreshold(6.0f64.to_bits()),
         }
     }
 }
@@ -64,9 +77,19 @@ pub(super) fn decode(value: Option<toml::de::DeValue<'_>>) -> Result<WakesConfig
         park_presence_camera: fields
             .optional("park_presence_camera")?
             .unwrap_or(defaults.park_presence_camera),
+        motion_threshold: motion_threshold(fields.optional("motion_threshold")?, defaults.motion_threshold)?,
     };
     fields.finish()?;
     Ok(result)
+}
+
+fn motion_threshold(value: Option<f64>, default: MotionThreshold) -> Result<MotionThreshold, ConfigError> {
+    let Some(value) = value else { return Ok(default) };
+    if !(0.0..=255.0).contains(&value) {
+        return Err(ConfigError::new("wakes.motion_threshold", "must be within 0.0..=255.0"));
+    }
+    // TOML negative zero is the same threshold as zero.
+    Ok(MotionThreshold((value + 0.0).to_bits()))
 }
 
 fn bounded(value: Option<u32>, key: &str, default: u32) -> Result<u32, ConfigError> {

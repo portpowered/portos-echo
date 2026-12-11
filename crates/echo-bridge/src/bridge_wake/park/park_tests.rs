@@ -14,6 +14,9 @@ use tokio::{
     time::{Instant, advance},
 };
 
+#[path = "presence_tests.rs"]
+mod presence_tests;
+
 struct Fixture {
     home: tempfile::TempDir,
     trace: Trace,
@@ -24,12 +27,18 @@ struct Fixture {
 
 impl Fixture {
     async fn open() -> (Self, SessionPort) {
+        Self::open_with(|_| {}).await
+    }
+
+    async fn open_with(configure: impl FnOnce(&mut super::State)) -> (Self, SessionPort) {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("workspace")).unwrap();
         let trace = Trace::open(&home.path().join("trace"), "api_key").unwrap();
         trace.tool_run(Some("run-1")).unwrap();
         let mut timers = fixture(&trace, home.path());
-        Arc::get_mut(&mut timers.0).unwrap().conditions = Conditions {
+        let state = Arc::get_mut(&mut timers.0).unwrap();
+        configure(state);
+        state.conditions = Conditions {
             home: Some(home.path().into()),
             ..Conditions::default()
         };
