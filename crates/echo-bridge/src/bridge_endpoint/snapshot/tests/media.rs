@@ -2,23 +2,22 @@
 use super::own_tests::{COMPACT, FULL, JPEG, own_camera};
 use super::stream::{FrameBus, FrameRequest};
 use super::{OwnCamera, Shutter};
-use crate::{bridge_trace::Trace, media::MediaFiles};
+use crate::{
+    bridge_trace::Trace,
+    media::{MediaFiles, MediaPath},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use echo_config::{AgentTools, BridgeConfig, HomeConfig};
 use echo_contracts::secret::Secret;
+use echo_core_api::{Clock, SystemClock};
 use echo_screen_contract::UiState;
 use echo_screen_server::{ScreenServer, media::Providers};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
-use std::{
-    fs::{File, FileTimes},
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
-async fn listener(store: MediaFiles, camera: OwnCamera) -> (ScreenServer, mpsc::Sender<UiState>) {
+async fn listener(store: MediaFiles, camera: Option<OwnCamera>) -> (ScreenServer, mpsc::Sender<UiState>) {
     let (send, states) = mpsc::channel(1);
     let server = echo_screen_server::serve(
         ([127, 0, 0, 1], 0).into(),
@@ -29,17 +28,17 @@ async fn listener(store: MediaFiles, camera: OwnCamera) -> (ScreenServer, mpsc::
     .unwrap();
     assert!(server.set_media(Providers {
         files: Some(Arc::new(store)),
-        camera: Some(Arc::new(camera)),
+        camera: camera.map(|camera| Arc::new(camera) as Arc<dyn echo_screen_server::media::LatestFrame>),
     }));
     (server, send)
 }
 
 async fn get(client: &Client, server: &ScreenServer, route: &str) -> Response {
-    client
-        .get(format!("http://{}{route}?token=synthetic-own-media", server.bound_addr))
-        .send()
-        .await
-        .unwrap()
+    let mut base = Url::parse("http://127.0.0.1").unwrap();
+    base.set_port(Some(server.bound_addr.port())).unwrap();
+    let mut url = base.join(route).unwrap();
+    url.query_pairs_mut().append_pair("token", "synthetic-own-media");
+    client.get(url).send().await.unwrap()
 }
 
 fn bus(own: &OwnCamera) -> FrameBus {
@@ -67,7 +66,7 @@ async fn assert_jpeg(response: Response, expected: &[u8]) {
     assert_eq!(response.bytes().await.unwrap().as_ref(), expected);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn snapshot_saves_photo_and_returns_path() {
     let home = tempfile::tempdir().unwrap();
     let store = MediaFiles::new(home.path());
@@ -75,8 +74,8 @@ async fn snapshot_saves_photo_and_returns_path() {
     let trace = Trace::open(&trace_file, "api_key").unwrap();
     let (own, camera) = own_camera(Some(FULL));
     let own = own.with_media(store.clone());
-    let (mut screen, _states) = listener(store.clone(), own.clone()).await;
-    let client = Client::new();
+    let (mut screen, _states) = listener(store, Some(own.clone())).await;
+    let client = Client::builder().pool_max_idle_per_host(0).build().unwrap();
     let still = own.serve(COMPACT, json!({}), Some(&trace)).await;
     let still = photo(home.path(), &still, &JPEG);
     assert_jpeg(get(&client, &screen, &still).await, &JPEG).await;
@@ -93,18 +92,53 @@ async fn snapshot_saves_photo_and_returns_path() {
     assert_jpeg(get(&client, &screen, &streamed).await, &frame).await;
     assert_eq!(camera.captures(), 1);
     assert_media_saved_rows(&trace_file);
-
-    let now = crate::bridge_time::now();
-    File::options()
-        .write(true)
-        .open(store.resolve(&still).unwrap())
-        .unwrap()
-        .set_times(FileTimes::new().set_modified(SystemTime::UNIX_EPOCH))
-        .unwrap();
-    let _ = store.sweep(now);
-    assert_missing(get(&client, &screen, &still).await).await;
-    assert_jpeg(get(&client, &screen, &streamed).await, &frame).await;
     screen.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn media_tick_sweeps_at_each_minute() {
+    let home = tempfile::tempdir().unwrap();
+    let store = MediaFiles::new(home.path());
+    let now = crate::bridge_time::now();
+    let hour = Duration::from_secs(3600);
+    let expired = store.save_photo(b"old JPEG", now - hour * 25).unwrap();
+    let retained = store.save_photo(&JPEG, now - hour * 23).unwrap();
+    let (mut screen, _states) = listener(store.clone(), None).await;
+    let client = Client::builder().pool_max_idle_per_host(0).build().unwrap();
+    assert_jpeg(get(&client, &screen, &expired.url).await, b"old JPEG").await;
+
+    let mut config = BridgeConfig::from_toml_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/bridge.echo.toml"
+    )))
+    .unwrap();
+    config.home = Some(HomeConfig {
+        dir: home.path().into(),
+        agent_tools: AgentTools::default(),
+    });
+    let trace = Trace::open_for_voice(&home.path().join("trace"), config.live.mode, None, Some(&config)).unwrap();
+    tokio::task::yield_now().await;
+    advance_to_sweep(&expired).await;
+    let expired_next = store.save_photo(b"second old JPEG", now - hour * 26).unwrap();
+    advance_to_sweep(&expired_next).await;
+
+    assert_missing(get(&client, &screen, &expired.url).await).await;
+    assert_missing(get(&client, &screen, &expired_next.url).await).await;
+    assert_jpeg(get(&client, &screen, &retained.url).await, &JPEG).await;
+    trace.finish().unwrap();
+    screen.shutdown().await.unwrap();
+}
+
+async fn advance_to_sweep(expired: &MediaPath) {
+    tokio::time::advance(Duration::from_secs(59)).await;
+    tokio::task::yield_now().await;
+    assert!(expired.file.is_file());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let watchdog = SystemClock.now().monotonic + Duration::from_secs(2);
+    while expired.file.is_file() {
+        assert!(SystemClock.now().monotonic < watchdog, "minute sweep did not finish");
+        tokio::task::yield_now().await;
+    }
 }
 
 fn assert_media_saved_rows(trace_file: &Path) {
@@ -175,7 +209,7 @@ async fn latest_jpg_404_when_shuttered() {
     let home = tempfile::tempdir().unwrap();
     let (own, camera) = own_camera(Some(FULL));
     let bus = bus(&own);
-    let (mut screen, _states) = listener(MediaFiles::new(home.path()), own).await;
+    let (mut screen, _states) = listener(MediaFiles::new(home.path()), Some(own)).await;
     let client = Client::builder().pool_max_idle_per_host(0).build().unwrap();
     assert_latest_missing(&client, &screen).await;
     assert_eq!(camera.requests.lock().unwrap().len(), 0);
