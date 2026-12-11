@@ -1,10 +1,7 @@
 //! What a voice call's tool session is wired to: the run owner's session
 //! requests, the daily budget, Muse and the screen's agent actions.
 use super::{MuseTool, ToolSession};
-use crate::{
-    Error,
-    bridge_a2ui::{Action, CallInbox},
-};
+use crate::{Error, bridge_a2ui::A2ui};
 use echo_agent_api::ToolHost;
 use echo_media::MediaPeer;
 use std::sync::Arc;
@@ -13,9 +10,6 @@ use tokio::{
     sync::{mpsc, oneshot, watch},
     time::{Duration, Instant},
 };
-
-/// How long the app server has to take a screen action's text.
-const SCREEN_TEXT_WAIT: Duration = Duration::from_secs(5);
 
 /// Validated bridge-owned session control; raw arguments never leave the host.
 /// `Invalid` carries rejected arguments for the named builtin (`end` for
@@ -81,8 +75,7 @@ pub(crate) struct SessionWiring {
     pub(crate) run: watch::Sender<Option<Arc<()>>>,
     pub(crate) skills_enabled: bool,
     pub(crate) muse: Option<MuseTool>,
-    /// The screen's agent actions for this call; none without a screen.
-    pub(crate) screen: Option<CallInbox>,
+    pub(crate) screen: Option<A2ui>,
     /// The connection tools' owner; none without a home.
     pub(crate) connections: Option<crate::bridge_connections::ConnectionWiring>,
 }
@@ -91,6 +84,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
     pub(crate) fn wired(mut self, wiring: SessionWiring) -> Self {
         self.skills_enabled = wiring.skills_enabled;
         self.muse = wiring.muse;
+        if let Some(screen) = &wiring.screen {
+            self.wakes = screen.inbox();
+        }
         self.screen = wiring.screen;
         self.connections = wiring
             .connections
@@ -98,26 +94,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
         self.with_session(wiring.requests, wiring.run)
     }
 
-    /// Append a screen action's text to the running call; the app server's
-    /// reply is read by the call's own event loop. Refused, it starts a session.
-    pub(super) fn deliver(&mut self, action: Action) {
-        let Some(inbox) = &self.screen else {
-            return;
-        };
-        match self
-            .port
-            .queue_endpoint_text(&action.text, Instant::now() + SCREEN_TEXT_WAIT)
-        {
-            Ok(()) => inbox.delivered(&action),
-            Err(_) => inbox.reroute(action),
+    /// The call reads the append reply alongside media and delegated tool work.
+    pub(super) fn append_screen_context(&mut self) {
+        if let Some(pending) = self.wakes.take_screen() {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            self.port.queue_screen_text(pending, deadline);
         }
-    }
-}
-
-/// The next screen action for this call; pending without a screen.
-pub(super) async fn screen_action(screen: &mut Option<CallInbox>) -> Action {
-    match screen {
-        Some(inbox) => inbox.recv().await,
-        None => std::future::pending().await,
     }
 }

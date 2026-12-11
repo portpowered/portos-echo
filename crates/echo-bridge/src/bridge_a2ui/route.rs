@@ -1,34 +1,19 @@
-//! Where an agent action goes (design 4.4, amended 2026-12-03). The Live model
-//! has no function tools and Codex no turn steering, so an action reaches a
-//! model as user text: appended to the running call while a run is open
-//! (`delegation`), or as the first text of a new session through the voice
-//! owner's start (`new_delegation`). A busy or refused start is `refused`.
+//! Route screen actions to the current wake queue, or to idle voice admission.
 use super::A2ui;
-use crate::bridge_endpoint::voice::Voice;
-use echo_contracts::endpoint::{Reply, StartSession, WhenActive};
-use echo_screen_contract::a2ui::ActionReport;
-use serde_json::{Map, Value};
-use std::sync::PoisonError;
-use tokio::{
-    sync::{mpsc, watch},
-    task::JoinHandle,
+use crate::{
+    bridge_endpoint::voice::Voice,
+    bridge_wake::{LiveWakes, PendingWake, Settlement, Via, Wake, WakeInbox, WakeMode, WakeOrigin, WakeRefused},
 };
+use echo_screen_contract::a2ui::ActionReport;
+use serde_json::{Map, Value, json};
+use std::sync::{Arc, PoisonError};
+use tokio::{sync::watch, task::JoinHandle};
 
 /// A session's first text is at most this many characters (endpoint contract).
 const TEXT_MAX: usize = 2000;
 
-/// One agent action, ready for a model.
-pub(crate) struct Action {
-    name: String,
-    surface: String,
-    pub(crate) text: String,
-    /// A note for the running call only: it never starts a session.
-    notice: bool,
-}
-
 pub(super) struct Routes {
-    call: Option<(u64, mpsc::Sender<Action>)>,
-    next: u64,
+    live: LiveWakes,
     voice: Option<Voice>,
     lease: watch::Sender<()>,
     starting: Option<JoinHandle<()>>,
@@ -37,8 +22,7 @@ pub(super) struct Routes {
 impl Default for Routes {
     fn default() -> Self {
         Self {
-            call: None,
-            next: 0,
+            live: LiveWakes::default(),
             voice: None,
             lease: watch::channel(()).0,
             starting: None,
@@ -72,9 +56,10 @@ pub(super) fn text(action: &ActionReport, model: &Map<String, Value>) -> String 
 }
 
 impl A2ui {
-    /// The voice owner that starts sessions; absent, an action with no call is refused.
     pub(crate) fn attach_voice(&self, voice: Voice) {
-        self.routes().voice = Some(voice);
+        let mut routes = self.routes();
+        routes.live = voice.live_wakes();
+        routes.voice = Some(voice);
     }
 
     fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
@@ -82,40 +67,60 @@ impl A2ui {
     }
 
     pub(super) fn route(&self, name: &str, surface: &str, text: String) {
-        let action = Action {
-            name: name.into(),
-            surface: surface.into(),
-            text,
-            notice: false,
-        };
-        let action = match &self.routes().call {
-            Some((_, call)) => match call.try_send(action) {
-                Ok(()) => return,
-                Err(mpsc::error::TrySendError::Full(action) | mpsc::error::TrySendError::Closed(action)) => action,
-            },
-            None => action,
-        };
-        self.start(action);
+        self.post_screen(text, Some((name.to_owned(), surface.to_owned())));
     }
 
-    /// Tell the running call, if there is one, what the screen could not do.
-    pub(super) fn notify(&self, name: &str, surface: &str, text: String) {
-        if let Some((_, call)) = &self.routes().call {
-            let _ = call.try_send(Action {
-                name: name.into(),
-                surface: surface.into(),
-                text,
-                notice: true,
+    /// Embed-refusal notices only reach an open call.
+    pub(super) fn notify(&self, _name: &str, _surface: &str, text: String) {
+        self.post_screen(text, None);
+    }
+
+    fn post_screen(&self, text: String, action: Option<(String, String)>) {
+        let notice = action.is_none();
+        let mode = if action.is_some() {
+            WakeMode::InjectOrStart
+        } else {
+            WakeMode::InjectOnly
+        };
+        let wake = Wake {
+            origin: WakeOrigin::Screen,
+            text,
+            params: None,
+            speak: false,
+            mode,
+            loop_id: None,
+        };
+        let receipt = action.map(|(name, surface)| {
+            let weak = Arc::downgrade(&self.inner);
+            Box::new(move |wake, outcome| {
+                let Some(inner) = weak.upgrade() else { return };
+                let a2ui = A2ui { inner };
+                match outcome {
+                    Settlement::Delivered => a2ui.action_row(&name, &surface, "delegation"),
+                    Settlement::SessionEnded => a2ui.start(wake, name, surface),
+                    _ => a2ui.action_row(&name, &surface, "refused"),
+                }
+            }) as Box<dyn FnOnce(Wake, Settlement) + Send>
+        });
+        let trace = self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let live = self.routes().live.clone();
+        if let Err((reason, mut pending)) = live.enqueue(PendingWake::new(wake, trace, receipt)) {
+            if reason == WakeRefused::Busy || notice {
+                pending.record(
+                    "wake.dropped",
+                    json!({"reason": if reason == WakeRefused::Busy { "busy" } else { "no_session" }}),
+                );
+            }
+            pending.resolve(if reason == WakeRefused::NoSession {
+                Settlement::SessionEnded
+            } else {
+                Settlement::Failed
             });
         }
     }
 
-    /// Start a session whose first text is the action. One start at a time.
-    /// A notice only ever goes to a running call.
-    fn start(&self, action: Action) {
-        if action.notice {
-            return;
-        }
+    /// One screen start at a time, through the same admission path as Port OS.
+    fn start(&self, wake: Wake, name: String, surface: String) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -123,99 +128,30 @@ impl A2ui {
         let busy = routes.starting.as_ref().is_some_and(|task| !task.is_finished());
         let Some(voice) = routes.voice.clone().filter(|_| !busy) else {
             drop(routes);
-            self.action_row(&action.name, &action.surface, "refused");
+            self.action_row(&name, &surface, "refused");
             return;
         };
-        let lease = routes.lease.subscribe();
-        let a2ui = self.clone();
+        let inbox = WakeInbox::new(voice, routes.lease.subscribe(), None);
+        let weak = Arc::downgrade(&self.inner);
         routes.starting = Some(runtime.spawn(async move {
-            let payload = StartSession {
-                initial_text: Some(action.text),
-                listen: false,
-                reason: "screen action".into(),
-                context: None,
-                when_active: WhenActive::Deliver,
+            let outcome = match Box::pin(inbox.post(wake)).await {
+                Ok(result) if result.via == Via::Start => "new_delegation",
+                Ok(_) => "delegation",
+                Err(_) => "refused",
             };
-            let outcome = match voice.start_for_screen(payload, lease).await {
-                Reply::StartSession(_) => "new_delegation",
-                _ => "refused",
-            };
-            a2ui.action_row(&action.name, &action.surface, outcome);
+            if let Some(inner) = weak.upgrade() {
+                A2ui { inner }.action_row(&name, &surface, outcome);
+            }
         }));
     }
 
-    /// An inbox for one call; it takes actions only while a run is bound.
-    pub(crate) fn inbox(&self) -> CallInbox {
-        let mut routes = self.routes();
-        routes.next += 1;
-        let (sender, receiver) = mpsc::channel(4);
-        CallInbox {
-            a2ui: self.clone(),
-            id: routes.next,
-            sender,
-            receiver,
-        }
-    }
-}
-
-/// One call's share of the routes. The call takes actions while a run is
-/// open; when the run ends, what it did not take starts a new session.
-pub(crate) struct CallInbox {
-    a2ui: A2ui,
-    id: u64,
-    sender: mpsc::Sender<Action>,
-    receiver: mpsc::Receiver<Action>,
-}
-
-impl CallInbox {
-    pub(crate) fn bind(&mut self, open: bool) {
-        {
-            let mut routes = self.a2ui.routes();
-            if open {
-                routes.call = Some((self.id, self.sender.clone()));
-            } else if routes.call.as_ref().is_some_and(|(id, _)| *id == self.id) {
-                routes.call = None;
-            }
-        }
-        if !open {
-            while let Ok(action) = self.receiver.try_recv() {
-                self.a2ui.start(action);
-            }
-        }
+    pub(crate) fn inbox(&self) -> crate::bridge_wake::CallInbox {
+        crate::bridge_wake::CallInbox::new(self.routes().live.clone())
     }
 
-    /// The next action for this call; pending while there is none.
-    pub(crate) async fn recv(&mut self) -> Action {
-        match self.receiver.recv().await {
-            Some(action) => action,
-            None => std::future::pending().await,
-        }
-    }
-
-    /// The call appended the action's text.
-    pub(crate) fn delivered(&self, action: &Action) {
-        if action.notice {
-            return;
-        }
-        self.a2ui.action_row(&action.name, &action.surface, "delegation");
-    }
-
-    /// The call could not take the action: start a session for it instead.
-    pub(crate) fn reroute(&self, action: Action) {
-        self.a2ui.start(action);
-    }
-
-    /// What the screen shows now, while a page that draws A2UI is attached.
-    pub(crate) async fn screen_now(&self) -> Option<String> {
-        if !self.a2ui.attached().await {
-            return None;
-        }
-        Some(self.a2ui.screen_now().await)
-    }
-}
-
-impl Drop for CallInbox {
-    fn drop(&mut self) {
-        self.bind(false);
+    #[cfg(test)]
+    pub(crate) async fn finish_start(&self) {
+        let task = self.routes().starting.take().unwrap();
+        task.await.unwrap();
     }
 }

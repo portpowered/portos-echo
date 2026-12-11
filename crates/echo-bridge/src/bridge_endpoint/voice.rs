@@ -1,8 +1,9 @@
 //! Projection of the existing voice admission owner.
 use crate::bridge_voice::{Notice, ServeNotice, SessionNotice};
+use crate::bridge_wake::{LiveWakes, PendingWake, WakeInbox, WakeOrigin};
 use echo_contracts::endpoint::{
     AssistantReport, AssistantState, EndSessionReply, EndedReason, Reply, Report, SessionEnded, SessionOrigin,
-    SpeakerReport,
+    SpeakerReport, StartSessionReply,
 };
 use std::collections::VecDeque;
 use tokio::{
@@ -12,7 +13,7 @@ use tokio::{
 
 const RECENT_ENDS: usize = 32;
 /// How long a screen action's start may take to open a call and append its text.
-const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
+pub(crate) const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
 
 tokio::task_local! {
     pub(super) static CURRENT: Voice;
@@ -25,6 +26,7 @@ pub(crate) struct Voice {
     starts: mpsc::Sender<super::remote_start::Start>,
     inbox: std::sync::Arc<Mutex<mpsc::Receiver<super::remote_start::Start>>>,
     new_start: std::sync::Arc<Notify>,
+    wakes: LiveWakes,
     pub(super) speaker: super::speaker::Control,
 }
 
@@ -39,6 +41,7 @@ impl Default for Voice {
             starts,
             inbox: std::sync::Arc::new(Mutex::new(inbox)),
             new_start: std::sync::Arc::new(Notify::new()),
+            wakes: LiveWakes::default(),
             speaker: super::speaker::Control::default(),
         }
     }
@@ -136,31 +139,58 @@ impl Voice {
         payload: echo_contracts::endpoint::StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
+        trace: Option<&crate::bridge_trace::Trace>,
     ) -> Reply {
-        Box::pin(self.submit(payload, received, lease, None)).await
+        Box::pin(WakeInbox::new(self.clone(), lease, trace).portos(payload, received)).await
     }
 
-    /// A screen action with no call open: its text is a new session's first
-    /// text. The voice run opens the call first, so it gets longer to answer.
-    pub(crate) async fn start_for_screen(
-        &self,
-        payload: echo_contracts::endpoint::StartSession,
-        lease: watch::Receiver<()>,
-    ) -> Reply {
-        Box::pin(self.submit(payload, Instant::now(), lease, Some(SCREEN_START_WINDOW))).await
+    pub(crate) fn live_wakes(&self) -> LiveWakes {
+        self.wakes.clone()
     }
 
-    async fn submit(
+    /// Return the wake only when there is no session and idle admission may run.
+    pub(crate) fn inject(&self, mut wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
+        let view = self.state.borrow();
+        let Some(active) = &view.active else {
+            return Err(Box::new(wake));
+        };
+        let reply = if view.muted {
+            super::commands::refusal("MUTED")
+        } else if view.disabled {
+            super::commands::refusal("DISABLED")
+        } else {
+            if active.admitted && !active.ending && !active.user_ended && view.ready {
+                match self.wakes.enqueue(wake) {
+                    Ok(()) => {
+                        return Ok(Reply::StartSession(StartSessionReply::delivered(
+                            &active.id,
+                            active.state,
+                        )));
+                    }
+                    Err((_, refused)) => wake = *refused,
+                }
+            }
+            Reply::busy(&active.id, active.origin)
+        };
+        drop(view);
+        wake.record(
+            "wake.dropped",
+            serde_json::json!({"reason":reply.code().to_ascii_lowercase()}),
+        );
+        Ok(reply)
+    }
+
+    pub(crate) async fn submit(
         &self,
         payload: echo_contracts::endpoint::StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
-        window: Option<Duration>,
+        (window, wake): (Option<Duration>, Option<WakeOrigin>),
     ) -> Reply {
         if let Some(refusal) = self.start_refusal() {
             return refusal;
         }
-        let (start, reply) = super::remote_start::Start::new(payload, received, lease, window);
+        let (start, reply) = super::remote_start::Start::new(payload, received, lease, (window, wake));
         let deadline = start.reply_deadline();
         if Instant::now() >= deadline || self.starts.try_send(start).is_err() {
             return unavailable();
