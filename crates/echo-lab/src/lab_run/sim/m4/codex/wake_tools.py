@@ -26,6 +26,3 @@ WAKE_TOOLS = [
     tool('list_wakes', 'List armed wakes and their next times.', {}, []),
     tool('cancel_wake', 'Cancel an armed wake by ID.', {'id': STRING}, ['id']),
 ]
-WAKE_TOOLS[0]['inputSchema']['oneOf'] = [
-    {'type': 'object', 'properties': {}, 'required': [key]} for key in ('in_seconds', 'at')
-]
