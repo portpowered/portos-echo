@@ -185,7 +185,12 @@ async fn after_reply<L: EchoLink>(
             return Ok(false);
         }
     }
-    if !followup && !source.controller.dispatch_waiting() && !port.connect_waiting() && !port.wake_pending() {
+    if !followup
+        && !source.controller.dispatch_waiting()
+        && source.controller.loop_hold().is_none()
+        && !port.connect_waiting()
+        && !port.wake_pending()
+    {
         return Ok(false);
     }
     source.controller.listen_after_reply(window(source, options)?)?;
@@ -325,6 +330,7 @@ async fn listen<E: LinkEvents>(
     tokio::pin!(cancelled);
     let mut turn_started = false;
     let mut held = false;
+    let loop_hold_changed = source.controller.loop_hold_changed();
     loop {
         super::voice_wait::run_marks::report(source, observe)?;
         // A connection's sign-in waits for the phone: only the session's
@@ -336,9 +342,11 @@ async fn listen<E: LinkEvents>(
         // A granted extension moves the deadline; a requested end closes now.
         let idle = source.controller.idle_deadline().ok_or(Error::Input)?;
         let delegated = source.controller.dispatch_waiting();
-        let (deadline, expiry) = listen_deadline(source, idle, holding);
+        let loop_hold = source.controller.loop_hold();
+        let (deadline, expiry) = listen_deadline(source, idle, holding, loop_hold);
         let wake_boundary = wake::at_boundary(source);
-        let listening = followup || delegated || holding || (wake_boundary && port.wake_pending());
+        let listening =
+            followup || delegated || holding || loop_hold.is_some() || (wake_boundary && port.wake_pending());
         if source.controller.ending() || !listening {
             return Ok(false);
         }
@@ -363,6 +371,7 @@ async fn listen<E: LinkEvents>(
                 false
             },
             () = wake_ready, if wake_boundary => true,
+            () = loop_hold_changed.notified() => false,
             // Keep the same clock owner across replies. Acknowledge only after
             // due idle expiry, cancellation and ready capture/control work.
             () = clock_step(drain) => false,
@@ -374,12 +383,21 @@ async fn listen<E: LinkEvents>(
     }
 }
 
-fn listen_deadline(source: &Source, idle: Instant, holding: bool) -> (Option<Instant>, SessionWait) {
+fn listen_deadline(
+    source: &Source,
+    idle: Instant,
+    holding: bool,
+    loop_hold: Option<Instant>,
+) -> (Option<Instant>, SessionWait) {
     let (deadline, expiry) = super::voice_wait::listening(source, idle);
     if holding && expiry == SessionWait::Listen {
         (source.controller.run_ceiling(), SessionWait::Ceiling)
     } else {
-        (deadline, expiry)
+        // The timer owner retires the loop and clears its hold at this deadline.
+        (
+            deadline.filter(|due| expiry != SessionWait::Listen || Some(*due) != loop_hold),
+            expiry,
+        )
     }
 }
 

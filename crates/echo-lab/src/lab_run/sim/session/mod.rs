@@ -7,6 +7,8 @@ mod catalog_measurement_tests;
 mod duplex;
 pub(in crate::lab_run) mod goodbye;
 mod goodbye_oracle;
+#[path = "duplex/in_session.rs"]
+pub(in crate::lab_run) mod in_session;
 mod oracle;
 #[path = "photo_edit/journey.rs"]
 pub(in crate::lab_run) mod photo_edit;

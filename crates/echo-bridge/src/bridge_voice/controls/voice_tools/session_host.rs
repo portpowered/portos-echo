@@ -155,7 +155,7 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
         if let Some(timers) = &self.timers
-            && let Some(result) = timers.runner_tool(name, &args)
+            && let Some(result) = timers.runner_tool(name, &args, self.run.borrow().as_ref())
         {
             return result;
         }

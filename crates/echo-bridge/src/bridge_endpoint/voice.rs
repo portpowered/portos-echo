@@ -6,6 +6,7 @@ use echo_contracts::endpoint::{
     SpeakerReport, StartSessionReply,
 };
 use std::collections::VecDeque;
+use std::sync::Arc;
 use tokio::{
     sync::{Mutex, Notify, broadcast, mpsc, watch},
     time::{Duration, Instant},
@@ -149,7 +150,11 @@ impl Voice {
     }
 
     /// Return the wake only when there is no session and idle admission may run.
-    pub(crate) fn inject(&self, mut wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
+    pub(crate) fn inject(&self, wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
+        self.inject_for(wake, None)
+    }
+
+    pub(crate) fn inject_for(&self, mut wake: PendingWake, run: Option<&Arc<()>>) -> Result<Reply, Box<PendingWake>> {
         let view = self.state.borrow();
         let Some(active) = &view.active else {
             return Err(Box::new(wake));
@@ -160,7 +165,7 @@ impl Voice {
             super::commands::refusal("DISABLED")
         } else {
             if active.admitted && !active.ending && !active.user_ended && view.ready {
-                match self.wakes.enqueue(wake) {
+                match self.wakes.enqueue_for(wake, run) {
                     Ok(()) => {
                         return Ok(Reply::StartSession(StartSessionReply::delivered(
                             &active.id,
@@ -177,6 +182,7 @@ impl Voice {
             "wake.dropped",
             serde_json::json!({"reason":reply.code().to_ascii_lowercase()}),
         );
+        wake.resolve(crate::bridge_wake::Settlement::Failed);
         Ok(reply)
     }
 

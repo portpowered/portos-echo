@@ -5,7 +5,7 @@ use echo_contracts::endpoint::AssistantState;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
-fn fixture(trace: &Trace, private: &Path) -> Timers {
+pub(super) fn fixture(trace: &Trace, private: &Path) -> Timers {
     fixture_at(trace, private, "2026-12-07T06:50:00Z")
 }
 
@@ -17,11 +17,12 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
         Limits::default(),
         TimeZone::get("Europe/London").unwrap(),
         Some((epoch, Instant::now())),
+        Duration::from_secs(1_800),
     )
 }
 
 fn runner(timers: &Timers, name: &str, args: &Value) -> ToolResult {
-    timers.runner_tool(name, args).unwrap().unwrap()
+    timers.runner_tool(name, args, None).unwrap().unwrap()
 }
 
 async fn client_output(tool: &crate::bridge_codex::ClientTool, args: Value) -> Value {

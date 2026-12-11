@@ -57,6 +57,7 @@ pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
                         | super::session::wake::ID
                         | super::session::wake_live::ID
                         | super::session::timer::ID
+                        | super::session::in_session::ID
                         | super::production::wifi::ID
                 )
             )
@@ -168,6 +169,7 @@ fn scenario_command(bridge: &Path, name: &str, scenario: &serde_json::Value) -> 
                     | super::session::wake::ID
                     | super::session::wake_live::ID
                     | super::session::timer::ID
+                    | super::session::in_session::ID
                     | super::production::wifi::ID
             )
         )

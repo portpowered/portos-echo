@@ -49,7 +49,14 @@ fn wake_tool_names_and_aliases_are_reserved_even_when_disabled() {
     let specs = cron::runner_specs();
     assert_eq!(
         specs.each_ref().map(|spec| spec.name.as_str()),
-        ["set_timer", "set_schedule", "update_wake", "list_wakes", "cancel_wake"]
+        [
+            "set_timer",
+            "set_schedule",
+            "update_wake",
+            "list_wakes",
+            "cancel_wake",
+            "start_loop"
+        ]
     );
     for spec in specs {
         assert_eq!(spec.input_schema["additionalProperties"], false);

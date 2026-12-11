@@ -242,10 +242,16 @@ impl<S: Store> Cron<S> {
                 });
                 false
             } else {
+                armed.coalesce_loop(now);
                 due.push(Due::from_armed(id, armed, restarted_at.unwrap_or(now)));
                 true
             };
-            armed.advance(now, fired)
+            let base = if !durable && matches!(armed.entry.kind, Kind::Every { .. }) {
+                armed.next
+            } else {
+                now
+            };
+            armed.advance(base, fired)
         });
         due.sort_by_key(|due| due.at);
         self.commit(snapshot, changed_durable)?;

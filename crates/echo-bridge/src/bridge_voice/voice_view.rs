@@ -343,6 +343,7 @@ impl<'a> View<'a> {
         if self.mouth != MouthActivity::Paused {
             self.screen.ready()?;
         }
+        self.trace.record("session.ended", Some(id), json!({}))?;
         self.trace.record("bridge.run_completed", Some(id), json!({}))?;
         crate::bridge_runtime::publish("bridge.run_completed", Some(id))?;
         self.run = None;

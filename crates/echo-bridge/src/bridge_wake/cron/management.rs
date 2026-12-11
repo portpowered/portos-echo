@@ -8,6 +8,7 @@ use echo_svc_cron::{Arm, ArmedBy, CronError, CronExpr, Entry, EntryEdit, Kind, S
 use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum Tool {
@@ -16,9 +17,17 @@ enum Tool {
     Update,
     List,
     Cancel,
+    Loop,
 }
 
-const RUNNER: [Tool; 5] = [Tool::Timer, Tool::Schedule, Tool::Update, Tool::List, Tool::Cancel];
+const RUNNER: [Tool; 6] = [
+    Tool::Timer,
+    Tool::Schedule,
+    Tool::Update,
+    Tool::List,
+    Tool::Cancel,
+    Tool::Loop,
+];
 const VOICE: [Tool; 3] = [Tool::Timer, Tool::List, Tool::Cancel];
 pub(crate) const NAMES: [&str; RUNNER.len()] = [
     Tool::Timer.name(),
@@ -26,6 +35,7 @@ pub(crate) const NAMES: [&str; RUNNER.len()] = [
     Tool::Update.name(),
     Tool::List.name(),
     Tool::Cancel.name(),
+    Tool::Loop.name(),
 ];
 
 pub(crate) fn runner_specs() -> [ToolSpec; RUNNER.len()] {
@@ -40,6 +50,7 @@ impl Tool {
             Self::Update => "update_wake",
             Self::List => "list_wakes",
             Self::Cancel => "cancel_wake",
+            Self::Loop => "start_loop",
         }
     }
 
@@ -68,6 +79,16 @@ impl Tool {
                 json!(["id"]),
                 json!({"id":{"type":"string"}}),
             ),
+            Self::Loop => (
+                "Repeat a wake in the current voice session until its cap.",
+                json!(["label", "every_seconds", "prompt"]),
+                json!({
+                    "label":{"type":"string"}, "every_seconds":{"type":"integer","minimum":5},
+                    "prompt":{"type":"string"}, "params":{"type":"object"},
+                    "max_minutes":{"type":"integer","minimum":1,"maximum":30},
+                    "max_fires":{"type":"integer","minimum":1,"maximum":u32::MAX}
+                }),
+            ),
         };
         ToolSpec {
             name: self.name().into(),
@@ -76,7 +97,7 @@ impl Tool {
         }
     }
 
-    fn call(self, timers: &Timers, args: Value, by: ArmedBy) -> Result<ToolResult, ToolError> {
+    fn call(self, timers: &Timers, args: Value, by: ArmedBy, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
         if !args.is_object() {
             return Ok(bad_arguments());
         }
@@ -86,6 +107,7 @@ impl Tool {
             Self::Update => timers.update(args),
             Self::List => timers.list(&args),
             Self::Cancel => timers.cancel(args),
+            Self::Loop => timers.start_loop(args, run),
         }
     }
 }
@@ -98,7 +120,7 @@ impl Timers {
                 let timers = timers.clone();
                 async move {
                     let args = serde_json::from_str(&arguments).unwrap_or(Value::Null);
-                    match tool.call(&timers, args, ArmedBy::Voice) {
+                    match tool.call(&timers, args, ArmedBy::Voice, None) {
                         Ok(result) => result.content.to_string(),
                         Err(error) => json!(error.to_string()).to_string(),
                     }
@@ -107,9 +129,14 @@ impl Timers {
         })
     }
 
-    pub(crate) fn runner_tool(&self, name: &str, args: &Value) -> Option<Result<ToolResult, ToolError>> {
+    pub(crate) fn runner_tool(
+        &self,
+        name: &str,
+        args: &Value,
+        run: Option<&Arc<()>>,
+    ) -> Option<Result<ToolResult, ToolError>> {
         let tool = RUNNER.into_iter().find(|tool| tool.name() == name)?;
-        Some(tool.call(self, args.clone(), ArmedBy::Runner))
+        Some(tool.call(self, args.clone(), ArmedBy::Runner, run))
     }
 
     fn schedule(&self, args: Value) -> Result<ToolResult, ToolError> {
@@ -205,9 +232,9 @@ impl Timers {
         let Ok(args) = serde_json::from_value::<IdArgs>(args) else {
             return Ok(bad_arguments());
         };
-        tool_result(self.change(|cron, _| {
+        tool_result(self.modify(|schedule, _, _| {
             let id = WakeId(args.id);
-            let cancelled = cron.try_cancel(&id)?;
+            let cancelled = !schedule.loops.contains_key(&id) && schedule.cron.try_cancel(&id)?;
             Ok(success(json!({"id":id.0,"cancelled":cancelled})))
         }))
     }
@@ -229,14 +256,14 @@ pub(super) fn tool_result(result: Result<ToolResult, CronError>) -> Result<ToolR
     }
 }
 
-fn success(content: Value) -> ToolResult {
+pub(super) fn success(content: Value) -> ToolResult {
     ToolResult {
         content,
         is_error: false,
     }
 }
 
-fn bad_arguments() -> ToolResult {
+pub(super) fn bad_arguments() -> ToolResult {
     refusal("bad_arguments", "Check the wake arguments and try again.")
 }
 

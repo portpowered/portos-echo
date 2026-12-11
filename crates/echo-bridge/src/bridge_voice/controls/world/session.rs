@@ -47,7 +47,8 @@ impl Controller {
         reuse_call: bool,
     ) -> Result<SessionPort, Error> {
         let mut state = self.state();
-        let (index, generation) = state.runs.insert(()).ok_or(Error::Control)?;
+        let token = Arc::new(());
+        let (index, generation) = state.runs.insert(token.clone()).ok_or(Error::Control)?;
         let session = SessionHandle { index, generation };
         let event = SessionEvent::Wake {
             session,
@@ -79,8 +80,30 @@ impl Controller {
         Ok(SessionPort {
             world: self,
             handle: session,
-            token: Arc::new(()),
+            token,
         })
+    }
+
+    pub(crate) fn loop_session(&self, token: &Arc<()>) -> Option<SessionHandle> {
+        let state = self.state();
+        let owner = &state.world.pacer.session;
+        let view = owner.view();
+        let session = view.session?;
+        let matches = state
+            .runs
+            .get(session.index, session.generation)
+            .is_some_and(|current| Arc::ptr_eq(current, token));
+        (matches && !view.closing && !owner.ending()).then_some(session)
+    }
+
+    pub(crate) fn set_loop_hold(&self, session: SessionHandle, until: Option<Instant>) -> bool {
+        let mut state = self.state();
+        let now = Instant::now();
+        let until = until.map(|deadline| deadline.saturating_duration_since(now));
+        let result = self.session_step(&mut state, SessionEvent::LoopHold { session, until });
+        self.tick_needed.notify_one();
+        self.loop_hold_changed.notify_one();
+        result.outcome == Some(Ok(SessionOutcome::Applied))
     }
 
     #[cfg(test)]
@@ -252,6 +275,14 @@ impl SessionPort {
 
     pub(crate) fn run_ceiling(&self) -> Option<Instant> {
         self.read(echo_sub_session::State::run_ceiling).map(Instant::from_std)
+    }
+
+    pub(crate) fn loop_hold(&self) -> Option<Instant> {
+        self.read(echo_sub_session::State::loop_hold).map(Instant::from_std)
+    }
+
+    pub(crate) fn loop_hold_changed(&self) -> Arc<tokio::sync::Notify> {
+        self.world.loop_hold_changed.clone()
     }
 
     pub(crate) fn follow_up(&self) -> FollowUp {

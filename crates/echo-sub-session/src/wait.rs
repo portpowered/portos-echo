@@ -96,11 +96,13 @@ impl Run {
                 None => (self.run_cap(knobs), SessionWait::Ceiling),
             }
         } else {
-            (
-                Some(self.run_cap(knobs).map_or(idle, |cap| idle.min(cap))),
-                SessionWait::Listen,
-            )
+            (Some(self.listen_due(idle, self.run_cap(knobs))), SessionWait::Listen)
         }
+    }
+
+    fn listen_due(&self, idle: Instant, cap: Option<Instant>) -> Instant {
+        let normal = cap.map_or(idle, |cap| idle.min(cap));
+        self.loop_hold.map_or(normal, |hold| normal.max(hold))
     }
 
     /// Speech defers the run cap by at most one latch expiry.
@@ -144,7 +146,15 @@ impl Run {
             SessionWait::Playback => None,
         };
         if let Some(timer) = timer
-            && !due.is_some_and(|due| self.deadline_reached(timer, due, now, idle))
+            && !due.is_some_and(|due| {
+                if timer == SessionTimer::Listen {
+                    return idle.is_some_and(|idle| {
+                        let (current, kind) = self.listen_deadline(idle, knobs);
+                        kind == SessionWait::Listen && current == Some(due) && now >= due
+                    });
+                }
+                self.deadline_reached(timer, due, now, idle)
+            })
         {
             return SessionOutcome::Applied;
         }
