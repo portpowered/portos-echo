@@ -1121,6 +1121,7 @@ flowchart TD
 **Amended 2026-12-11 (coordinator), after a plan failure at 122c43d5.**
 
 **Why:** Task 20's interfaces need three things that Task 1 and Task 5 did not deliver:
+
 - reply encoding for the reminder messages;
 - a cron entry view that carries the scope and the prompt;
 - a revision-checked reschedule.
@@ -1148,6 +1149,7 @@ Task 20 owns all three. Its file list grows to:
     require it.
 
 **Tests:**
+
 - The five Task 20 tests are unchanged.
 - Add `reschedule_is_atomic_and_revision_checked` to the cron tests (two writers, one wins, the other gets `Stale`).
 - Add `older_store_file_loads_with_revision_1`.
