@@ -168,8 +168,12 @@ fn configure(root: &Path, home: &Path, listen: SocketAddr) -> Result<(), String>
     let path = root.join("configured.private/bridge.toml");
     let text = fs::read_to_string(&path).map_err(|_| "file watch: missing fixture config")?;
     let text = text
+        .replace("[trace]\npayloads = true\n", "[trace]\npayloads = false\n")
         .replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
         .replace("delegate_model = 'gpt-5.4'", "delegate_model = 'gpt-6.1-sol'");
+    if !text.contains("[trace]\npayloads = false\n") {
+        return Err("file watch: missing fixture trace payload opt-out".into());
+    }
     fs::write(path, format!("{text}\n[codex.exec]\nlisten = '{listen}'\ntoken_file = '{}'\nworkspace = '{}'\n\n[home]\ndir = '{}'\nagent_tools = false\n",
         home.join("exec-token.txt").display(), home.join("workspace").display(), home.display(),
     )).map_err(|_| "file watch: cannot configure the exec role".into())
@@ -283,27 +287,12 @@ fn verify_park(observed: &Value, snapshot: &Value, trace: &Trace, artifacts: &mu
     {
         return Err("file park: wrong order, counts, or session identity".into());
     }
-    let expected = json!({"job":"synthetic","fired":{"path":PATH,"change":"created"}});
-    let item = observed["realtime_inputs"]
-        .as_array()
-        .filter(|items| items.len() == 1)
-        .and_then(|items| items[0].as_str())
-        .ok_or("file park: expected one startup item")?;
-    let (text, params) = item
-        .split_once("\n```json\n")
-        .ok_or("file park: missing private facts")?;
-    let facts = params
-        .strip_suffix("\n```")
-        .and_then(|body| serde_json::from_str::<Value>(body).ok());
-    if facts.as_ref() != Some(&expected)
-        || !text.starts_with("[Wake w_1 · watch \"Build marker\" · fired ")
-        || !text.lines().any(|line| line == PROMPT)
-        || observed["realtime_responses"].as_array().map(Vec::len) != Some(1)
-    {
-        return Err("file park: wrong startup text, private parameters or speech intent".into());
+    verify_wake_item(observed, "file park")?;
+    if observed["realtime_responses"].as_array().map(Vec::len) != Some(1) {
+        return Err("file park: expected one speech request".into());
     }
     let evidence = json!({"calls":snapshot["calls"],"parked":1,"watches":1,"unparked_by":"wake","delivered_via":"start",
-        "same_session":true,"park_run":park["run_id"],"resume_run":resume["run_id"],"params":expected});
+        "same_session":true,"park_run":park["run_id"],"resume_run":resume["run_id"],"exact_provider_params":true});
     artifacts.event("sim.parked_file_watch", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("parked_file_watch".into(), true);
     Ok(())
@@ -323,23 +312,14 @@ fn verify_park_call_order(trace: &Trace) -> Result<(), String> {
     }
 }
 
-fn verify(
-    observed: &Value,
-    snapshot: &Value,
-    trace: &Trace,
-    home: &Path,
-    artifacts: &mut Artifacts,
-) -> Result<(), String> {
-    let items = observed["realtime_inputs"]
-        .as_array()
-        .ok_or("file watch: missing items")?;
-    let [item] = items.as_slice() else {
-        return Err("file watch: expected exactly one item".into());
+fn verify_wake_item(observed: &Value, phase: &str) -> Result<(), String> {
+    let Some([item]) = observed["realtime_inputs"].as_array().map(Vec::as_slice) else {
+        return Err(format!("{phase}: expected exactly one wake item"));
     };
     let (text, params) = item
         .as_str()
         .and_then(|item| item.split_once("\n```json\n"))
-        .ok_or("file watch: missing private facts")?;
+        .ok_or_else(|| format!("{phase}: missing private facts"))?;
     let facts = params
         .strip_suffix("\n```")
         .and_then(|json| serde_json::from_str::<Value>(json).ok());
@@ -347,27 +327,36 @@ fn verify(
     if facts.as_ref() != Some(&expected)
         || !text.starts_with("[Wake w_1 · watch \"Build marker\" · fired ")
         || !text.lines().any(|line| line == PROMPT)
-        || observed["realtime_responses"] != json!([])
+    {
+        return Err(format!("{phase}: wrong wake text or private facts"));
+    }
+    Ok(())
+}
+
+fn verify(
+    observed: &Value,
+    snapshot: &Value,
+    trace: &Trace,
+    home: &Path,
+    artifacts: &mut Artifacts,
+) -> Result<(), String> {
+    verify_wake_item(observed, "file watch")?;
+    if observed["realtime_responses"] != json!([])
         || snapshot["calls"] != 1
         || snapshot["external"] != 0
         || fs::read_to_string(home.join("workspace").join(PATH)).ok().as_deref() != Some(MARKER)
     {
-        return Err("file watch: wrong marker, run, wake content or speech request".into());
+        return Err("file watch: wrong marker, run or speech request".into());
     }
-    let armed = trace.records.iter().filter(|row| row["event"] == "watch.armed").count();
-    let fired = trace.records.iter().filter(|row| row["event"] == "watch.fired").count();
-    let delivered = trace
-        .records
-        .iter()
-        .filter(|row| row["event"] == "wake.delivered")
-        .count();
+    let [armed, fired, delivered] = ["watch.armed", "watch.fired", "wake.delivered"]
+        .map(|event| trace.records.iter().filter(|row| row["event"] == event).count());
     if (armed, fired, delivered) != (1, 1, 1) {
         return Err(format!(
             "file watch: expected 1/1/1 armed, fired and delivered; got {armed}/{fired}/{delivered}"
         ));
     }
     let evidence = json!({"run_id":"run-1","armed":armed,"fired":fired,"delivered":delivered,
-        "items":items.len(),"speech_requests":0,"params":expected,"marker":MARKER});
+        "items":1,"speech_requests":0,"exact_provider_params":true,"marker_matched":true});
     artifacts.event("sim.file_watch", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("file_watch".into(), true);
     Ok(())

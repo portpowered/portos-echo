@@ -221,7 +221,8 @@ async fn finish(
     verify(&provider, &trace, &wire, &transcript)?;
     let proof = json!({"delivery":"DELIVERED","state":"LISTENING","same_session":true,
         "run_id":"run-1","starts":1,"wake_items_before_played":0,"provider_wake_items":1,
-        "speakable_requests":1,"reply_played":2,"reply_cut":0,"transcript":transcript});
+        "speakable_requests":1,"reply_played":2,"reply_cut":0,"reply_text_matched":true,
+        "exact_provider_context":true});
     artifacts.event("sim.remote_live_wake", None, Some(&proof.to_string()))?;
     artifacts.checks.insert("remote_live_wake".into(), true);
     Ok((trace, transcript))
@@ -253,13 +254,7 @@ fn verify(provider: &Value, trace: &Trace, wire: &Value, transcript: &str) -> Re
     let streams = wire["streams"]
         .as_array()
         .ok_or("live wake: missing playback observation")?;
-    if streams.len() != 2
-        || streams.iter().any(|stream| {
-            stream["ending"] != "stop"
-                || stream["played_us"].as_u64().is_none()
-                || stream["audible_samples"].as_u64().is_none_or(|samples| samples < 2_400)
-        })
-    {
+    if streams.len() != 2 || !streams.iter().all(wake::audible_played) {
         return Err("live wake: expected exactly two audible PCM plays with Played receipts".into());
     }
     if provider["calls"] != 1
@@ -270,13 +265,5 @@ fn verify(provider: &Value, trace: &Trace, wire: &Value, transcript: &str) -> Re
     {
         return Err("live wake: expected one local call, one exact context item and one speakable request".into());
     }
-    if transcript.contains(wake::CONTEXT)
-        || trace.records.iter().any(|row| {
-            let row = row.to_string();
-            row.contains(wake::CONTEXT) || row.contains(wake::TEXT)
-        })
-    {
-        return Err("live wake: private wake content reached speech or trace".into());
-    }
-    Ok(())
+    wake::verify_reply_and_trace("live wake", transcript, trace)
 }

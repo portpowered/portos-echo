@@ -14,6 +14,7 @@ use tokio::time::{Instant, timeout};
 pub const ID: &str = "wake-remote-idle";
 pub(super) const TEXT: &str = "Wake marker";
 pub(super) const CONTEXT: &str = "context-only-fixture";
+const REPLY: &str = "Wake marker received.";
 pub(super) const PHASE_CEILING: Duration = Duration::from_secs(15);
 
 pub struct RemoteWake<'a> {
@@ -219,10 +220,7 @@ fn verify(
     let [stream] = streams.as_slice() else {
         return Err("wake: expected one Wyoming playback stream".into());
     };
-    if stream["ending"] != "stop"
-        || stream["played_us"].as_u64().is_none()
-        || stream["audible_samples"].as_u64().is_none_or(|samples| samples < 2_400)
-    {
+    if !audible_played(stream) {
         return Err("wake: expected audible PCM and one Played acknowledgement".into());
     }
     if wire["run_opened_us"] != json!([]) {
@@ -236,19 +234,30 @@ fn verify(
     {
         return Err("wake: expected one local call, one formatted agent input and one Live wake item".into());
     }
-    if transcript.contains(CONTEXT)
-        || trace.records.iter().any(|row| {
-            let row = row.to_string();
-            row.contains(CONTEXT) || row.contains(TEXT)
-        })
-    {
-        return Err("wake: fixture input leaked into the spoken response or trace".into());
-    }
+    verify_reply_and_trace("wake", transcript, trace)?;
     let evidence = json!({"delivery":"STARTED", "state":"THINKING",
         "session_id":session,"run_id":"run-1","starts":1,"provider_wake_items":1,"agent_inputs":1,
-        "reply_played":1,"transcript":transcript,"audible_samples":stream["audible_samples"],
+        "reply_played":1,"reply_text_matched":true,"audible_samples":stream["audible_samples"],
         "exact_provider_context":true,"context_in_transcript_or_trace":false});
     artifacts.event("sim.remote_wake", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("remote_wake".into(), true);
+    Ok(())
+}
+
+pub(super) fn audible_played(stream: &Value) -> bool {
+    let audible_samples = stream["audible_samples"].as_u64();
+    stream["ending"] == "stop"
+        && stream["played_us"].as_u64().is_some()
+        && audible_samples.is_some_and(|samples| samples >= 2_400)
+}
+
+pub(super) fn verify_reply_and_trace(phase: &str, transcript: &str, trace: &Trace) -> Result<(), String> {
+    if transcript != REPLY {
+        return Err(format!("{phase}: recorded reply did not match"));
+    }
+    let mut rows = trace.records.iter().map(Value::to_string);
+    if rows.any(|row| row.contains(CONTEXT) || row.contains(TEXT)) {
+        return Err(format!("{phase}: fixture input leaked into the trace"));
+    }
     Ok(())
 }
