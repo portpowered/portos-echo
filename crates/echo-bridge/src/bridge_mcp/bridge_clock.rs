@@ -13,6 +13,8 @@
 //! wall-clock watchdog expiry fail Control without a success receipt. This proves
 //! bridge clock alignment, not socket delivery timing. Independent relay/SSE
 //! observations corroborate bytes/order. Legacy `advance_clock` stays compatible.
+//! After the last control (EOF) cleanup runs on resumed host time; scenario
+//! deadlines such as a shown face's expiry stay pending and are reaped.
 //! `muse_clock {unix_seconds: u64}` sets the Muse task clock, which moves only
 //! on this control, and emits `bridge.muse_clock {unix_seconds, previous}`.
 mod proxy;
@@ -117,9 +119,9 @@ async fn control_loop(
                     result = &mut work => return result,
                     result = apply_control(command, context) => result?,
                 },
-                Some(Ok(None)) => return finish(work, stop, Ok(())).await,
-                Some(Err(error)) => return finish(work, stop, Err(error)).await,
-                None => return finish(work, stop, Err(Error::Control)).await,
+                Some(Ok(None)) => return finish(work, stop, Ok(()), context).await,
+                Some(Err(error)) => return finish(work, stop, Err(error), context).await,
+                None => return finish(work, stop, Err(Error::Control), context).await,
             }
         }
     }
@@ -129,9 +131,12 @@ async fn finish(
     work: impl Future<Output = Result<(), Error>>,
     stop: oneshot::Sender<bool>,
     control: Result<(), Error>,
+    context: &receipt::Context,
 ) -> Result<(), Error> {
     // No more clock controls can arrive. The always-ready driver prevents
     // paused time from auto-advancing, so teardown deadlines need real time.
+    // Scenario deadlines (a shown face) end with scenario time, before it resumes.
+    context.end();
     tokio::time::resume();
     let _ = stop.send(control.is_ok());
     let result = work.await;

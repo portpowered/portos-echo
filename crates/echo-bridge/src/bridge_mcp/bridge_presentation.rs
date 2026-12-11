@@ -394,9 +394,18 @@ impl Presentation {
             let connect = current.connect.as_ref().and_then(|(_, until)| *until);
             emotion.into_iter().chain(connect).min()
         });
-        match deadline {
-            Some(deadline) => tokio::time::sleep_until(deadline).await,
-            None => std::future::pending().await,
+        let Some(deadline) = deadline else {
+            return std::future::pending().await;
+        };
+        match &self.clock {
+            // A guarded sim clock moves only on controls. Once the last one has
+            // arrived, cleanup runs on host time: the face is reaped, never expired.
+            Some(clock) => tokio::select! {
+                biased;
+                () = clock.ended() => std::future::pending().await,
+                () = tokio::time::sleep_until(deadline) => (),
+            },
+            None => tokio::time::sleep_until(deadline).await,
         }
     }
 
