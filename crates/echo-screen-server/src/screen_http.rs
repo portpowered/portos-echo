@@ -256,19 +256,14 @@ mod tests {
     use echo_screen_contract::UiState;
     use futures_util::StreamExt;
 
-    #[tokio::test]
-    async fn mouth_payloads_keep_sse_bytes_and_frame_sequence_through_drain() {
-        use echo_screen_contract::mouth::{MouthBatch, MouthSample, MouthVowel};
-        let core = Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into()))));
-        let (_stop, stop_rx) = watch::channel(false);
-        let (drain, drain_rx) = watch::channel(None);
-        let state = HttpState {
-            core: core.clone(),
+    fn sse_state(stop: watch::Receiver<bool>, drain: watch::Receiver<Option<tokio::time::Instant>>) -> HttpState {
+        HttpState {
+            core: Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into())))),
             actions: mpsc::channel(1).0,
             a2ui: mpsc::channel(1).0,
             stage: mpsc::channel(1).0,
-            stop: stop_rx,
-            drain: drain_rx,
+            stop,
+            drain,
             origin: "http://127.0.0.1:1".into(),
             build: "synthetic".into(),
             settings: None,
@@ -277,7 +272,16 @@ mod tests {
             media: Arc::default(),
             packs: Arc::default(),
             camera: None,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn mouth_payloads_keep_sse_bytes_and_frame_sequence_through_drain() {
+        use echo_screen_contract::mouth::{MouthBatch, MouthSample, MouthVowel};
+        let (_stop, stop_rx) = watch::channel(false);
+        let (drain, drain_rx) = watch::channel(None);
+        let state = sse_state(stop_rx, drain_rx);
+        let core = state.core.clone();
         let request = Request::builder()
             .uri("/events?token=synthetic-screen-pair&mouth=1")
             .body(axum::body::Body::empty())
@@ -323,25 +327,10 @@ mod tests {
 
     #[tokio::test]
     async fn queued_terminal_frame_drains_before_eof() {
-        let core = Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into()))));
         let (_stop, stop_rx) = watch::channel(false);
         let (drain, drain_rx) = watch::channel(None);
-        let state = HttpState {
-            core: core.clone(),
-            actions: mpsc::channel(1).0,
-            a2ui: mpsc::channel(1).0,
-            stage: mpsc::channel(1).0,
-            stop: stop_rx,
-            drain: drain_rx,
-            origin: "http://127.0.0.1:1".into(),
-            build: "synthetic".into(),
-            settings: None,
-            packs: Arc::default(),
-            camera: None,
-            wifi: None,
-            emotes: crate::emotes::Shelf::default(),
-            media: Arc::default(),
-        };
+        let state = sse_state(stop_rx, drain_rx);
+        let core = state.core.clone();
         let request = Request::builder()
             .uri("/events?token=synthetic-screen-pair")
             .body(axum::body::Body::empty())
@@ -366,25 +355,10 @@ mod tests {
     #[tokio::test]
     async fn pending_terminal_frame_is_discarded_on_revocation_or_cancellation() {
         for revoked in [true, false] {
-            let core = Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into()))));
             let (stop, stop_rx) = watch::channel(false);
             let (drain, drain_rx) = watch::channel(None);
-            let state = HttpState {
-                core: core.clone(),
-                actions: mpsc::channel(1).0,
-                a2ui: mpsc::channel(1).0,
-                stage: mpsc::channel(1).0,
-                stop: stop_rx,
-                drain: drain_rx,
-                origin: "http://127.0.0.1:1".into(),
-                build: "synthetic".into(),
-                settings: None,
-                packs: Arc::default(),
-                camera: None,
-                wifi: None,
-                emotes: crate::emotes::Shelf::default(),
-                media: Arc::default(),
-            };
+            let state = sse_state(stop_rx, drain_rx);
+            let core = state.core.clone();
             let request = Request::builder()
                 .uri("/events?token=synthetic-screen-pair")
                 .body(axum::body::Body::empty())
