@@ -32,6 +32,7 @@ pub mod bridge_trace;
 mod bridge_vision;
 #[path = "bridge_voice/bridge_voice.rs"]
 pub mod bridge_voice;
+mod bridge_wake;
 #[path = "bridge_voice/controls/world/mod.rs"]
 mod bridge_world;
 #[doc(hidden)]

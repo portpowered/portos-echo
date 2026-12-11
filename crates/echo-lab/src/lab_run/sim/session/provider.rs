@@ -18,6 +18,7 @@ pub(super) enum Control {
     TimeQuestionOnAudio(&'static str, oneshot::Sender<()>),
     MediaQuestion(&'static str),
     ReleaseGoodbye,
+    ExpectItems(usize),
     Quiesce(oneshot::Sender<()>),
     Close,
 }
@@ -46,7 +47,7 @@ impl Provider {
         let (commands, receiver) = mpsc::channel(2);
         let (ticks, clock) = mpsc::channel(1);
         let (observe, observed) = watch::channel(
-            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[]}),
+            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"media_ready":false}),
         );
         let task = tokio::spawn(owned(process, receiver, ticks, observe));
         Ok(Self {
@@ -67,14 +68,20 @@ impl Provider {
 
     /// One media cadence tick; the owner keeps its peer serviced meanwhile.
     pub async fn tick(&mut self) -> Result<(), String> {
-        self.ticks
-            .recv()
-            .await
-            .ok_or("session: provider media driver ended".into())
+        self.ticks.recv().await.ok_or_else(|| {
+            self.observed.borrow()["failure"]
+                .as_str()
+                .unwrap_or("session: provider media driver ended")
+                .to_owned()
+        })
     }
 
     pub fn count(&self, key: &str) -> usize {
         self.observed.borrow()[key].as_array().map_or(0, Vec::len)
+    }
+
+    pub(super) fn media_ready(&self) -> bool {
+        self.observed.borrow()["media_ready"] == true
     }
 
     pub async fn quiesce(&self) -> Result<(), String> {
@@ -115,6 +122,9 @@ async fn owned(
 ) -> Result<Value, String> {
     let mut peer = None;
     let result = drive(&mut process, &mut commands, &ticks, &observed, &mut peer).await;
+    if let Err(reason) = &result {
+        observed.send_modify(|state| state["failure"] = json!(reason));
+    }
     if let Some(peer) = &mut peer {
         peer.close();
     }
@@ -130,7 +140,14 @@ async fn drive(
     peer: &mut Option<LivePeer>,
 ) -> Result<Value, String> {
     let offer = tokio::select! {
-        offer = process.expect("provider.offer") => Some(offer?),
+        offer = process.line() => {
+            let offer = offer?;
+            if offer["event"] != "provider.offer" {
+                observation(observed, &offer)?;
+                return Err("session: unexpected observation before the SDP offer".into());
+            }
+            Some(offer)
+        },
         control = commands.recv() => {if let Some(Control::Quiesce(done)) = control {let _ = done.send(());} None},
     };
     if let Some(offer) = offer {
@@ -189,6 +206,13 @@ async fn conversation(
                 tokio::select! {
                     value = &mut line => break Some(value?),
                     result = media_step(peer, &mut question), if !quiesced => {
+                        if peer.ready() {
+                            observed.send_if_modified(|state| {
+                                let ready = state["media_ready"] == true;
+                                state["media_ready"] = json!(true);
+                                !ready
+                            });
+                        }
                         if let Some(text) = result? {
                             action = Some(Control::MediaQuestion(text));
                             break None;
@@ -202,6 +226,7 @@ async fn conversation(
         if let Some(value) = value {
             if value["event"] == "provider.offer" && !quiesced {
                 peer.close();
+                observed.send_modify(|state| state["media_ready"] = json!(false));
                 *peer = answer_offer(process, &value).await?;
                 sequence = Sequence::default();
             } else {
@@ -231,6 +256,7 @@ async fn control(
         Some(Control::MediaQuestion(text)) => process.send(&json!({"media_question":text})).await?,
         Some(Control::TimeQuestionOnAudio(text, armed)) => arm(question, text, armed)?,
         Some(Control::ReleaseGoodbye) => process.send(&json!({"release_goodbye":true})).await?,
+        Some(Control::ExpectItems(count)) => process.send(&json!({"expect_items":{"count":count}})).await?,
         Some(Control::Audio(indices)) => sequence.send(peer, indices).await?,
         Some(Control::Quiesce(done)) => {
             *quiesced = true;
@@ -279,6 +305,8 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
         Some("provider.events_sent") => ("events_sent", value["tag"].clone()),
         Some("provider.waiting") => ("waiting", value["turn"].clone()),
         Some("provider.time_turn") => ("time_turns", value.clone()),
+        Some("provider.wake_response") => ("wake_responses", value["transcript"].clone()),
+        Some("provider.wake_items_checked") => ("wake_item_checks", value["count"].clone()),
         _ => return Err("session: provider contract failure".into()),
     };
     observed.send_modify(|state| {
