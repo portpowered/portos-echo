@@ -50,8 +50,10 @@ def stage_pids(stage):
         if not entry.name.isdecimal():
             continue
         try:
+            # The pinned host runs in place; its private working folder is the stage.
+            folder = os.readlink(entry / 'cwd').removesuffix(' (deleted)')
             executable = os.readlink(entry / 'exe').removesuffix(' (deleted)')
-            if Path(executable).parent == stage:
+            if Path(folder) == stage and Path(executable).name == 'hassmic-host':
                 current = identity(int(entry.name))
                 if current:
                     found[int(entry.name)] = current[0]
@@ -115,7 +117,7 @@ class Controller:
             try:
                 path = Path(os.readlink(f'/proc/{child}/exe'))
                 if path.name == 'hassmic-host':
-                    self.stage = path.parent
+                    self.stage = Path(os.readlink(f'/proc/{child}/cwd'))
                     self.owned[int(child)] = identity(int(child))[0]
             except OSError:
                 pass
@@ -166,7 +168,7 @@ class Controller:
             assert removed, 'handled exit retained stage'
             assert self.proc.wait(timeout=2) != 0
         assert self.stage.parent == Path('/tmp') and self.stage.name.startswith('hassmic-exec-'), \
-            'controller did not privately stage its executable'
+            'controller did not give its host a private working folder'
         if self.kind == 'capture':
             assert (self.destination / 'previous').read_bytes() == b'prior bytes'
             assert list(self.destination.iterdir()) == [self.destination / 'previous']
