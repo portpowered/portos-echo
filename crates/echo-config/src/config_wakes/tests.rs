@@ -4,6 +4,22 @@ use crate::BridgeConfig;
 const BASE: &str = include_str!("../../../../examples/bridge.example.toml");
 
 #[test]
+fn park_config_loads_bounds_and_rejects_invalid_values() {
+    let read = |fields: &str| BridgeConfig::from_toml_str(&format!("{BASE}\n[wakes]\n{fields}"));
+    for cap in [1, 480] {
+        assert!(read(&format!("park_max_minutes={cap}\npark_presence_camera=false")).is_ok());
+    }
+    for (key, value) in [
+        ("park_max_minutes", "0"),
+        ("park_max_minutes", "481"),
+        ("park_presence_camera", "1"),
+    ] {
+        let error = read(&format!("{key}={value}")).unwrap_err().to_string();
+        assert!(error.contains(&format!("wakes.{key}")), "{error}");
+    }
+}
+
+#[test]
 fn config_wakes_defaults_when_table_or_keys_are_absent() {
     let defaults = WakesConfig {
         max_durable: 32,
