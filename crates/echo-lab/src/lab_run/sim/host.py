@@ -325,9 +325,9 @@ def main():
                 host.command(json.loads(line))
         except HostCancelled:
             pass
-        except (OSError, ValueError, KeyError, RuntimeError):
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
             failed = True
-            emit({"event": "host.failed"})
+            emit({"event": "host.failed", "reason": f"{type(error).__name__}: {error}"})
         finally:
             host.close()
     emit({"event": "host.closed"})

@@ -93,7 +93,11 @@ impl Process {
     pub async fn expect(&mut self, event: &str) -> Result<Value, String> {
         let value = self.line().await?;
         if value["event"] != event {
-            return Err("process: unexpected observation".into());
+            // A failing helper names its reason; the report carries it.
+            return Err(match value["reason"].as_str() {
+                Some(reason) => format!("process: unexpected observation ({}: {reason})", value["event"]),
+                None => "process: unexpected observation".into(),
+            });
         }
         Ok(value)
     }
