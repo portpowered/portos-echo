@@ -145,9 +145,9 @@ async fn t3_a_voiced_sequence_follows_her_voice_one_face_per_word() {
     // Past its duration, the face holds for her next word.
     after(1500).await;
     assert!(world.states.try_recv().is_err());
+    // Her next word; the held face keeps Speaking off the screen.
     world.presentation.publish(UiState::Speaking).unwrap();
     after(0).await;
-    assert_eq!(world.states.try_recv().unwrap(), UiState::Speaking);
     assert_eq!(world.states.try_recv().unwrap(), face("sad"));
     let sequence = &rows(&world.trace, "emotion.sequence")[0];
     assert_eq!(
