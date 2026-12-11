@@ -6,10 +6,10 @@ use super::{
         fixture_run, fixture_with, read_conditions,
     },
 };
-use crate::bridge_world::SessionPort;
+use crate::bridge_world::{SessionPort, scope};
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
-use tokio::time::advance;
+use tokio::time::{Instant, advance};
 
 fn tool(timers: &Timers, port: &SessionPort, name: &str, args: Value) -> Value {
     timers
@@ -169,15 +169,19 @@ async fn watch_cancelled_at_session_end() {
     let (conditions, _) = reader([Status::Read("ready")]);
     fixture_with(
         |_| conditions,
-        async |_, timers, voice, port, inbox| {
+        async |trace, timers, voice, port, mut inbox| {
             assert_eq!(arm(&timers, &port, cloud_task(), 60)["state"], "armed");
             advance(Duration::from_secs(15)).await;
             let (id, reading) = timers.start_conditions().pop().unwrap().await.unwrap();
-            port.begin_close(true).unwrap();
-            port.microphone_ended();
-            port.finish_close(true).unwrap();
+            drop(port);
+            inbox.bind_run(None);
+            let next = scope(trace.world(), None, async {
+                SessionPort::open(Instant::now(), Some(Duration::from_secs(12))).unwrap()
+            })
+            .await;
+            inbox.bind_run(Some(next.token().clone()));
             timers.condition_read(&voice, &id, reading);
-            assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+            assert_eq!(tool(&timers, &next, "list_wakes", json!({})), json!({"wakes":[]}));
             assert!(!inbox.pending());
         },
     )
