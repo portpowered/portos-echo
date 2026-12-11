@@ -145,16 +145,17 @@ async fn t3_a2_lifecycle_resumes_only_its_own_pending_retirement() -> Test {
 /// The retained A2 release survives a wake window that expires on the paused clock.
 #[tokio::test]
 async fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_install() -> Test {
-    use tokio::io::AsyncReadExt as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let (root, mut options) = fixture(&["--timeout-seconds", "3"])?;
     let _service = ready(&root)?;
     options.install_path = None;
     fs::write(root.0.join("a2-installed"), "0.2.0\n")?;
     fs::write(root.0.join("process-user"), "nobody")?;
-    let evidence = "wake=pending\nlink=pending\nrun=pending\n";
+    let evidence = "wake=confirmed\nlink=connected\nrun=started\n";
     fs::write(root.0.join("confirm-evidence"), evidence)?;
+    fs::write(root.0.join("trace-projection"), "wyoming.run_started\trun-1\t-\nend\n")?;
     let barrier = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    fs::write(root.0.join("wake-barrier"), barrier.local_addr()?.port().to_string())?;
+    fs::write(root.0.join("trace-barrier"), barrier.local_addr()?.port().to_string())?;
     let cancellation = crate::Cancellation::default();
     let mut install = Box::pin(install_with_policy(
         &options,
@@ -164,15 +165,23 @@ async fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_instal
         &cancellation,
         async { Err(Failure("unexpected_policy_fetch")) },
     ));
-    // The first confirm-check holds its adb child on the barrier; only then
-    // does the paused clock pass the three-second setup deadline.
-    let (mut check, _) = tokio::select! {
-        result = &mut install => return Err(format!("early result: {result:?}").into()),
-        socket = barrier.accept() => socket?,
+    // Let the first projection report admission without playback, then hold
+    // the next adb child while the absolute deadline passes.
+    let pending = async {
+        let mut ready = [0; 5];
+        let (mut first, _) = barrier.accept().await?;
+        first.read_exact(&mut ready).await?;
+        assert_eq!(&ready, b"ready");
+        first.write_all(&[1]).await?;
+        let (mut second, _) = barrier.accept().await?;
+        second.read_exact(&mut ready).await?;
+        assert_eq!(&ready, b"ready");
+        Ok::<_, std::io::Error>(second)
     };
-    let mut announced = [0; 5];
-    check.read_exact(&mut announced).await?;
-    assert_eq!(&announced, b"ready");
+    let check = tokio::select! {
+        result = &mut install => return Err(format!("early result: {result:?}").into()),
+        socket = pending => socket?,
+    };
     tokio::time::pause();
     tokio::time::advance(std::time::Duration::from_secs(4)).await;
     tokio::time::resume();
