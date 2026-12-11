@@ -5,6 +5,7 @@ mod reply_ear;
 mod reply_jitter;
 mod reply_playout;
 mod ring;
+mod voice;
 
 use echo_core_api::{
     Broken, CommandKind, Commands, Event, EventKind, Now, PacerCommands, PacerEvent, PacerView, ReplyFrame, Subsystem,
@@ -19,6 +20,7 @@ pub use reply_playout::Playout;
 use reply_playout::{ClockPacer, Wait};
 use ring::Ring;
 use std::time::Duration;
+use voice::Voice;
 
 const REPLY_CAPACITY: usize = 128;
 pub const PERIOD: Duration = Duration::from_millis(20);
@@ -59,6 +61,7 @@ pub struct State {
     ear: Ear,
     mouth: Mouth,
     lips: Option<Lips>,
+    voice: Option<Box<Voice>>,
     lead_ms: u16,
     adaptive: bool,
     input: Input,
@@ -87,6 +90,7 @@ impl State {
             ear: Ear::default(),
             mouth: Mouth::default(),
             lips: None,
+            voice: None,
             lead_ms: 0,
             adaptive: false,
             input: Input::Closed,
@@ -172,6 +176,9 @@ impl State {
         self.wait = None;
         self.staged = None;
         self.clock.discard_tail();
+        if let Some(voice) = &mut self.voice {
+            voice.reset();
+        }
     }
 
     #[must_use]
@@ -193,6 +200,9 @@ impl State {
         self.spoken = false;
         self.last_frame_at = None;
         self.mouth.reset();
+        if let Some(voice) = &mut self.voice {
+            voice.reset();
+        }
     }
 
     fn close_run(&mut self) {
@@ -228,9 +238,30 @@ impl State {
 
     fn tick(&mut self, now: Duration, out: &mut PacerCommands) {
         let flush = self.finished();
-        if let Some(frame) = self.clock.tick(&mut self.wait, &mut self.queue, flush, now) {
+        let before = self.queue.len();
+        if let Some(mut frame) = self.clock.tick(&mut self.wait, &mut self.queue, flush, now) {
+            if let Some(voice) = &mut self.voice {
+                voice.apply(&mut frame, (before, self.queue.len()));
+            }
             self.staged = Some(frame);
             out.write_frame(&frame);
+        }
+    }
+
+    fn push(&mut self, frame: &ReplyFrame) {
+        self.position.received += 1;
+        match self.voice.as_deref().map_or(0, Voice::tail) {
+            0 => self.queue.push(frame),
+            tail => self.queue.insert(frame, tail),
+        }
+    }
+
+    fn finish_input(&mut self) {
+        self.input = Input::Finished;
+        if let Some(voice) = &mut self.voice {
+            for _ in 0..voice.finish() {
+                self.queue.push(&[0; 960]);
+            }
         }
     }
 
@@ -240,15 +271,16 @@ impl State {
             self.ear.played(&frame, now);
             let start = self.mouth.wrote(&frame, now);
             let received = self.position.received;
-            self.position.handed = received.saturating_sub(u64::try_from(self.queue.len()).unwrap_or(u64::MAX));
+            let queued = self.queue.len();
+            let unheard = self.voice.as_deref().map_or(queued, |voice| voice.unheard(queued));
+            self.position.handed = received.saturating_sub(u64::try_from(unheard).unwrap_or(u64::MAX));
             if let Some(lips) = &self.lips {
                 (self.position.heard_ms, self.position.sent_ms) = lips.stamp(start, now);
             }
-            out.publish_lips(
-                self.lips
-                    .as_mut()
-                    .and_then(|lips| lips.wrote(&frame, start, now, wanted)),
-            );
+            // The lips follow the dry voice the effected frame carries: they
+            // are tuned to adult speech.
+            let dry = self.voice.as_deref().map_or(&frame, Voice::heard);
+            out.publish_lips(self.lips.as_mut().and_then(|lips| lips.wrote(dry, start, now, wanted)));
         }
     }
 
@@ -277,6 +309,7 @@ impl Subsystem for Pacer {
         let out = out.pacer();
         match event {
             PacerEvent::ConfigureLips { delay } => state.lips = delay.map(|delay| Lips::new(delay, now)),
+            PacerEvent::ConfigureVoice(voice) => state.voice = voice.map(|voice| Box::new(Voice::new(voice))),
             PacerEvent::RunOpened { lead_ms, adaptive } => state.open_run(*lead_ms, *adaptive),
             PacerEvent::ReplyOpened => state.reset_reply(),
             PacerEvent::PeerFrameArrived { audible } => {
@@ -285,14 +318,11 @@ impl Subsystem for Pacer {
                 state.clock.retarget(state.jitter.target(now));
             }
             PacerEvent::PeerFrameDiscarded => state.jitter.rest(),
-            PacerEvent::PcmPushed(frame) => {
-                state.position.received += 1;
-                state.queue.push(frame);
-            }
+            PacerEvent::PcmPushed(frame) => state.push(frame),
             PacerEvent::MicrophoneFrame(frame) => {
                 state.ear.heard(frame.as_slice(), now);
             }
-            PacerEvent::InputFinished => state.input = Input::Finished,
+            PacerEvent::InputFinished => state.finish_input(),
             PacerEvent::Offer { allow_fade } => state.offer(*allow_fade, now, out),
             PacerEvent::Tick => state.tick(now, out),
             PacerEvent::FrameHanded { screen_wanted } => state.handed(now, *screen_wanted, out),

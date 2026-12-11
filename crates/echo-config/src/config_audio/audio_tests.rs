@@ -1,4 +1,4 @@
-//! `[audio]`: the reply lead and the call audio settings.
+//! `[audio]`: the reply lead, the call audio settings and the reply voice effect.
 use super::{EXAMPLE, error};
 use crate::BridgeConfig;
 
@@ -77,6 +77,43 @@ call_asp_volume_index=100
                 ),
                 &format!("audio.{key}"),
             );
+        }
+    }
+}
+
+#[test]
+fn voice_effect_is_off_by_default_and_follows_its_semitones() {
+    let audio = |text: &str| {
+        BridgeConfig::from_toml_str(&format!("{EXAMPLE}\n[audio]\n{text}"))
+            .unwrap()
+            .audio
+    };
+    let voice = |text: &str| {
+        let audio = audio(text);
+        (
+            audio.voice_pitch_semitones,
+            audio.voice_formant_percent,
+            audio.voice_presence_db,
+        )
+    };
+    assert_eq!(voice(""), (0, 0, 17));
+    // The formant lift defaults to 1.8% a semitone, rounded.
+    assert_eq!(voice("voice_pitch_semitones=10\n"), (10, 18, 17));
+    assert_eq!(voice("voice_pitch_semitones=12\n"), (12, 22, 17));
+    assert_eq!(voice("voice_pitch_semitones=1\n"), (1, 2, 17));
+    assert_eq!(
+        voice("voice_pitch_semitones=12\nvoice_formant_percent=0\nvoice_presence_db=20\n"),
+        (12, 0, 20)
+    );
+    assert_eq!(voice("voice_formant_percent=40\nvoice_presence_db=0\n"), (0, 40, 0));
+    let refused: [(&str, &[&str]); 3] = [
+        ("voice_pitch_semitones", &["13", "256", "-1", "1.5", "'12'"]),
+        ("voice_formant_percent", &["41", "-1", "true"]),
+        ("voice_presence_db", &["21", "-3", "17.0"]),
+    ];
+    for (key, values) in refused {
+        for value in values {
+            error(&format!("{EXAMPLE}\n[audio]\n{key}={value}\n"), &format!("audio.{key}"));
         }
     }
 }

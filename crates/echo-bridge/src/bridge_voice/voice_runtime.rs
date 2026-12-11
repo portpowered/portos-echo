@@ -147,6 +147,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
             expiry: std::time::Duration::from_secs(u64::from(config.voice.speech_start_expiry_seconds)),
             local_cut: config.voice.local_barge_cut,
         })?;
+        world.configure_voice(&config.audio);
     }
     let captions = screen.captions(options.screen, &trace);
     let mut view = View::new(&screen, &health, &mut trace).with_screen_account(recovery);

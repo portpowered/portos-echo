@@ -209,10 +209,16 @@ fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
 
 fn audio(value: Value<'_>) -> Result<crate::AudioConfig, ConfigError> {
     let mut f = Fields::new(value, "audio")?;
+    let semitones = f.optional("voice_pitch_semitones")?.unwrap_or(0);
     let result = crate::AudioConfig {
         reply_lead_ms: f.optional("reply_lead_ms")?.unwrap_or(200),
         call_reply_volume: f.optional("call_reply_volume")?,
         call_asp_volume_index: f.optional("call_asp_volume_index")?,
+        voice_pitch_semitones: semitones,
+        voice_formant_percent: f
+            .optional("voice_formant_percent")?
+            .unwrap_or_else(|| crate::AudioConfig::voice_formant_default(semitones)),
+        voice_presence_db: f.optional("voice_presence_db")?.unwrap_or(crate::VOICE_PRESENCE_DB),
     };
     f.finish()?;
     Ok(result)

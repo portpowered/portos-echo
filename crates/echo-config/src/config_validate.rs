@@ -68,13 +68,22 @@ const ROOT: &[&str] = &[
     "codex",
 ];
 
+const AUDIO_KEYS: &[&str] = &[
+    "reply_lead_ms",
+    "call_reply_volume",
+    "call_asp_volume_index",
+    "voice_pitch_semitones",
+    "voice_formant_percent",
+    "voice_presence_db",
+];
+
 // Only schema-defined ancestors may enter a diagnostic. Unknown subtrees are
 // still scanned, but their keys and array positions are rejected input values.
 fn schema_field(path: &str, key: &str) -> bool {
     let fields: &[&str] = match path {
         "" => ROOT,
         "home" => &["dir"],
-        "audio" => &["reply_lead_ms", "call_reply_volume", "call_asp_volume_index"],
+        "audio" => AUDIO_KEYS,
         "clock" => &["servers", "interval_seconds"],
         "voice" => &[
             "session_listen_enabled",
@@ -146,6 +155,34 @@ fn forbidden_key(value: &toml::de::DeValue<'_>) -> Option<&'static str> {
     }
 }
 
+fn validate_audio(audio: &crate::AudioConfig) -> Result<(), ConfigError> {
+    if audio.reply_lead_ms == 0 || !audio.reply_lead_ms.is_multiple_of(20) {
+        return Err(ConfigError::new(
+            "audio.reply_lead_ms",
+            "must be a positive multiple of 20",
+        ));
+    }
+    if audio.call_reply_volume.is_some_and(|volume| volume > 100) {
+        return Err(ConfigError::new("audio.call_reply_volume", "must be 0 to 100"));
+    }
+    if audio
+        .call_asp_volume_index
+        .is_some_and(|index| !(1..=100).contains(&index))
+    {
+        return Err(ConfigError::new("audio.call_asp_volume_index", "must be 1 to 100"));
+    }
+    for (field, value, top) in [
+        ("audio.voice_pitch_semitones", audio.voice_pitch_semitones, 12),
+        ("audio.voice_formant_percent", audio.voice_formant_percent, 40),
+        ("audio.voice_presence_db", audio.voice_presence_db, 20),
+    ] {
+        if value > top {
+            return Err(ConfigError::new(field, format!("must be 0 to {top}")));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     crate::config_screen::validate(config)?;
     config.voice.validate()?;
@@ -158,22 +195,7 @@ pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     validate_mcp(&config.mcp)?;
     config.portos_endpoint.validate()?;
     crate::config_clock::validate(&config.clock)?;
-    if config.audio.reply_lead_ms == 0 || !config.audio.reply_lead_ms.is_multiple_of(20) {
-        return Err(ConfigError::new(
-            "audio.reply_lead_ms",
-            "must be a positive multiple of 20",
-        ));
-    }
-    if config.audio.call_reply_volume.is_some_and(|volume| volume > 100) {
-        return Err(ConfigError::new("audio.call_reply_volume", "must be 0 to 100"));
-    }
-    if config
-        .audio
-        .call_asp_volume_index
-        .is_some_and(|index| !(1..=100).contains(&index))
-    {
-        return Err(ConfigError::new("audio.call_asp_volume_index", "must be 1 to 100"));
-    }
+    validate_audio(&config.audio)?;
     if config.echo.wyoming_port == 0 {
         return Err(ConfigError::new("echo.wyoming_port", "must be nonzero"));
     }

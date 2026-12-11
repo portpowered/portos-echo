@@ -75,13 +75,14 @@ fn t3_world_audio_after_warmup() {
     let [uplink, downlink] = media.rows(&runtime, &world);
     runtime.block_on(media.close());
     let pacing = core::pacing(&runtime, &world);
+    let voiced = core::voiced_pacing(&runtime, &world);
 
     let mut screen = runtime.block_on(screen::Screen::open());
     let playback = device.playback_row(&runtime, &world, &mut screen);
     runtime.block_on(screen.close());
     let barge = core::barge(&runtime, &world);
     driver.abort();
-    let rows = [capture, uplink, downlink, pacing, playback, mute, barge];
+    let rows = [capture, uplink, downlink, pacing, voiced, playback, mute, barge];
     for row in &rows {
         writeln!(
             std::io::stdout().lock(),

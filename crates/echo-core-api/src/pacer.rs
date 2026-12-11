@@ -4,8 +4,18 @@ use crate::Command;
 
 pub type ReplyFrame = [u8; 960];
 
+/// The reply voice effect the speaker gets reply audio through: pitch raise,
+/// formant lift and presence lift. `ConfigureVoice(None)` sends it as it came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PacerVoice {
+    pub semitones: u8,
+    pub formant_percent: u8,
+    pub presence_db: u8,
+}
+
 pub enum PacerEvent {
     ConfigureLips { delay: Option<Duration> },
+    ConfigureVoice(Option<PacerVoice>),
     RunOpened { lead_ms: u16, adaptive: bool },
     ReplyOpened,
     PeerFrameArrived { audible: bool },

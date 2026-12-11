@@ -6,6 +6,7 @@ mod audio_pacer;
 mod audio_pcm;
 mod audio_queue;
 mod audio_sample;
+mod audio_voice;
 
 pub use audio_codec::{OpusDecoder, OpusEncoder};
 pub use audio_error::AudioError;
@@ -13,6 +14,7 @@ pub use audio_lips::{LipAnalyser, LipOptions, LipSample, Vowel};
 pub use audio_pacer::Pacer;
 pub use audio_pcm::{PcmResampler, SampleProgress};
 pub use audio_queue::FrameQueue;
+pub use audio_voice::{VoiceEffect, VoiceOptions};
 
 #[cfg(test)]
 mod tests {
