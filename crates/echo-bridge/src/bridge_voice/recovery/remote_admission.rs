@@ -105,12 +105,14 @@ pub(super) async fn prepare<L: EchoLink>(
     }
     let (muted, gate) = policy;
     gate.sync(observe)?;
-    if let Some(outcome) = endpoint.start_refusal() {
-        start.refuse(outcome);
-        return Ok(None);
-    }
     if start.payload.initial_text.is_some() {
-        let id = endpoint.begin_remote(start.text_state())?;
+        let id = match endpoint.begin_start(start.text_state(), start.owner.as_ref()) {
+            Ok(id) => id,
+            Err(outcome) => {
+                start.refuse(outcome);
+                return Ok(None);
+            }
+        };
         let followup = start.payload.listen && options.remote_mic;
         return Ok(Some(Admission {
             microphone: (options.silent)(),
@@ -123,7 +125,13 @@ pub(super) async fn prepare<L: EchoLink>(
         start.refuse(refusal("NOT_SUPPORTED"));
         return Ok(None);
     }
-    let id = endpoint.begin_remote(AssistantState::Listening)?;
+    let id = match endpoint.begin_start(AssistantState::Listening, start.owner.as_ref()) {
+        Ok(id) => id,
+        Err(outcome) => {
+            start.refuse(outcome);
+            return Ok(None);
+        }
+    };
     let stopped = match capture(
         (link.0, &mut *link.1),
         &start,

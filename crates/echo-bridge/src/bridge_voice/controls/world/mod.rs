@@ -85,6 +85,7 @@ pub(crate) struct Controller {
     pub(crate) tick_needed: Notify,
     pub(crate) timer_due: Notify,
     loop_hold_changed: watch::Sender<()>,
+    park_changed: watch::Sender<()>,
     witness: Option<Witness>,
     // Written under the World lock and retained for the life of the controller.
     first_violation: OnceLock<Broken>,
@@ -151,6 +152,7 @@ impl Controller {
             tick_needed: Notify::new(),
             timer_due: Notify::new(),
             loop_hold_changed: watch::channel(()).0,
+            park_changed: watch::channel(()).0,
             witness,
             first_violation: OnceLock::new(),
             #[cfg(test)]

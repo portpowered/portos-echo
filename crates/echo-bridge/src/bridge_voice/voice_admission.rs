@@ -189,6 +189,7 @@ where
         let stopped = std::cell::Cell::new(false);
         let killed = std::cell::Cell::new(false);
         let lease = admission.remote.as_ref().map(|remote| remote.lease.clone());
+        let opening_park = endpoint.is_some_and(Voice::park_opening);
         let result = Box::pin(serve_admitted(
             (client, &mut events, admission),
             io,
@@ -208,7 +209,7 @@ where
             client,
             io,
             result,
-            (killed.get(), stopped.get()),
+            (killed.get(), stopped.get(), opening_park),
             endpoint,
             &mut gate,
             &mut publish,

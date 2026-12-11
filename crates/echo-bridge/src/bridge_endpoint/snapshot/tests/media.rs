@@ -15,7 +15,7 @@ use echo_screen_server::{ScreenServer, media::Providers};
 use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 async fn listener(store: MediaFiles, camera: Option<OwnCamera>) -> (ScreenServer, mpsc::Sender<UiState>) {
     let (send, states) = mpsc::channel(1);
@@ -236,6 +236,28 @@ async fn latest_jpg_404_when_shuttered() {
     }
     assert_eq!(camera.captures(), 0);
     assert_eq!(camera.requests.lock().unwrap().len(), 3);
+    screen.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_latest_jpg_park_policy_hides_an_already_queued_frame() {
+    let home = tempfile::tempdir().unwrap();
+    let world = crate::bridge_world::Controller::new();
+    let run = crate::bridge_world::scope(world.clone(), None, async {
+        crate::bridge_world::SessionPort::open(Instant::now(), None).unwrap()
+    })
+    .await;
+    let (own, camera) = own_camera(Some(FULL));
+    let bus = bus(&own);
+    let (mut screen, _states) = listener(MediaFiles::new(home.path()), Some(own.with_screen_world(world))).await;
+    let client = Client::builder().pool_max_idle_per_host(0).build().unwrap();
+    let mut frames = bus.subscribe(Duration::from_secs(1)).unwrap();
+    camera.frame(1, &JPEG);
+    assert_eq!(frames.recv().await.unwrap().seq, 1);
+    assert_jpeg(get(&client, &screen, "/camera/latest.jpg").await, &JPEG).await;
+    assert!(run.park(Instant::now() + Duration::from_mins(1)).is_some());
+    assert_latest_missing(&client, &screen).await;
+    assert_eq!(camera.captures(), 0);
     screen.shutdown().await.unwrap();
 }
 

@@ -445,10 +445,10 @@ where
         )
         .await?;
         observe(super::SessionNotice::Connected)?;
-        let _vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
+        let vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
         let (session, wiring) = tools.session_parts()?;
         // Keep the retained scheduler/run future off the main stack.
-        Box::pin(super::voice_session::session_conversation(
+        let result = Box::pin(super::voice_session::session_conversation(
             device,
             &mut call,
             (session, catalog, tools.budget.clone()),
@@ -457,7 +457,13 @@ where
             cancelled.as_mut(),
             &mut observe,
         ))
-        .await
+        .await;
+        if crate::bridge_endpoint::voice::Voice::current().is_some_and(|voice| voice.has_park())
+            && let Some(vision) = vision
+        {
+            vision.finish().await;
+        }
+        result
     };
     let result = crate::bridge_vision::speech_scope(work).await;
     let cleanup =
