@@ -1,0 +1,39 @@
+//! A queued wake may enter the run only after the owning reply settles.
+use super::{Duration, Error, Future, Instant, Source, VoicePort};
+
+pub(super) fn at_boundary(source: &Source) -> bool {
+    let controller = &source.controller;
+    !source.muted
+        && controller.has_played()
+        && !source.stale()
+        && !controller.barge_pending()
+        && !controller.dispatch_waiting()
+}
+
+pub(super) async fn deliver(
+    port: &mut impl VoicePort,
+    source: &mut Source,
+    cancelled: impl Future<Output = ()>,
+) -> Result<bool, Error> {
+    let deadline =
+        (Instant::now() + Duration::from_secs(5)).min(source.controller.run_ceiling().ok_or(Error::Deadline)?);
+    let stopping = async {
+        tokio::select! {
+            () = cancelled => {},
+            () = crate::bridge_endpoint::voice::ending() => {},
+            () = crate::bridge_settings::settings_restart::requested() => {},
+        }
+    };
+    match port.deliver_wake(deadline, stopping).await {
+        Ok(true) => {
+            source.resume_reply(false)?;
+            Ok(true)
+        }
+        Err(Error::Control) if crate::bridge_endpoint::voice::close_requested() => {
+            source.controller.request_end();
+            port.retire_audio();
+            Ok(false)
+        }
+        result => result,
+    }
+}

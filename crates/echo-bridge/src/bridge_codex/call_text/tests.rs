@@ -3,7 +3,9 @@ use super::super::{
     Call,
     call_tests::{deadline, fixture, notification, options, read, thread, write},
 };
+use crate::bridge_wake::{Wake, WakeMode, WakeOrigin};
 use serde_json::{Value, json};
+use tokio::time::{Duration, timeout};
 
 /// The v3 voice answers neither appended text nor a speakable append outside
 /// its own turn, so a text start creates the call with its text as the
@@ -89,4 +91,91 @@ async fn a_realtime_text_start_holds_its_reply_only_when_asked() {
         let held = hold == super::TextReply::Hold;
         assert_eq!(call.text_reply == super::TextReply::Held, held);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_wake_sends_no_response() {
+    let (mut io, _server) = fixture();
+    let mut call = Call::new(&mut io);
+    let channel = Channel::default();
+    let wake = sample_wake(false);
+    assert_eq!(
+        call.realtime_text(&channel, &crate::bridge_wake::wake_text(&wake), wake.speak)
+            .await,
+        Ok(())
+    );
+    assert_eq!(*channel.0.lock().unwrap(), ["conversation.item.create"]);
+    assert_appended_wake(false, false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_speaking_live_wake_requests_one_response() {
+    let (mut io, _server) = fixture();
+    let mut call = Call::new(&mut io);
+    let channel = Channel::default();
+    let wake = sample_wake(true);
+    assert_eq!(
+        call.realtime_text(&channel, &crate::bridge_wake::wake_text(&wake), wake.speak)
+            .await,
+        Ok(())
+    );
+    assert_eq!(
+        *channel.0.lock().unwrap(),
+        ["conversation.item.create", "response.create"]
+    );
+    assert_appended_wake(true, false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn refused_wake_speech_does_not_repeat_the_context_item() {
+    assert_appended_wake(true, true).await;
+}
+
+fn sample_wake(speak: bool) -> Wake {
+    Wake {
+        origin: WakeOrigin::Portos,
+        text: "Wake marker".into(),
+        params: json!({"kind":"context-only"}).as_object().cloned(),
+        speak,
+        mode: WakeMode::InjectOnly,
+        loop_id: None,
+    }
+}
+
+async fn assert_appended_wake(speak: bool, refuse_speech: bool) {
+    let (mut io, mut server) = fixture();
+    let wake = sample_wake(speak);
+    let mut call = Call::new(&mut io);
+    call.phase = super::Phase::Active;
+    call.thread = "thread-1".into();
+    let remote = async {
+        let item = read(&mut server).await;
+        assert_eq!(item["method"], "thread/realtime/appendText");
+        assert_eq!(
+            item["params"],
+            json!({"threadId":"thread-1","role":"user","text":crate::bridge_wake::wake_text(&wake)})
+        );
+        write(&mut server, json!({"id":item["id"],"result":{}})).await;
+        if speak {
+            let reply = read(&mut server).await;
+            assert_eq!(reply["method"], "thread/realtime/appendSpeech");
+            assert_eq!(reply["params"], json!({"threadId":"thread-1","text":"Wake marker"}));
+            let response = if refuse_speech {
+                json!({"id":reply["id"],"error":{"code":-32000,"message":"fixture refusal"}})
+            } else {
+                json!({"id":reply["id"],"result":{}})
+            };
+            write(&mut server, response).await;
+        }
+    };
+    let (result, ()) = tokio::join!(call.append_wake(&wake, deadline(), std::future::pending()), remote);
+    assert_eq!(
+        result,
+        if refuse_speech {
+            Err(super::Error::Unavailable)
+        } else {
+            Ok(())
+        }
+    );
+    assert!(timeout(Duration::ZERO, read(&mut server)).await.is_err());
 }

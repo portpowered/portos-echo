@@ -12,9 +12,9 @@ use std::{fs, io::Write, path::Path, time::Duration};
 use tokio::time::{Instant, timeout};
 
 pub const ID: &str = "wake-remote-idle";
-const TEXT: &str = "Wake marker";
-const CONTEXT: &str = "context-only-fixture";
-const PHASE_CEILING: Duration = Duration::from_secs(15);
+pub(super) const TEXT: &str = "Wake marker";
+pub(super) const CONTEXT: &str = "context-only-fixture";
+pub(super) const PHASE_CEILING: Duration = Duration::from_secs(15);
 
 pub struct RemoteWake<'a> {
     options: &'a Options,
@@ -71,29 +71,12 @@ impl Driver for RemoteWake<'_> {
 }
 
 async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Outcome, String> {
-    let root = Root::new()?;
-    let (mut gateway, ready) = admission::open_peer(&options.python, &root.0).await?;
-    let origin = ready["origin"].as_str().ok_or("wake: missing endpoint issuer")?;
     let script = json!({"remote_start":{"text":TEXT,"context":{"kind":CONTEXT}}});
-    let mut world = World::start_configured(
-        options,
-        artifacts.root.join("wake.private"),
-        &script,
-        |bridge| {
-            fs::copy(root.0.join("endpoint.crt"), bridge.join("endpoint.crt"))
-                .map_err(|_| "wake: cannot copy the fixture CA")?;
-            admission::configure(bridge, origin)
-        },
-        true,
-        Some(admission::EPOCH),
-    )
-    .await?;
+    let (mut world, mut gateway) = paired(options, artifacts, &script, true).await?;
     let outcome = run_wake(&mut world, &mut gateway, &script).await;
     let frames = world.satellite.observed.borrow().session_observation();
     if outcome.is_err() {
-        world.refresh_trace()?;
-        save_trace(&world.trace, &artifacts.root)?;
-        artifacts.evidence.push("wake.trace.jsonl".into());
+        retain_trace(&mut world, artifacts)?;
     }
     let closed = world.close().await;
     let disconnected = gateway.close().await;
@@ -106,12 +89,44 @@ async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Outcome
     Ok(Outcome { trace, transcript })
 }
 
-async fn run_wake(world: &mut World, gateway: &mut Process, script: &Value) -> Result<(String, String), String> {
+pub(super) async fn paired(
+    options: &Options,
+    artifacts: &Artifacts,
+    script: &Value,
+    idle_audio: bool,
+) -> Result<(World, Process), String> {
+    let root = Root::new()?;
+    let (mut gateway, ready) = admission::open_peer(&options.python, &root.0).await?;
+    let origin = ready["origin"].as_str().ok_or("wake: missing endpoint issuer")?;
+    let mut world = World::start_configured(
+        options,
+        artifacts.root.join("wake.private"),
+        script,
+        |bridge| {
+            fs::copy(root.0.join("endpoint.crt"), bridge.join("endpoint.crt"))
+                .map_err(|_| "wake: cannot copy the fixture CA")?;
+            admission::configure(bridge, origin)
+        },
+        idle_audio,
+        Some(admission::EPOCH),
+    )
+    .await?;
     world.step(500).await?;
     gateway.send(&json!({"action":"ready"})).await?;
     timeout(PHASE_CEILING, gateway.expect("gateway.ready"))
         .await
         .map_err(|_| "wake: paired gateway readiness deadline")??;
+    Ok((world, gateway))
+}
+
+pub(super) fn retain_trace(world: &mut World, artifacts: &mut Artifacts) -> Result<(), String> {
+    world.refresh_trace()?;
+    save_trace(&world.trace, &artifacts.root)?;
+    artifacts.evidence.push("wake.trace.jsonl".into());
+    Ok(())
+}
+
+async fn run_wake(world: &mut World, gateway: &mut Process, script: &Value) -> Result<(String, String), String> {
     gateway.send(script).await?;
     timeout(PHASE_CEILING, gateway.expect("gateway.remote_sent"))
         .await
@@ -184,7 +199,7 @@ async fn gateway_outcome(gateway: &mut Process) -> Result<String, String> {
     Ok(session.to_owned())
 }
 
-fn save_trace(trace: &Trace, root: &Path) -> Result<(), String> {
+pub(super) fn save_trace(trace: &Trace, root: &Path) -> Result<(), String> {
     let mut file = fs::File::create(root.join("wake.trace.jsonl")).map_err(|_| "wake: cannot retain trace")?;
     for row in &trace.records {
         writeln!(file, "{row}").map_err(|_| "wake: cannot write trace")?;
