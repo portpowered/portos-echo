@@ -87,7 +87,10 @@ pub(super) async fn next_request(stream: &mut tokio::net::TcpStream, server: &st
     assert!(length < 16_384, "{server}: request body exceeds 16 KiB");
     let mut body = vec![0; length];
     if let Err(error) = stream.read_exact(&mut body).await {
-        panic!("{server}: request body cut off ({error}); request line {:?}", request_line(header.as_bytes()));
+        panic!(
+            "{server}: request body cut off ({error}); request line {:?}",
+            request_line(header.as_bytes())
+        );
     }
     let body = String::from_utf8(body).unwrap_or_else(|_| panic!("{server}: request body is not UTF-8"));
     Some((header, body))
@@ -95,7 +98,11 @@ pub(super) async fn next_request(stream: &mut tokio::net::TcpStream, server: &st
 
 // Only the request line: headers carry (synthetic) bearer tokens.
 fn request_line(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).lines().next().unwrap_or_default().to_owned()
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 pub(super) fn fields(query: &str) -> std::collections::HashMap<String, String> {
