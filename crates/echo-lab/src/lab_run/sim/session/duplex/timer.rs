@@ -100,7 +100,7 @@ fn utc(root: &Path) -> Result<(), String> {
 
 async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), String> {
     let script = json!([[{"call":"set_timer", "arguments":{"in_seconds":DELAY_SECONDS, "label":LABEL, "prompt":PROMPT}},
-        {"say":"Timer armed."}]]);
+        {"call":"end_session", "arguments":{}}, {"silent":true}]]);
     let mut world = World::start_configured(
         options,
         artifacts.root.join("timer.private"),
@@ -121,7 +121,7 @@ async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), S
     let armed_at = EPOCH + world.epoch() / 1_000;
     world.provider.control(Control::Delegate(0)).await?;
     world
-        .wait("timer tool output", |world| world.provider.count("models") == 2, 0)
+        .wait("timer tool output", |world| world.provider.count("models") >= 2, 0)
         .await?;
     let observed = world.provider.observed.borrow();
     let output = observed["models"][1]["outputs"]
@@ -134,6 +134,9 @@ async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), S
         return Err("durable timer: wrong provider arm result".into());
     }
     drop(observed);
+    world
+        .wait("armed call ended", |world| world.count("bridge.run_completed") == 1, 20)
+        .await?;
     Ok((world, armed_at))
 }
 
@@ -142,8 +145,11 @@ async fn restart(world: World, armed_at: u64, options: &Options, artifacts: &mut
         "[Wake w_1 · timer \"{LABEL}\" · fired 07:00 · armed 06:50 by the runner]\n{PROMPT}\n(set 06:50 Mon, UTC, label {LABEL})"
     );
     let script = json!({"remote_start":{"text":text}});
-    let (mut world, before, first_trace) = world.restart(options, &script, utc, armed_at).await?;
-    if before["calls"] != 1 || before["model_requests"] != 2 || count(&first_trace, "wake.delivered") != 0 {
+    let (mut world, before, first_trace) = world
+        .restart(options, &script, utc, armed_at)
+        .await
+        .map_err(|error| format!("durable timer: restart failed: {error}"))?;
+    if before["calls"] != 1 || count(&first_trace, "wake.delivered") != 0 {
         return Err("durable timer: expected one accepted arm and no delivery before restart".into());
     }
     let deadline = DELAY_SECONDS * 1_000;
@@ -155,16 +161,16 @@ async fn restart(world: World, armed_at: u64, options: &Options, artifacts: &mut
     }
     world.step(deadline - before_due).await?;
     world
-        .wait(
-            "persisted wake input",
-            |world| world.provider.count("wake_responses") == 1,
-            0,
-        )
-        .await?;
-    world
         .wait("persisted wake delivery", |world| world.count("wake.delivered") == 1, 0)
         .await?;
-    let (snapshot, trace) = world.close().await?;
+    let playback = wake::playback(&mut world).await;
+    if playback.is_err() {
+        wake::retain_trace(&mut world, artifacts)?;
+    }
+    let closed = world.close().await;
+    playback?;
+    let (snapshot, trace) =
+        closed.map_err(|error| format!("durable timer: restarted bridge cleanup failed: {error}"))?;
     wake::save_trace(&trace, &artifacts.root)?;
     artifacts.evidence.push("wake.trace.jsonl".into());
     verify(artifacts, &first_trace, &trace, &snapshot, deadline)?;
