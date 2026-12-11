@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+import codex_image_probe as image_probe
 # Linux network namespaces enforce confinement.
 if sys.platform == 'linux' and '--confined' not in sys.argv:
     raise SystemExit(subprocess.call(['unshare', '--user', '--map-root-user', '--net', sys.executable, str(pathlib.Path(__file__).resolve()), *sys.argv[1:], '--confined']))
@@ -106,6 +107,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(403, b'refused')
 
     def do_GET(self):
+        if case in image_probe.CASES and (body := image_probe.get(self.path)) is not None:
+            self.respond(200, json.dumps(body).encode())
+            return
         if self.path != '/v1/live/rtc_local':
             self.respond(404, b'{}')
             return
@@ -143,6 +147,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if case in image_probe.CASES and self.path.startswith('/v1/images/'):
+            if self.path != '/v1/images/edits':
+                observed['generates'] = observed.get('generates', 0) + 1
+                self.respond(400, b'{}')
+                return
+            observed.setdefault('edits', []).append(body)
+            self.respond(200, json.dumps({'created': 1, 'data': [{'b64_json': image_probe.PNG}]}).encode())
+            return
         if self.path.startswith('/backend-api/codex/realtime/calls'):
             observed['calls'].append({'path': self.path, 'body': body})
             if case.startswith('call-'):
@@ -154,12 +166,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.respond(404, b'{}')
             return
         observed['responses'].append(body)
-        assert body['tools'] == EXPECTED_TOOLS, body['tools']
+        if case not in image_probe.CASES:
+            assert body['tools'] == EXPECTED_TOOLS, body['tools']
         if case.startswith('responses-'):
             self.respond(int(case.removeprefix('responses-')), b'{"error":{"message":"synthetic model refusal"}}')
             return
         count = len(observed['responses'])
-        if count == 1:
+        if case in image_probe.CASES:
+            item = image_probe.model_item(case, body, count)
+        elif count == 1:
             item = {'type': 'function_call', 'id': 'fc-local', 'call_id': 'tool-local', 'name': 'echo_test', 'arguments': '{"message":"ping"}', 'status': 'completed'}
         else:
             item = {'type': 'message', 'id': 'msg-local', 'role': 'assistant', 'status': 'completed', 'content': [{'type': 'output_text', 'text': 'echo-ok', 'annotations': []}]}
@@ -211,6 +226,8 @@ with tempfile.TemporaryDirectory(prefix='echo-codex-s5-', ignore_cleanup_errors=
         return json.dumps(v)
     executable = sys.argv[1]
     home = pathlib.Path(home)
+    if case in image_probe.CASES:
+        image_probe.configure(home / 'client', overrides, base)
     overrides['features.code_mode_host'] = False
     overrides['features.network_proxy.enabled'] = False
     env = {k: v for k, v in os.environ.items() if k.upper() in ('PATH', 'TEMP', 'TMP')}
@@ -218,8 +235,10 @@ with tempfile.TemporaryDirectory(prefix='echo-codex-s5-', ignore_cleanup_errors=
                NO_PROXY='127.0.0.1', http_proxy=base, https_proxy=base, all_proxy=base, no_proxy='127.0.0.1',
                ECHO_CODEX_JOURNEY=json.dumps({
                    'home': str(home / 'client'), 'case': case,
+                   'jpeg': image_probe.JPEG_URL,
                    'overrides': [(k, toml(v)) for k, v in overrides.items()]}))
-    child = subprocess.Popen([executable, '--exact', 't3_embedded_codex_local_call_and_delegation', '--nocapture'],
+    test = case if case in image_probe.CASES else 't3_embedded_codex_local_call_and_delegation'
+    child = subprocess.Popen([executable, '--exact', test, '--nocapture'],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, env=env)
     report = None
@@ -259,7 +278,9 @@ with tempfile.TemporaryDirectory(prefix='echo-codex-s5-', ignore_cleanup_errors=
                              'query=intent=quicksilver&architecture=avas; observed calls=' +
                              json.dumps(calls) + '; Rust: ' + child.stderr.read())
         assert report is not None, 'Rust journey produced no report'
-        if case in ('happy', 'survivor'):
+        if case in image_probe.CASES:
+            image_probe.verify(case, observed, report)
+        elif case in ('happy', 'survivor'):
             verify(report['sdp'], report['tools'], report['started'], report['closed'])
             expected = []
             for role, text in [('user', 'ping'), ('assistant', 'echo-ok')]:

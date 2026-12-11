@@ -141,6 +141,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     protocol: echo_config::LiveProtocol,
     agent_first: call_text::AgentFirst,
     client: call_realtime::Client,
+    images: Option<call_events::images::Images>,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
@@ -164,6 +165,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             protocol: echo_config::LiveProtocol::Live,
             agent_first: call_text::AgentFirst::default(),
             client: call_realtime::Client::default(),
+            images: None,
         }
     }
 
@@ -229,6 +231,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         let settings = call_host::thread_settings(self.io, options, tools, self.tool_trace.as_mut()).await?;
         let mut params =
             serde_json::to_value(settings.with_exec_environment(options.exec_cwd)).map_err(|_| Error::Decode)?;
+        self.images = options.connections.and_then(call_events::images::Images::configured);
+        call_host::declare_imagegen(&mut params, options.connections);
         params["baseInstructions"] = options.instructions.into();
         if let Some(model) = options.model {
             params["model"] = model.into();
@@ -303,6 +307,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         if self.phase != Phase::Active {
             return Err(Error::Unavailable);
         }
+        self.settle_image_note().await;
         if let Some((id, deadline, best_effort)) = self.interrupt.clone() {
             let result = timeout_at(deadline, self.io.wait_reply(&id))
                 .await

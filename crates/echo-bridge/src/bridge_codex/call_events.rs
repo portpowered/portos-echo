@@ -8,6 +8,8 @@ use echo_config::{LiveProtocol, RealtimeTurn, RealtimeVad};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+pub(super) mod images;
+
 /// A v2 call's `audio.input` turn detection and noise reduction. The server's
 /// speech start alone cuts a reply, so it must hear the user over the Echo's
 /// own voice; its end creates the reply, after Codex's 500 ms of silence.
@@ -123,7 +125,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 if method == "mcpServer/oauthLogin/completed" {
                     return Ok(self.login_completed(&params));
                 }
-                if params["threadId"].as_str() != self.thread.as_deref() {
+                if self.thread.is_none() || params["threadId"].as_str() != self.thread.as_deref() {
                     return Ok(Event::Other);
                 }
                 // The stop of a silent voice's retry closes it (`voice_retry`).
@@ -136,6 +138,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 }
                 if method == "item/completed" {
                     self.agent_item(&params);
+                    self.generated_image(&params);
                     return Ok(Event::Other);
                 }
                 if method == "thread/realtime/sdp" {
@@ -173,9 +176,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             self.interrupted = None;
         }
         Ok(if method == "turn/started" {
+            if let Some(images) = &mut self.images {
+                images.turn = Some(turn.clone());
+            }
             self.agent_turn_started(&turn);
             Event::TurnStarted { thread, turn }
         } else {
+            if let Some(images) = &mut self.images
+                && images.turn.as_deref() == Some(&turn)
+            {
+                images.turn = None;
+            }
             self.agent_turn_completed(&turn, params["turn"]["status"].as_str().unwrap_or(""))?;
             let answered = self.answered.as_ref() == Some(&turn);
             if answered {
