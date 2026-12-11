@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 9
+last modified: 2026, december, 11
 status: evaluation spike (desk research and host probes); not a product decision
 ---
 
@@ -13,8 +13,9 @@ start quickly, take interruptions and move the mouth.
 
 **Recommendation:**
 
-- **Now: a Vocaloid-style effect on the Realtime voice, on the Echo.** It snaps the pitch to notes, raises it and
-  lifts the formants. It adds about one pacer frame of delay and needs no licence.
+- **Now: a Miku-register effect on the Realtime voice, on the Echo.** It raises the pitch 10–12 semitones, lifts
+  the formants 18–22% and brightens the presence band. It keeps the voice's own pitch contour: snapping to notes,
+  vibrato and an exciter sounded robotic. It adds about 40–60 ms of delay and needs no licence.
 - **For a voice that is a character:** pick a voice we have the right to use. That is a licensed character voice, or
   an original voice recorded or designed for us. Then run it one of two ways:
   - convert the Realtime audio with a small streaming conversion model in the bridge on the PC. LLVC ran at a
@@ -51,7 +52,7 @@ transcript. Each route below either changes that audio on the way, or replaces i
 
 | Route | Sounds like | Runs where | Added delay | Fits today's call | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| 1. Post-processing | The account voice, tuned, raised and brighter | Echo | About 20–30 ms | Yes: a stage at hand-off | **Do first** |
+| 1. Post-processing | The account voice, raised and brighter | Echo | About 40–60 ms | Yes: a stage at hand-off | **Do first** |
 | 2. Audio-to-audio conversion model | A target voice we have rights to | The bridge on the PC; not the Echo | LLVC 25–40 ms; MeanVC 2 about 200 ms | Yes: a stage in the bridge | **Next: LLVC**, once we have a voice |
 | 3. Reference-conditioned text-to-speech | Any voice from a 10–30 s reference we have rights to | PC with a GPU, or a cloud service | 150–750 ms to first sound | Partly: Realtime gives text, the delivery is lost | Later, behind a setting |
 | 4. Another speech-to-speech provider | A custom voice made from a clip | The provider's cloud | Like today | No: a new provider and account | Owner decision |
@@ -80,10 +81,56 @@ and TD-PSOLA resynthesises the voice at the target pitch. Each grain is squeezed
 - **The mouth reads the voice before the effect.** The lip analyser (`crates/echo-audio/src/audio_lips.rs`) is tuned
   to adult speech and names fewer vowels as pitch rises, so the effect runs at hand-off, after the analyser.
 - **Interruptions are unchanged.** A cut drops the effect's one frame of state along with the queue.
-- **A product version would need more.** The probe's PSOLA is the simplest kind. A product version wants smoother
-  grains and a short glide between notes, like Vocaloid's own transitions. It may also add a vibrato on long vowels, a
-  little added buzz, and less breath. A vocoder resynthesis such as WORLD would come closer to the engine's sound, at
-  more CPU.
+
+#### Against a Miku reference
+
+A second round compared the effect with Miku herself: Mitchie M's "Viva Happy" (2014), whose tuning is known for
+sounding human. Demucs (`htdemucs`) separated the vocal stem from the YouTube upload, and the same measures ran over
+both voices. The song, its stem and our renders stay out of the repository.
+
+| Measure | Miku, "Viva Happy" | Our reply | Up 12, formants up 22%, presence EQ (Praat) |
+| --- | --- | --- | --- |
+| Median pitch | 364 Hz | 181 Hz | 360 Hz |
+| Median distance from a note | 20 cents | 24 cents | 25 cents |
+| Jitter (cents per 10 ms) | 10 | 15 | 13 |
+| Spectral centroid | 1658 Hz | 340 Hz | 953 Hz |
+| Presence, 2.5–5 kHz against 0.1–1 kHz | –4 dB | –26 dB | –12 dB |
+| F1 / F2 | 854 / 1816 Hz | 562 / 1872 Hz | 726 / 2116 Hz |
+
+- **Mitchie M's pitch is not snapped.** It sits about as far from the notes as our speech. What the producers tune
+  in is a continuous, human pitch curve: smooth glides between notes, and vibrato only on held notes. Guides add
+  a brighter, less breathy voicebank setting and an exciter on the presence band.
+- **The register is most of the difference.** Miku speaks an octave above our reply: 10–12 semitones up, not 4–7.
+- **Brightness is the rest.** A +17 dB peak at 3.5 kHz brings presence and centroid most of the way. Formants
+  rise 18–22%; more turned the voice childish.
+- **The owner's ear agreed with the measures in part.** Snapping, a vibrato, breath reduction and an exciter each
+  made the voice sound robotic. The owner chose +10–12 semitones on the voice's own contour, with formants and
+  presence lifted.
+
+#### A streaming version
+
+Of the two offline resynthesisers, the owner preferred Praat's PSOLA ("Change gender") to WORLD. Praat needs the
+whole file. The probe rebuilt it to stream at 24 kHz in 20 ms frames:
+
+- YIN reads the pitch from a 40 ms window. Octave slips are corrected against the last period;
+- the input is low-passed before each grain is squeezed, so the formant lift does not alias;
+- pitch marks are set on a 700 Hz low-passed copy, so they land at the same point of each cycle;
+- the period glides between frames, and each grain is scaled by its spacing, so the level does not pump;
+- the last pitch is held over quiet gaps of up to 80 ms, and a syllable's quiet onset takes the pitch of the next
+  frame.
+
+| At +12 semitones | Voiced frames left at the original pitch | Harmonics-to-noise ratio | Delay |
+| --- | --- | --- | --- |
+| First streaming version | 33% | 8.0 dB | About 37 ms |
+| With the hold | 19% | 8.7 dB | About 37 ms |
+| With the hold and onset fill | 14% | 9.4 dB | About 57 ms |
+| Praat, whole file | | 11.4 dB | |
+
+- **It is close to Praat, not equal.** The owner accepted it. About 2 dB of harmonics-to-noise remain; better
+  pitch marks (aligned by cross-correlation, as Praat does) and a tracker that hears quiet voicing would close most
+  of it.
+- **It is cheap.** 1–2 ms per 20 ms frame in NumPy on the PC.
+- **Intelligibility holds.** Whisper heard the +10 version exactly, and the +12 version with one word changed.
 
 ### 2. A basic audio-to-audio conversion model
 
@@ -185,7 +232,7 @@ It would need an API key, a new protocol client and new device tests.
 
 ## Before this becomes a product
 
-- **Listen to the probe's samples.** Choose a default shift and formant lift for route 1, or drop it.
+- **Route 1 as a setting:** the streaming effect in Rust in the pacer, off by default, +10–12 semitones.
 - **Measure route 1 on the Echo:** its CPU beside the VRM character, and its delay in a real call.
 - **Route 2 with a real voice:** train LLVC on a voice we may use, such as a licensed corpus, and listen to it.
   Fix the ONNX export, or decide how the bridge runs the model.
@@ -203,6 +250,11 @@ It would need an API key, a new protocol client and new device tests.
 - [Hatsune Miku and Piapro characters](https://piapro.net/intl/en_character.html)
 - [LLVC](https://arxiv.org/pdf/2311.00873), [MeanVC 2](https://github.com/ASLP-lab/MeanVC2) and
   [StreamVC](https://arxiv.org/pdf/2401.03078)
+- [Mitchie M](https://otakumode.com/otapedia/vocaloid/hatsune_miku/mitchie_m),
+  [an interview with Mitchie M](https://www.vocaloid.com/en/creator/creator_en_002) and
+  [Viva Happy](https://mitchie-m.com/blog/hatsune-miku/lyrics/viva-happy/)
+- Tuning guides: [pitch deviation](https://synthv.neocities.org/frag/guide/pitchdeviation) and
+  [basic VOCALOID tuning](https://2cada.blogspot.com/2022/09/basic-vocaloid-tuning-tip-but-little.html)
 - [Kyutai TTS](https://kyutai.org/2025/07/03/tts-unmute-open-source.html) and
   [CosyVoice 2](https://arxiv.org/pdf/2412.10117)
 - [Grok Voice Agent API](https://docs.x.ai/developers/model-capabilities/audio/voice-agent),
