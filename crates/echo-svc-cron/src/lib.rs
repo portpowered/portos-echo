@@ -69,7 +69,7 @@ impl<S: Store> Cron<S> {
             snapshot: snapshot.unwrap_or_default(),
             recovery_at: Some(now),
         };
-        let missed = cron.settle(now, true).map(|(_, missed)| missed).unwrap_or_default();
+        let (_, missed) = cron.settle(now, true).unwrap_or_default();
         (cron, missed)
     }
 
@@ -200,7 +200,7 @@ impl<S: Store> Cron<S> {
     /// Settle due entries before releasing their prompts to the caller.
     /// A failed write preserves the previous deadlines for retry.
     pub fn take_due(&mut self, now: Timestamp) -> Vec<Due> {
-        self.try_take_due(now).map(|(due, _)| due).unwrap_or_default()
+        self.try_take_due(now).unwrap_or_default().0
     }
 
     /// Poll due entries and report any misses classified after a retry of

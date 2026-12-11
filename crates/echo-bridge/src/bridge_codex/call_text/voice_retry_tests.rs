@@ -95,24 +95,7 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
             .await?;
         call.close(deadline()).await
     };
-    let provider = async {
-        thread(&mut server).await;
-        let start = read(&mut server).await;
-        assert_eq!(start["method"], "thread/realtime/start");
-        write(&mut server, json!({"id":start["id"],"result":{}})).await;
-        notification(
-            &mut server,
-            "thread/realtime/sdp",
-            json!({"threadId":"thread-1","sdp":"fixture-answer"}),
-        )
-        .await;
-        let stop = read(&mut server).await;
-        assert_eq!(stop["method"], "thread/realtime/stop");
-        write(&mut server, json!({"id":stop["id"],"result":{}})).await;
-        notification(&mut server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
-        start["params"]["initialItems"].clone()
-    };
-    let (delivery, closed, items) = tokio::join!(inbox.post(wake), client, provider);
+    let (delivery, closed, items) = tokio::join!(inbox.post(wake), client, quiet_call_items(&mut server));
     let delivery = delivery.unwrap();
     assert_eq!(
         (delivery.session_id.as_str(), delivery.via),
@@ -132,6 +115,24 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
     assert_eq!(rows.matches("wake.delivered").count(), 1);
     assert_eq!(rows.matches("call.response_requested").count(), 0);
     assert!(!rows.contains("Timer \"Tea\" is done."));
+}
+
+async fn quiet_call_items(server: &mut Server) -> Value {
+    thread(server).await;
+    let start = read(server).await;
+    assert_eq!(start["method"], "thread/realtime/start");
+    write(server, json!({"id":start["id"],"result":{}})).await;
+    notification(
+        server,
+        "thread/realtime/sdp",
+        json!({"threadId":"thread-1","sdp":"fixture-answer"}),
+    )
+    .await;
+    let stop = read(server).await;
+    assert_eq!(stop["method"], "thread/realtime/stop");
+    write(server, json!({"id":stop["id"],"result":{}})).await;
+    notification(server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
+    start["params"]["initialItems"].clone()
 }
 
 /// The voice stays silent for the wait after its media connects; the bridge
