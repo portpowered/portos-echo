@@ -1,0 +1,11 @@
+id: photo-edit-screen
+milestone: M6
+tiers: [T3]
+setup: {}
+steps:
+  - say: "Make the latest photo a watercolor and show it."
+  - expect_trace:
+      - "media.saved {kind: image}"
+      - "a2ui.sent {kind: updateComponents}"
+budgets: {}
+negative: []

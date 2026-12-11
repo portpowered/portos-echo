@@ -8,6 +8,8 @@ mod duplex;
 pub(in crate::lab_run) mod goodbye;
 mod goodbye_oracle;
 mod oracle;
+#[path = "photo_edit/journey.rs"]
+pub(in crate::lab_run) mod photo_edit;
 mod provider;
 pub(in crate::lab_run) mod time_answers;
 #[path = "duplex/wake.rs"]
