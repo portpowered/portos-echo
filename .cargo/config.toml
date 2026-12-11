@@ -72,3 +72,12 @@ opt-level = 3
 # all_supported_rate_pairs_have_exact_stream_lengths took 6.6 s on hosted CI (MEASURE_AUDIO).
 [profile.dev.package.rubato]
 opt-level = 3
+
+# Property tests draw every case through proptest's strategies and its ChaCha test RNG; the Wyoming
+# codec's arbitrary_frames draws payloads of up to 64 KiB byte by byte. Unoptimized it took 5.4 s on
+# hosted CI (MEASURE_PROPTEST). The case count is unchanged.
+[profile.dev.package.proptest]
+opt-level = 3
+
+[profile.dev.package.rand_chacha]
+opt-level = 3
