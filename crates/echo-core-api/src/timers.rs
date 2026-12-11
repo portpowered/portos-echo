@@ -3,12 +3,27 @@
 //! Latency-sensitive work runs on its own event. The core tick covers what has
 //! no event of its own: it runs every core subsystem's `on_tick`, in the fixed
 //! step order, at the earliest deadline any of them reports, and never more
-//! often than once per [`CORE_TICK`]. The cron service's due events join the
-//! timers reducer when that service lands.
+//! often than once per [`CORE_TICK`].
 use std::time::Duration;
 
 /// The core tick's shortest period: 10 Hz.
 pub const CORE_TICK: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WakeId(pub String);
+
+pub type WakeIdRef<'a> = &'a WakeId;
+
+pub enum TimersEvent<'a> {
+    Due { id: WakeIdRef<'a>, session: bool },
+    SessionEnded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TimersCommand {
+    DeliverWake { id: WakeId },
+    CancelSession,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TimersView {

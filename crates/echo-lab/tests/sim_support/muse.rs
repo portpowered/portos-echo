@@ -88,7 +88,12 @@ fn check_native(native: &Value, case: &Value) {
         "remove_emote",
         "play_audio",
         "stop_audio",
-        "ask_muse"
+        "ask_muse",
+        "set_timer",
+        "set_schedule",
+        "update_wake",
+        "list_wakes",
+        "cancel_wake"
     ]);
     assert_eq!(
         native["models"],

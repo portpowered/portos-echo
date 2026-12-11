@@ -140,7 +140,7 @@ async fn run_wake(world: &mut World, gateway: &mut Process, script: &Value) -> R
     Ok((transcript, session))
 }
 
-async fn playback(world: &mut World) -> Result<String, String> {
+pub(super) async fn playback(world: &mut World) -> Result<String, String> {
     world
         .wait(
             "opening wake response",

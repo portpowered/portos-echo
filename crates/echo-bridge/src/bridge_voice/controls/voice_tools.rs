@@ -10,6 +10,7 @@ use crate::{
     bridge_settings::portos_permissions::PortosPermissions,
     bridge_speaker::tools as audio,
     bridge_trace::{PortosReceipts, Trace},
+    bridge_wake::cron,
 };
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use echo_config::BridgeConfig;
@@ -161,6 +162,8 @@ pub(super) struct Tools {
     connections: Option<Box<connections::Offer>>,
     cloud: Option<crate::bridge_cloud::Cloud>,
     screen_offered: bool,
+    pub(super) timers: Option<cron::Timers>,
+    realtime: bool,
 }
 
 impl Tools {
@@ -189,6 +192,8 @@ impl Tools {
             connections: None,
             cloud: None,
             screen_offered: false,
+            timers: None,
+            realtime: config.live.protocol == echo_config::LiveProtocol::Realtime,
         }
     }
 
@@ -280,6 +285,7 @@ impl Tools {
             notes: Notes::new(config.home.as_ref(), trace.clone()),
         });
         self.trace = Some(trace.clone());
+        self.timers = cron::Timers::configured(config, trace);
         self.a2ui = screen.a2ui();
         if let Some(a2ui) = &self.a2ui {
             a2ui.attach_portos(config, self.grant(), self.portos_permissions.clone());
@@ -319,34 +325,6 @@ impl Tools {
 
     pub(super) fn share_grant(&mut self, grant: Arc<bridge_mcp::Grant>) {
         self.shared_grant = Some(grant);
-    }
-
-    pub async fn catalog(&mut self) -> Result<Catalog, Error> {
-        if self.specs.is_none() {
-            let host = self.host.as_ref().ok_or(Error::Unavailable)?;
-            self.specs = match self.grant() {
-                Some(grant) => self.discover_portos(host, &grant).await?,
-                None => Some(host.list_tools().await.map_err(|_| Error::Unavailable)?),
-            };
-        }
-        // Link can complete through the operator endpoint before the first wake.
-        // Discovery occurs once, before thread/start, and never grants authority.
-        let mut local = session_specs().to_vec();
-        if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
-            local.extend(a2ui.specs());
-        }
-        local.extend(self.faces.iter().flat_map(|_| emotion::Faces::specs()));
-        local.extend(audio::specs());
-        local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
-        local.extend(self.skills.spec());
-        local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
-        local.extend(
-            self.connections
-                .iter()
-                .flat_map(|_| crate::bridge_connections::tools::specs()),
-        );
-        local.extend(self.cloud.iter().flat_map(|_| crate::bridge_cloud::specs()));
-        local_catalog(self.specs.clone().unwrap_or_default(), &self.allowed, local)
     }
 
     /// An unlinked, revoked or unreachable Port OS never stops voice: this call

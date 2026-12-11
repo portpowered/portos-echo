@@ -111,6 +111,11 @@ path = "crates/echo-svc-muse"
 kind = "lib"
 
 [[crate]]
+name = "echo-svc-cron"
+path = "crates/echo-svc-cron"
+kind = "lib"
+
+[[crate]]
 name = "echo-link"
 path = "crates/echo-link"
 kind = "lib"

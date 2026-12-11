@@ -632,6 +632,12 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `clock` | Optional network-time table. The bridge measures its clock against SNTP servers and tells the model the measured time while the system clock is more than 2 s off; see [architecture](architecture.md#clock). | restart / no |
 | `clock.servers` | Array of at most 8 `host` or `host:port` names (port 123 when omitted). Default: `0.pool.ntp.org` to `3.pool.ntp.org`. `[]` turns measurement off. | restart / no |
 | `clock.interval_seconds` | Integer 60–86400, default 3600; time between measurements after the one at startup. | restart / no |
+| `wakes` | Optional table for wake scheduler limits. | restart / no |
+| `wakes.max_durable` | Integer 1–128, default 32. Maximum number of durable wakes. | restart / no |
+| `wakes.max_session` | Integer 1–32, default 8. Maximum number of session wakes. | restart / no |
+| `wakes.min_period_seconds` | Integer 1–20, default 5. Minimum interval for periodic wakes. | restart / no |
+| `wakes.loop_max_minutes` | Integer 1–120, default 30. Maximum loop duration in minutes. | restart / no |
+| `wakes.missed_grace_seconds` | Integer 1–1200, default 300. Recover a durable wake when it is less than this many seconds overdue at startup. | restart / no |
 | `agent` | Required delegated-task policy table. | restart / no |
 | `agent.backend` | Removed. Delete this key and configure the optional `[muse]` table to enable Muse. | rejected |
 | `agent.daily_request_cap` | Unsigned 64-bit integer, default 500; UTC-day delegated-request cap. Overlay must also fit signed TOML integer. | boundary / yes |

@@ -76,7 +76,12 @@ async fn t3_codex_tool_declarations_match_default_cli_and_configured_catalog() {
         FACES.len(),
         "the served screen offers each face tool once"
     );
-    assert_eq!(cli, default, "CLI and default model declarations differ");
+    let mut bridge_cli = default.clone();
+    assert_eq!(without_local_tools(&mut bridge_cli, &WAKES), WAKES.len());
+    assert_eq!(
+        cli, bridge_cli,
+        "CLI and default model declarations differ outside the timer owner"
+    );
     for observed in [&default, &configured] {
         assert!(declarations(observed).all(|tool| !is_wrapper(tool) && tool["defer_loading"] != true));
     }
@@ -150,14 +155,19 @@ fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
 
 /// The served screen's face tools: `show_emotion` and the emote library (ADR 0054).
 const FACES: [&str; 5] = ["show_emotion", "list_emotes", "get_emote", "save_emote", "remove_emote"];
+const WAKES: [&str; 5] = ["set_timer", "set_schedule", "update_wake", "list_wakes", "cancel_wake"];
 
 /// Drop the screen's face tool declarations; returns how many were dropped.
 fn without_faces(namespaces: &mut Value) -> usize {
+    without_local_tools(namespaces, &FACES)
+}
+
+fn without_local_tools(namespaces: &mut Value, own: &[&str]) -> usize {
     let mut dropped = 0;
     for namespace in namespaces.as_array_mut().unwrap() {
         if let Some(tools) = namespace["tools"].as_array_mut() {
             let before = tools.len();
-            tools.retain(|tool| !tool["name"].as_str().is_some_and(|name| FACES.contains(&name)));
+            tools.retain(|tool| !tool["name"].as_str().is_some_and(|name| own.contains(&name)));
             dropped += before - tools.len();
         }
     }

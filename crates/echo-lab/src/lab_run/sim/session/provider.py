@@ -29,7 +29,7 @@ heard = threading.Event()
 release_goodbye = threading.Event()
 wake_read, wake_write = socket.socketpair()
 output_lock = threading.Lock()
-observed = {'calls': 0, 'sidebands': 0, 'external': 0, 'models': [], 'delegations': [], 'appends': [],
+observed = {'calls': 0, 'sidebands': 0, 'external': 0, 'model_receipts': 0, 'delegations': [], 'appends': [],
             'model_requests': 0, 'time_wire': [], 'media_time_turns': [], 'media_time_transcripts': []}
 script = None
 TIME_RULE = ('The context is a call-start snapshot: answer time, date, and day-of-week questions '
@@ -140,7 +140,8 @@ class Script:
             commands.put({'heard': step['heard']})
             wake_write.sendall(b'e')
             assert heard.wait(20), 'sideband did not deliver the overlapping speech'
-        observed['models'].append({'turn': turn, 'tools': [tool['name'] for tool in tools[:-1]]})
+        # The snapshot tallies model receipts after each exact catalog check.
+        observed['model_receipts'] += 1
         emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
         return response_events(f'response-{turn}-{self.step}', item)
 

@@ -1,5 +1,5 @@
 use super::*;
-use echo_core_api::{CORE_TICK, Clock, PausedClock};
+use echo_core_api::{CORE_TICK, Clock, PausedClock, WakeId};
 use std::time::UNIX_EPOCH;
 
 fn tick(state: &mut State, clock: &PausedClock) {
@@ -41,5 +41,50 @@ fn the_core_tick_runs_at_its_deadline_and_no_sooner_than_one_period_after_the_la
             last: Some(Duration::from_millis(130)),
         }
     );
+    assert_eq!(Timers::next_deadline(&state), None);
+}
+
+#[test]
+fn due_emits_one_deliver_wake() {
+    let clock = PausedClock::new(UNIX_EPOCH);
+    let mut state = State::default();
+    let mut out = Commands::default();
+    let id = WakeId("w_7".into());
+    let mut due = Event::Timers(TimersEvent::Due {
+        id: &id,
+        session: false,
+    });
+    Timers::on_event(&mut state, &mut due, clock.now(), &mut out);
+    assert_eq!(out.take_timer(), Some(TimersCommand::DeliverWake { id }));
+    assert_eq!(out.take_timer(), None);
+}
+
+#[test]
+fn session_end_emits_cancel_session() {
+    let clock = PausedClock::new(UNIX_EPOCH);
+    let mut state = State::default();
+    let mut out = Commands::default();
+    Timers::on_event(
+        &mut state,
+        &mut Event::Timers(TimersEvent::SessionEnded),
+        clock.now(),
+        &mut out,
+    );
+    assert_eq!(out.take_timer(), Some(TimersCommand::CancelSession));
+    assert_eq!(out.take_timer(), None);
+}
+
+#[test]
+fn next_deadline_is_earliest_due() {
+    let mut clock = PausedClock::new(UNIX_EPOCH);
+    let mut state = State::default();
+    state.set_deadline(Some(Duration::from_secs(60)));
+    let earliest = Duration::from_secs(10);
+    state.set_deadline(Some(earliest));
+    assert_eq!(Timers::next_deadline(&state), Some(earliest));
+    tick(&mut state, &clock);
+    assert_eq!(Timers::next_deadline(&state), Some(earliest));
+    clock.advance(earliest);
+    tick(&mut state, &clock);
     assert_eq!(Timers::next_deadline(&state), None);
 }

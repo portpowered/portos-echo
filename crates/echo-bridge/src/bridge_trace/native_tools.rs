@@ -59,7 +59,7 @@ impl Tools {
         if let Some(namespace) = connection(item, connections) {
             let (arguments, result) = parts(item);
             content_free(&mut fields, Some(&namespace), arguments, result);
-        } else if name == SCREEN_RENDER {
+        } else if name == SCREEN_RENDER || crate::bridge_wake::cron::NAMES.contains(&name.as_str()) {
             let (arguments, result) = parts(item);
             content_free(&mut fields, None, arguments, result);
         } else {
@@ -164,6 +164,7 @@ fn local_kind(name: &str) -> &'static str {
         "prompt_read" | "prompt_write" | "ask_muse" => "agent",
         "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion"
         | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" | "play_audio" | "stop_audio" => "home",
+        name if crate::bridge_wake::cron::NAMES.contains(&name) => "home",
         _ => "mcp",
     }
 }
