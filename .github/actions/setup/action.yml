@@ -145,7 +145,15 @@ runs:
       run: |
         case "$BUILD_TARGET" in
           # The test binaries too: a pull request then rebuilds only the crates it changed.
-          build-host) cargo build --workspace --locked && make build-unit-rust ;;
+          # Symbol and line tables were 4.5 of the 13 GB that every host job unpacks, and CI never
+          # prints a backtrace: a panic still reports its message, file and line. strip -p keeps each
+          # file's time, so Cargo still finds every unit fresh. Build scripts are left alone.
+          build-host)
+            cargo build --workspace --locked
+            make build-unit-rust
+            find "${CARGO_TARGET_DIR:-target}" -type f -perm -u+x ! -name '*.so' ! -name 'build-script-*' \
+              ! -name 'build_script_*' -print0 | xargs -0 -r -P "$(nproc)" -n 16 strip -p --strip-all 2>/dev/null || true
+            ;;
           # CI's cheap ARMv7 profile (.cargo/config.toml); release dists build their own dist profile.
           build-echo) ECHO_CARGO_PROFILE=ci make build-echo ;;
           *) exit 2 ;;
