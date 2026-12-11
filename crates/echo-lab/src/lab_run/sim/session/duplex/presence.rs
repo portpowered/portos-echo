@@ -213,17 +213,11 @@ fn verify(trace: &Trace, snapshot: &Value, observed: &Value, artifacts: &mut Art
         return Err("presence: wrong method, call order, session identity, or delivery".into());
     }
     startup_facts(observed)?;
-    artifacts.event(
-        "sim.parked_presence_watch",
-        None,
-        Some(
-            &json!({
-                "calls":2,"parked_ms":PARK_MS,"method":"motion","delivered_via":"start",
-                "same_session":true,"wake_deliveries":1,"parked_audio":0,"parked_images":0,"presence_facts_checked":true
-            })
-            .to_string(),
-        ),
-    )?;
+    let evidence = json!({
+        "calls":2,"parked_ms":PARK_MS,"method":"motion","delivered_via":"start",
+        "same_session":true,"wake_deliveries":1,"parked_audio":0,"parked_images":0,"presence_facts_checked":true
+    });
+    artifacts.event("sim.parked_presence_watch", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("parked_presence_watch".into(), true);
     Ok(())
 }

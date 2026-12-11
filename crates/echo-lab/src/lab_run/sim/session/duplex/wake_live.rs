@@ -254,13 +254,7 @@ fn verify(provider: &Value, trace: &Trace, wire: &Value, transcript: &str) -> Re
     let streams = wire["streams"]
         .as_array()
         .ok_or("live wake: missing playback observation")?;
-    if streams.len() != 2
-        || streams.iter().any(|stream| {
-            stream["ending"] != "stop"
-                || stream["played_us"].as_u64().is_none()
-                || stream["audible_samples"].as_u64().is_none_or(|samples| samples < 2_400)
-        })
-    {
+    if streams.len() != 2 || !streams.iter().all(wake::audible_played) {
         return Err("live wake: expected exactly two audible PCM plays with Played receipts".into());
     }
     if provider["calls"] != 1
@@ -271,16 +265,5 @@ fn verify(provider: &Value, trace: &Trace, wire: &Value, transcript: &str) -> Re
     {
         return Err("live wake: expected one local call, one exact context item and one speakable request".into());
     }
-    if transcript.contains(wake::CONTEXT)
-        || trace.records.iter().any(|row| {
-            let row = row.to_string();
-            row.contains(wake::CONTEXT) || row.contains(wake::TEXT)
-        })
-    {
-        return Err("live wake: private wake content reached speech or trace".into());
-    }
-    if transcript != wake::REPLY {
-        return Err("live wake: recorded reply did not match".into());
-    }
-    Ok(())
+    wake::verify_reply_and_trace("live wake", transcript, trace)
 }
