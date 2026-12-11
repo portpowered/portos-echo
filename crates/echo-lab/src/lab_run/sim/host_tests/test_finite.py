@@ -66,6 +66,10 @@ class FiniteControls(unittest.TestCase):
 
     def test_playback_reports_exact_sink_counts_without_returning_pcm(self):
         self.host.finite_mode = True
+        # Before the host opens its sink, nothing has played yet.
+        with mock.patch.object(CONTROLLER, "emit") as emit:
+            self.host.command({"action": "playback"})
+        emit.assert_called_once_with({"event": "host.ack", "pcm_bytes": 0, "nonzero_bytes": 0, "flush": None})
         (self.host.folder / "play.raw").write_bytes(bytes([0, 0, 1, 2]))
         with mock.patch.object(CONTROLLER, "emit") as emit:
             self.host.command({"action": "playback"})

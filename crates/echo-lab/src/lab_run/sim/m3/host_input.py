@@ -58,8 +58,13 @@ def flush_observation(host, cancelled_error, wait=False):
 def playback_observation(host, limit, counts, cancelled_error, wait=False, earcon=False):
     """Observe native flush readiness before taking the bounded PCM snapshot."""
     flush = flush_observation(host, cancelled_error, wait=wait)
-    with (host.folder / "play.raw").open("rb") as recording:
-        data = recording.read(limit + 1)
+    # The host opens its sink when it first plays. A reply the relay has
+    # forwarded may still be in flight to it: no sink yet is no playback yet.
+    try:
+        with (host.folder / "play.raw").open("rb") as recording:
+            data = recording.read(limit + 1)
+    except FileNotFoundError:
+        data = b""
     if len(data) > limit or len(data) % 2:
         raise ValueError("invalid playback observation")
     result = counts(data, earcon)
