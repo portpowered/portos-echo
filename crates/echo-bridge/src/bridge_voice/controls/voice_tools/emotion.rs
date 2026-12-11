@@ -44,7 +44,10 @@ pub(crate) const SHOWN_NEXT: &str = "Shown on the screen. Now answer out loud an
      that turn. If they asked for nothing else, call remain_silent and say nothing.";
 /// After the voice's own call for faces in turn: they start with her voice,
 /// so she says the words they stand for in time with them (owner, 2026-12-11).
-pub(crate) const SEQUENCE_NEXT: &str = "The faces start when your voice does and change at each step's      duration_ms. If the steps stand for words, such as a count, say them out loud now, one per step and in time      with it: pause after each, like \"One... two... three...\", and nothing between. If they stand for no words,      answer the rest of what the user asked, or call remain_silent.";
+pub(crate) const SEQUENCE_NEXT: &str = "The faces start when your voice does and change at each step's \
+     duration_ms. If the steps stand for words, such as a count, say them out loud now, one per step and in time \
+     with it: pause after each, like \"One... two... three...\", and nothing between. If they stand for no \
+     words, answer the rest of what the user asked, or call remain_silent.";
 /// After a call that showed nothing.
 pub(crate) const NOT_SHOWN_NEXT: &str = "Nothing was shown. If the user asked only for this, say briefly that \
      you couldn't show it. Otherwise answer out loud the rest of what they asked.";
