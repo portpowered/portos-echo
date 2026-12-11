@@ -135,30 +135,33 @@ async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String
     if output != Some(json!({"id":"w_1","label":LABEL,"every":"5 s"})) {
         return Err("capped loop: wrong provider arm result".into());
     }
-    if outcome == Outcome::Voice {
-        world
-            .wait("runner handback", |world| world.count("delegation.resolved") == 1, 20)
-            .await?;
-        play_realtime(world, 0, OPENING).await?;
-        for index in 1..=outcome.ticks() {
-            realtime_tick(world, index).await?;
-        }
-        stop_from_voice(world).await?;
-    } else {
-        play(world, 0, OPENING).await?;
-        for index in 1..=outcome.ticks() {
-            live_tick(world, index).await?;
-        }
+    match outcome {
+        Outcome::Cap => capped_turns(world).await,
+        Outcome::Voice => alarm_turns(world).await,
     }
-    settle(world).await?;
-    if outcome == Outcome::Voice {
-        check_voice_stop(&world.provider.observed.borrow(), outcome.ticks())?;
-    }
-    Ok(())
 }
 
-fn check_voice_stop(observed: &Value, ticks: usize) -> Result<(), String> {
-    if !voice_completed(observed) || observed["realtime_inputs"].as_array().map(Vec::len) != Some(ticks) {
+async fn capped_turns(world: &mut World) -> Result<(), String> {
+    play(world, 0, OPENING).await?;
+    for index in 1..=Outcome::Cap.ticks() {
+        live_tick(world, index).await?;
+    }
+    settle(world).await
+}
+
+async fn alarm_turns(world: &mut World) -> Result<(), String> {
+    world
+        .wait("runner handback", |world| world.count("delegation.resolved") == 1, 20)
+        .await?;
+    play_realtime(world, 0, OPENING).await?;
+    let ticks = Outcome::Voice.ticks();
+    for index in 1..=ticks {
+        realtime_tick(world, index).await?;
+    }
+    stop_from_voice(world).await?;
+    settle(world).await?;
+    let observed = world.provider.observed.borrow();
+    if !voice_completed(&observed) || observed["realtime_inputs"].as_array().map(Vec::len) != Some(ticks) {
         return Err("loop: wrong receipt or unexpected extra realtime tick".into());
     }
     Ok(())

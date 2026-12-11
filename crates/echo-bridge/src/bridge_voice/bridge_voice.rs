@@ -235,8 +235,7 @@ async fn generation<L: EchoLink>(
     // Keep the producer alive until cut is acknowledged. Closing it first can
     // race the cut command with an ordinary audio-stop in the device owner.
     let mut sink = Some(sink);
-    // The transport still has a fixed lifetime, with room for active media
-    // after the run's delegated waiting cutoff.
+    // Leave room for active media after the delegated waiting cutoff.
     let now = Instant::now();
     let run_ceiling = source.controller.run_ceiling().unwrap_or(now);
     let ceiling = run_ceiling.saturating_duration_since(now)
@@ -296,7 +295,7 @@ async fn drive<L: EchoLink>(
     link: (&L, &mut L::Events, &mut <L::Events as LinkEvents>::Run),
     port: &mut impl VoicePort,
     (speaker, sink): (&Speaker, &mut Option<impl ReplySink>),
-    context: (
+    (source, drain): (
         &mut Source,
         &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
     ),
@@ -304,7 +303,6 @@ async fn drive<L: EchoLink>(
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let (client, events, microphone) = link;
-    let (source, drain) = context;
     let mut pending = None;
     let mut bed_due = Instant::now();
     let mut played = None;
