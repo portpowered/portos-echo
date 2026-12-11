@@ -2,16 +2,27 @@
 #[path = "peer.rs"]
 mod peer;
 
-use super::*;
-use crate::{bridge_trace::ToolTrace, bridge_wake::upload, media::MediaFiles};
+use super::super::{
+    tool_policy::Policy,
+    voice_tools::{Mcp, Session, Tools},
+};
+use crate::{
+    bridge_notes::Local,
+    bridge_runtime::bridge_screen::Screen,
+    bridge_trace::{ToolTrace, Trace},
+    bridge_wake::upload,
+    media::MediaFiles,
+};
 use axum::{body::Body, http::StatusCode};
 use echo_codex::codex_protocol::{RequestId, ToolCall, ToolContent};
+use echo_config::BridgeConfig;
 use echo_delegation::codex_dispatch::Dispatcher;
 use peer::{Observed, Peer, Reply};
+use serde_json::{Value, json};
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{Arc, atomic::Ordering},
     time::SystemTime,
 };
 
@@ -85,10 +96,12 @@ impl Runner {
         self.receipts.request(&id, &call).unwrap();
         let result = self.dispatcher.dispatch(&call).await;
         self.receipts.answer(&id, &result).unwrap();
-        let [ToolContent::InputText { text }] = result.content_items.as_slice() else {
-            panic!("expected one text receipt")
-        };
-        (result.success, text.clone())
+        assert_eq!(result.content_items.len(), 1, "expected one receipt");
+        let text = result.content_items.into_iter().find_map(|item| match item {
+            ToolContent::InputText { text } => Some(text),
+            _ => None,
+        });
+        (result.success, text.unwrap())
     }
 
     fn raw_trace(&self) -> String {
@@ -96,7 +109,7 @@ impl Runner {
     }
 }
 
-fn assert_part(observed: Observed, field: &str, file: &Path, mime: &str, header: Option<&str>) {
+fn assert_part(observed: &Observed, field: &str, file: &Path, mime: &str, header: Option<&str>) {
     assert_eq!(observed.method, "POST");
     assert_eq!(observed.uri.path_and_query().unwrap().as_str(), TARGET);
     let found = observed
@@ -146,7 +159,7 @@ async fn uploads_multipart_with_headers() {
         .await;
     assert_eq!(result, receipt(201, r#"{"ok":true}"#));
     assert_part(
-        peer.requests.try_recv().unwrap(),
+        &peer.requests.try_recv().unwrap(),
         "file",
         &photo.file,
         "image/jpeg",
@@ -169,7 +182,7 @@ async fn upload_file_workspace() {
         .await;
     assert_eq!(result, receipt(204, ""));
     assert_part(
-        peer.requests.try_recv().unwrap(),
+        &peer.requests.try_recv().unwrap(),
         "asset",
         &file,
         "application/octet-stream",
@@ -309,15 +322,14 @@ async fn upload_file_transport_failures() {
 
 #[tokio::test]
 async fn trace_has_no_url() {
-    let reflected = json!({"path":"/fixture-upload", "query":"fixture-query", "value":HEADER, "kept":"ok"});
-    let peer = Peer::start(Reply::Complete(
-        StatusCode::CREATED,
-        Body::from(reflected.to_string()),
-        None,
-    ))
-    .await;
+    let reflected = r#"{"path":"\/fixture-upload","query":"fixture-\u0071uery",
+        "header":"fixture-\u0068eader","literal":"fixture-header","raw":"Z7mQ","encoded":"data:image/jpeg;base64,WjdtUQ==",
+        "hex":"5a376d51","bytes":[90, 55, 109, 81],"kept":"ok"}"#;
+    let peer = Peer::start(Reply::Complete(StatusCode::CREATED, Body::from(reflected), None)).await;
     let mut runner = Runner::new(Some(peer.ca.clone())).await;
-    let file = runner.workspace();
+    let photo = MediaFiles::new(runner.root.path())
+        .save_photo(BYTES, SystemTime::UNIX_EPOCH)
+        .unwrap();
     runner
         .receipts
         .notification(
@@ -330,14 +342,27 @@ async fn trace_has_no_url() {
         .notification("turn/started", &json!({"turn":{"id":"turn"}}))
         .unwrap();
     let (success, text) = runner
-        .call(json!({"path":file,"upload_url":format!("{}{}", peer.origin, TARGET), "headers":{"x-fixture":HEADER}}))
+        .call(json!({"path":photo.file,"upload_url":format!("{}{}", peer.origin, TARGET), "headers":{"x-fixture":HEADER}}))
         .await;
     assert!(success);
     let answer: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(answer["status"], 201);
     let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
-    assert_eq!(body, json!({"path":"", "query":"", "value":"", "kept":"ok"}));
+    assert_eq!(
+        body,
+        json!({"path":"", "query":"", "header":"", "literal":"", "raw":"", "encoded":"", "hex":"", "bytes":[], "kept":"ok"})
+    );
     let trace = runner.raw_trace();
-    for marker in ["/fixture-upload", "fixture-query", HEADER, "Z7mQ", "fixture.bin"] {
+    let basename = photo.file.file_name().unwrap().to_str().unwrap();
+    for marker in [
+        "/fixture-upload",
+        "fixture-query",
+        HEADER,
+        "Z7mQ",
+        "WjdtUQ",
+        "5a376d51",
+        basename,
+    ] {
         assert!(!trace.contains(marker));
     }
     let uploads = rows(&trace, "media.uploaded");
@@ -353,5 +378,7 @@ async fn trace_has_no_url() {
     assert_eq!(tools[0]["content_free"], true);
     assert!(tools[0].get("request").is_none());
     assert!(tools[0].get("response").is_none());
-    output("media.uploaded=1 host=127.0.0.1 bytes=4 status=201 native_content_free=true leaked_markers=0 body.kept=ok");
+    output(
+        "media.uploaded=1 host=127.0.0.1 bytes=4 status=201 native_content_free=true receipt_reflections=0 body.kept=ok",
+    );
 }

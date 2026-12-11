@@ -57,9 +57,6 @@ impl Request {
         let mut add = |text: &str| {
             if !text.is_empty() {
                 secrets.insert(text.to_owned());
-                if let Ok(quoted) = serde_json::to_string(text) {
-                    secrets.insert(quoted[1..quoted.len() - 1].to_owned());
-                }
             }
         };
         add(&self.raw_url);

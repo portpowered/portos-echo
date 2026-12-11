@@ -43,7 +43,7 @@ pub(super) struct Peer {
 impl Peer {
     pub async fn start(reply: Reply) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("https://{}", listener.local_addr().unwrap());
+        let origin = format!("https://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let (tls, ca) = tls();
         let (send, requests) = mpsc::unbounded_channel();
         let connections = Arc::new(AtomicUsize::new(0));
