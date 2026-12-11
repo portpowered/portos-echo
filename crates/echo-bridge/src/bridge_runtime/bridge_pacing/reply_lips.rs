@@ -142,7 +142,10 @@ mod tests {
         let words = presentation.voice();
         let spoken = Spoken::new(Count, presentation);
         // "One": 0-80 ms, a breath at 100 (open 0), then 120 ms on: one word.
-        assert_eq!(spoken.send(0, &[sample(0, 40), sample(40, 60), sample(80, 30), sample(100, 0)]), 4);
+        assert_eq!(
+            spoken.send(0, &[sample(0, 40), sample(40, 60), sample(80, 30), sample(100, 0)]),
+            4
+        );
         spoken.send(120, &[sample(120, 20)]);
         assert_eq!(*words.borrow(), 1);
         // "two" 249 ms after the last opening is the same word; 250 ms is a new one.
