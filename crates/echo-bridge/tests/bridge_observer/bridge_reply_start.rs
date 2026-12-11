@@ -64,7 +64,10 @@ async fn stalled(model: &mpsc::Sender<MediaEvent>, _: &Room) {
     done(model, "An answer").await;
 }
 
-#[tokio::test]
+// Both tests run on Tokio's paused clock: the script's pacing, the pacer's
+// cushion and the device's playout share one clock, so a busy runner cannot
+// add a stall of its own. The loopback device and Wyoming client stay real.
+#[tokio::test(start_paused = true)]
 #[ignore = "T3 real Wyoming client and loopback device"]
 async fn reply_start_rides_out_a_stall_in_the_first_second_of_a_call() {
     let (room, stats, settled) = tokio::time::timeout(OBSERVATION_TIMEOUT, Box::pin(call(stalled)))
@@ -98,7 +101,7 @@ async fn answered(model: &mpsc::Sender<MediaEvent>, _: &Room) {
     done(model, "Sure.").await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 #[ignore = "T3 real Wyoming client and loopback device"]
 async fn reply_start_is_not_held_by_the_transcript_of_the_turn_it_answers() {
     let (room, stats, settled) = tokio::time::timeout(OBSERVATION_TIMEOUT, Box::pin(call(answered)))
