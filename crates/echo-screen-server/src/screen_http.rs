@@ -35,6 +35,7 @@ pub(super) struct HttpState {
     pub(crate) camera: Option<crate::Camera>,
     pub(crate) wifi: Option<crate::WifiRelay>,
     pub(crate) emotes: crate::emotes::Shelf,
+    pub(crate) media: Arc<std::sync::OnceLock<crate::media::Providers>>,
 }
 
 pub(crate) fn router(state: HttpState) -> Router {
@@ -57,6 +58,8 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
         .route("/camera/v1/frames/{id}", post(crate::camera::stream::frame))
+        .route("/media/{dir}/{name}", get(crate::media::file))
+        .route("/camera/latest.jpg", get(crate::media::latest))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
         .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
         .route(
@@ -271,6 +274,7 @@ mod tests {
             settings: None,
             wifi: None,
             emotes: crate::emotes::Shelf::default(),
+            media: Arc::default(),
             packs: Arc::default(),
             camera: None,
         };
@@ -336,6 +340,7 @@ mod tests {
             camera: None,
             wifi: None,
             emotes: crate::emotes::Shelf::default(),
+            media: Arc::default(),
         };
         let request = Request::builder()
             .uri("/events?token=synthetic-screen-pair")
@@ -378,6 +383,7 @@ mod tests {
                 camera: None,
                 wifi: None,
                 emotes: crate::emotes::Shelf::default(),
+                media: Arc::default(),
             };
             let request = Request::builder()
                 .uri("/events?token=synthetic-screen-pair")

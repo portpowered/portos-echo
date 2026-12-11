@@ -3,6 +3,7 @@ mod camera;
 #[path = "caption/screen_caption.rs"]
 mod caption;
 mod emotes;
+pub mod media;
 mod packs;
 mod screen_assets;
 mod screen_core;
@@ -77,6 +78,7 @@ pub struct ScreenServer {
     tasks: Vec<JoinHandle<()>>,
     downloads_started: bool,
     pack_files: Arc<packs::Files>,
+    media: Arc<std::sync::OnceLock<media::Providers>>,
     camera: Option<Camera>,
     emotes: emotes::Shelf,
 }
@@ -88,6 +90,11 @@ pub struct PackInstallResult {
 }
 
 impl ScreenServer {
+    /// Install the runtime's read-only media providers once.
+    pub fn set_media(&self, providers: media::Providers) -> bool {
+        self.media.set(providers).is_ok()
+    }
+
     /// The camera exchange owned by this listener, if explicitly enabled.
     #[must_use]
     pub fn camera(&self) -> Option<Camera> {
@@ -332,6 +339,7 @@ pub async fn serve_with_wifi(
     let (stop, stop_rx) = watch::channel(false);
     let (drain, drain_rx) = watch::channel(None);
     let pack_files = Arc::new(packs::Files::default());
+    let media = Arc::new(std::sync::OnceLock::new());
     let camera = enable_camera.then(Camera::default);
     let emotes = emotes::Shelf::default();
     if let Some(host) = &settings {
@@ -351,6 +359,7 @@ pub async fn serve_with_wifi(
         camera: camera.clone(),
         wifi,
         emotes: emotes.clone(),
+        media: media.clone(),
     });
     let listener_task = tokio::spawn(screen_listener::run(listener, app, stop_rx, drain_rx));
     let (publication_requests, requests) = mpsc::channel(32);
@@ -368,6 +377,7 @@ pub async fn serve_with_wifi(
         tasks: vec![state_task],
         downloads_started: false,
         pack_files,
+        media,
         camera,
         emotes,
     })
@@ -405,6 +415,7 @@ mod tests {
                 tasks: vec![],
                 downloads_started: false,
                 pack_files: Arc::default(),
+                media: Arc::default(),
                 camera: None,
                 emotes: emotes::Shelf::default(),
             },

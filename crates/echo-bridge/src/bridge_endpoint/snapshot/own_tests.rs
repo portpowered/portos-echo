@@ -39,7 +39,11 @@ impl Drop for Stop {
 
 impl FakeCamera {
     pub(crate) fn close(&self) {
-        self.shutter.send_replace(Shutter::Closed);
+        self.set_shutter(Shutter::Closed);
+    }
+
+    pub(in crate::bridge_endpoint::snapshot) fn set_shutter(&self, state: Shutter) {
+        self.shutter.send_replace(state);
     }
 
     pub(crate) fn captures(&self) -> usize {

@@ -18,6 +18,8 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
+#[cfg(test)]
+mod media_tests;
 #[cfg(target_os = "android")]
 mod native;
 mod own;

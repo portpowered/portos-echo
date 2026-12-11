@@ -7,6 +7,7 @@
 import { Catalog, type ComponentApi } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 import { EchoIcon } from "./basic/icon";
+import { EchoImage } from "./basic/image";
 import { EchoAudioPlayer, EchoDateTimeInput } from "./basic/inputs";
 
 const TEXT_VARIANTS = ["caption", "body", "h1", "h2", "h3", "strong"];
@@ -22,6 +23,7 @@ type Drawn = ComponentApi & {
  *  AudioPlayer drawn for touch (./basic/inputs.ts). */
 const DRAWN: Record<string, { tagName: string } & CustomElementConstructor> = {
     Icon: EchoIcon,
+    Image: EchoImage,
     DateTimeInput: EchoDateTimeInput,
     AudioPlayer: EchoAudioPlayer,
 };

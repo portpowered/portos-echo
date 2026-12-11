@@ -150,7 +150,14 @@ impl SettingsService {
 
     /// The endpoint camera the agent's own snapshot uses; after `with_screen_camera`.
     pub(crate) fn own_camera(&self) -> Option<bridge_endpoint::OwnCamera> {
-        self.endpoint.as_ref().map(|(runtime, _)| runtime.own_camera())
+        self.endpoint.as_ref().and_then(|(runtime, _)| {
+            let home = self.host.effective().home.as_ref()?;
+            Some(
+                runtime
+                    .own_camera()
+                    .with_media(crate::media::MediaFiles::new(&home.dir)),
+            )
+        })
     }
 
     pub(crate) fn muse_access(&self) -> crate::bridge_muse::Access {

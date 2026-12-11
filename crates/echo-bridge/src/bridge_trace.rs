@@ -94,10 +94,11 @@ fn ticker(
     world: Arc<Controller>,
     writer: &Arc<Writer>,
     tick_needed: Arc<tokio::sync::Notify>,
+    media: Option<crate::media::MediaFiles>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let handle = tokio::runtime::Handle::try_current().ok()?;
     let writer = Arc::downgrade(writer);
-    Some(handle.spawn(async move {
+    let trace_ticks = async move {
         loop {
             tick_needed.notified().await;
             if let Some(deadline) = world.core_deadline() {
@@ -107,6 +108,12 @@ fn ticker(
                     writer.wake();
                 }
             }
+        }
+    };
+    Some(handle.spawn(async move {
+        tokio::select! {
+            () = trace_ticks => {}
+            () = crate::media::sweep_on_tick(media, crate::bridge_time::now) => {}
         }
     }))
 }
@@ -128,13 +135,23 @@ impl Trace {
         world: Arc<Controller>,
         config: TraceConfig,
     ) -> Result<Self, Error> {
+        Self::open_with_media(path, mode, world, config, None)
+    }
+
+    fn open_with_media(
+        path: &Path,
+        mode: &'static str,
+        world: Arc<Controller>,
+        config: TraceConfig,
+        media: Option<crate::media::MediaFiles>,
+    ) -> Result<Self, Error> {
         let writer = Arc::new(Writer::open(path, config.max_file_bytes, world.clone()).map_err(|_| {
             world.trace_failed();
             Error::Trace
         })?);
         let started = Instant::now();
         let tick_needed = Arc::new(tokio::sync::Notify::new());
-        let ticker = ticker(world.clone(), &writer, tick_needed.clone());
+        let ticker = ticker(world.clone(), &writer, tick_needed.clone(), media);
         Ok(Self {
             owner: Arc::new(Owner {
                 world,
@@ -158,11 +175,14 @@ impl Trace {
             echo_config::LiveMode::Chatgpt => "chatgpt",
             echo_config::LiveMode::ApiKey => "api_key",
         };
-        Self::open_in(
+        Self::open_with_media(
             path,
             mode,
             world.unwrap_or_else(Controller::new),
             config.map_or_default(|config| config.trace),
+            config
+                .and_then(|config| config.home.as_ref())
+                .map(|home| crate::media::MediaFiles::new(&home.dir)),
         )
     }
 
