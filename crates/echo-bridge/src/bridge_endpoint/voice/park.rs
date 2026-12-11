@@ -31,6 +31,22 @@ pub(super) fn can_start(session: &Session, owner: Option<&RemoteEnd>) -> bool {
 }
 
 impl Voice {
+    pub(crate) async fn wait_for_park_admission(&self, owner: &RemoteEnd) {
+        let mut states = self.subscribe();
+        let _ = states
+            .wait_for(|view| {
+                view.muted
+                    || view.disabled
+                    || view.active.as_ref().is_none_or(|session| {
+                        !owner.same_session(&session.ending)
+                            || session.ending.requested()
+                            || session.user_ended
+                            || session.park.as_ref().is_none_or(Episode::waiting)
+                    })
+            })
+            .await;
+    }
+
     pub(crate) fn park_changes(&self) -> ParkChanges {
         ParkChanges(self.subscribe())
     }

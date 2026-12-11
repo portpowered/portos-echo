@@ -3,7 +3,7 @@ use crate::{
     bridge_endpoint::voice::Voice,
     bridge_trace::Trace,
     bridge_voice::ServeNotice,
-    bridge_wake::{Via, WakeInbox, park::By},
+    bridge_wake::{CallInbox, Via, WakeInbox, park::By},
     bridge_world::{SessionPort, scope},
 };
 use echo_contracts::endpoint::{AssistantState, Reply};
@@ -141,7 +141,7 @@ async fn fired_watch_opens_call_in_same_session() {
     fixture.park(run);
     advance(Duration::from_secs(10)).await;
     fixture.timers.poll(&fixture.voice);
-    let [(wake, owner)] = fixture.timers.take_parked_wakes().try_into().ok().unwrap();
+    let (wake, owner) = fixture.timers.take_parked_wake().unwrap();
     let (_lease, receiver) = watch::channel(());
     let inbox = WakeInbox::new(fixture.voice.clone(), receiver, Some(&fixture.trace));
     let reply = inbox.post_scoped(wake, &owner);
@@ -170,6 +170,52 @@ async fn fired_watch_opens_call_in_same_session() {
         (fixture.id.as_str(), Via::Start)
     );
     assert_eq!(fixture.rows("session.unparked")[0]["run_id"], "run-2");
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_watch_results_share_one_reopened_call() {
+    let (fixture, run) = Fixture::open().await;
+    fixture.watch(&run, "First", 10).await;
+    fixture.watch(&run, "Second", 10).await;
+    fixture.park(run);
+    advance(Duration::from_secs(10)).await;
+    fixture.timers.poll(&fixture.voice);
+    assert_eq!(fixture.rows("watch.fired").len(), 2);
+
+    let resume = async {
+        let start = fixture.voice.next_start().await;
+        let owner = start.owner.as_ref().unwrap();
+        let id = fixture.voice.claim_park(Some(owner), By::Wake).unwrap();
+        assert_eq!(id, fixture.id);
+        assert!(start.payload.initial_text.as_ref().unwrap().contains("watch \"First\""));
+        assert_eq!(
+            start.payload.context.as_ref().unwrap()["fired"],
+            json!({"timedOut":true})
+        );
+        tokio::task::yield_now().await;
+        assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
+
+        let mut call = CallInbox::new(fixture.voice.live_wakes());
+        call.bind(true);
+        fixture.trace.tool_run(Some("run-2")).unwrap();
+        fixture.voice.resumed(AssistantState::Thinking).unwrap();
+        start.refuse(Reply::StartSession(
+            echo_contracts::endpoint::StartSessionReply::admitted(&id, AssistantState::Thinking),
+        ));
+        let pending = tokio::time::timeout(Duration::from_secs(1), call.recv()).await.unwrap();
+        assert!(pending.wake.text.contains("watch \"Second\""));
+        assert_eq!(pending.wake.params.as_ref().unwrap()["fired"], json!({"timedOut":true}));
+        assert!(call.take().is_none());
+        assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
+        let rows = fixture.rows("session.unparked");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["session_id"], fixture.id);
+        assert_eq!(rows[0]["run_id"], "run-2");
+    };
+    tokio::select! {
+        () = fixture.timers.run(&fixture.voice) => unreachable!("the timer owner is still serving"),
+        () = resume => {}
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -238,7 +284,7 @@ async fn final_refused_watch_ends_without_a_delivered_start() {
     for remaining in [1, 0] {
         advance(Duration::from_secs(10)).await;
         fixture.timers.poll(&fixture.voice);
-        let [(wake, owner)] = fixture.timers.take_parked_wakes().try_into().ok().unwrap();
+        let (wake, owner) = fixture.timers.take_parked_wake().unwrap();
         assert_eq!(
             inbox.post_scoped(wake, &owner).await.unwrap_err(),
             crate::bridge_wake::WakeRefused::Muted
@@ -297,17 +343,7 @@ async fn assert_explicit_end(screen: bool) {
     fixture.park(run);
     let owner = fixture.voice.park_scope().unwrap();
     if screen {
-        let waiting = fixture.timers.screen_waiting().unwrap();
-        assert_eq!(waiting.label, "Waiting: Marker");
-        assert_eq!(
-            fixture.voice.claim_park(None, By::WakeWord).as_deref(),
-            Some(fixture.id.as_str())
-        );
-        assert!(!fixture.timers.stop_from_screen(&waiting.id));
-        fixture.voice.reopen_failed();
-        assert!(fixture.timers.stop_from_screen(&waiting.id));
-        assert!(!fixture.timers.stop_from_screen(&waiting.id));
-        assert!(fixture.timers.screen_waiting().is_none());
+        cancel_from_screen(&fixture);
     } else {
         for _ in 0..2 {
             assert_eq!(fixture.voice.end(&fixture.id, Instant::now()).await.code(), "OK");
@@ -323,10 +359,20 @@ async fn assert_explicit_end(screen: bool) {
     let wakes = fixture.listed().await;
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0]["label"], "Tea");
-    eprintln!(
-        "explicit_end via {}: terminal=1, scoped=0, durable=Tea, stale start refused",
-        if screen { "screen" } else { "Port OS" }
+}
+
+fn cancel_from_screen(fixture: &Fixture) {
+    let waiting = fixture.timers.screen_waiting().unwrap();
+    assert_eq!(waiting.label, "Waiting: Marker");
+    assert_eq!(
+        fixture.voice.claim_park(None, By::WakeWord).as_deref(),
+        Some(fixture.id.as_str())
     );
+    assert!(!fixture.timers.stop_from_screen(&waiting.id));
+    fixture.voice.reopen_failed();
+    assert!(fixture.timers.stop_from_screen(&waiting.id));
+    assert!(!fixture.timers.stop_from_screen(&waiting.id));
+    assert!(fixture.timers.screen_waiting().is_none());
 }
 
 #[tokio::test(start_paused = true)]

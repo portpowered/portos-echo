@@ -203,7 +203,7 @@ impl Timers {
                     *deliveries = (owner.clone(), 0);
                 }
                 deliveries.1 += 1;
-                schedule.pending.push((*pending, owner));
+                schedule.pending.push_back((*pending, owner));
             } else {
                 pending.settle(Settlement::SessionEnded);
             }
@@ -257,9 +257,10 @@ impl Timers {
         self.world().timer_due.notify_one();
     }
 
-    pub(super) fn take_parked_wakes(&self) -> Vec<(PendingWake, RemoteEnd)> {
-        self.modify(|schedule, _, _| Ok(std::mem::take(&mut schedule.pending)))
-            .unwrap_or_default()
+    pub(super) fn take_parked_wake(&self) -> Option<(PendingWake, RemoteEnd)> {
+        self.modify(|schedule, _, _| Ok(schedule.pending.pop_front()))
+            .ok()
+            .flatten()
     }
 
     pub(super) fn watch_delivered(&self, owner: &RemoteEnd) {

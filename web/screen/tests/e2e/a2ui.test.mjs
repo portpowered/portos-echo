@@ -228,6 +228,11 @@ async function replyAndPark(bridge, count) {
     return clockUntil(bridge, "session.parked", count, 250);
 }
 
+async function connectParkedTestCall(bridge, count) {
+    await clockUntil(bridge, "call.live_connected", count, 20);
+    await bridge.codex.connected(count);
+}
+
 const watchFile = (label, path, timeout_seconds) => [
     "watch",
     {
@@ -260,7 +265,7 @@ test("parked Waiting tile cancels its session", async (t) => {
     const title = panel.getByText("Reading list", { exact: true });
     const longLabel = "次のビルドマーカーを確認する".repeat(6);
     bridge.satellite.wake();
-    await bridge.codex.connected();
+    await connectParkedTestCall(bridge, 1);
     const armed = await bridge.codex.delegate("Keep watch for two markers.", [
         [
             "screen_render",
@@ -324,13 +329,13 @@ test("parked Waiting tile cancels its session", async (t) => {
     assert.match(stale.action.sourceComponentId, /-park-run-1$/);
 
     bridge.satellite.wake();
+    await connectParkedTestCall(bridge, 2);
     const unparked = await clockUntil(bridge, "session.unparked", 1, 20);
     assert.deepEqual(
         [unparked.session_id, unparked.by],
         [parked.session_id, "wake_word"],
     );
     await cancel.waitFor({ state: "detached" });
-    await bridge.codex.connected(2);
     const replaced = await bridge.codex.delegate(
         "Watch the backup and next marker.",
         [
@@ -392,7 +397,7 @@ test("parked Waiting tile cancels its session", async (t) => {
     );
 
     bridge.satellite.wake();
-    await bridge.codex.connected(3);
+    await connectParkedTestCall(bridge, 3);
     const [listed] = await bridge.codex.delegate("List wakes.", [
         ["list_wakes", {}],
     ]);

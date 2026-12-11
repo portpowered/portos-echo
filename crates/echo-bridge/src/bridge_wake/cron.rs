@@ -34,7 +34,7 @@ use echo_svc_cron::{Cron, CronError, Due, FileStore, Limits, Scope};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use jiff::{Timestamp, tz::TimeZone};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     future::Future,
     path::Path,
     sync::{Arc, Mutex, OnceLock, PoisonError},
@@ -62,7 +62,7 @@ struct Schedule {
     cron: Cron<FileStore>,
     loops: BTreeMap<super::WakeId, session_loop::Loop>,
     watches: BTreeMap<super::WakeId, session_watch::Watch>,
-    pending: Vec<(PendingWake, RemoteEnd)>,
+    pending: VecDeque<(PendingWake, RemoteEnd)>,
     watch_deliveries: Option<(RemoteEnd, usize)>,
 }
 
@@ -155,7 +155,7 @@ impl Timers {
                 cron,
                 loops: BTreeMap::new(),
                 watches: BTreeMap::new(),
-                pending: Vec::new(),
+                pending: VecDeque::new(),
                 watch_deliveries: None,
             }
         });
@@ -364,7 +364,11 @@ impl Timers {
                 Some(_) = deliveries.next() => {}
                 Some(owner) = scoped.next() => self.watch_delivered(&owner),
             }
-            for (wake, owner) in self.take_parked_wakes() {
+            // A scoped wake owns the opening attempt until it settles. Later
+            // results can then enter that call through its turn queue.
+            if scoped.is_empty()
+                && let Some((wake, owner)) = self.take_parked_wake()
+            {
                 let inbox = &inbox;
                 scoped.push(async move {
                     let _ = inbox.post_scoped(wake, &owner).await;

@@ -54,6 +54,7 @@ impl WakeInbox {
     }
 
     pub(super) async fn post_scoped(&self, wake: PendingWake, owner: &RemoteEnd) -> Result<Delivered, WakeRefused> {
+        self.voice.wait_for_park_admission(owner).await;
         self.post_owned(wake, Some(owner.clone())).await
     }
 
@@ -122,8 +123,8 @@ impl WakeInbox {
         window: Option<Duration>,
         owner: Option<RemoteEnd>,
     ) -> Option<Reply> {
-        if payload.when_active == WhenActive::Deliver && owner.is_none() {
-            pending = match self.voice.inject(pending) {
+        if payload.when_active == WhenActive::Deliver {
+            pending = match self.voice.inject_scoped(pending, None, owner.as_ref()) {
                 Ok(reply) => return Some(reply),
                 Err(pending) => *pending,
             };

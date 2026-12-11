@@ -182,11 +182,6 @@ impl Voice {
         self.wakes.clone()
     }
 
-    /// Return the wake only when there is no session and idle admission may run.
-    pub(crate) fn inject(&self, wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
-        self.inject_for(wake, None)
-    }
-
     pub(crate) fn inject_for(&self, wake: PendingWake, run: Option<&Arc<()>>) -> Result<Reply, Box<PendingWake>> {
         self.inject_scoped(wake, run, None)
     }
