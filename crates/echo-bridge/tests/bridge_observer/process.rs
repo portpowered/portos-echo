@@ -140,18 +140,21 @@ impl Process {
     }
     pub(super) async fn collect(&mut self, code: i32) {
         let completion = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
-        let Ok(status) = completion else {
-            let threads = self.child.id().map_or_else(String::new, threads);
-            self.child.kill().await.unwrap();
-            self.child.wait().await.unwrap();
-            let error = self.stderr().await;
-            panic!(
-                "{} listener owner did not complete within 5 s; threads (comm:state:wchan): {threads}; stderr: {}",
-                self.name,
-                diagnostics::safe(error.as_bytes())
-            );
+        let completion = match completion {
+            Ok(status) => Ok(status),
+            Err(_) => {
+                let threads = self.child.id().map_or_else(String::new, threads);
+                self.child.kill().await.unwrap();
+                self.child.wait().await.unwrap();
+                let error = self.stderr().await;
+                Err(format!(
+                    "{} listener owner did not complete within 5 s; threads (comm:state:wchan): {threads}; stderr: {}",
+                    self.name,
+                    diagnostics::safe(error.as_bytes())
+                ))
+            }
         };
-        let status = status.unwrap();
+        let status = completion.unwrap().unwrap();
         let error = self.stderr().await;
         assert_eq!(status.code(), Some(code), "{}", diagnostics::safe(error.as_bytes()));
     }

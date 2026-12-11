@@ -54,7 +54,8 @@ pub(super) async fn invoke(directory: &Path, args: &[&str], code: i32, stdout: &
 pub(super) async fn request_body(stream: &mut tokio::net::TcpStream, server: &str) -> (String, String) {
     next_request(stream, server)
         .await
-        .unwrap_or_else(|| panic!("{server}: the bridge closed the connection before sending a request"))
+        .ok_or_else(|| format!("{server}: the bridge closed the connection before sending a request"))
+        .unwrap()
 }
 
 /// Reads one HTTP request; `None` when the client closed the connection before sending a byte.
@@ -62,23 +63,27 @@ pub(super) async fn request_body(stream: &mut tokio::net::TcpStream, server: &st
 /// Embedded Codex drops an in-flight account read when the signed-in account changes
 /// (`read_account` selects on the owner generation). A read dropped after connecting but
 /// before writing closes an empty connection, and a long-lived fake must keep serving after it.
-/// A request cut off part way is a real failure: the panic names the server and what arrived.
+/// A request cut off part way is a real failure: the unwrap names the server and what arrived.
 pub(super) async fn next_request(stream: &mut tokio::net::TcpStream, server: &str) -> Option<(String, String)> {
     use std::io::ErrorKind::{ConnectionReset, UnexpectedEof};
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
-        match stream.read_u8().await {
-            Ok(byte) => bytes.push(byte),
+        let byte = match stream.read_u8().await {
             Err(error) if bytes.is_empty() && matches!(error.kind(), UnexpectedEof | ConnectionReset) => return None,
-            Err(error) => panic!(
-                "{server}: request header cut off after {} bytes ({error}); request line {:?}",
-                bytes.len(),
-                request_line(&bytes)
-            ),
-        }
+            read => read.map_err(|error| {
+                format!(
+                    "{server}: request header cut off after {} bytes ({error}); request line {:?}",
+                    bytes.len(),
+                    request_line(&bytes)
+                )
+            }),
+        };
+        bytes.push(byte.unwrap());
         assert!(bytes.len() < 16_384, "{server}: request header exceeds 16 KiB");
     }
-    let header = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{server}: request header is not UTF-8"));
+    let header = String::from_utf8(bytes)
+        .map_err(|_| format!("{server}: request header is not UTF-8"))
+        .unwrap();
     let length: usize = header
         .lines()
         .filter_map(|line| line.split_once(':'))
@@ -86,13 +91,19 @@ pub(super) async fn next_request(stream: &mut tokio::net::TcpStream, server: &st
         .map_or(0, |(_, value)| value.trim().parse().unwrap());
     assert!(length < 16_384, "{server}: request body exceeds 16 KiB");
     let mut body = vec![0; length];
-    if let Err(error) = stream.read_exact(&mut body).await {
-        panic!(
-            "{server}: request body cut off ({error}); request line {:?}",
-            request_line(header.as_bytes())
-        );
-    }
-    let body = String::from_utf8(body).unwrap_or_else(|_| panic!("{server}: request body is not UTF-8"));
+    stream
+        .read_exact(&mut body)
+        .await
+        .map_err(|error| {
+            format!(
+                "{server}: request body cut off ({error}); request line {:?}",
+                request_line(header.as_bytes())
+            )
+        })
+        .unwrap();
+    let body = String::from_utf8(body)
+        .map_err(|_| format!("{server}: request body is not UTF-8"))
+        .unwrap();
     Some((header, body))
 }
 

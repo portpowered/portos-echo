@@ -256,9 +256,10 @@ pub(super) async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> 
 }
 
 async fn respond(stream: TcpStream, status: u16, reply: Value) {
-    if let Err(error) = reply_with(stream, status, reply).await {
-        panic!("issuer: the bridge closed the connection before the {status} reply ({error})");
-    }
+    reply_with(stream, status, reply)
+        .await
+        .map_err(|error| format!("issuer: the bridge closed the connection before the {status} reply ({error})"))
+        .unwrap();
 }
 
 async fn reply_with(mut stream: TcpStream, status: u16, reply: Value) -> std::io::Result<()> {
