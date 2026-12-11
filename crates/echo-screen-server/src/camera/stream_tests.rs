@@ -119,19 +119,25 @@ async fn stream_accepts_look_rate_bounds_and_refuses_outside_them_before_sending
             ..look_only
         };
         let stream = camera.stream("0", request).unwrap();
-        let Some(Event::Stream {
-            id,
-            look,
-            look_hz,
-            frames,
-            ..
-        }) = events.try_recv().ok()
-        else {
-            panic!("expected stream event");
-        };
-        assert_eq!((look, look_hz, frames), (true, Some(rate), false));
+        let start = events.try_recv();
         drop(stream);
-        assert!(matches!(events.try_recv(), Ok(Event::StreamStop(stopped)) if stopped == id));
+        let stop = events.try_recv();
+        assert!(
+            matches!(
+                (start, stop),
+                (
+                    Ok(Event::Stream {
+                        id,
+                        look: true,
+                        look_hz: Some(look_hz),
+                        frames: false,
+                        ..
+                    }),
+                    Ok(Event::StreamStop(stopped)),
+                ) if look_hz == rate && stopped == id
+            ),
+            "expected a look-only start and matching stop at {rate} Hz"
+        );
     }
 }
 
