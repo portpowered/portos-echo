@@ -1,11 +1,12 @@
 //! The bridge's checks on what a `screen_render` batch would show, after the
 //! contract's own (`echo_screen_contract::a2ui::validate`), which sees only
 //! literals. They read each URL as the page would resolve it, through the
-//! data model: a bound media URL is `https` too, and a picture whose URL came
+//! data model: a resolved media URL follows the same scheme and local path
+//! rules as a literal, and a picture whose URL came
 //! back in a connected service's result during this runner turn is never
 //! shown (an email's inline image or tracking pixel).
 use super::{store::Surface, tools::Refusal};
-use echo_screen_contract::a2ui::{Kind, values::Dynamic, values::DynamicString};
+use echo_screen_contract::a2ui::{Kind, validate::local_media, values::Dynamic, values::DynamicString};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -119,14 +120,14 @@ pub(super) fn surface(surface: Option<&Surface>, seen: &Seen) -> Result<(), Refu
     for component in surface.components() {
         let id = component.common.id.as_str();
         match &component.kind {
-            Kind::Image(image) => media(id, &image.url, &model, Some(seen))?,
+            Kind::Image(image) => media(id, &image.url, &model, Some(seen), true)?,
             Kind::Video(video) => {
-                media(id, &video.url, &model, None)?;
+                media(id, &video.url, &model, None, false)?;
                 if let Some(poster) = &video.poster_url {
-                    media(id, poster, &model, Some(seen))?;
+                    media(id, poster, &model, Some(seen), false)?;
                 }
             }
-            Kind::AudioPlayer(audio) => media(id, &audio.url, &model, None)?,
+            Kind::AudioPlayer(audio) => media(id, &audio.url, &model, None, false)?,
             Kind::Gallery(gallery) => {
                 for image in &gallery.images {
                     picture(id, &image.url, seen)?;
@@ -138,10 +139,16 @@ pub(super) fn surface(surface: Option<&Surface>, seen: &Seen) -> Result<(), Refu
     Ok(())
 }
 
-/// A media URL, literal or bound, is `https`; a picture's is not a connector's.
-fn media(id: &str, url: &DynamicString, model: &Value, pictures: Option<&Seen>) -> Result<(), Refusal> {
+/// Check resolved URLs against the component's existing scheme and path rules.
+fn media(
+    id: &str,
+    url: &DynamicString,
+    model: &Value,
+    pictures: Option<&Seen>,
+    local_image: bool,
+) -> Result<(), Refusal> {
     for value in resolved(url, model) {
-        if !value.starts_with("https://") {
+        if !(value.starts_with("https://") || local_image && local_media(value)) {
             return Err(Refusal::new("url", id, "URLs are https"));
         }
         if let Some(seen) = pictures {

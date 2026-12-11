@@ -1,4 +1,4 @@
-//! Eligible ChatGPT thread and native image edit through the embedded pin.
+//! Eligible `ChatGPT` thread and native image edit through the embedded pin.
 use super::*;
 use std::{os::unix::fs::OpenOptionsExt, path::Path};
 
@@ -80,14 +80,11 @@ async fn observe_turn(
             Message::Notification { method, params, .. }
                 if method == "item/completed" && params["item"]["type"] == "imageGeneration" =>
             {
-                assert_eq!(params["threadId"], thread);
-                assert_eq!(params["turnId"].as_str(), turn.as_deref());
-                assert_eq!(params["item"]["status"], "completed");
-                let path = Path::new(params["item"]["savedPath"].as_str().ok_or("no generated PNG")?);
-                let relative = path.strip_prefix(home)?;
-                let bytes = std::fs::read(path)?;
-                assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
-                assert!(completion.replace(json!({"path":relative,"bytes":bytes})).is_none());
+                assert!(
+                    completion
+                        .replace(read_completion(&params, thread, turn.as_deref(), home)?)
+                        .is_none()
+                );
             }
             Message::Notification { method, params, .. } if method == "turn/completed" => {
                 assert_eq!(params["threadId"], thread);
@@ -99,6 +96,17 @@ async fn observe_turn(
             _ => {}
         }
     }
+}
+
+fn read_completion(params: &Value, thread: &str, turn: Option<&str>, home: &Path) -> Result<Value> {
+    assert_eq!(params["threadId"], thread);
+    assert_eq!(params["turnId"].as_str(), turn);
+    assert_eq!(params["item"]["status"], "completed");
+    let path = Path::new(params["item"]["savedPath"].as_str().ok_or("no generated PNG")?);
+    let relative = path.strip_prefix(home)?;
+    let bytes = std::fs::read(path)?;
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    Ok(json!({"path":relative,"bytes":bytes}))
 }
 
 fn settings() -> Result<Value> {
