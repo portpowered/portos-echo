@@ -8,6 +8,7 @@ mod coverage;
 mod lint_deps;
 mod lint_rules;
 mod lint_shape;
+mod test_budget;
 
 #[derive(Debug, PartialEq)]
 enum Subcommand {
@@ -16,6 +17,7 @@ enum Subcommand {
     Shape,
     Parity,
     Coverage,
+    Budget,
 }
 
 fn dispatch(subcommand: Option<&str>) -> Result<Subcommand, &'static str> {
@@ -25,6 +27,7 @@ fn dispatch(subcommand: Option<&str>) -> Result<Subcommand, &'static str> {
         Some("lint-shape") => Ok(Subcommand::Shape),
         Some("ci-parity") => Ok(Subcommand::Parity),
         Some("coverage-check") => Ok(Subcommand::Coverage),
+        Some("test-budget") => Ok(Subcommand::Budget),
         _ => Err("Usage: cargo xtask <subcommand>"),
     }
 }
@@ -32,9 +35,13 @@ fn dispatch(subcommand: Option<&str>) -> Result<Subcommand, &'static str> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let subcommand = args.first().map(String::as_str);
-    let expected = if subcommand == Some("coverage-check") { 3 } else { 1 };
+    let expected = match subcommand {
+        Some("coverage-check") => 3,
+        Some("test-budget") => 2,
+        _ => 1,
+    };
     if args.len() != expected {
-        eprintln!("Usage: cargo xtask <subcommand>; coverage-check <lcov-path> <base-ref>");
+        eprintln!("Usage: cargo xtask <subcommand>; coverage-check <lcov-path> <base-ref>; test-budget <junit-path>");
         return ExitCode::from(2);
     }
     let result = match dispatch(subcommand) {
@@ -61,6 +68,10 @@ fn main() -> ExitCode {
         Ok(Subcommand::Coverage) => coverage::run(&args[1], &args[2]).map_err(|error| {
             eprintln!("{error}");
             "coverage-check failed"
+        }),
+        Ok(Subcommand::Budget) => test_budget::run(&args[1]).map_err(|error| {
+            eprintln!("{error}");
+            "test-budget failed"
         }),
         Err(message) => Err(message),
     };
@@ -104,5 +115,10 @@ mod tests {
     #[test]
     fn rules_subcommand_selects_rules_instead_of_shape() {
         assert_eq!(dispatch(Some("lint-rules")), Ok(Subcommand::Rules));
+    }
+
+    #[test]
+    fn budget_subcommand_is_recognized() {
+        assert_eq!(dispatch(Some("test-budget")), Ok(Subcommand::Budget));
     }
 }

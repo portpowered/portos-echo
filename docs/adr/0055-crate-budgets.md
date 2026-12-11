@@ -5,7 +5,7 @@ last modified: 2026, december, 11
 status: accepted
 ---
 
-# Size caps for workspace crates
+# Size and test-time caps for workspace crates
 
 ## Context
 
@@ -39,11 +39,21 @@ flake. Line counts are deterministic and track compile time closely enough.
     once the crate is within the cap.
   - The lint fails on an entry that is within the cap or names no crate, so stale entries do not linger.
   - Raising an entry is a reviewed change to this file, against this ADR.
+- **A unit-test time cap.** `make test-unit-rust` asks nextest for a JUnit report and then runs
+  `cargo xtask test-budget`, which sums each crate's test seconds and prints the table, largest first, into the job
+  summary every run.
+  - The run fails when a crate is over its cap in the `[test_seconds]` table. A crate not listed gets `default`.
+  - A timing gate that trips at random is a flake, so each cap is about twice the slowest of four main runs. The
+    same crate varied up to 1.6 times between runs: `echo-bridge` took 229 to 361 s.
+  - `default` is 30 s, twice the largest crate it covers (`echo-screen-server`, 13 s).
+  - A stale entry, one that names no crate in the report, fails the run.
+  - The 30 s terminate for one test in `.github/nextest.toml` stays.
 - **No compile-time gate.** The line cap is the enforcement.
 
 ## Consequences
 
 - A crate that grows past 20,000 lines must be split before it can merge.
+- A crate whose tests grow past their cap must make them cheaper (fake clocks, smaller tests) or split.
 - Pull requests that add lines to `echo-bridge` or `echo-lab` must take the same number out of the crate, until
   the split brings them under the cap.
 

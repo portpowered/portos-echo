@@ -73,7 +73,7 @@ SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))
 test-unit: test-unit-rust test-unit-python test-unit-screen
 
 test-unit-rust:
-	cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
+	status=0; cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD) || status=$$?; cargo xtask test-budget "$${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml" || [ $$status -ne 0 ] || status=1; exit $$status
 	if [ -z "$(NEXTEST_PARTITION)" ] || [ "$(NEXTEST_PARTITION)" = count:1/4 ]; then $(MAKE) test-alloc; fi
 
 # The unit and sim tests' binaries, compiled and not run. Main's warm host build runs this before it
