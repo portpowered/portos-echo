@@ -366,9 +366,7 @@ impl Timers {
             }
             // A scoped wake owns the opening attempt until it settles. Later
             // results can then enter that call through its turn queue.
-            if scoped.is_empty()
-                && let Some((wake, owner)) = self.take_parked_wake()
-            {
+            while let Some((wake, owner)) = self.take_parked_wake() {
                 let inbox = &inbox;
                 scoped.push(async move {
                     let _ = inbox.post_scoped(wake, &owner).await;
