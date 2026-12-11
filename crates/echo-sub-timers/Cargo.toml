@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+portos-timers.workspace = true

@@ -8,13 +8,15 @@ edition = "2024"
 license = "Apache-2.0"
 
 # Shared Port OS client crates from portos-rs (ADR 0046), pinned by rev to a portos-rs
-# commit. To move them, change the four revs together and run
-# `cargo update -p portos-types -p portos-auth -p portos-device -p portos-session`.
+# commit. To move them, change the six revs together and run
+# `cargo update -p portos-types -p portos-auth -p portos-device -p portos-session -p portos-timers -p portos-cron`.
 [workspace.dependencies]
-portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "17c19d776b4ef4b585fc9ea027f0eae3df368264" }
-portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "17c19d776b4ef4b585fc9ea027f0eae3df368264" }
-portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "17c19d776b4ef4b585fc9ea027f0eae3df368264" }
-portos-session = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "17c19d776b4ef4b585fc9ea027f0eae3df368264" }
+portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "96806bd37e6453a77fb091519ac7f44417e34279" }
+portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "96806bd37e6453a77fb091519ac7f44417e34279" }
+portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "96806bd37e6453a77fb091519ac7f44417e34279" }
+portos-session = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "96806bd37e6453a77fb091519ac7f44417e34279" }
+portos-timers = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "96806bd37e6453a77fb091519ac7f44417e34279" }
+portos-cron = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "96806bd37e6453a77fb091519ac7f44417e34279" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
