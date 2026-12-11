@@ -5,12 +5,10 @@ No build, hardware, real credentials, retries, or non-loopback clients.
 """
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import io
 import os
 from pathlib import Path
 import signal
-import shutil
 import socket
 import subprocess
 import sys
@@ -162,20 +160,24 @@ class PinnedHost(unittest.TestCase):
         self.host.start()
         proc = self.host.proc
         executable = Path(f'/proc/{proc.pid}/exe').resolve()
-        self.assertEqual(executable.name, 'hassmic-host')
-        self.assertNotIn(Path('/mnt'), executable.parents)
-        self.assertEqual(Path(f'/proc/{proc.pid}/cwd').resolve(), executable.parent)
         pinned = subprocess.check_output(
             ['sh', str(ROOT / 'scripts/hassmic-host.sh'), 'path'], text=True).strip()
-        self.assertEqual(hashlib.sha256(executable.read_bytes()).digest(),
-                         hashlib.sha256(Path(pinned).read_bytes()).digest())
+        # The pinned host runs in place, from Linux storage, in a private folder.
+        self.assertEqual(executable, Path(pinned).resolve())
+        self.assertEqual(executable.name, 'hassmic-host')
+        self.assertNotIn(Path('/mnt'), executable.parents)
+        folder = Path(f'/proc/{proc.pid}/cwd').resolve()
+        self.assertEqual(folder, Path(self.host.staged.name).resolve())
+        self.assertEqual(folder.parent, Path('/tmp'))
+        self.assertTrue(folder.name.startswith('hassmic-exec-'))
         self.assertEqual(os.getpgid(proc.pid), proc.pid)
         self.assertEqual(os.getsid(proc.pid), proc.pid)
         conn = self.connect()
         self.host.stop()
         self.assertEqual(proc.returncode, -signal.SIGKILL)
         self.assertTrue(proc.stderr.closed)
-        self.assertFalse(executable.parent.exists())
+        self.assertFalse(folder.exists())
+        self.assertTrue(executable.exists())
         self.assertEqual(conn.recv(65536), b'')
         with self.assertRaises(OSError):
             socket.create_connection(('127.0.0.1', self.host.port), timeout=2)
@@ -185,7 +187,8 @@ class PinnedHost(unittest.TestCase):
         self.host.deadline = 0
         self.host.start()
         self.assertNotEqual(self.host.proc.pid, proc.pid)
-        self.assertNotEqual(Path(f'/proc/{self.host.proc.pid}/exe').resolve(), executable)
+        self.assertEqual(Path(f'/proc/{self.host.proc.pid}/exe').resolve(), executable)
+        self.assertNotEqual(Path(f'/proc/{self.host.proc.pid}/cwd').resolve(), folder)
         self.connect()
         advertised = self.host.port
         self.host.stop()
@@ -196,24 +199,22 @@ class PinnedHost(unittest.TestCase):
         self.assertEqual(self.host.port, advertised)
         self.connect()
 
-    def test_staged_copy_mismatch_refuses_launch_and_removes_private_directory(self):
-        original = shutil.copy2
-        destinations = []
+    def test_pin_on_windows_storage_refuses_launch_and_takes_no_private_directory(self):
+        original = subprocess.Popen
 
-        def corrupt(source, destination):
-            original(source, destination)
-            destination.write_bytes(b'corrupt staged artifact')
-            destinations.append(destination)
+        def resolve_to_windows(args, **kwargs):
+            # The real resolver runs; its answer names a WSL drive mount.
+            self.assertEqual(args[-1], 'path')
+            return original([sys.executable, '-c', 'print("/mnt/c/pin/hassmic-host")'], **kwargs)
 
-        with mock.patch('wyoming_host.shutil.copy2', side_effect=corrupt):
-            with mock.patch('wyoming_host.subprocess.Popen', wraps=subprocess.Popen) as launch:
-                with self.assertRaisesRegex(RuntimeError, 'stage-hash-mismatch'):
-                    self.host.start()
+        with mock.patch('wyoming_host.subprocess.Popen', side_effect=resolve_to_windows) as launch, \
+                mock.patch('wyoming_host.tempfile.TemporaryDirectory') as folder:
+            with self.assertRaisesRegex(RuntimeError, 'stage-requires-linux-storage'):
+                self.host.start()
         self.assertEqual(launch.call_count, 1)  # Only the pin resolver; no host.
-        self.assertEqual(launch.call_args.args[0][-1], 'path')
+        folder.assert_not_called()
         self.assertIsNone(self.host.proc)
         self.assertIsNone(self.host.staged)
-        self.assertFalse(destinations[0].parent.exists())
 
     def test_failed_exec_removes_private_directory(self):
         original = subprocess.Popen
@@ -222,7 +223,7 @@ class PinnedHost(unittest.TestCase):
         def reject_host(args, **kwargs):
             if args[-1] == 'path':
                 return original(args, **kwargs)
-            directories.append(Path(args[0]).parent)
+            directories.append(Path(kwargs['cwd']))
             raise PermissionError('launch rejected')
 
         with mock.patch('wyoming_host.subprocess.Popen', side_effect=reject_host):
