@@ -1,6 +1,7 @@
 //! The bridge owns screen lifetime and publishes bounded activity updates.
 use crate::bridge_mcp::bridge_presentation::Presentation;
 use crate::bridge_runtime::bridge_pacing::reply_lips::Lips;
+use crate::bridge_runtime::bridge_pacing::spoken::Spoken;
 use crate::bridge_settings::openai_account::Account;
 use crate::{Error, bridge_a2ui::A2ui, bridge_input::loopback, bridge_trace::Trace};
 use echo_config::ScreenConfig;
@@ -66,7 +67,8 @@ impl Screen {
     /// Lips that follow reply audio onto this screen; none without a screen.
     pub(crate) fn lips(&self, config: Option<&ScreenConfig>) -> Option<Lips> {
         let delay = std::time::Duration::from_millis(config?.mouth_delay_ms.into());
-        Some(Lips::new(Box::new(self.server.as_ref()?.mouth()), delay))
+        let spoken = Spoken::new(self.server.as_ref()?.mouth(), self.presentation.clone());
+        Some(Lips::new(Box::new(spoken), delay))
     }
 
     pub async fn bind(config: Option<&ScreenConfig>) -> Result<Self, Error> {

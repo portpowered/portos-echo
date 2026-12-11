@@ -1,8 +1,8 @@
 //! T3: `show_emotion` is offered with a served screen, projects a face the
 //! pack draws through the presentation, skips a face the pack has no clip
 //! for, refuses what it cannot show as a tool error, clamps its duration and
-//! traces the name with the duration asked for and the one shown. A call with
-//! `steps` shows each face at its turn until a later call or a clear.
+//! traces the name with the duration asked for and the one shown. A call
+//! with `steps` is tested in `emotes/sequence_tests.rs`.
 use super::*;
 use echo_agent_api::ToolHost;
 use echo_config::{BridgeConfig, ScreenConfig};
@@ -10,11 +10,11 @@ use echo_screen_contract::UiState;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-struct World {
-    faces: Faces,
-    presentation: Presentation,
-    states: mpsc::Receiver<UiState>,
-    trace: std::path::PathBuf,
+pub(super) struct World {
+    pub(super) faces: Faces,
+    pub(super) presentation: Presentation,
+    pub(super) states: mpsc::Receiver<UiState>,
+    pub(super) trace: std::path::PathBuf,
     _root: tempfile::TempDir,
 }
 
@@ -30,7 +30,7 @@ const DRAWN: &[&str] = &[
     "wink",
 ];
 
-fn world() -> World {
+pub(super) fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let trace = root.path().join("trace");
     let (send, states) = mpsc::channel(8);
@@ -49,7 +49,7 @@ fn world() -> World {
     }
 }
 
-fn rows(trace: &std::path::Path, event: &str) -> Vec<Value> {
+pub(super) fn rows(trace: &std::path::Path, event: &str) -> Vec<Value> {
     std::fs::read_to_string(trace)
         .unwrap_or_default()
         .lines()
@@ -58,11 +58,11 @@ fn rows(trace: &std::path::Path, event: &str) -> Vec<Value> {
         .collect()
 }
 
-fn angry() -> UiState {
+pub(super) fn angry() -> UiState {
     face("angry")
 }
 
-fn face(name: &str) -> UiState {
+pub(super) fn face(name: &str) -> UiState {
     UiState::Emotion {
         name: name.into(),
         frame_ms: 0,
@@ -71,14 +71,14 @@ fn face(name: &str) -> UiState {
 }
 
 /// Paused time moves to `ms` later; the sequence's timer task gets to run.
-async fn after(ms: u64) {
+pub(super) async fn after(ms: u64) {
     tokio::time::advance(Duration::from_millis(ms)).await;
     for _ in 0..4 {
         tokio::task::yield_now().await;
     }
 }
 
-fn ready() -> UiState {
+pub(super) fn ready() -> UiState {
     UiState::Ready {
         message: "Ready".into(),
     }
@@ -173,121 +173,6 @@ async fn t3_show_emotion_clamps_its_duration_into_the_cap() {
         world.presentation.expire_emotion().unwrap();
         assert_eq!(world.states.try_recv().unwrap(), ready(), "{requested}");
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn t3_show_emotion_steps_show_each_face_at_its_turn() {
-    // Owner, 2026-12-11: the agent picks a face for each step and times it.
-    let mut world = world();
-    let steps = json!({"steps":[
-        {"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":700},{"name":"happy","duration_ms":60_000}]});
-    let result = world.faces.call(&steps).await;
-    assert_eq!(
-        result.content,
-        json!({"shown":["angry","sad","happy"],"duration_ms":9700,"capped":true})
-    );
-    assert_eq!(world.states.try_recv().unwrap(), angry());
-    after(999).await;
-    assert!(world.states.try_recv().is_err());
-    after(1).await;
-    // The next step replaces the face before its own deadline: no drop between.
-    world.presentation.expire_emotion().unwrap();
-    assert_eq!(world.states.try_recv().unwrap(), face("sad"));
-    assert!(world.states.try_recv().is_err());
-    after(700).await;
-    assert_eq!(world.states.try_recv().unwrap(), face("happy"));
-    after(7999).await;
-    world.presentation.expire_emotion().unwrap();
-    assert!(world.states.try_recv().is_err());
-    after(1).await;
-    world.presentation.expire_emotion().unwrap();
-    assert_eq!(world.states.try_recv().unwrap(), ready());
-    let shown: Vec<_> = rows(&world.trace, "emotion.shown")
-        .iter()
-        .map(|row| {
-            json!([
-                row["name"],
-                row["step"],
-                row["at_ms"],
-                row["duration_ms"],
-                row["requested_ms"]
-            ])
-        })
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            json!(["angry", 0, 0, 1000, 1000]),
-            json!(["sad", 1, 1000, 700, 700]),
-            json!(["happy", 2, 1700, 8000, 60_000]),
-        ]
-    );
-    assert_eq!(
-        rows(&world.trace, "emotion.sequence")[0]["steps"],
-        json!([{"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":700},{"name":"happy","duration_ms":8000}])
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn t3_a_later_call_or_a_clear_stops_the_rest_of_a_sequence() {
-    let steps = json!({"steps":[{"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":1000}]});
-    for later in ["call", "clear"] {
-        let mut world = world();
-        world.faces.call(&steps).await;
-        assert_eq!(world.states.try_recv().unwrap(), angry());
-        after(500).await;
-        if later == "call" {
-            world.faces.call(&json!({"name":"happy"})).await;
-            assert_eq!(world.states.try_recv().unwrap(), face("happy"));
-        } else {
-            assert!(world.faces.clear());
-            assert_eq!(world.states.try_recv().unwrap(), ready());
-        }
-        after(1000).await;
-        assert!(world.states.try_recv().is_err(), "{later}");
-        assert!(
-            rows(&world.trace, "emotion.shown")
-                .iter()
-                .all(|row| row["name"] != "sad")
-        );
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn t3_show_emotion_refuses_a_bad_sequence_before_any_face() {
-    let mut world = world();
-    let step = |name: &str| json!({"name":name,"duration_ms":1000});
-    for (args, error) in [
-        (json!({"steps":[step("angry"), step("smug")]}), "unknown_emotion"),
-        (
-            json!({"steps":[step("angry"), {"name":"sad","duration_ms":8000}, {"name":"happy","duration_ms":8000}, {"name":"love","duration_ms":8000}]}),
-            "sequence_too_long",
-        ),
-        (json!({"steps":[step("angry")]}), "invalid_arguments"),
-        (json!({"steps":vec![step("angry"); 13]}), "invalid_arguments"),
-        (json!({"steps":[step("angry"), {"name":"sad"}]}), "invalid_arguments"),
-        (
-            json!({"steps":[step("angry"), step("sad")],"name":"happy"}),
-            "invalid_arguments",
-        ),
-        (
-            json!({"steps":[step("angry"), step("sad")],"duration_ms":1000}),
-            "invalid_arguments",
-        ),
-        (json!({"steps":"angry"}), "invalid_arguments"),
-    ] {
-        let result = world.faces.call(&args).await;
-        assert!(result.is_error, "{args}");
-        assert_eq!(result.content, json!({ "error": error }), "{args}");
-    }
-    assert!(world.states.try_recv().is_err());
-    // A step the pack cannot draw skips the whole sequence, as one face would.
-    let result = world
-        .faces
-        .call(&json!({"steps":[step("angry"), step("sleepy")]}))
-        .await;
-    assert_eq!(result.content, json!({"skipped":"sleepy","reason":"no_art"}));
-    assert!(world.states.try_recv().is_err());
 }
 
 #[tokio::test(start_paused = true)]

@@ -149,6 +149,10 @@ export class Face {
     private lookAt: VRMLookAt | undefined;
     // Each expression's own overrideMouth, put back when she stops talking.
     private overrides: [VRMExpression, VRMExpressionOverrideType][] = [];
+    // Each expression's own overrideBlink, put back between her blinks.
+    private blinkModes: [VRMExpression, VRMExpressionOverrideType][] = [];
+    // Her own blink this frame: 0 open, 1 shut.
+    private blinking = 0;
     // Her own face this frame, under any emote.
     private own = {} as Record<Expression, number>;
     private gainH = 1;
@@ -178,8 +182,10 @@ export class Face {
             this.expr.set(n, new Spring(0));
             this.own[n] = 0;
         }
-        for (const e of this.em?.expressions ?? [])
+        for (const e of this.em?.expressions ?? []) {
             this.overrides.push([e, e.overrideMouth]);
+            this.blinkModes.push([e, e.overrideBlink]);
+        }
         this.nextBlinkAt = 1500 + this.rnd() * 2000;
         this.lookAt = vrm.lookAt ?? undefined;
         if (this.lookAt) {
@@ -272,7 +278,8 @@ export class Face {
             Math.max(w.happy, w.relaxed * 0.8, w.surprised * 0.3),
         );
         const closedBy = clamp(w.happy * 1.3);
-        const blink = this.blinkWeight(t, P, holdBlink) * (1 - closedBy);
+        this.blinking = this.blinkWeight(t, P, holdBlink);
+        const blink = this.blinking * (1 - closedBy);
         const lid = clamp(P.lid * (1 - closedBy));
         const blinkW = clamp(lid + (1 - lid) * blink + (accent.blinkAdd ?? 0));
         const em = this.em;
@@ -315,6 +322,19 @@ export class Face {
         }
         s.yaw.step(s.ty, SACCADE_HL, dt);
         s.pitch.step(s.tp, SACCADE_HL, dt);
+    }
+
+    /**
+     * Her own blinks go on under an emote. Nearly every gesture smiles, and a
+     * VRM 1.0 preset such as happy may block or blend the blink out (a VRoid
+     * export's does), so while she blinks the overrides are lifted and put
+     * back between. An emote that sets the lids itself (`held`, such as
+     * sleepy) keeps them. After the emotes are applied, before vrm.update.
+     */
+    blinkOver(held: boolean): void {
+        const lift = this.blinking > 0 && !held;
+        for (const [e, mode] of this.blinkModes)
+            e.overrideBlink = lift ? "none" : mode;
     }
 
     /**

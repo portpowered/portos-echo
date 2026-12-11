@@ -30,6 +30,8 @@ use tokio::time::Instant;
 
 #[path = "emotes/library.rs"]
 mod library;
+#[path = "emotes/sequence.rs"]
+mod sequence;
 
 pub(crate) const TOOL: &str = "show_emotion";
 /// Every face tool, `show_emotion` first.
@@ -40,6 +42,12 @@ pub(super) const DEFAULT_MS: u64 = 4_000;
 /// asked for next answers the rest of the turn, or stays silent.
 pub(crate) const SHOWN_NEXT: &str = "Shown on the screen. Now answer out loud anything else the user asked in \
      that turn. If they asked for nothing else, call remain_silent and say nothing.";
+/// After the voice's own call for faces in turn: they start with her voice,
+/// so she says the words they stand for in time with them (owner, 2026-12-11).
+pub(crate) const SEQUENCE_NEXT: &str = "The faces follow your voice: the first comes when you start speaking \
+     and each next one with your next word after a pause. If the steps stand for words, such as a count, say \
+     them out loud now, one per step: pause after each, like \"One... two... three...\", and nothing \
+     between. If they stand for no words, answer the rest of what the user asked, or call remain_silent.";
 /// After a call that showed nothing.
 pub(crate) const NOT_SHOWN_NEXT: &str = "Nothing was shown. If the user asked only for this, say briefly that \
      you couldn't show it. Otherwise answer out loud the rest of what they asked.";
@@ -192,6 +200,11 @@ impl Faces {
     /// is traced as `emotion.skipped`. Every name is checked before the first
     /// face goes up.
     pub(crate) async fn call(&self, args: &Value) -> ToolResult {
+        self.run(args, false).await
+    }
+
+    /// [`Self::call`]; a sequence `voiced` starts with her voice, not at once.
+    async fn run(&self, args: &Value, voiced: bool) -> ToolResult {
         let steps = match read(args) {
             Ok(steps) => steps,
             Err(error) => return failure(error),
@@ -224,48 +237,7 @@ impl Faces {
                 is_error: false,
             };
         }
-        let rows: Vec<Value> = steps
-            .iter()
-            .map(|step| json!({ "name": step.name, "duration_ms": step.duration }))
-            .collect();
-        self.record("emotion.sequence", json!({ "steps": rows }));
-        let last = steps.len() - 1;
-        if let Err(refused) = self.put(&steps[0], Some((0, last)), start, start, generation) {
-            return refused;
-        }
-        let total: u64 = steps.iter().map(|step| step.duration).sum();
-        let capped = steps
-            .iter()
-            .any(|step| step.requested.is_some_and(|requested| requested != step.duration));
-        let names: Vec<&str> = steps.iter().map(|step| step.name).collect();
-        let owned: Vec<(String, Option<u64>, u64)> = steps
-            .iter()
-            .map(|step| (step.name.to_owned(), step.requested, step.duration))
-            .collect();
-        let faces = self.clone();
-        tokio::spawn(async move { faces.play_on(owned, start, generation).await });
-        ToolResult {
-            content: json!({ "shown": names, "duration_ms": total, "capped": capped }),
-            is_error: false,
-        }
-    }
-
-    /// The steps after the first, each at its turn, while nothing newer was asked.
-    async fn play_on(self, steps: Vec<(String, Option<u64>, u64)>, start: Instant, generation: u64) {
-        let last = steps.len() - 1;
-        let mut at = start;
-        for (index, (name, requested, duration)) in steps.iter().enumerate().skip(1) {
-            at += Duration::from_millis(steps[index - 1].2);
-            tokio::time::sleep_until(at).await;
-            let step = Step {
-                name,
-                requested: *requested,
-                duration: *duration,
-            };
-            if self.put(&step, Some((index, last)), start, at, generation).is_err() {
-                return;
-            }
-        }
+        self.sequence(&steps, start, generation, voiced.then(|| self.presentation.voice()))
     }
 
     /// A new request: whatever sequence is playing stops at its next step.
@@ -281,16 +253,13 @@ impl Faces {
     fn put(
         &self,
         step: &Step<'_>,
-        place: Option<(usize, usize)>,
+        place: Option<sequence::Place>,
         start: Instant,
         at: Instant,
         generation: u64,
     ) -> Result<(), ToolResult> {
         let state = emotion::face(step.name).ok_or_else(|| failure("unknown_emotion"))?;
-        let overlap = match place {
-            Some((index, last)) if index < last => STEP_OVERLAP,
-            _ => Duration::ZERO,
-        };
+        let overlap = place.map_or(Duration::ZERO, sequence::Place::overlap);
         let deadline = at
             .checked_add(Duration::from_millis(step.duration) + overlap)
             .ok_or_else(|| failure("invalid_arguments"))?;
@@ -306,8 +275,11 @@ impl Faces {
         }
         drop(latest);
         let mut row = json!({ "name": step.name, "duration_ms": step.duration, "requested_ms": step.requested });
-        if let Some((index, _)) = place {
-            row["step"] = index.into();
+        if let Some(place) = place {
+            row["step"] = place.index.into();
+            if let Some(voice) = place.voice {
+                row["voice"] = voice.into();
+            }
             row["at_ms"] = u64::try_from(at.duration_since(start).as_millis())
                 .unwrap_or(u64::MAX)
                 .into();
@@ -330,8 +302,10 @@ impl Faces {
                 .collect::<Vec<_>>()
         });
         self.record("emotion.direct", json!({ "name": name, "steps": steps }));
-        let mut result = self.call(&args).await.content;
-        let next = if result.get("shown").is_some() {
+        let mut result = self.run(&args, true).await.content;
+        let next = if result["shown"].is_array() {
+            SEQUENCE_NEXT
+        } else if result.get("shown").is_some() {
             SHOWN_NEXT
         } else {
             NOT_SHOWN_NEXT
@@ -472,6 +446,9 @@ fn failure(error: &str) -> ToolResult {
     }
 }
 
+#[cfg(test)]
+#[path = "emotes/sequence_tests.rs"]
+mod sequence_tests;
 #[cfg(test)]
 #[path = "emotion_tests.rs"]
 mod tests;

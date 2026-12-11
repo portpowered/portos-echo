@@ -12,7 +12,6 @@ pub(super) fn timer_spec() -> ToolSpec {
         description: "Set a timer that wakes the Echo at a given time or after a duration.".into(),
         input_schema: json!({
             "type": "object", "additionalProperties": false, "required": ["label"],
-            "oneOf": [{"required": ["in_seconds"]}, {"required": ["at"]}],
             "properties": {
                 "label": {"type": "string"},
                 "in_seconds": {"type": "integer", "minimum": 1},
