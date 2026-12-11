@@ -215,6 +215,11 @@ class Trial:
                 elif kind == "played":
                     self.played += 1
                 self.s.rows.append(C.record("echo->bridge", event, payload))
+    def drain(self):
+        """A drained reply ends at the sink's EOF and the host's played. A busy runner can
+        play it slower than real time, so wait for those events; the session deadline bounds it."""
+        while self.p.end is None or self.played == 0:
+            self.pump(time.monotonic() + 0.05)
     def wake_speaking(self):
         self.s.logs()
         offset = len(self.s.log)
@@ -276,6 +281,8 @@ def run_trial(strategy, folder):
                     trial.pump(playback.start + 3)
                     session.send("audio-stop")  # Normal completion, not cancellation.
                 trial.pump(cut + 4)
+                if strategy in ("audio-stop", "none"):
+                    trial.drain()
             result = {"strategy": strategy, "cut_ms": elapsed(playback.start, cut),
                       "end_ms": None if playback.end is None else elapsed(cut, playback.end),
                       "bytes": len(playback.data), "played": trial.played,
