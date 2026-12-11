@@ -14,6 +14,11 @@ one place.
 
 ## Decided
 
+On 2026-12-11 the owner confirmed that workspace watches and file-based loop conditions use the pinned exec
+metadata fields: file type, size, birth time and modification time, with timestamps in milliseconds. An in-place,
+equal-length rewrite can go undetected if both observed modification times fall in the same millisecond. The
+pinned Codex implementation and exec wire format stay as published.
+
 On 2026-12-11 the coordinator added a reply voice effect for the owner's Miku-register voice: a streaming
 TD-PSOLA pitch and formant shift with a presence equaliser, in the pacer, behind `[audio] voice_pitch_semitones`
 (0 to 12, off by default), `voice_formant_percent` (default 1.8 × semitones) and `voice_presence_db` (default 17;

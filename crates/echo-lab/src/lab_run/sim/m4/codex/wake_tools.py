@@ -2,12 +2,21 @@
 
 STRING = {'type': 'string'}
 PARAMS = {'type': 'object', 'properties': {}}
-LOOP_CONDITION = {'oneOf': [
+CONDITION = {'oneOf': [
     {'type': 'object', 'additionalProperties': False, 'required': ['source', 'path', 'change'],
      'properties': {'source': {'type': 'string', 'enum': ['file']}, 'path': STRING,
                     'change': {'type': 'string', 'enum': ['created', 'modified', 'removed']}}},
     {'type': 'object', 'additionalProperties': False, 'required': ['source', 'task_id'],
      'properties': {'source': {'type': 'string', 'enum': ['cloud_task']}, 'task_id': STRING}},
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'route', 'attribute'],
+     'properties': {'source': {'type': 'string', 'enum': ['portos']}, 'route': STRING,
+                    'attribute': STRING, 'equals': {}}},
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'route', 'event'],
+     'properties': {'source': {'type': 'string', 'enum': ['portos']}, 'route': STRING, 'event': STRING}},
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'state'],
+     'properties': {'source': {'type': 'string', 'enum': ['presence']},
+                    'state': {'type': 'string', 'enum': ['present', 'arrived', 'left', 'looking']},
+                    'min_absent_seconds': {'type': 'integer'}}},
 ]}
 
 
@@ -35,7 +44,11 @@ WAKE_TOOLS = [
     tool('start_loop', 'Repeat a wake in the current voice session until its cap.', {
         'label': STRING, 'every_seconds': {'type': 'integer'}, 'prompt': STRING,
         'params': PARAMS, 'max_minutes': {'type': 'integer'}, 'max_fires': {'type': 'integer'},
-        'until': LOOP_CONDITION,
+        'until': CONDITION,
     }, ['label', 'every_seconds', 'prompt']),
     tool('stop_loop', 'Stop one loop by ID or all loops in the current voice session.', {'id': STRING}, []),
+    tool('watch', 'Wake the current voice session once when a file changes, a Cloud task finishes, or the watch expires.', {
+        'label': STRING, 'on': CONDITION, 'prompt': STRING, 'params': PARAMS,
+        'timeout_seconds': {'type': 'integer'}, 'speak': {'type': 'boolean'},
+    }, ['label', 'on', 'prompt', 'timeout_seconds']),
 ]

@@ -95,7 +95,7 @@ impl StartArgs {
 }
 
 impl Timers {
-    pub(super) fn start_loop(&self, args: Value, token: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
+    pub(super) async fn start_loop(&self, args: Value, token: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
         let mut args = match StartArgs::parse(args) {
             Ok(args) => args,
             Err(refused) => return Ok(refused),
@@ -104,15 +104,19 @@ impl Timers {
         if self.world().loop_session(token).is_none() {
             return Ok(no_session());
         }
-        let condition = match args.until.take().map(|until| self.0.conditions.arm(until)).transpose() {
-            Ok(condition) => condition,
-            Err(refused) => return Ok(refused),
+        let condition = match args.until.take() {
+            Some(until) => match self.0.conditions.arm(until).await {
+                Ok(condition) => Some(condition),
+                Err(refused) => return Ok(refused),
+            },
+            None => None,
         };
         let span = args.max_minutes.map_or(self.0.loop_max, |minutes| {
             self.0.loop_max.min(Duration::from_secs(u64::from(minutes) * 60))
         });
         tool_result(self.modify(|schedule, now, instant| {
             self.retire_loops(schedule, instant);
+            self.retire_watches(schedule);
             let Some(session) = self.world().loop_session(token) else {
                 return Ok(no_session());
             };
@@ -183,8 +187,13 @@ impl Timers {
     pub(super) fn poll(&self, voice: &Voice) -> Vec<Due> {
         let result = self.modify(|schedule, wall, now| {
             self.retire_loops(schedule, now);
+            self.retire_watches(schedule);
             let (mut due, missed) = schedule.cron.try_take_due(wall)?;
             due.retain_mut(|due| {
+                if due.kind == "watch" {
+                    self.post_watch(schedule, voice, due, None);
+                    return false;
+                }
                 if due.loop_id.is_none() {
                     return true;
                 }
@@ -259,11 +268,16 @@ impl Timers {
     pub(super) fn start_conditions(&self) -> Vec<Poll> {
         self.modify(|schedule, _, now| {
             self.retire_loops(schedule, now);
-            Ok(schedule
+            self.retire_watches(schedule);
+            let loops = schedule
                 .loops
                 .iter_mut()
-                .filter_map(|(id, entry)| entry.condition.as_mut()?.start(id, now))
-                .collect())
+                .filter_map(|(id, entry)| entry.condition.as_mut()?.start(id, now));
+            let watches = schedule
+                .watches
+                .iter_mut()
+                .filter_map(|(id, watch)| watch.condition.start(id, now));
+            Ok(loops.chain(watches).collect())
         })
         .unwrap_or_default()
     }
@@ -271,11 +285,16 @@ impl Timers {
     pub(super) fn condition_read(&self, voice: &Voice, id: &WakeId, reading: Reading) {
         let _ = self.modify(|schedule, wall, now| {
             self.retire_loops(schedule, now);
+            self.retire_watches(schedule);
+            if schedule.watches.contains_key(id) {
+                self.watch_read(schedule, voice, id, reading, wall);
+                return Ok(());
+            }
             if let Some(entry) = schedule.loops.get_mut(id)
                 && let Some(facts) = entry
                     .condition
                     .as_mut()
-                    .and_then(|condition| condition.complete(reading))
+                    .and_then(|condition| condition.complete(reading, false))
                 && let Some(mut due) = schedule.cron.finish_loop(id, wall)
             {
                 due.params = super::super::text::wake_params(due.params, Some(facts));
@@ -334,9 +353,11 @@ impl Timers {
         matching
     }
 
-    pub(super) fn shutdown_loops(&self) {
+    pub(super) fn shutdown_session_wakes(&self) {
         let _ = self.modify(|schedule, _, now| {
             self.retire_loops(schedule, now);
+            schedule.watches.clear();
+            schedule.cron.cancel_session();
             let remaining: Vec<_> = schedule.loops.keys().cloned().collect();
             for id in remaining {
                 self.retire_loop(schedule, &id, StopReason::Session);

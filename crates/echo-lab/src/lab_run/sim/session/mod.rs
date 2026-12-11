@@ -20,6 +20,8 @@ pub(in crate::lab_run) mod timer;
 pub(in crate::lab_run) mod wake;
 #[path = "duplex/wake_live.rs"]
 pub(in crate::lab_run) mod wake_live;
+#[path = "duplex/watch_file.rs"]
+pub(in crate::lab_run) mod watch_file;
 mod world;
 use super::{controlled, selectors};
 use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
@@ -35,6 +37,7 @@ pub(in crate::lab_run) fn wake_driver<'a>(
     match id? {
         wake::ID => Some(wake::RemoteWake::new(options).map(|driver| Box::new(driver) as _)),
         wake_live::ID => Some(wake_live::RemoteLive::new(options).map(|driver| Box::new(driver) as _)),
+        watch_file::ID => Some(watch_file::FileWatch::new(options).map(|driver| Box::new(driver) as _)),
         timer::ID => Some(timer::DurableTimer::new(options).map(|driver| Box::new(driver) as _)),
         id @ (in_session::ID | in_session::ALARM_ID) => {
             Some(in_session::LoopJourney::new(options, id).map(|driver| Box::new(driver) as _))

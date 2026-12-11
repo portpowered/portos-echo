@@ -150,25 +150,38 @@ fn disable_embedded_hosts(config: &mut SupervisorConfig) {
 /// loopback exec-server and stops switching the two tool features off. Threads
 /// still select the environment themselves (ADR 0049).
 fn exec_environment(config: &mut SupervisorConfig, exec: &CodexExec) -> Result<(), Error> {
+    let environment = exec_capability(exec)?;
+    enable_shell_tools(config, environment);
+    Ok(())
+}
+
+pub(crate) fn exec_capability(exec: &CodexExec) -> Result<ExecEnvironment, Error> {
     let token = std::fs::read_to_string(&exec.token_file).map_err(|_| Error::CodexExecToken)?;
     let token = token.trim();
     if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::CodexExecToken);
     }
-    lift_shell_switches(config, exec, token);
-    Ok(())
+    Ok(exec_registration(exec, token))
 }
 
 /// What the core does with a valid token: register the exec role's
 /// environment and stop switching the shell features off.
 pub(super) fn lift_shell_switches(config: &mut SupervisorConfig, exec: &CodexExec, token: &str) {
+    enable_shell_tools(config, exec_registration(exec, token));
+}
+
+fn exec_registration(exec: &CodexExec, token: &str) -> ExecEnvironment {
+    ExecEnvironment {
+        url: format!("ws://{}", exec.listen),
+        bearer: Secret::new(token.to_owned()),
+    }
+}
+
+fn enable_shell_tools(config: &mut SupervisorConfig, environment: ExecEnvironment) {
     config
         .config_overrides
         .retain(|(key, _)| !matches!(key.as_str(), "features.shell_tool" | "features.unified_exec"));
-    config.exec_environment = Some(ExecEnvironment {
-        url: format!("ws://{}", exec.listen),
-        bearer: Secret::new(token.to_owned()),
-    });
+    config.exec_environment = Some(environment);
 }
 
 fn supervisor_config(home: PathBuf, mode: LiveMode, credential_source: Option<&Path>) -> SupervisorConfig {

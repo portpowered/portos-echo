@@ -93,6 +93,7 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
         "cancel_wake",
         "start_loop",
         "stop_loop",
+        "watch",
     ]);
     bridge.codex.speak("Hello.");
     await bridge.satellite.received("audio-stop");

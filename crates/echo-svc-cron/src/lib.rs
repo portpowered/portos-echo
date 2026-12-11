@@ -3,11 +3,13 @@ mod cron_expr;
 mod entry;
 mod reminders;
 mod store;
+mod watch;
 
 pub use cron_expr::CronExpr;
 pub use echo_core_api::WakeId;
-pub use entry::{Arm, ArmedBy, Due, Entry, EntryEdit, EntryView, Kind, Missed, Scope, WatchSpec};
+pub use entry::{Arm, ArmedBy, Due, Entry, EntryEdit, EntryView, Kind, Missed, Scope};
 pub use store::{FileStore, Store, StoreError};
+pub use watch::{FileChange, PortosTarget, WatchSpec};
 
 use entry::Armed;
 use jiff::Timestamp;
@@ -109,6 +111,10 @@ impl<S: Store> Cron<S> {
     pub fn arm_with(&mut self, entry: Entry, now: Timestamp, arm: Arm) -> Result<(WakeId, Timestamp), CronError> {
         self.check_loaded()?;
         let next = entry.kind.next_after(now, self.limits.min_period)?;
+        self.arm_at(entry, next, arm)
+    }
+
+    fn arm_at(&mut self, entry: Entry, next: Timestamp, arm: Arm) -> Result<(WakeId, Timestamp), CronError> {
         let scope = entry.scope;
         let limit = match scope {
             Scope::Durable => self.limits.max_durable,

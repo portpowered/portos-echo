@@ -11,19 +11,21 @@ async fn session_end_stops_loops() {
     for explicit in [true, false] {
         let stops = with_loop_fixture(async |_, timers, voice, run, inbox| {
             let id = voice.state.borrow().active.as_ref().unwrap().id.clone();
-            let call = |name, args| {
+            let call = async |name, args| {
                 timers
                     .runner_tool(name, &args, Some(run.token()))
+                    .await
                     .unwrap()
                     .unwrap()
                     .content
             };
-            let timer = call("set_timer", json!({"label":"Durable fixture","in_seconds":120}));
+            let timer = call("set_timer", json!({"label":"Durable fixture","in_seconds":120})).await;
             for id in ["w_2", "w_3"] {
                 let result = call(
                     "start_loop",
                     json!({"label":"Fixture","every_seconds":5,"prompt":"Tick"}),
-                );
+                )
+                .await;
                 assert_eq!(result["id"], id);
             }
             advance(Duration::from_secs(5)).await;
@@ -50,6 +52,7 @@ async fn session_end_stops_loops() {
             assert!(replacement.take().is_none());
             let listed: Value = timers
                 .runner_tool("list_wakes", &json!({}), None)
+                .await
                 .unwrap()
                 .unwrap()
                 .content;
