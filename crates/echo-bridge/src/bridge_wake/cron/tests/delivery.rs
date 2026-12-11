@@ -25,7 +25,7 @@ impl TestTimer {
         let timers = fixture(&trace, private.path());
         let voice = Voice::default();
         voice.observe(&ServeNotice::Ready).unwrap();
-        let (_lease, receiver) = watch::channel(());
+        let (lease, receiver) = watch::channel(());
         let inbox = WakeInbox::new(voice.clone(), receiver, Some(&trace));
         assert_eq!(
             runner(
@@ -41,7 +41,7 @@ impl TestTimer {
             timers,
             voice,
             inbox,
-            _lease,
+            _lease: lease,
             trace,
             private,
         }
@@ -112,7 +112,7 @@ async fn timer_retries_from_each_failure_and_drops_once_after_store_recovers() {
         };
         let ((), restore) = tokio::join!(test.timers.deliver(&test.inbox, claim), start);
         if let Some(restore) = restore {
-            assert!(test.rows("wake.dropped").is_empty());
+            assert_eq!(test.rows("wake.dropped"), Vec::<Value>::new());
             restore();
             advance(Duration::from_secs(1)).await;
             test.empty();
@@ -141,8 +141,8 @@ async fn timer_retries_from_each_failure_and_drops_once_after_store_recovers() {
         json!([dropped[0]["origin"], dropped[0]["reason"]]),
         json!(["timer", "start_failed"])
     );
-    assert!(test.rows("wake.delivered").is_empty());
-    assert!(entries(&test.saved()).is_empty());
+    assert_eq!(test.rows("wake.delivered"), Vec::<Value>::new());
+    assert_eq!(entries(&test.saved()), Vec::<Value>::new());
     let writes = test.rows("wake.store_failed");
     assert_eq!(writes.len(), 2);
     assert_eq!(
@@ -182,12 +182,12 @@ async fn in_flight_timer_restarts_once_within_grace_and_is_missed_at_cutoff() {
                 )));
             };
             tokio::join!(test.timers.deliver(&test.inbox, claim), admit);
-            assert!(test.rows("wake.missed").is_empty());
+            assert_eq!(test.rows("wake.missed"), Vec::<Value>::new());
         }
         test.empty();
         test.empty();
-        assert!(entries(&test.saved()).is_empty());
-        assert!(test.rows("wake.start_failed").is_empty());
+        assert_eq!(entries(&test.saved()), Vec::<Value>::new());
+        assert_eq!(test.rows("wake.start_failed"), Vec::<Value>::new());
     }
 }
 
@@ -220,7 +220,7 @@ async fn cancelling_a_timer_retry_does_not_retry_a_failed_portos_wake() {
     assert_eq!(cancelled.content, json!({"id":"w_1","cancelled":true}));
     advance(Duration::from_secs(120)).await;
     test.empty();
-    assert!(entries(&test.saved()).is_empty());
+    assert_eq!(entries(&test.saved()), Vec::<Value>::new());
     assert_eq!(test.rows("wake.start_failed").len(), 1);
     let dropped = test.rows("wake.dropped");
     assert_eq!(dropped.len(), 1);
@@ -238,8 +238,8 @@ async fn a_denied_timer_wake_records_one_private_safe_drop() {
     test.timers.deliver(&test.inbox, test.claim(1)).await;
     advance(Duration::from_secs(120)).await;
     test.empty();
-    assert!(entries(&test.saved()).is_empty());
-    assert!(test.rows("wake.start_failed").is_empty());
+    assert_eq!(entries(&test.saved()), Vec::<Value>::new());
+    assert_eq!(test.rows("wake.start_failed"), Vec::<Value>::new());
     let dropped = test.rows("wake.dropped");
     assert_eq!(dropped.len(), 1);
     assert_eq!(
