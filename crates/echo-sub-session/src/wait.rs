@@ -18,7 +18,7 @@ impl crate::State {
         match self.parked {
             Some((owner, _)) => owner == session && self.run.is_none(),
             None => self.run.as_ref().is_some_and(|run| {
-                run.handle == session
+                run.handle != session
                     && !run.ending()
                     && !run.closing()
                     && run.loop_hold.is_none()
