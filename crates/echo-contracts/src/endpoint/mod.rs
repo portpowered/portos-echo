@@ -122,6 +122,7 @@ pub enum Reply {
     Surface(Box<screen::Surface>),
     /// The `get-components` answer, boxed to keep a refusal small.
     Components(Box<screen::Components>),
+    Reminders(Box<reminders::Reply>),
     Error(ErrorReply),
 }
 

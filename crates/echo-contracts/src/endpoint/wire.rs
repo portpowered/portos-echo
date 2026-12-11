@@ -9,7 +9,8 @@
 
 use super::{
     AssistantReport, CAPABILITY_PREFIX, Reply, Report, SnapshotReply, SpeakerReport, VERSION,
-    capability::{ASSISTANT_SESSION, RouteInterface, SNAPSHOT, SPEAKER},
+    capability::{ASSISTANT_SESSION, REMINDERS_PROVIDER, RouteInterface, SNAPSHOT, SPEAKER},
+    reminders,
     screen::{ExpressionState, FACIAL_EXPRESSION, GENERATIVE_UI},
 };
 use serde::Serialize;
@@ -36,7 +37,7 @@ pub const MAX_DECLARATION_BYTES: usize = 65_536;
 /// Port OS rejects a dispatch error without a non-empty `message` as an
 /// invalid provider response, so every code carries a fixed one; it never
 /// holds user content. A code missing here is reported as [`UNKNOWN_ERROR`].
-pub const ERRORS: [(&str, &str, &str, &str); 12] = [
+pub const ERRORS: [(&str, &str, &str, &str); 13] = [
     (
         "BUSY",
         "ENDPOINT_BUSY",
@@ -78,6 +79,12 @@ pub const ERRORS: [(&str, &str, &str, &str); 12] = [
         "INVALID_VALUE",
         "REQUEST_INVALID",
         "The command body is invalid; fix the request.",
+    ),
+    (
+        "STALE_REVISION",
+        "INVALID_VALUE",
+        "REQUEST_INVALID",
+        "The reminder has changed. Refresh it and retry.",
     ),
     (
         "NOT_FOUND",
@@ -204,6 +211,10 @@ fn reply_message(route: &str, token: Option<&str>, reply: &Reply, sampled: Optio
         Reply::EndSession(end) => (ASSISTANT_SESSION, "end-session-response", json!(end)),
         Reply::Surface(surface) => (GENERATIVE_UI, "get-surface-response", json!(surface)),
         Reply::Components(components) => (GENERATIVE_UI, "get-components-response", json!(components)),
+        Reply::Reminders(reply) => {
+            let (name, payload) = reminder_message(reply);
+            (REMINDERS_PROVIDER, name, payload)
+        }
         Reply::Error(error) => {
             let (kind, family, fixed) = dispatch(error.code);
             let message = error.message().unwrap_or_else(|| fixed.into());
@@ -212,6 +223,17 @@ fn reply_message(route: &str, token: Option<&str>, reply: &Reply, sampled: Optio
         }
     };
     Message::new(route, interface, name, token, payload)
+}
+
+fn reminder_message(reply: &reminders::Reply) -> (&'static str, Value) {
+    use reminders::Reply;
+
+    match reply {
+        Reply::List(payload) => (reminders::LIST_REMINDERS_RESPONSE, json!(payload)),
+        Reply::Created(payload) => (reminders::CREATE_REMINDER_RESPONSE, json!(payload)),
+        Reply::Updated(payload) => (reminders::UPDATE_REMINDER_RESPONSE, json!(payload)),
+        Reply::Deleted(payload) => (reminders::DELETE_REMINDER_RESPONSE, json!(payload)),
+    }
 }
 
 /// A reason code's dispatch error `(type, family, message)`.

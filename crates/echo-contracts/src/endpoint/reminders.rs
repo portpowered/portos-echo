@@ -13,6 +13,15 @@ pub const UPDATE_REMINDER_RESPONSE: &str = "update-reminder-response";
 pub const DELETE_REMINDER: &str = "delete-reminder";
 pub const DELETE_REMINDER_RESPONSE: &str = "delete-reminder-response";
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reply {
+    List(ListRemindersResponse),
+    Created(CreateReminderResponse),
+    Updated(UpdateReminderResponse),
+    Deleted(DeleteReminderResponse),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateReminder {
