@@ -1,4 +1,7 @@
 //! T3: the paired gateway and Wyoming adapter drive the shared voice service.
+#[path = "voice_tests/wake.rs"]
+mod bridge_wake;
+
 pub(super) use super::command_tests::message;
 use super::{
     command_tests::{command, receipts, send},

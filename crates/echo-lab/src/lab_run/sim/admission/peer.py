@@ -187,8 +187,15 @@ def issue(name, request, body):
 
 def control(value):
     with CONDITION:
-        action = value["action"]
-        if action == "ready":
+        action = value.get("action")
+        if "remote_start" in value:
+            wake = value["remote_start"]
+            body = {"listen": False, "reason": "wake fixture", "initialText": wake["text"]}
+            if "context" in wake:
+                body["context"] = wake["context"]
+            issue("start-session", "admission-start", body)
+            emit("gateway.remote_sent")
+        elif action == "ready":
             CONDITION.wait_for(ready)
             emit("gateway.ready")
         elif action == "start":
@@ -208,6 +215,9 @@ def control(value):
                                (observed("end-session-response") and observed("session-ended") and ENDS > 0))
             emit("gateway.ended", reports=final_replies(), ended=observed("session-ended"),
                  pipelines=PIPELINES, ends=ENDS, open_runs=OPEN)
+        elif action == "wake_ended":
+            CONDITION.wait_for(lambda: observed("session-ended"))
+            emit("gateway.wake_ended", reports=final_replies(), ended=observed("session-ended"))
 
 
 def final_replies():
