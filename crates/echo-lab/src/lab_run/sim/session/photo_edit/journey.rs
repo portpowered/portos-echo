@@ -242,16 +242,15 @@ async fn paired_screen(world: &mut World, page: &mut screen::Page, expected: &[u
 pub(super) fn configure(root: &Path, origin: &str, fixture: &Value) -> Result<(), String> {
     let codex = root.join("home");
     let private;
-    let agent = match fixture["agent_home"].as_str() {
-        Some(path) => Path::new(path),
-        None => {
-            private = root.join("agent-home");
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&private)
-                .map_err(|_| "photo edit: cannot create agent home")?;
-            &private
-        }
+    let agent = if let Some(path) = fixture["agent_home"].as_str() {
+        Path::new(path)
+    } else {
+        private = root.join("agent-home");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&private)
+            .map_err(|_| "photo edit: cannot create agent home")?;
+        &private
     };
     let mut settings = SupervisorConfig::new(codex.clone());
     settings.home_mode = HomeMode::Chatgpt;

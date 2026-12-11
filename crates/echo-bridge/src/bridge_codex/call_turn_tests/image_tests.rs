@@ -98,6 +98,12 @@ async fn unusable_image_completions_publish_nothing() {
     missing["savedPath"] = Value::Null;
     let mut absent = item.clone();
     absent["savedPath"] = json!(root.path().join("codex/absent.png"));
+    let empty_path = root.path().join("codex/empty.png");
+    std::fs::File::create(&empty_path).unwrap();
+    let mut empty = item.clone();
+    empty["savedPath"] = json!(empty_path);
+    let images = root.path().join("media/images");
+    std::fs::create_dir_all(&images).unwrap();
     let stale = item.clone();
     let foreign = item.clone();
     item["type"] = json!("webSearch");
@@ -107,6 +113,7 @@ async fn unusable_image_completions_publish_nothing() {
             ("thread-1", "turn-1", failed),
             ("thread-1", "turn-1", missing),
             ("thread-1", "turn-1", absent),
+            ("thread-1", "turn-1", empty),
             ("thread-1", "turn-previous", stale),
             ("foreign", "turn-1", foreign),
             ("thread-1", "turn-1", item),
@@ -114,11 +121,11 @@ async fn unusable_image_completions_publish_nothing() {
         None,
     ))
     .await;
-    assert!(!root.path().join("media/images").exists());
-    assert_eq!(receipts(root.path()), [json!(["image", "refused"])]);
+    assert_eq!(std::fs::read_dir(images).unwrap().count(), 0);
+    assert_eq!(receipts(root.path()), vec![json!(["image", "refused"]); 2]);
     writeln!(
         std::io::stdout(),
-        "U11 unusable: failed, missing, stale, foreign, non-image and ended turn publish=0 notes=0"
+        "U11 unusable: empty=refused; failed, missing, stale, foreign, non-image and ended turn publish=0 notes=0"
     )
     .unwrap();
 }

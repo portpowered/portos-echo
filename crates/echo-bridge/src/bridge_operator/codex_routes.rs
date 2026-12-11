@@ -1,6 +1,6 @@
 //! Explicit local-fake routing, admitted before the embedded generation starts.
 use crate::{Error, bridge_input::lab_origin};
-use echo_codex::codex_supervisor::{HomeMode, SupervisorConfig};
+use echo_codex::codex_supervisor::SupervisorConfig;
 use serde_json::json;
 
 /// Validated numeric loopback origins. Payloads are never diagnostics.
@@ -30,14 +30,14 @@ impl LocalRoutes {
     }
 
     pub(super) fn configure(&self, config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
-        let mut model = json!({"name":"local", "base_url":format!("{}/v1", self.model),
-            "wire_api":"responses", "requires_openai_auth":true, "supports_standalone_web_search":true});
-        if config.home_mode != HomeMode::Chatgpt {
-            model["experimental_bearer_token"] = "dummy-local-only".into();
-        }
         let values = [
             ("model_provider", json!("local")),
-            ("model_providers.local", model),
+            (
+                "model_providers.local",
+                json!({"name":"local", "base_url":format!("{}/v1", self.model),
+                "wire_api":"responses", "requires_openai_auth":true, "supports_standalone_web_search":true,
+                "experimental_bearer_token":"dummy-local-only"}),
+            ),
             (
                 "experimental_realtime_webrtc_call_base_url",
                 json!(format!("{}/backend-api/codex", self.live)),

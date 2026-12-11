@@ -82,7 +82,7 @@ impl MediaFiles {
         let dir = self.directory("images", true)?;
         let mut stage = Staged::new(&dir)?;
         let copied = io::copy(&mut source.take(CAPACITY + 1), &mut stage.file)?;
-        if copied > CAPACITY {
+        if copied == 0 || copied > CAPACITY {
             return Err(io::ErrorKind::InvalidData.into());
         }
         stage
