@@ -480,3 +480,34 @@ async fn watch_does_not_retry_after_full_inbox() {
     .await;
     assert_eq!(*fake.reads.lock().unwrap(), ["task_1"]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn presence_looking_refused_without_head_model() {
+    fixture_run(async |_, timers, _, port, _| {
+        for state in ["looking", "present"] {
+            let condition = json!({"source":"presence","state":state});
+            let watch = arm(&timers, &port, &condition, 120).await;
+            let looping = tool(
+                &timers,
+                &port,
+                "start_loop",
+                &json!({
+                    "label":"Wait","every_seconds":5,"prompt":"Check.","until":condition
+                }),
+            )
+            .await;
+            for result in [watch, looping] {
+                assert_eq!(result["error"], "unavailable");
+                assert_eq!(
+                    result["reason"],
+                    "The camera can check arrived and left with motion detection."
+                );
+            }
+        }
+        assert_eq!(
+            tool(&timers, &port, "list_wakes", &json!({})).await,
+            json!({"wakes":[]})
+        );
+    })
+    .await;
+}
