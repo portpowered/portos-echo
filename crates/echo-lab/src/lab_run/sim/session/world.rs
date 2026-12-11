@@ -80,7 +80,8 @@ impl World {
             configure_run(root, max, self.wait_for_long_answer)?;
         }
         self.provider = Some(provider);
-        self.bridge = Some(Process::start_bridge(&mut command, false)?);
+        // Observed: a bridge that exits early names its fixed stderr category.
+        self.bridge = Some(Process::start_bridge(&mut command, true)?);
         self.bridge
             .as_mut()
             .ok_or("session: missing bridge")?
@@ -336,7 +337,9 @@ impl World {
 
     async fn close_bridge(&mut self, failures: &mut Vec<String>) {
         if let Some(mut bridge) = self.bridge.take() {
-            failures.extend(bridge.close().await.err());
+            if let Err(error) = bridge.close().await {
+                failures.push(format!("{error}; {}", bridge.exit_summary()));
+            }
             failures.extend(self.read_trace().and_then(|()| self.trace.finish()).err());
             failures.extend(self.retain_trace().err());
             for record in self.trace.records.iter().filter(|r| r["event"] == "bridge.error") {

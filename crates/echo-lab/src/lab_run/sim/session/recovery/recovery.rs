@@ -49,6 +49,7 @@ impl World {
         };
         self.cross_cutoff(cutoff, milliseconds).await?;
         self.verify_stalled_end(cutoff)?;
+        self.device_ended().await?;
         // Release the old HTTP response after its call generation is closed.
         // The next wake uses a distinct negotiation on the same device link.
         self.provider()?.control(Control::ReleaseGoodbye).await?;
@@ -77,6 +78,26 @@ impl World {
             return Err(format!("session: stalled run did not expire at {cutoff} ms: {ended}"));
         }
         Ok(())
+    }
+
+    /// The bridge reports `bridge.ready` once it has written the expired run's
+    /// last frames (hassmic-flush, two hassmic-end, then the run's error), but
+    /// they still cross the guarded proxy and the peer's socket. Wake again
+    /// only after the device has read the error, the last of them: a wake sent
+    /// between the two ends lets the second close the new run on the wire, so
+    /// the new reply arrives outside any run and the device drops the link.
+    async fn device_ended(&self) -> Result<(), String> {
+        let mut observed = self
+            .satellite
+            .as_ref()
+            .ok_or("session: missing satellite")?
+            .observed
+            .clone();
+        observed
+            .wait_for(|timing| timing.run_errors() == 1)
+            .await
+            .map(|_| ())
+            .map_err(|_| "session: device closed before it read the expired run's end".into())
     }
 
     async fn cross_cutoff(&mut self, cutoff: u64, milliseconds: u64) -> Result<(), String> {
