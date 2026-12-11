@@ -1,9 +1,11 @@
 // Our catalog, `urn:portos:echo:a2ui:catalog:v1` (design 2026-12-02-a2ui-screen.md,
-// section 4.2): `Gallery`, `WebVideo` and `Map`, drawn by our Lit elements. The
+// section 4.2): `Gallery`, `WebVideo`, `Map` and `CameraStream`, drawn by our
+// Lit elements. The
 // schemas mirror the contract's `a2ui::echo` types; web_core checks every
 // component against them, so a stray key or an unknown component is refused
 // with the component named.
 import { Catalog, type ComponentApi } from "@a2ui/web_core";
+import { EchoCameraStream } from "./camera/stream";
 import { EchoGallery } from "./gallery";
 import { EchoMap } from "./map";
 import { EchoWebVideo } from "./webvideo";
@@ -103,6 +105,15 @@ const DOCUMENT = {
             },
             [],
         ),
+        // `endpoint` is a Port OS endpoint reference; the bridge checks it.
+        CameraStream: component(
+            "CameraStream",
+            {
+                endpoint: string,
+                label: { $ref: "common_types.json#/$defs/DynamicString" },
+            },
+            ["endpoint"],
+        ),
     },
     functions: {},
 };
@@ -118,6 +129,7 @@ const ELEMENTS: Record<string, { tagName: string } & CustomElementConstructor> =
         Gallery: EchoGallery,
         WebVideo: EchoWebVideo,
         Map: EchoMap,
+        CameraStream: EchoCameraStream,
     };
 
 /** Our catalog with its elements, for the page's message processor. */

@@ -3,7 +3,7 @@
 
 use super::basic::IconName;
 use super::component::{Catalog, Component, Kind};
-use super::echo::{FUNCTIONS as ECHO_FUNCTIONS, GALLERY_MAX_IMAGES};
+use super::echo::{CAMERA_ENDPOINT_MAX, FUNCTIONS as ECHO_FUNCTIONS, GALLERY_MAX_IMAGES};
 use super::messages::ServerMessage;
 use super::page::{PLACEMENT, PREFIX as PAGE_PREFIX, Placement};
 use super::values::{Action, Dynamic, DynamicString};
@@ -307,6 +307,21 @@ fn fields(id: &str, kind: &Kind) -> Result<(), Invalid> {
                 Ok(())
             } else {
                 refuse(Code::Value, id, "a videoId is 1 to 32 of A-Z a-z 0-9 - _")
+            }
+        }
+        Kind::CameraStream(camera) => {
+            let endpoint = camera.endpoint.as_str();
+            let valid = (1..=CAMERA_ENDPOINT_MAX).contains(&endpoint.len())
+                && !endpoint.chars().any(|c| c.is_whitespace() || c.is_control())
+                && !endpoint.to_ascii_lowercase().starts_with("http");
+            if valid {
+                Ok(())
+            } else {
+                refuse(
+                    Code::Value,
+                    id,
+                    "an endpoint is a Port OS endpoint reference: 1 to 256 chars, no spaces, not a URL",
+                )
             }
         }
         _ => Ok(()),

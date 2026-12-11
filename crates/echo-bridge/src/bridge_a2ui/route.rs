@@ -205,12 +205,18 @@ impl CallInbox {
         self.a2ui.start(action);
     }
 
-    /// What the screen shows now, while a page that draws A2UI is attached.
+    /// What the screen shows now, while a page that draws A2UI is attached,
+    /// with the voice's note while it shows a camera's live view.
     pub(crate) async fn screen_now(&self) -> Option<String> {
         if !self.a2ui.attached().await {
             return None;
         }
-        Some(self.a2ui.screen_now().await)
+        let now = self.a2ui.screen_now().await;
+        // A live camera view: a question about what it sees goes to the runner.
+        Some(match self.a2ui.camera_shown().await {
+            Some(camera) => format!("{now}. {}", super::camera_stream::voice_note(&camera).trim_end_matches('.')),
+            None => now,
+        })
     }
 }
 

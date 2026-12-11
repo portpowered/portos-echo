@@ -57,7 +57,7 @@ fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> 
     }
     let names: BTreeSet<_> = NAMES.iter().map(|(name, _)| *name).collect();
     assert_eq!(seen, names);
-    assert_eq!(names.len(), 23);
+    assert_eq!(names.len(), 24);
     Ok(())
 }
 
@@ -319,6 +319,42 @@ fn send_checks_name_what_they_refuse() {
     let video =
         json!([{"id": "v", "component": "WebVideo", "@catalogId": echo, "provider": "youtube", "videoId": "a/b"}]);
     assert_eq!(code(&create(&video), MAP), Some((Code::Value, "v".into())));
+}
+
+fn camera(endpoint: &str) -> ServerMessage {
+    create(
+        &json!([{"id": "cam", "component": "CameraStream", "@catalogId": a2ui::ECHO_CATALOG_ID,
+        "endpoint": endpoint, "label": {"@path": "/label"}}]),
+    )
+}
+
+#[test]
+fn camera_stream_in_names() {
+    assert_eq!(NAMES.len(), 24);
+    assert_eq!(NAMES.last(), Some(&("CameraStream", a2ui::Catalog::Echo)));
+}
+
+#[test]
+fn camera_stream_accepts_endpoint_ref() {
+    assert_eq!(code(&camera("me/ep/AAAAAAAAAAAAAAAAAAAAAA"), MAP), None);
+    assert_eq!(code(&camera(&"e".repeat(256)), MAP), None);
+}
+
+#[test]
+fn camera_stream_refuses_bad_endpoint() {
+    for endpoint in ["", "me/ep/A A", "me/ep/A\u{7}", "https://x", "HTTP:x", &"e".repeat(257)] {
+        assert_eq!(
+            code(&camera(endpoint), MAP),
+            Some((Code::Value, "cam".into())),
+            "{endpoint:?}"
+        );
+    }
+    let basic = json!([{"id": "cam", "component": "CameraStream", "endpoint": "me/ep/A"}]);
+    assert_eq!(code(&create(&basic), MAP), Some((Code::WrongCatalog, "cam".into())));
+    refused::<Component>(
+        json!({"id": "cam", "component": "CameraStream", "endpoint": "me/ep/A", "url": "x"}),
+        &["`cam` (CameraStream)", "unknown field `url`"],
+    );
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Authenticated, bounded loopback screen transport. LAN exposure requires W3 TLS.
 mod camera;
+mod camera_stream;
 #[path = "caption/screen_caption.rs"]
 mod caption;
 mod emotes;
@@ -19,6 +20,7 @@ pub use camera::{
     Link as CameraLink, Refused as CameraRefused, Sample as CameraSample, StreamFrame as CameraFrame,
     StreamRequest as CameraStreamRequest,
 };
+pub use camera_stream::{Bytes, CameraStreams, IceServer, StreamAnswer, StreamConfig, StreamError, StreamFuture};
 pub use caption::{CaptionSender, CaptionSent};
 pub use emotes::{
     BUILTIN_NAMES as BUILTIN_EMOTES, Emote, EmoteArt, EmoteChanges, EmoteLibrary, Found as EmoteFound,
@@ -316,6 +318,23 @@ pub async fn serve_with_wifi(
     enable_camera: bool,
     wifi: Option<WifiRelay>,
 ) -> Result<ScreenServer, ScreenServerError> {
+    serve_with_camera_streams(bind, pairing_token, states, settings, enable_camera, wifi, None).await
+}
+
+/// Start the screen; with `camera_streams`, the page's `/camera-stream/...`
+/// routes answer through it, and without, they answer 404.
+///
+/// # Errors
+/// Returns the same fixed input/bind diagnostics as `serve`.
+pub async fn serve_with_camera_streams(
+    bind: SocketAddr,
+    pairing_token: Secret<String>,
+    states: mpsc::Receiver<UiState>,
+    settings: Option<mpsc::Sender<SettingsRequest>>,
+    enable_camera: bool,
+    wifi: Option<WifiRelay>,
+    camera_streams: Option<Arc<dyn CameraStreams>>,
+) -> Result<ScreenServer, ScreenServerError> {
     if !bind.ip().is_loopback() {
         return Err(ScreenServerError::InvalidBind);
     }
@@ -349,6 +368,7 @@ pub async fn serve_with_wifi(
         settings,
         packs: pack_files.clone(),
         camera: camera.clone(),
+        camera_streams,
         wifi,
         emotes: emotes.clone(),
     });

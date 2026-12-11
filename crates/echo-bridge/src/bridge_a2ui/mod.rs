@@ -4,6 +4,7 @@
 //! page's agent actions to a model, and closes an untouched surface. Traces
 //! carry ids, component names, counts, catalog ids, action names and error
 //! codes; never data model values, URLs, text or coordinates.
+mod camera_stream;
 mod maps;
 mod page;
 mod route;
@@ -12,6 +13,7 @@ mod store;
 mod tools;
 mod validate;
 
+pub(crate) use camera_stream::Streams as CameraStreams;
 pub(crate) use route::{Action, CallInbox};
 pub(crate) use skill::ScreenSkill;
 pub(crate) use tools::{CLOSE, NAMES, RENDER};
@@ -22,7 +24,7 @@ use echo_screen_contract::a2ui::{ClientMessage, DeleteSurface, ServerMessage};
 use echo_screen_server::A2uiSender;
 use serde_json::{Value, json};
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 use tokio::{
@@ -50,6 +52,8 @@ struct Inner {
     maps: Mutex<Option<Arc<maps::Maps>>>,
     /// URLs from connection results this runner turn: never shown as pictures.
     seen: Seen,
+    /// The page's camera streams, while the screen serves them.
+    camera: OnceLock<Arc<camera_stream::Streams>>,
 }
 
 /// The open surface, for a read-back (`generative-ui/get-surface`).
@@ -104,6 +108,7 @@ impl A2ui {
                 routes: Mutex::new(route::Routes::default()),
                 maps: Mutex::new(None),
                 seen: Seen::default(),
+                camera: OnceLock::new(),
             }),
         }
     }
@@ -179,6 +184,7 @@ impl A2ui {
     async fn send(&self, store: &store::Store, message: &ServerMessage) {
         let replay = store.replay();
         self.inner.open.store(store.open().is_some(), Ordering::Relaxed);
+        self.camera_follow(store, None);
         let _ = self.inner.sender.send(message, &replay).await;
         self.trace(
             "a2ui.sent",
@@ -221,6 +227,7 @@ impl A2ui {
             surface_id: open.clone(),
         });
         store.apply(&message);
+        self.camera_follow(store, Some(matches!(reason, Reason::Replaced)));
         self.trace(
             "a2ui.surface",
             json!({ "op": "deleted", "surface_id": open, "reason": reason.as_str() }),

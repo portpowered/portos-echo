@@ -281,6 +281,9 @@ impl Tools {
         });
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
+        if let Some(a2ui) = &self.a2ui {
+            a2ui.attach_portos(config, self.grant(), self.portos_permissions.clone());
+        }
         self.faces = emotion::Faces::offered(screen, trace).map(|faces| faces.voiced(config.live.protocol));
         self.connections = connections::Offer::open(config, screen, trace);
         self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());

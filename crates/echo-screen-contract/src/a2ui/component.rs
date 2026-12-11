@@ -1,4 +1,4 @@
-//! One component of a surface: its envelope fields and one of the
+//! One component of a surface: its envelope fields and one of the 24
 //! components the two catalogs define. A name outside both is refused, with the
 //! component's id in the diagnostic.
 
@@ -6,7 +6,7 @@ use super::basic::{
     AudioPlayer, Button, Card, CheckBox, ChoicePicker, DateTimeInput, Divider, Flex, Icon, Image, List, Modal, Slider,
     Tabs, Text, TextField, Video,
 };
-use super::echo::{CameraView, Gallery, Map, Timer, WebVideo};
+use super::echo::{CameraStream, CameraView, Gallery, Map, Timer, WebVideo};
 use super::values::{COMMON_FIELDS, Common};
 use serde::de::{DeserializeOwned, Error as _};
 use serde::ser::{Error as _, SerializeMap};
@@ -73,6 +73,7 @@ kinds! {
     WebVideo(WebVideo) = Echo,
     Timer(Timer) = Echo,
     CameraView(CameraView) = Echo,
+    CameraStream(CameraStream) = Echo,
 }
 
 fn parse<T: DeserializeOwned>(fields: Value) -> Result<T, serde_json::Error> {

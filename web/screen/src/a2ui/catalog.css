@@ -152,3 +152,66 @@ echo-map {
     font-weight: 600;
     line-height: 1.4;
 }
+
+/* CameraStream: a card part, not the whole screen. A 16:9 live view across
+   the card, with the camera's label and the stream's state on one row under
+   it. On a short screen the tile gives up height first (the picture is then
+   letterboxed), so the card still fits its side slot at 960x600. */
+echo-camera-stream {
+    display: block;
+    width: 100%;
+}
+.echo-camera {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+}
+.echo-camera-tile {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: calc(100vh - 340px);
+    overflow: hidden;
+    border-radius: 12px;
+    background: #05070b;
+}
+.echo-camera-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.echo-camera-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 16px;
+    line-height: 1.3;
+}
+.echo-camera-text p {
+    margin: 0;
+    line-height: 1.3;
+    white-space: normal;
+}
+.echo-camera-label {
+    min-width: 0;
+    font-size: var(--a2ui-font-size);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.echo-camera-state {
+    color: var(--a2ui-text-caption-color);
+    font-size: var(--a2ui-font-size-s);
+}
+.echo-camera[data-phase="live"] .echo-camera-state::before {
+    content: "";
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    margin-inline-end: 8px;
+    border-radius: 50%;
+    background: #e5484d;
+}

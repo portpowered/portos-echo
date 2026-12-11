@@ -32,6 +32,7 @@ import "./a2ui/text.mjs";
 import "./a2ui/clock.mjs";
 import "./a2ui/side.mjs";
 import "./a2ui/images.mjs";
+import "./a2ui/camera.mjs";
 
 // A heading is its state's name as a label: "link_code" reads "Link code".
 const label = (words) => words[0].toUpperCase() + words.slice(1);

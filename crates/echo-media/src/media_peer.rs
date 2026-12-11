@@ -361,7 +361,7 @@ impl Drop for Peer {
     }
 }
 
-fn settings(config: &PeerConfig) -> webrtc::peer_connection::SettingEngine {
+pub(crate) fn settings(config: &PeerConfig) -> webrtc::peer_connection::SettingEngine {
     use rtc::ice::mdns::MulticastDnsMode;
 
     // Explicit loopback transports cannot need remote .local resolution. Avoid

@@ -431,6 +431,7 @@ fn state(shelf: Shelf) -> crate::screen_http::HttpState {
         emotes: shelf,
         packs: Arc::default(),
         camera: None,
+        camera_streams: None,
     }
 }
 

@@ -20,7 +20,7 @@ pub(super) const END_HOLD: Duration = Duration::from_secs(5);
 /// it first played.
 pub(super) const MEDIA_CAP: Duration = Duration::from_mins(30);
 /// The surface's main component is the first of these it holds.
-const MAIN: [&str; 5] = ["WebVideo", "Video", "AudioPlayer", "Gallery", "Map"];
+const MAIN: [&str; 6] = ["CameraStream", "WebVideo", "Video", "AudioPlayer", "Gallery", "Map"];
 const PLAYS: [&str; 3] = ["WebVideo", "Video", "AudioPlayer"];
 
 /// What the surface's media does, from the page's reports and the voice's controls.
@@ -132,8 +132,8 @@ impl Surface {
             .map(|component| component.kind.name())
     }
 
-    /// The surface's main component: `WebVideo`, `Video`, `AudioPlayer`,
-    /// `Gallery` or `Map`, in that order, when it holds one.
+    /// The surface's main component: `CameraStream`, `WebVideo`, `Video`,
+    /// `AudioPlayer`, `Gallery` or `Map`, in that order, when it holds one.
     pub(super) fn kind(&self) -> Option<&'static str> {
         MAIN.into_iter().find(|main| self.holds(&[main]))
     }
