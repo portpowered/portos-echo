@@ -3,7 +3,6 @@ import { globSync } from "node:fs";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const root = new URL("../../../", import.meta.url);
 
@@ -20,6 +19,10 @@ function finished(child) {
 
 await mkdir("test-results", { recursive: true });
 // The page tests need no binary, so they run while Cargo builds the fixtures.
+// The bridge is the development build that main's warm build cache holds: it
+// serves this commit's dist/screen.js from the checkout, so nothing recompiles.
+// Embedding the bundle (ECHO_SCREEN_BUNDLE, as release dists do) recompiled
+// echo-screen-server and echo-bridge in every run.
 const fixture = finished(
     spawn(
         "cargo",
@@ -41,16 +44,7 @@ const fixture = finished(
             "--example",
             "live_remote",
         ],
-        {
-            cwd: root,
-            stdio: "inherit",
-            env: {
-                ...process.env,
-                ECHO_SCREEN_BUNDLE: fileURLToPath(
-                    new URL("../dist/screen.js", import.meta.url),
-                ),
-            },
-        },
+        { cwd: root, stdio: "inherit" },
     ),
 );
 // Fixture preparation belongs to the suite owner. Integration tests consume
