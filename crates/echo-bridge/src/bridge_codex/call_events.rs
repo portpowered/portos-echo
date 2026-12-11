@@ -286,7 +286,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 self.phase = Phase::Closed;
                 Ok(Event::Closed)
             }
-            KnownNotification::Error(_) => Err(Error::Unavailable),
+            KnownNotification::Error(error) => {
+                // Printable and bounded for `call.start_failed`.
+                self.realtime_error = Some(error.message.chars().filter(|c| !c.is_control()).take(160).collect());
+                Err(Error::Unavailable)
+            }
             _ => Ok(Event::Other),
         }
     }
