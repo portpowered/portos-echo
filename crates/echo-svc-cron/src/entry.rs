@@ -151,6 +151,37 @@ pub(super) struct Armed {
 }
 
 impl Armed {
+    /// A delayed session poll emits the latest scheduled tick once.
+    pub(super) fn coalesce_loop(&mut self, now: Timestamp) {
+        let Kind::Every {
+            period,
+            max_fires,
+            until,
+        } = self.entry.kind
+        else {
+            return;
+        };
+        if self.entry.scope != Scope::Session || period.is_zero() {
+            return;
+        }
+        let through = until.map_or(now, |until| now.min(until));
+        if through <= self.next {
+            return;
+        }
+        let missed = through.duration_since(self.next).unsigned_abs().as_nanos() / period.as_nanos();
+        let remaining = max_fires
+            .unwrap_or(u32::MAX)
+            .saturating_sub(self.fires.saturating_add(1));
+        let skipped = u32::try_from(missed).unwrap_or(u32::MAX).min(remaining);
+        if let Some(next) = period
+            .checked_mul(skipped)
+            .and_then(|delay| self.next.checked_add(delay).ok())
+        {
+            self.next = next;
+            self.fires += skipped;
+        }
+    }
+
     fn zone(&self) -> Option<TimeZone> {
         match &self.entry.kind {
             Kind::Cron { tz, .. } => Some(tz.clone()),
@@ -187,6 +218,8 @@ pub struct Due {
     pub params: Option<Map<String, Value>>,
     pub scope: Scope,
     pub loop_id: Option<WakeId>,
+    pub tick: Option<u32>,
+    pub last_tick: bool,
     pub label: Option<String>,
     pub at: Timestamp,
     pub arm: Arm,
@@ -197,12 +230,21 @@ pub struct Due {
 
 impl Due {
     pub(super) fn from_armed(id: WakeId, armed: &Armed, fired_at: Timestamp) -> Self {
+        let (tick, last_tick) = match (&armed.entry.kind, armed.entry.scope) {
+            (Kind::Every { max_fires, .. }, Scope::Session) => {
+                let ordinal = armed.fires.saturating_add(1);
+                (Some(ordinal), *max_fires == Some(ordinal))
+            }
+            _ => (None, false),
+        };
         Self {
+            loop_id: tick.map(|_| id.clone()),
             id,
             prompt: armed.entry.prompt.clone(),
             params: armed.entry.params.clone(),
             scope: armed.entry.scope,
-            loop_id: None,
+            tick,
+            last_tick,
             label: armed.entry.label.clone(),
             at: armed.next,
             arm: armed.arm,

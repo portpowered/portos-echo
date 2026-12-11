@@ -75,7 +75,7 @@ type SessionWorld = World<
 struct State {
     world: SessionWorld,
     delegation_answer: Option<DelegationCommand>,
-    runs: Slots<()>,
+    runs: Slots<Arc<()>>,
     tools: tools::ToolSlots,
     trace_held: bool,
 }
@@ -84,6 +84,7 @@ pub(crate) struct Controller {
     state: Mutex<State>,
     pub(crate) tick_needed: Notify,
     pub(crate) timer_due: Notify,
+    loop_hold_changed: Arc<Notify>,
     witness: Option<Witness>,
     // Written under the World lock and retained for the life of the controller.
     first_violation: OnceLock<Broken>,
@@ -149,6 +150,7 @@ impl Controller {
             }),
             tick_needed: Notify::new(),
             timer_due: Notify::new(),
+            loop_hold_changed: Arc::new(Notify::new()),
             witness,
             first_violation: OnceLock::new(),
             #[cfg(test)]

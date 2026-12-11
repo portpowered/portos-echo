@@ -19,7 +19,7 @@ pub(crate) enum Settlement {
     Replaced,
 }
 
-type Receipt = Box<dyn FnOnce(Wake, Settlement) + Send>;
+pub(super) type Receipt = Box<dyn FnOnce(Wake, Settlement) + Send>;
 
 pub(crate) struct PendingWake {
     pub(crate) wake: Wake,
@@ -74,6 +74,9 @@ impl PendingWake {
     pub(crate) fn record(&mut self, event: &str, mut fields: Value) {
         if let Some(trace) = &mut self.trace {
             fields["origin"] = json!(self.wake.origin.name());
+            if let Some(id) = &self.wake.loop_id {
+                fields["id"] = json!(id.0);
+            }
             let _ = trace.record(event, self.run.as_deref(), fields);
         }
     }
@@ -82,6 +85,7 @@ impl PendingWake {
 #[derive(Default)]
 struct Queue {
     owner: Option<Arc<()>>,
+    run: Option<Arc<()>>,
     pending: VecDeque<PendingWake>,
 }
 
@@ -97,8 +101,16 @@ impl LiveWakes {
     }
 
     pub(crate) fn enqueue(&self, pending: PendingWake) -> Result<(), (WakeRefused, Box<PendingWake>)> {
+        self.enqueue_for(pending, None)
+    }
+
+    pub(crate) fn enqueue_for(
+        &self,
+        pending: PendingWake,
+        run: Option<&Arc<()>>,
+    ) -> Result<(), (WakeRefused, Box<PendingWake>)> {
         let mut queue = self.queue();
-        if queue.owner.is_none() {
+        if queue.owner.is_none() || run.is_some_and(|run| !queue.matches_run(run)) {
             return Err((WakeRefused::NoSession, Box::new(pending)));
         }
         let replaced = pending.wake.loop_id.as_ref().and_then(|id| {
@@ -123,6 +135,28 @@ impl LiveWakes {
         }
         Ok(())
     }
+
+    pub(super) fn discard_loop(&self, run: &Arc<()>, id: &super::WakeId) {
+        let mut queue = self.queue();
+        if !queue.matches_run(run) {
+            return;
+        }
+        let index = queue
+            .pending
+            .iter()
+            .position(|pending| pending.wake.loop_id.as_ref() == Some(id));
+        let removed = index.and_then(|index| queue.pending.remove(index));
+        drop(queue);
+        if let Some(pending) = removed {
+            pending.settle(Settlement::Cancelled);
+        }
+    }
+}
+
+impl Queue {
+    fn matches_run(&self, run: &Arc<()>) -> bool {
+        self.run.as_ref().is_some_and(|current| Arc::ptr_eq(current, run))
+    }
 }
 
 pub(crate) struct CallInbox {
@@ -138,12 +172,18 @@ impl CallInbox {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn bind(&mut self, open: bool) {
+        self.bind_run(open.then(|| self.owner.clone()));
+    }
+
+    pub(crate) fn bind_run(&mut self, run: Option<Arc<()>>) {
         let mut queue = self.live.queue();
-        if self.owns(&queue) == open {
+        if self.owns(&queue) == run.is_some() && run.as_ref().is_none_or(|run| queue.matches_run(run)) {
             return;
         }
-        queue.owner = open.then(|| self.owner.clone());
+        queue.owner = run.as_ref().map(|_| self.owner.clone());
+        queue.run = run;
         let retired = std::mem::take(&mut queue.pending);
         drop(queue);
         for wake in retired {
@@ -216,6 +256,6 @@ fn pending(live: &LiveWakes, owner: &Arc<()>, eligible: fn(&PendingWake) -> bool
 
 impl Drop for CallInbox {
     fn drop(&mut self) {
-        self.bind(false);
+        self.bind_run(None);
     }
 }

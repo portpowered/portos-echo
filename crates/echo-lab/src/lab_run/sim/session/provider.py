@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
 from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
+from duplex.loop_ticks import accept_live_wake
 from photo_edit import provider as photo_edit
 
 answers = queue.Queue()
@@ -64,9 +65,10 @@ class Script:
         self.photo = photo_edit.Journey(turns['photo_edit'], observed) if isinstance(turns, dict) and 'photo_edit' in turns else None
         if self.photo:
             turns = [[{}, {'say': photo_edit.ANSWER}]]
-        self.wake = turns['remote_start'] if isinstance(turns, dict) else None
-        self.turns = [] if self.wake else turns
-        self.live_wake = bool(self.wake and turns.get('live'))
+        self.wake = turns.get('remote_start') if isinstance(turns, dict) else None
+        self.loop_marker = turns.get('loop_marker') if isinstance(turns, dict) else None
+        self.turns = turns.get('turns', []) if isinstance(turns, dict) else turns
+        self.live_wake = bool(self.loop_marker or (self.wake and turns.get('live')))
         self.step = 0
         self.instructions = ''
         self.initial_history = ''
@@ -168,26 +170,6 @@ class Script:
         assert answers == [self.wake['text'] + ' received.'], 'wrong Live opening answer'
         observed['wake_items'] = observed.get('wake_items', 0) + 1
         return answers[0]
-
-    def accept_live_wake(self, connection, value):
-        if value.get('type') != 'session.context.append':
-            return False
-        content = value.get('content')
-        if value.get('channel') is None and any(part['text'].startswith(self.wake['text']) for part in content):
-            assert content == [{'type': 'input_text', 'text': self.wake_input()}], 'wrong live wake input'
-            observed['wake_items'] = observed.get('wake_items', 0) + 1
-            assert observed['wake_items'] == 1, 'duplicate live wake input'
-            return True
-        if value.get('channel') == 'speakable':
-            assert observed.get('wake_items', 0) == 1, 'speech request before live wake input'
-            assert content == [{'type': 'input_text', 'text': self.wake['text']}], 'wrong speakable text'
-            observed['wake_speech_requests'] = observed.get('wake_speech_requests', 0) + 1
-            assert observed['wake_speech_requests'] == 1, 'duplicate wake speech request'
-            text = self.wake['text'] + ' received.'
-            frame(connection, {'type': 'output_transcript.added', 'item': {'text': text}})
-            emit({'event': 'provider.wake_response', 'transcript': text})
-            return True
-        return False
 
     @staticmethod
     def native_tools(body):
@@ -419,7 +401,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                     if opcode == 1:
                         value = json.loads(data)
-                        if getattr(script, 'live_wake', False) and script.accept_live_wake(self.connection, value):
+                        if getattr(script, 'live_wake', False) and accept_live_wake(script, self.connection, value, observed, frame, emit):
                             continue
                         if value.get('type') == 'delegation.context.append':
                             try:

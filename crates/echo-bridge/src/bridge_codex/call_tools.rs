@@ -358,7 +358,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         VoicePort::capture_format(&*self.port, format);
     }
     fn bind_session(&mut self, run: Option<Arc<()>>) {
-        self.wakes.bind(run.is_some());
+        self.wakes.bind_run(run.clone());
         self.current_run = run;
     }
     fn wake_pending(&self) -> bool {

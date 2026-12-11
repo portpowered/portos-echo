@@ -296,6 +296,11 @@ impl State {
     }
 
     #[must_use]
+    pub fn loop_hold(&self) -> Option<Instant> {
+        self.run.as_ref().and_then(|run| run.loop_hold)
+    }
+
+    #[must_use]
     pub fn follow_up(&self) -> FollowUp {
         self.run.as_ref().map_or(FollowUp::First, |run| run.follow_up)
     }
@@ -324,6 +329,9 @@ impl Run {
             SessionEvent::ReplyEnded { .. } => (),
             SessionEvent::ReplySettled { .. } => self.follow_up = FollowUp::Replied,
             SessionEvent::ExplicitEnd { .. } => self.request_end(),
+            SessionEvent::LoopHold { until, .. } if !self.ending() => {
+                self.loop_hold = until.and_then(|remaining| now.checked_add(remaining));
+            }
             SessionEvent::Deadline { timer, .. } => {
                 let reached = self
                     .next_deadline(idle, knobs)

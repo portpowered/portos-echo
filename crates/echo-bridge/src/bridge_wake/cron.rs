@@ -1,6 +1,9 @@
 //! The generation's timer owner. World decides when to wake it and authorizes
 //! each delivery, while the inbox owns live and idle admission.
+#[cfg(test)]
+mod loop_tests;
 mod management;
+mod session_loop;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -18,6 +21,7 @@ use echo_svc_cron::{Cron, CronError, Due, FileStore, Limits, Scope};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use jiff::{Timestamp, tz::TimeZone};
 use std::{
+    collections::BTreeMap,
     future::Future,
     path::Path,
     sync::{Arc, Mutex, PoisonError},
@@ -29,11 +33,17 @@ use tokio::{sync::watch, time::Instant};
 pub(crate) struct Timers(Arc<State>);
 
 struct State {
-    entries: Mutex<Result<Cron<FileStore>, CronError>>,
+    entries: Mutex<Result<Schedule, CronError>>,
     trace: Trace,
     zone: TimeZone,
+    loop_max: Duration,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
+}
+
+struct Schedule {
+    cron: Cron<FileStore>,
+    loops: BTreeMap<super::WakeId, session_loop::Loop>,
 }
 
 impl Timers {
@@ -57,6 +67,7 @@ impl Timers {
             limits,
             zone.unwrap_or_else(TimeZone::system),
             clock,
+            Duration::from_secs(u64::from(config.wakes.loop_max_minutes) * 60),
         ))
     }
 
@@ -66,17 +77,22 @@ impl Timers {
         limits: Limits,
         zone: TimeZone,
         clock: Option<(SystemTime, Instant)>,
+        loop_max: Duration,
     ) -> Self {
         let entries = timestamp(clock).map(|now| {
             let (cron, missed) = Cron::load(FileStore::new(private), limits, now);
             record_missed(trace.clone(), missed);
-            cron
+            Schedule {
+                cron,
+                loops: BTreeMap::new(),
+            }
         });
         Self(Arc::new(State {
             entries: Mutex::new(entries),
             trace: trace.clone(),
             zone,
             clock,
+            loop_max,
         }))
     }
 
@@ -88,13 +104,20 @@ impl Timers {
         &self,
         operation: impl FnOnce(&mut Cron<FileStore>, Timestamp) -> Result<T, CronError>,
     ) -> Result<T, CronError> {
+        self.modify(|schedule, now, _| operation(&mut schedule.cron, now))
+    }
+
+    fn modify<T>(
+        &self,
+        operation: impl FnOnce(&mut Schedule, Timestamp, Instant) -> Result<T, CronError>,
+    ) -> Result<T, CronError> {
         let mut entries = self.0.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let cron = entries.as_mut().map_err(|error| error.clone())?;
-        cron.check_loaded()?;
+        let schedule = entries.as_mut().map_err(|error| error.clone())?;
+        schedule.cron.check_loaded()?;
         let now = timestamp(self.0.clock)?;
         let instant = Instant::now();
-        let result = operation(cron, now);
-        let deadline = cron.next_due().and_then(|due| {
+        let result = operation(schedule, now, instant);
+        let deadline = schedule.cron.next_due().and_then(|due| {
             let wait = if due > now {
                 due.duration_since(now).unsigned_abs()
             } else {
@@ -107,12 +130,20 @@ impl Timers {
             };
             instant.checked_add(wait)
         });
+        let deadline = deadline
+            .into_iter()
+            .chain(schedule.loops.values().map(|entry| entry.cap))
+            .min();
         self.world().set_timer_deadline(deadline);
         result
     }
 
+    #[cfg(test)]
     fn due(&self) -> Vec<Due> {
-        let result = self.change(Cron::try_take_due);
+        self.report_due(self.change(Cron::try_take_due))
+    }
+
+    fn report_due(&self, result: Result<(Vec<Due>, Vec<echo_svc_cron::Missed>), CronError>) -> Vec<Due> {
         let mut trace = self.0.trace.clone();
         let Ok((due, missed)) = result else {
             let _ = trace.record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
@@ -122,6 +153,7 @@ impl Timers {
         due
     }
 
+    #[cfg(test)]
     fn end_session(&self) {
         if self.world().timer_event(TimersEvent::SessionEnded) == Some(TimersCommand::CancelSession) {
             let _ = self.change(|cron, _| Ok(cron.cancel_session()));
@@ -164,11 +196,16 @@ impl Timers {
             tokio::select! {
                 biased;
                 ended = ends.recv() => match ended {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.end_session(),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = self.modify(|schedule, _, now| {
+                            self.retire_loops(schedule, voice, now);
+                            Ok(())
+                        });
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 () = world.timer_due.notified() => {
-                    for wake in self.due().into_iter().filter_map(|due| self.wake(due)) {
+                    for wake in self.poll(voice).into_iter().filter_map(|due| self.wake(due)) {
                         deliveries.push(inbox.post(wake));
                     }
                 }

@@ -25,4 +25,8 @@ WAKE_TOOLS = [
     }, ['id']),
     tool('list_wakes', 'List armed wakes and their next times.', {}, []),
     tool('cancel_wake', 'Cancel an armed wake by ID.', {'id': STRING}, ['id']),
+    tool('start_loop', 'Repeat a wake in the current voice session until its cap.', {
+        'label': STRING, 'every_seconds': {'type': 'integer'}, 'prompt': STRING,
+        'params': PARAMS, 'max_minutes': {'type': 'integer'}, 'max_fires': {'type': 'integer'},
+    }, ['label', 'every_seconds', 'prompt']),
 ]

@@ -424,6 +424,9 @@ fn driver<'a>(
     if scenario["id"] == sim::session::timer::ID {
         return Ok(Box::new(sim::session::timer::DurableTimer::new(options)?));
     }
+    if scenario["id"] == sim::session::in_session::ID {
+        return Ok(Box::new(sim::session::in_session::CappedLoop::new(options)?));
+    }
     if scenario["id"] == "m2-live-connect" {
         return Ok(Box::new(sim::m2::M2::new(options)?));
     }
