@@ -5,7 +5,7 @@
 // idle close.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ECHO, a2ui, open, until } from "./catalog.mjs";
+import { ECHO, a2ui, open, until } from "./fixture.mjs";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const PARAGRAPH =

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calls } from "../browser.mjs";
 import { snapshot } from "../support/snapshot.mjs";
-import { response } from "./page.mjs";
+import { response } from "../support/settings.mjs";
 import {
     base,
     empty,

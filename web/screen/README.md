@@ -139,7 +139,7 @@ Generated screenshots and the complete test/measurement/coverage transcript
 stay in ignored `test-results`; CI uploads them as `screen-evidence-<head>`.
 Review inspects Ready, Approval and Emotion in that archive and posts its link.
 To intentionally regenerate goldens, run `npm run build`, then
-`UPDATE_SCREEN_SNAPSHOTS=1 node --test --test-concurrency=1 tests/*.test.mjs`
+`UPDATE_SCREEN_SNAPSHOTS=1 node --test --test-concurrency=1 tests/*.test.mjs tests/groups/*.test.mjs`
 in a Linux POSIX shell. Inspect every
 changed PNG and semantic snapshot before committing its golden hash; run normal
 `npm test` afterward. Linux pixel baselines protect rendering. This is isolated page proof; real

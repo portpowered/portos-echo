@@ -6,8 +6,8 @@
 // closes; a text surface keeps the badge layout and hides the clock and date.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { send } from "../packs/page.mjs";
-import { a2ui, create, open, picture, until } from "./catalog.mjs";
+import { send } from "../packs/fixture.mjs";
+import { a2ui, create, open, picture, until } from "./fixture.mjs";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 

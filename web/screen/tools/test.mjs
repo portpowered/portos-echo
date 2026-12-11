@@ -1,43 +1,58 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { globSync } from "node:fs";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const root = new URL("../../../", import.meta.url);
+
+// A child process's exit, with its stdout and stderr when they are piped.
+function finished(child) {
+    let output = "";
+    child.stdout?.setEncoding("utf8").on("data", (data) => (output += data));
+    child.stderr?.setEncoding("utf8").on("data", (data) => (output += data));
+    return new Promise((resolve) => {
+        child.on("error", (error) => resolve({ error, output }));
+        child.on("close", (status) => resolve({ status, output }));
+    });
+}
+
 await mkdir("test-results", { recursive: true });
-const fixture = spawnSync(
-    "cargo",
-    [
-        "build",
-        "--offline",
-        "--locked",
-        "-p",
-        "echo-screen-server",
-        "--example",
-        "screen_fixture",
-        "-p",
-        "echo-bridge",
-        "--bin",
-        "echo-bridge",
-        "--example",
-        "screen_pack_fixture",
-        // The A2UI e2e tests (make e2e-a2ui) run this bridge too.
-        "--example",
-        "live_remote",
-    ],
-    {
-        cwd: new URL("../../../", import.meta.url),
-        stdio: "inherit",
-        env: {
-            ...process.env,
-            ECHO_SCREEN_BUNDLE: fileURLToPath(
-                new URL("../dist/screen.js", import.meta.url),
-            ),
+// The page tests need no binary, so they run while Cargo builds the fixtures.
+const fixture = finished(
+    spawn(
+        "cargo",
+        [
+            "build",
+            "--offline",
+            "--locked",
+            "-p",
+            "echo-screen-server",
+            "--example",
+            "screen_fixture",
+            "-p",
+            "echo-bridge",
+            "--bin",
+            "echo-bridge",
+            "--example",
+            "screen_pack_fixture",
+            // The A2UI e2e tests (make e2e-a2ui) run this bridge too.
+            "--example",
+            "live_remote",
+        ],
+        {
+            cwd: root,
+            stdio: "inherit",
+            env: {
+                ...process.env,
+                ECHO_SCREEN_BUNDLE: fileURLToPath(
+                    new URL("../dist/screen.js", import.meta.url),
+                ),
+            },
         },
-    },
+    ),
 );
-if (fixture.error) throw fixture.error;
-if (fixture.status !== 0) process.exit(fixture.status ?? 1);
 // Fixture preparation belongs to the suite owner. Integration tests consume
 // prebuilt executables and generated data; they never compile a binary.
 // Each generated pack comes from its environment variable when that is set,
@@ -56,7 +71,7 @@ if (Object.values(staged).includes(undefined)) {
         "python3",
         ["-B", "scripts/screen_fixture_packs.py"],
         {
-            cwd: new URL("../../../", import.meta.url),
+            cwd: root,
             encoding: "utf8",
             stdio: ["ignore", "pipe", "inherit"],
         },
@@ -79,8 +94,37 @@ const fixtures = {
         SCREEN_COMPANION_FIXTURE: join(shared, "companion"),
     }),
 };
+// Test files are independent: each has its own browser, server, ports and
+// temporary directories. One file runs on each processor; the fixture build
+// holds one processor until it ends.
+const slots = availableParallelism();
+// Processor time over every processor, busy and idle, in milliseconds.
+const processorTime = () =>
+    cpus().reduce(
+        ([busy, idle], { times }) => [
+            busy + times.user + times.nice + times.sys + times.irq,
+            idle + times.idle,
+        ],
+        [0, 0],
+    );
+const before = processorTime();
+const counts = ["tests", "pass", "fail", "cancelled", "skipped", "todo"];
+// One file's tests; its output is printed together when it ends.
+async function file(env, path) {
+    const started = Date.now();
+    const result = await finished(
+        spawn(process.execPath, ["--test", "--test-timeout=30000", path], {
+            env,
+            stdio: ["ignore", "pipe", "pipe"],
+        }),
+    );
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    result.output += `ℹ file ${path} ${seconds}s\n`;
+    process.stdout.write(result.output);
+    return result;
+}
 const packRoot = await mkdtemp(join(tmpdir(), "screen-pack-test-"));
-let result;
+const results = [];
 try {
     const galleryAssets = join(packRoot, "gallery");
     const gallery = spawnSync(
@@ -97,37 +141,97 @@ try {
             "--browse-assets",
             galleryAssets,
         ],
-        { cwd: new URL("../../../", import.meta.url), stdio: "inherit" },
+        { cwd: root, stdio: "inherit" },
     );
     if (gallery.error) throw gallery.error;
     if (gallery.status !== 0) throw new Error("Release gallery fixture failed");
-    result = spawnSync(
-        process.execPath,
-        [
-            "--test",
-            "--test-timeout=30000",
-            "--test-concurrency=2",
-            "tests/*.test.mjs",
-            "tests/captions/*.test.mjs",
-            "tests/vrm/*.test.mjs",
-            "tests/integration/**/*.test.mjs",
-            "tests/render-snapshots/*.test.mjs",
-        ],
-        {
-            encoding: "utf8",
-            env: {
-                ...process.env,
-                ...fixtures,
-                SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
-            },
-        },
+    const env = {
+        ...process.env,
+        ...fixtures,
+        SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
+    };
+    // Each list once, the slowest files first (about 20 to 45 s each on a
+    // four-processor runner) so that no long file starts last.
+    const files = (...patterns) => [
+        ...new Set(patterns.flatMap((pattern) => globSync(pattern).sort())),
+    ];
+    const pages = files(
+        "tests/groups/*.test.mjs",
+        "tests/render.test.mjs",
+        "tests/render-snapshots/*.test.mjs",
+        "tests/*.test.mjs",
+        "tests/captions/*.test.mjs",
+        "tests/vrm/*.test.mjs",
     );
+    const integration = files(
+        "tests/integration/pack-gallery/install.test.mjs",
+        "tests/integration/companion/*.test.mjs",
+        "tests/integration/**/*.test.mjs",
+    );
+    let built;
+    let free = slots - 1;
+    const wake = [];
+    const take = async () => {
+        while (free === 0) await new Promise((resolve) => wake.push(resolve));
+        free--;
+    };
+    const give = () => {
+        free++;
+        wake.shift()?.();
+    };
+    fixture.then((result) => {
+        built = result;
+        give();
+    });
+    // The integration tests start the fixture binaries, so they run as soon
+    // as the build ends, ahead of the remaining page tests.
+    const next = () =>
+        built?.status === 0 && integration.length > 0
+            ? integration.shift()
+            : pages.shift();
+    const running = [];
+    for (;;) {
+        await take();
+        const path = next();
+        if (path === undefined) {
+            give();
+            if (built === undefined) {
+                await fixture;
+                continue;
+            }
+            break;
+        }
+        running.push(
+            file(env, path).then((result) => {
+                give();
+                return result;
+            }),
+        );
+    }
+    results.push(...(await Promise.all(running)));
+    if (built.error) throw built.error;
+    if (built.status !== 0)
+        results.push({ status: built.status ?? 1, output: "" });
 } finally {
     await rm(packRoot, { recursive: true, force: true });
 }
-const transcript = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-process.stdout.write(transcript);
-await writeFile("test-results/summary.txt", transcript);
-if (result.error) throw result.error;
-if (result.status !== 0) process.exit(result.status ?? 1);
+// The totals over every file, as one run of node --test would print them.
+const total = Object.fromEntries(counts.map((name) => [name, 0]));
+for (const { output } of results)
+    for (const [, name, value] of output.matchAll(/^ℹ (\w+) (\d+)$/gm))
+        if (name in total) total[name] += Number(value);
+const transcript =
+    results.map(({ output }) => output).join("") +
+    `ℹ files ${results.length}\n` +
+    counts.map((name) => `ℹ ${name} ${total[name]}\n`).join("");
+const [busy, idle] = processorTime().map((time, i) => time - before[i]);
+const usage = `ℹ processors ${slots} busy ${Math.round((100 * busy) / (busy + idle))}%\n`;
+process.stdout.write(
+    transcript.slice(transcript.lastIndexOf("ℹ files")) + usage,
+);
+await writeFile("test-results/summary.txt", transcript + usage);
+for (const { error, status } of results) {
+    if (error) throw error;
+    if (status !== 0) process.exit(status ?? 1);
+}
 await import("./coverage.mjs");

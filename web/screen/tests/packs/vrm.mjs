@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { manifest, packPage, send } from "./page.mjs";
+import { manifest, packPage, send } from "./fixture.mjs";
 import { vrmModel } from "../support/vrm-model.mjs";
 
 // Read when a test needs it: a top-level await here would hold up the suite.

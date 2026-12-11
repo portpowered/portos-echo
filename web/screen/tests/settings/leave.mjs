@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calls } from "../browser.mjs";
-import { response, settingsPage, snapshot } from "./page.mjs";
-import { open, v2Snapshot } from "./page-v2.mjs";
+import {
+    response,
+    settingsPage,
+    snapshot,
+    open,
+    v2Snapshot,
+} from "../support/settings.mjs";
 import { base, empty, load, saveResponse, token } from "./pack-fixture.mjs";
 
 const QUESTION = "Save your changes before leaving?";

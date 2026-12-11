@@ -11,6 +11,12 @@ import { chromium } from "playwright";
 import { archivePeer } from "./pack-peer.mjs";
 
 export const token = "synthetic-pack-pair";
+// A test waiting for a pack to install waits for the install job's result: the
+// revision event or the status it shows. In the debug fixture build the job
+// hashes, unpacks and fingerprints the whole archive, CPU work that a busy
+// runner stretches well past the 5 s the page gets to react, so these waits
+// are bounded by the test's timeout instead.
+export const installJob = { timeout: 0 };
 export const activeVideo =
     ".pack-stage video:not([hidden]):not([data-leaving])";
 const packStyles = 'link[rel="stylesheet"][href*="/screen-packs/v1/"]';

@@ -16,7 +16,7 @@ import {
     packPage,
     send,
     visible,
-} from "./page.mjs";
+} from "./fixture.mjs";
 
 const batch = (sent, samples) =>
     decodeMouth(

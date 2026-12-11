@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageFor, emit, calls } from "../browser.mjs";
 import { frame, states } from "../fixtures.mjs";
-import { response, snapshot } from "./page.mjs";
+import { response, snapshot } from "../support/settings.mjs";
 
 // The Echo's 1280x800 panel at density 213 gives the WebView 960x600 CSS px.
 const ECHO = { width: 960, height: 600 };

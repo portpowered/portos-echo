@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calls as allCalls } from "../../browser.mjs";
-import { response } from "../page.mjs";
-import { open, portosStatus, v2Snapshot } from "../page-v2.mjs";
+import {
+    response,
+    open,
+    portosStatus,
+    v2Snapshot,
+} from "../../support/settings.mjs";
 
 test("paired Port OS endpoint form validates and saves only endpoint fields", async (t) => {
     for (const viewport of [

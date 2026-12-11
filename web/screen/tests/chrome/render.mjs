@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { pageFor, emit } from "../browser.mjs";
 import { frame } from "../fixtures.mjs";
 import { snapshot as screenshot } from "../support/snapshot.mjs";
-import { response, snapshot } from "../settings/page.mjs";
+import { response, snapshot } from "../support/settings.mjs";
 
 for (const [width, height, gripHeight, bandHeight] of [
     [1280, 800, 16, 10],
