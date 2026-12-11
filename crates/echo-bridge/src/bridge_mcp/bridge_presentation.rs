@@ -21,6 +21,9 @@ pub(crate) struct Presentation {
     face: Arc<watch::Sender<Face>>,
     /// The connect attempt the screen asked to cancel (`bridge_connections`).
     connect_cancels: Arc<watch::Sender<Option<String>>>,
+    /// Counts the replies whose audio started (`Speaking`), for faces timed
+    /// to her voice.
+    voice: Arc<watch::Sender<u64>>,
 }
 
 /// Whether the screen shows the face, for captions drawn over it.
@@ -158,6 +161,7 @@ impl Presentation {
             grant_changed: Arc::default(),
             face: Arc::new(watch::channel(Face::Shown).0),
             connect_cancels: Arc::new(watch::channel(None).0),
+            voice: Arc::new(watch::channel(0).0),
             current: Arc::new(Mutex::new(Projection {
                 activity: Activity::State(UiState::Ready {
                     message: "Ready".into(),
@@ -175,7 +179,15 @@ impl Presentation {
     }
 
     pub fn publish(&self, state: UiState) -> Result<(), Error> {
+        if state == UiState::Speaking {
+            self.voice.send_modify(|replies| *replies = replies.wrapping_add(1));
+        }
         self.publish_activity(Activity::State(state))
+    }
+
+    /// Changes each time a reply's audio starts.
+    pub(crate) fn voice(&self) -> watch::Receiver<u64> {
+        self.voice.subscribe()
     }
 
     pub(crate) fn settings_warning(&self, warning: Option<&str>) -> Result<(), Error> {
