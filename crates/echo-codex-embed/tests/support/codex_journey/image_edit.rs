@@ -26,25 +26,22 @@ pub(super) async fn journey(supervisor: &mut Supervisor, home: &Path, config: &V
     let id = io.begin_request("thread/start", &settings()?)?;
     let started: ThreadStartResult = serde_json::from_value(io.wait_reply(&id).await?)?;
     let thread = started.thread.id;
-    let id = io.begin_request(
-        "turn/start",
-        &json!({"threadId":thread,"input":[{
-            "type":"text","text":"Edit the last snapshot.","text_elements":[]
-        }]}),
-    )?;
-    let turn = io.wait_reply(&id).await?["turn"]["id"]
-        .as_str()
-        .ok_or("missing turn id")?
-        .to_owned();
+    let id = io.begin_request("thread/realtime/start", &RealtimeStart::new(&thread, "v=0\r\ns=fake-offer\r\n"))?;
+    io.wait_reply(&id).await?;
+    let mut turn = None;
     let mut completion = None;
     loop {
         match io.next_event().await? {
+            Message::Notification { method, params, .. } if method == "turn/started" => {
+                assert_eq!(params["threadId"], thread);
+                turn = Some(params["turn"]["id"].as_str().ok_or("missing realtime turn id")?.to_owned());
+            }
             Message::Request { id, method, params } => {
                 assert_eq!(method, "item/tool/call");
                 let call: ToolCall = serde_json::from_value(params)?;
                 assert_eq!(
                     (call.thread_id.as_str(), call.turn_id.as_str(), call.tool.as_str()),
-                    (thread.as_str(), turn.as_str(), "fixture_snapshot")
+                    (thread.as_str(), turn.as_deref().ok_or("missing realtime turn id")?, "fixture_snapshot")
                 );
                 let image_url = config["jpeg"].as_str().ok_or("missing JPEG fixture")?.into();
                 io.respond(
@@ -59,7 +56,7 @@ pub(super) async fn journey(supervisor: &mut Supervisor, home: &Path, config: &V
                 if method == "item/completed" && params["item"]["type"] == "imageGeneration" =>
             {
                 assert_eq!(params["threadId"], thread);
-                assert_eq!(params["turnId"], turn);
+                assert_eq!(params["turnId"].as_str(), turn.as_deref());
                 assert_eq!(params["item"]["status"], "completed");
                 let path = Path::new(params["item"]["savedPath"].as_str().ok_or("no generated PNG")?);
                 let relative = path.strip_prefix(home)?;
@@ -69,8 +66,11 @@ pub(super) async fn journey(supervisor: &mut Supervisor, home: &Path, config: &V
             }
             Message::Notification { method, params, .. } if method == "turn/completed" => {
                 assert_eq!(params["threadId"], thread);
-                assert_eq!(params["turn"]["id"], turn);
+                assert_eq!(params["turn"]["id"].as_str(), turn.as_deref());
                 assert_eq!(params["turn"]["status"], "completed");
+                signal("RUST_TURN_COMPLETE", "append-observed")?;
+                let id = io.begin_request("thread/realtime/stop", &ThreadId { thread_id: thread })?;
+                io.wait_reply(&id).await?;
                 return Ok(json!({"image":completion}));
             }
             Message::Notification { method, .. } if method == "error" => return Err("runner error".into()),
