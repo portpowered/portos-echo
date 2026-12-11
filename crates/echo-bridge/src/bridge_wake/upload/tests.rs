@@ -344,8 +344,10 @@ async fn trace_has_no_url() {
     let reflected = r#"{"path":"\/fixture-upload","query":"fixture-\u0071uery",
         "header":"fixture-\u0068eader","literal":"fixture-header","raw":"Z7mQ","encoded":"data:image/jpeg;base64,WjdtUQ==",
         "hex":"5a376d51","bytes":[90, 55, 109, 81],"kept":"ok""#;
+    let late_bytes = &fixture[OFFSET - 1..];
+    let late_latin1: String = late_bytes.iter().copied().map(char::from).collect();
     let late = json!({"late":format!("echo: {LATE}"), "late_b64":encoded, "late_hex":hex,
-        "late_array":&fixture[OFFSET - 1..]});
+        "late_array":late_bytes, "late_latin1":format!("echo: {late_latin1}")});
     let reflected = format!("{reflected},{}", &late.to_string()[1..]);
     let mut peer = Peer::start(Reply::Complete(StatusCode::CREATED, Body::from(reflected), None)).await;
     let mut runner = Runner::new(Some(peer.ca.clone())).await;
@@ -373,7 +375,7 @@ async fn trace_has_no_url() {
     assert_eq!(
         body,
         json!({"path":"", "query":"", "header":"", "literal":"", "raw":"", "encoded":"", "hex":"", "bytes":[],
-        "late":"", "late_b64":"", "late_hex":"", "late_array":[], "kept":"ok"})
+        "late":"", "late_b64":"", "late_hex":"", "late_array":[], "late_latin1":"", "kept":"ok"})
     );
     assert_eq!(
         peer.requests
