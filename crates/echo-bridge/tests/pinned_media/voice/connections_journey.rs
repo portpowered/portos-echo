@@ -13,7 +13,7 @@ use super::connection_direct::{
     host,
 };
 use super::*;
-use echo_bridge::connections_witness::{Owner, Setup};
+use echo_bridge::connections_witness::{Owner, PhonePort, Setup};
 use echo_codex::{codex_protocol::Message, codex_supervisor::Supervisor};
 use echo_config::{AgentTools, BridgeConfig, HomeConfig};
 use echo_screen_contract::UiState;
@@ -55,7 +55,8 @@ struct Journey {
     owner: Owner,
     /// Receives the owner's announcements; the runner turns use fresh threads.
     voice: String,
-    phone_port: u16,
+    /// The front's port, held for the journey so no parallel test takes it.
+    phone: PhonePort,
     /// Every tool result's content, as the runner would hear it.
     said: Vec<String>,
     root: std::path::PathBuf,
@@ -101,12 +102,12 @@ impl Journey {
         let overrides = host::overrides(&fake.origin, false, SPOOF, vec![backend]);
         let mut codex = host::launch(root, true, overrides).await;
         let voice = host::start_thread(codex.io().unwrap(), SPOOF).await;
-        let phone_port = free_port();
+        let phone = PhonePort::reserve().unwrap();
         let owner = Owner::new(Setup {
             config: config(root),
             private: root.join("private"),
             trace: root.join("trace"),
-            phone_port,
+            phone_port: phone.port(),
             codex_port: free_port(),
             timeout: Duration::from_secs(60),
             address: ADDRESS.to_owned(),
@@ -118,7 +119,7 @@ impl Journey {
             codex,
             owner,
             voice,
-            phone_port,
+            phone,
             said: Vec::new(),
             root: root.to_owned(),
         }
@@ -176,7 +177,7 @@ impl Journey {
     async fn phone_signs_in(&mut self, url: &str) {
         let phone = reqwest::Client::builder()
             .no_proxy()
-            .resolve(ADDRESS, SocketAddr::from((Ipv4Addr::LOCALHOST, self.phone_port)))
+            .resolve(ADDRESS, SocketAddr::from((Ipv4Addr::LOCALHOST, self.phone.port())))
             .danger_accept_invalid_certs(true)
             .build()
             .unwrap();
@@ -193,11 +194,7 @@ impl Journey {
             .into_iter()
             .any(|state| matches!(state, UiState::ConnectDone { connected: true, .. }));
         assert!(done, "no ConnectDone{{connected:true}}");
-        let phone_port = (Ipv4Addr::LOCALHOST, self.phone_port);
-        assert!(
-            tokio::net::TcpStream::connect(phone_port).await.is_err(),
-            "front still open"
-        );
+        assert!(!self.owner.front_listening(), "front still open");
         // The configured home's own `.credentials.json` holds them.
         assert!(Owner::stored_tokens(&self.codex_home(), "spoof"));
     }

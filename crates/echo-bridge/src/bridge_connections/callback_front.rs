@@ -34,7 +34,7 @@ use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
     net::{TcpListener, TcpStream},
     sync::oneshot,
-    task::{JoinHandle, JoinSet},
+    task::{AbortHandle, JoinHandle, JoinSet},
 };
 use tokio_rustls::TlsAcceptor;
 
@@ -60,6 +60,17 @@ pub(crate) struct CallbackFront {
     counts: Arc<Counts>,
     #[cfg_attr(not(test), expect(dead_code, reason = "tests reach the front at its bound port"))]
     local: SocketAddr,
+}
+
+/// Whether one front still listens, as its own listener task tells it: no
+/// port is probed, so no other socket on the host can change the answer.
+pub(crate) struct FrontWatch(AbortHandle);
+
+impl FrontWatch {
+    /// The listener task still runs, so the socket may still accept.
+    pub(crate) fn listening(&self) -> bool {
+        !self.0.is_finished()
+    }
 }
 
 #[derive(Default)]
@@ -99,6 +110,12 @@ impl CallbackFront {
     pub(crate) async fn close(self) {
         let _ = self.stop.send(());
         let _ = self.task.await;
+    }
+
+    /// Watch this front's listener task. It owns the listening socket, so once
+    /// the task has finished the socket is closed.
+    pub(crate) fn watch(&self) -> FrontWatch {
+        FrontWatch(self.task.abort_handle())
     }
 
     /// Callback requests sent on to Codex so far.

@@ -1,7 +1,7 @@
 //! T3: `connect_service` on a fake app server, with the real callback front on
 //! a free port and a fake Codex listener for cancellations.
 use super::super::tools::ConnectionTool;
-use super::fake::{DOCS, STATE, World, denial, edit, login_url, port_open, world};
+use super::fake::{DOCS, STATE, World, denial, edit, login_url, world};
 use crate::bridge_mcp::bridge_presentation::Face;
 use echo_config::SettingsConnection;
 use echo_screen_contract::UiState;
@@ -106,7 +106,7 @@ async fn connecting_the_same_server_twice_keeps_one_attempt() {
     assert_eq!(world.rows("connection.login").len(), 0);
     assert_eq!(shown_qr(&mut world), first);
     assert_eq!(world.owner().deadline(), deadline);
-    assert!(port_open(world.phone_port));
+    assert!(world.phone_open());
     let status = world.call(ConnectionTool::Status, json!({})).await;
     assert!(!repeat.is_error);
     assert_eq!(repeat.content, status.content);
@@ -137,7 +137,7 @@ async fn one_completion_gives_one_login_row() {
     assert_eq!(rows[0]["reason"], "completed");
     assert_eq!(shown_done(&mut world), ("Notion".to_owned(), true));
     assert!(!world.owner().waiting());
-    assert!(!port_open(world.phone_port));
+    assert!(!world.phone_open());
     assert_eq!(world.saves.load(Ordering::SeqCst), 1);
 }
 
@@ -145,11 +145,12 @@ async fn one_completion_gives_one_login_row() {
 async fn connect_completion_closes_front_and_announces() {
     let mut world = world(Some(ADDRESS), LOGIN).await;
     connect(&mut world, json!({"name": "notion"})).await;
+    assert!(world.phone_open());
     world.screens();
     let owner = world.owner.as_mut().unwrap();
     owner.login_completed(&mut world.app, "notion", true).await;
     assert!(!world.owner().waiting());
-    assert!(!port_open(world.phone_port));
+    assert!(!world.phone_open());
     assert_eq!(world.app.logins.last(), Some(&None));
     assert_eq!(shown_done(&mut world), ("Notion".to_owned(), true));
     // The callback URL goes with the front, and the reload starts the server.
@@ -221,7 +222,7 @@ async fn connect_timeout_cancels_through_codex_listener() {
     owner.expire(&mut world.app).await;
     assert_eq!(world.codex_line().await, denial());
     assert!(!world.owner().waiting());
-    assert!(!port_open(world.phone_port));
+    assert!(!world.phone_open());
     assert_eq!(shown_done(&mut world), ("Notion".to_owned(), false));
     let announce = &world.app.last("thread/realtime/appendText").params;
     assert!(announce["text"].as_str().unwrap().contains("timed out"));
@@ -255,7 +256,7 @@ async fn second_connect_cancels_the_first() {
     let owner = world.owner.as_mut().unwrap();
     owner.login_completed(&mut world.app, "notion", true).await;
     assert!(world.owner().waiting());
-    assert!(port_open(world.phone_port));
+    assert!(world.phone_open());
 }
 
 #[tokio::test]
@@ -266,7 +267,7 @@ async fn connect_without_wifi_address_refuses_before_login() {
     assert!(World::text(&result).contains("not on Wi-Fi"));
     assert_eq!(world.app.methods(), Vec::<&str>::new());
     assert_eq!(world.app.logins, Vec::<Option<String>>::new());
-    assert!(!port_open(world.phone_port));
+    assert!(!world.phone_open());
     assert_eq!(world.saved(), Vec::<SettingsConnection>::new());
     assert_eq!(world.screens(), Vec::<UiState>::new());
 }

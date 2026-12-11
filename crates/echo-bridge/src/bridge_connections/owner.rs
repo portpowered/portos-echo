@@ -4,7 +4,7 @@
 //! for the user to link a `ChatGPT` connector (`chatgpt.rs`).
 //! Tool text and traces carry names and states only, never a URL or `state`.
 use super::{
-    callback_front::CallbackFront,
+    callback_front::{CallbackFront, FrontWatch},
     credentials,
     tools::{ConnectionRequest, ConnectionSource, ConnectionTool, refused, said},
 };
@@ -14,7 +14,7 @@ use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, Se
 use echo_contracts::secret::Secret;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
-use tokio::time::Instant;
+use tokio::{sync::mpsc, time::Instant};
 
 /// The app server as the owner sees it: requests on the call's own IO.
 pub(crate) trait AppServer {
@@ -35,6 +35,9 @@ pub(crate) struct ConnectionsOptions {
     /// How often a `ChatGPT` link is checked while it waits.
     pub(crate) poll: Duration,
     pub(crate) address: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
+    /// Each callback front the owner opens is reported here. The bridge
+    /// leaves it unset; T3 tests and the witness watch whether a front listens.
+    pub(crate) fronts: Option<mpsc::UnboundedSender<FrontWatch>>,
 }
 
 impl ConnectionsOptions {
@@ -46,6 +49,7 @@ impl ConnectionsOptions {
             timeout: Duration::from_secs(config.login_timeout_secs),
             poll: Duration::from_secs(5),
             address: Arc::new(|| crate::device_wifi::wifi_ipv4().map(|address| address.to_string())),
+            fronts: None,
         }
     }
 }

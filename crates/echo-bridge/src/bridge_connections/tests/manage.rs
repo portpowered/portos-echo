@@ -6,7 +6,7 @@ use super::super::{
     owner::AppServer,
     tools::{ConnectionRequest, ConnectionTool},
 };
-use super::fake::{DOCS, World, denial, edit, port_open, pump, world};
+use super::fake::{DOCS, World, denial, edit, pump, world};
 use crate::bridge_mcp::bridge_presentation::Face;
 use echo_config::{ApprovalMode, SettingsConnection};
 use echo_screen_contract::UiState;
@@ -89,7 +89,7 @@ async fn explicit_end_cancels_login_and_idle_end_waits() {
     driver.finish().await;
     assert!(!driver.waiting());
     assert_eq!(world.codex_line().await, denial());
-    assert!(!port_open(world.phone_port));
+    assert!(!world.phone_open());
     assert_eq!(world.app.seen.len(), before);
     assert!(!matches!(world.screens().last(), Some(UiState::Connect { .. })));
     let rows = world.rows("connection.login");
@@ -141,7 +141,7 @@ async fn cancel_action_from_screen_cancels() {
     world.presentation.cancel_connect(&attempt_id).unwrap();
     pump(&mut driver, &mut world.app, |driver| !driver.waiting()).await;
     assert_eq!(world.codex_line().await, denial());
-    assert!(!port_open(world.phone_port));
+    assert!(!world.phone_open());
     assert_eq!(*world.presentation.faces().borrow(), Face::Shown);
     assert!(!matches!(world.screens().last(), Some(UiState::Connect { .. })));
     let rows = world.rows("connection.login");

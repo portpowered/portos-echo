@@ -44,6 +44,13 @@ fn fixture_for(mut parsed: Options) -> Test<(Scratch, Options)> {
         .ok_or("Cargo-built fake adb missing")?;
     let root = Scratch::create().map_err(|_| "fixture root")?;
     let adb = root.0.join(file);
+    // The fake adb finds this root through the path it was started by. On
+    // Unix a link keeps that path without writing a new executable: copying
+    // one while another test thread forks would let that child inherit the
+    // open write handle, and starting the copy then fails with ETXTBSY.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(executable, &adb)?;
+    #[cfg(not(unix))]
     fs::copy(executable, &adb)?;
     let release = root.0.join("bundle");
     let mut sums = std::collections::BTreeMap::new();

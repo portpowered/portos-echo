@@ -7,7 +7,7 @@ use super::super::{
 use std::net::{Ipv4Addr, SocketAddr};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpSocket},
     sync::mpsc,
 };
 
@@ -136,9 +136,11 @@ async fn front_maps_codex_failure_to_retry_page() {
 async fn front_retry_page_when_codex_is_not_listening() {
     let private = tempfile::tempdir().unwrap();
     let cert = load_or_create_cert(private.path()).unwrap();
-    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    // Bound and never listening: connections are refused, and no other
+    // socket can take the port while the test holds it.
+    let closed = TcpSocket::new_v4().unwrap();
+    closed.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
     let closed_port = closed.local_addr().unwrap().port();
-    drop(closed);
     let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let front = CallbackFront::open(&cert, bind, closed_port).await.unwrap();
     let (status, body) = get(&front, "/callback?code=c&state=s").await;
@@ -195,9 +197,11 @@ async fn front_caps_requests_and_head_size() {
 #[tokio::test]
 async fn front_close_releases_port() {
     let fixture = fixture(200).await;
-    let address = fixture.front.local_addr();
+    let front = fixture.front.watch();
     assert_eq!(get(&fixture.front, "/").await.0, 404);
+    assert!(front.listening());
     fixture.front.close().await;
-    let refused = TcpStream::connect(address).await.unwrap_err();
-    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+    // The listener task owns the listening socket: once it has ended, the
+    // port is released. Close returns only after that.
+    assert!(!front.listening());
 }

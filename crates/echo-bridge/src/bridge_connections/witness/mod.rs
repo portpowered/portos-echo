@@ -4,6 +4,7 @@
 //! owner directly; the call's tool session (`driver`) has its own unit tests.
 //! Not a product surface: the bridge never constructs it.
 use super::{
+    callback_front::FrontWatch,
     credentials,
     owner::{AppServer, Connections, ConnectionsOptions},
     tools::ConnectionTool,
@@ -14,11 +15,13 @@ use echo_config::BridgeConfig;
 use echo_screen_contract::UiState;
 use serde_json::Value;
 use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::{net::TcpSocket, sync::mpsc};
 
 /// Where the owner keeps its files and where the phone comes back.
 pub struct Setup {
@@ -38,10 +41,65 @@ pub struct Setup {
     pub address: String,
 }
 
+/// A phone port held for one test. It is bound with `SO_REUSEADDR` on every
+/// address and never listens, so Linux gives it to no other socket that asks
+/// for a free port, while the owner's front, which also binds with
+/// `SO_REUSEADDR`, can still listen on it. A port found free and released
+/// could be taken by a parallel test before the front binds it.
+pub struct PhonePort {
+    _held: TcpSocket,
+    port: u16,
+}
+
+impl PhonePort {
+    /// # Errors
+    /// No port could be bound.
+    pub fn reserve() -> io::Result<Self> {
+        let held = TcpSocket::new_v4()?;
+        held.set_reuseaddr(true)?;
+        held.bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))?;
+        let port = held.local_addr()?.port();
+        Ok(Self { _held: held, port })
+    }
+
+    /// The held port number.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+/// Every callback front an owner opened, as their listener tasks report them.
+pub(crate) struct Fronts {
+    opened: mpsc::UnboundedReceiver<FrontWatch>,
+    seen: Vec<FrontWatch>,
+}
+
+impl Fronts {
+    /// A sender for [`ConnectionsOptions::fronts`] and the fronts it reports.
+    pub(crate) fn new() -> (mpsc::UnboundedSender<FrontWatch>, Self) {
+        let (sender, opened) = mpsc::unbounded_channel();
+        let fronts = Self {
+            opened,
+            seen: Vec::new(),
+        };
+        (sender, fronts)
+    }
+
+    /// Whether any front the owner opened still listens.
+    pub(crate) fn listening(&mut self) -> bool {
+        while let Ok(front) = self.opened.try_recv() {
+            self.seen.push(front);
+        }
+        self.seen.iter().any(FrontWatch::listening)
+    }
+}
+
 /// The connections owner with its screen frames and trace.
 pub struct Owner {
     connections: Connections,
     screen: mpsc::Receiver<UiState>,
+    fronts: Fronts,
 }
 
 impl Owner {
@@ -49,12 +107,14 @@ impl Owner {
     /// The trace cannot be opened.
     pub fn new(setup: Setup) -> Result<Self, Error> {
         let address = setup.address;
+        let (sender, fronts) = Fronts::new();
         let options = ConnectionsOptions {
             phone_port: setup.phone_port,
             codex_port: setup.codex_port,
             timeout: setup.timeout,
             poll: Duration::from_secs(5),
             address: Arc::new(move || Ok(address.clone())),
+            fronts: Some(sender),
         };
         let (states, screen) = mpsc::channel(64);
         let trace = Trace::open(&setup.trace, "chatgpt")?;
@@ -65,7 +125,16 @@ impl Owner {
             Arc::new(|_: Option<&mut Trace>| ()),
         )
         .with_screen(Some(Presentation::new(Some(states))), Some(trace));
-        Ok(Self { connections, screen })
+        Ok(Self {
+            connections,
+            screen,
+            fronts,
+        })
+    }
+
+    /// Whether a callback front this owner opened still listens for the phone.
+    pub fn front_listening(&mut self) -> bool {
+        self.fronts.listening()
     }
 
     /// One connection tool call by its runner name: the result's content and
