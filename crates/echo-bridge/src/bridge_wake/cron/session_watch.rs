@@ -196,7 +196,7 @@ impl Timers {
         if let Err(pending) = voice.inject_scoped(pending, Some(&watch.token), watch.owner.as_ref()) {
             if let Some(owner) = watch
                 .owner
-                .filter(|owner| !owner.requested() && voice.park_scope().is_some_and(|scope| scope.same_session(owner)))
+                .filter(|owner| !owner.requested() && voice.remote_end().is_some_and(|scope| scope.same_session(owner)))
             {
                 let deliveries = schedule.watch_deliveries.get_or_insert_with(|| (owner.clone(), 0));
                 if !deliveries.0.same_session(&owner) {

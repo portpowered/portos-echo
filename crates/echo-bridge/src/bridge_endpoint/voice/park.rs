@@ -31,17 +31,18 @@ pub(super) fn can_start(session: &Session, owner: Option<&RemoteEnd>) -> bool {
 }
 
 impl Voice {
-    pub(crate) async fn wait_for_park_admission(&self, owner: &RemoteEnd) {
+    pub(crate) async fn wait_for_scoped_wake(&self, owner: &RemoteEnd) {
         let mut states = self.subscribe();
         let _ = states
             .wait_for(|view| {
                 view.muted
                     || view.disabled
+                    || !view.ready
                     || view.active.as_ref().is_none_or(|session| {
                         !owner.same_session(&session.ending)
                             || session.ending.requested()
                             || session.user_ended
-                            || session.park.as_ref().is_none_or(Episode::waiting)
+                            || (!session.awaiting_wake_queue && session.park.as_ref().is_none_or(Episode::waiting))
                     })
             })
             .await;
@@ -249,10 +250,19 @@ impl Voice {
             }
             park.resumed(&session.id, by);
             session.park = None;
+            session.awaiting_wake_queue = true;
             session.state = state;
             true
         });
         result
+    }
+
+    pub(crate) fn wake_queue_bound(&self) {
+        self.state.send_if_modified(|view| {
+            view.active
+                .as_mut()
+                .is_some_and(|session| std::mem::take(&mut session.awaiting_wake_queue))
+        });
     }
 
     pub(crate) fn reopen_failed(&self) {

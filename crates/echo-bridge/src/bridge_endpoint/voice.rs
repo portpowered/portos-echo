@@ -66,6 +66,7 @@ struct Session {
     user_ended: bool,
     admitted: bool,
     park: Option<crate::bridge_wake::park::Episode>,
+    awaiting_wake_queue: bool,
 }
 
 /// The authorized end request belongs to this endpoint session, even after
@@ -193,11 +194,10 @@ impl Voice {
         owner: Option<&RemoteEnd>,
     ) -> Result<Reply, Box<PendingWake>> {
         let view = self.state.borrow();
-        let Some(active) = view
-            .active
-            .as_ref()
-            .filter(|session| session.park.is_none() && owner.is_none_or(|owner| owner.same_session(&session.ending)))
-        else {
+        let Some(active) = view.active.as_ref().filter(|session| {
+            session.park.is_none()
+                && owner.is_none_or(|owner| !session.awaiting_wake_queue && owner.same_session(&session.ending))
+        }) else {
             return Err(Box::new(wake));
         };
         let reply = if view.muted {
@@ -281,6 +281,7 @@ impl Voice {
                 user_ended: false,
                 admitted: false,
                 park: None,
+                awaiting_wake_queue: false,
             });
         });
         Ok(id)
@@ -350,6 +351,7 @@ impl Voice {
                             user_ended: false,
                             admitted: true,
                             park: None,
+                            awaiting_wake_queue: false,
                         });
                     });
                 }

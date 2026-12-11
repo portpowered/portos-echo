@@ -54,7 +54,7 @@ impl WakeInbox {
     }
 
     pub(super) async fn post_scoped(&self, wake: PendingWake, owner: &RemoteEnd) -> Result<Delivered, WakeRefused> {
-        self.voice.wait_for_park_admission(owner).await;
+        self.voice.wait_for_scoped_wake(owner).await;
         self.post_owned(wake, Some(owner.clone())).await
     }
 

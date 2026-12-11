@@ -182,40 +182,77 @@ async fn concurrent_watch_results_share_one_reopened_call() {
     fixture.timers.poll(&fixture.voice);
     assert_eq!(fixture.rows("watch.fired").len(), 2);
 
-    let resume = async {
-        let start = fixture.voice.next_start().await;
-        let owner = start.owner.as_ref().unwrap();
-        let id = fixture.voice.claim_park(Some(owner), By::Wake).unwrap();
-        assert_eq!(id, fixture.id);
-        assert!(start.payload.initial_text.as_ref().unwrap().contains("watch \"First\""));
-        assert_eq!(
-            start.payload.context.as_ref().unwrap()["fired"],
-            json!({"timedOut":true})
-        );
-        tokio::task::yield_now().await;
-        assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
+    let deliveries = fixture.timers.run(&fixture.voice);
+    tokio::pin!(deliveries);
+    assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
+    let start = fixture.voice.next_start().await;
+    let owner = start.owner.as_ref().unwrap();
+    let id = fixture.voice.claim_park(Some(owner), By::Wake).unwrap();
+    assert_eq!(id, fixture.id);
+    assert!(start.payload.initial_text.as_ref().unwrap().contains("watch \"First\""));
+    assert_eq!(
+        start.payload.context.as_ref().unwrap()["fired"],
+        json!({"timedOut":true})
+    );
+    assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
+    assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
 
-        let mut call = CallInbox::new(fixture.voice.live_wakes());
-        call.bind(true);
-        fixture.trace.tool_run(Some("run-2")).unwrap();
-        fixture.voice.resumed(AssistantState::Thinking).unwrap();
-        start.refuse(Reply::StartSession(
-            echo_contracts::endpoint::StartSessionReply::admitted(&id, AssistantState::Thinking),
-        ));
-        let pending = tokio::time::timeout(Duration::from_secs(1), call.recv()).await.unwrap();
-        assert!(pending.wake.text.contains("watch \"Second\""));
-        assert_eq!(pending.wake.params.as_ref().unwrap()["fired"], json!({"timedOut":true}));
-        assert!(call.take().is_none());
-        assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
-        let rows = fixture.rows("session.unparked");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["session_id"], fixture.id);
-        assert_eq!(rows[0]["run_id"], "run-2");
-    };
-    tokio::select! {
-        () = fixture.timers.run(&fixture.voice) => unreachable!("the timer owner is still serving"),
-        () = resume => {}
-    }
+    fixture.trace.tool_run(Some("run-2")).unwrap();
+    fixture.voice.resumed(AssistantState::Thinking).unwrap();
+    start.refuse(Reply::StartSession(
+        echo_contracts::endpoint::StartSessionReply::admitted(&id, AssistantState::Thinking),
+    ));
+    // The timer owner can process the start receipt while the live call is still opening its run.
+    assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
+    assert_eq!(
+        fixture.rows("wake.dropped"),
+        Vec::<Value>::new(),
+        "second watch before bind"
+    );
+    assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
+
+    let mut call = CallInbox::new(fixture.voice.live_wakes());
+    call.bind(true);
+    fixture.voice.wake_queue_bound();
+    assert!(futures_util::poll!(deliveries.as_mut()).is_pending());
+    let pending = call.take().unwrap();
+    assert!(pending.wake.text.contains("watch \"Second\""));
+    assert_eq!(
+        json!(pending.wake.params),
+        json!({"job":"synthetic","fired":{"timedOut":true}})
+    );
+    assert!(call.take().is_none());
+    assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
+    let rows = fixture.rows("session.unparked");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["session_id"], fixture.id);
+    assert_eq!(rows[0]["run_id"], "run-2");
+}
+
+#[tokio::test(start_paused = true)]
+async fn scoped_watch_is_refused_if_resumed_call_fails_before_bind() {
+    let (fixture, run) = Fixture::open().await;
+    fixture.watch(&run, "Marker", 10).await;
+    fixture.park(run);
+    advance(Duration::from_secs(10)).await;
+    fixture.timers.poll(&fixture.voice);
+    let (wake, owner) = fixture.timers.take_parked_wake().unwrap();
+    assert_eq!(
+        fixture.voice.claim_park(None, By::WakeWord).as_deref(),
+        Some(fixture.id.as_str())
+    );
+    fixture.voice.resumed(AssistantState::Listening).unwrap();
+    let (_lease, receiver) = watch::channel(());
+    let inbox = WakeInbox::new(fixture.voice.clone(), receiver, Some(&fixture.trace));
+    let reply = inbox.post_scoped(wake, &owner);
+    tokio::pin!(reply);
+    assert!(futures_util::poll!(reply.as_mut()).is_pending());
+
+    fixture.voice.remote_failed();
+    assert_eq!(reply.await.unwrap_err(), crate::bridge_wake::WakeRefused::NotReady);
+    assert_eq!(fixture.rows("wake.dropped")[0]["reason"], "not_ready");
+    assert_eq!(fixture.rows("wake.delivered").len(), 0);
+    assert!(futures_util::poll!(std::pin::pin!(fixture.voice.next_start())).is_pending());
 }
 
 #[tokio::test(start_paused = true)]
