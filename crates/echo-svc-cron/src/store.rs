@@ -1,3 +1,10 @@
+//! Private v1 snapshot. Older rows default to revision 1 and seed the sequence from their IDs.
+//!
+//! For binary rollback, stop the bridge, back up `wakes.json` privately, and publish a copy with
+//! `next_id` and each entry's `revision` removed. The older reader also requires `armed_at` to
+//! precede `next_due`. For an edited row that fails this check, set its arming time to just before
+//! its deadline in the rollback copy. Keep the original for recovery and reset client cursors and
+//! revisions on rollback. Replace the copy atomically, keeping mode 0600, before starting the old binary.
 use super::{Arm, Armed, ArmedBy, CronError, CronExpr, Entry, Kind, Scope, Snapshot, entry::named_zone};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -14,6 +21,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Disk {
     version: u32,
+    #[serde(default)]
+    next_id: Option<u64>,
     entries: Vec<Record>,
 }
 
@@ -33,6 +42,12 @@ struct Record {
     armed_by: ArmedBy,
     next_due: Timestamp,
     fires: u32,
+    #[serde(default = "initial_revision")]
+    revision: u64,
+}
+
+const fn initial_revision() -> u64 {
+    1
 }
 
 #[derive(Deserialize, Serialize)]
@@ -123,7 +138,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Snapshot, CronError> {
     if disk.version != 1 {
         return Err(CronError::Store);
     }
-    let mut snapshot = Snapshot::default();
+    let mut snapshot = Snapshot {
+        next_id: disk.next_id.unwrap_or_default(),
+        ..Snapshot::default()
+    };
     for row in disk.entries {
         let sequence = row
             .id
@@ -133,7 +151,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Snapshot, CronError> {
         if sequence == 0
             || row.id != format!("w_{sequence}")
             || row.scope != Scope::Durable
-            || row.next_due <= row.armed_at
+            || row.revision == 0
+            || (row.revision == 1 && row.next_due <= row.armed_at)
+            || disk.next_id.is_some_and(|next_id| sequence > next_id)
         {
             return Err(CronError::Store);
         }
@@ -152,6 +172,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Snapshot, CronError> {
             },
             next: row.next_due,
             fires: row.fires,
+            revision: row.revision,
         };
         snapshot.next_id = snapshot.next_id.max(sequence);
         if snapshot.entries.insert(row.id, armed).is_some() {
@@ -179,10 +200,16 @@ pub(super) fn encode(snapshot: &Snapshot) -> Result<Vec<u8>, CronError> {
                 armed_by: armed.arm.by,
                 next_due: armed.next,
                 fires: armed.fires,
+                revision: armed.revision,
             })
         })
         .collect::<Result<_, CronError>>()?;
-    serde_json::to_vec(&Disk { version: 1, entries }).map_err(|_| CronError::Store)
+    serde_json::to_vec(&Disk {
+        version: 1,
+        next_id: Some(snapshot.next_id),
+        entries,
+    })
+    .map_err(|_| CronError::Store)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

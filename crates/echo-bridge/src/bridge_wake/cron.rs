@@ -8,6 +8,7 @@ pub(crate) use tests::quiet_timer_fixture;
 mod timer_tool;
 
 pub(crate) use management::{NAMES, runner_specs};
+pub(crate) mod reminders;
 
 use super::{Wake, WakeInbox, WakeMode, WakeOrigin};
 use crate::{bridge_endpoint::voice::Voice, bridge_trace::Trace, bridge_world::Controller};
@@ -208,6 +209,7 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
     let Some((timers, voice)) = timers else {
         return work.await;
     };
+    let _reminders = crate::bridge_endpoint::bind_reminder_owner(&timers);
     let output = tokio::select! {
         output = work => output,
         () = timers.run(voice) => std::future::pending().await,

@@ -4,6 +4,9 @@ use echo_contracts::endpoint::{CAPABILITY_PREFIX, wire};
 use echo_mcp_auth::mock::{OTHER_DEVICE, Request as HttpRequest};
 use tokio_tungstenite::tungstenite::Message;
 
+#[path = "command_tests/reminders.rs"]
+mod reminders;
+
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_command_replies_are_correlated_and_deduplicated_across_reconnect() {
     bridge_mcp::bridge_component::drive(async {
@@ -377,6 +380,7 @@ pub(super) fn command(name: &str, id: &str, device_id: &str, body: &Value) -> Va
     let interface = match name {
         "set-volume" | "adjust-volume" | "set-mute" => "speaker",
         "get-snapshot" => "snapshot",
+        "list-reminders" | "create-reminder" | "update-reminder" | "delete-reminder" => "reminders-provider",
         _ => "assistant-session",
     };
     json!({

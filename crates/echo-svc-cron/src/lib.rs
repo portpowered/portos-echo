@@ -1,6 +1,7 @@
 //! Timer entries and persistence. The owner supplies the wall clock at each operation.
 mod cron_expr;
 mod entry;
+mod reminders;
 mod store;
 
 pub use cron_expr::CronExpr;
@@ -39,6 +40,7 @@ pub enum CronError {
     BadExpr(String),
     BadZone,
     Unavailable,
+    Stale,
     Store,
 }
 
@@ -132,6 +134,7 @@ impl<S: Store> Cron<S> {
                 arm,
                 next,
                 fires: 0,
+                revision: 1,
             },
         );
         self.commit(snapshot, scope == Scope::Durable)?;
@@ -155,6 +158,7 @@ impl<S: Store> Cron<S> {
         if let Some(label) = edit.label {
             armed.entry.label = Some(label);
         }
+        armed.bump_revision()?;
         let durable = armed.entry.scope == Scope::Durable;
         self.commit(snapshot, durable)?;
         Ok(true)
@@ -162,17 +166,21 @@ impl<S: Store> Cron<S> {
 
     /// Return whether the entry was removed. A failed write leaves it armed.
     pub fn cancel(&mut self, id: &WakeId) -> bool {
-        self.try_cancel(id).unwrap_or(false)
+        self.try_cancel(id, None).unwrap_or(false)
     }
 
     /// # Errors
-    /// The store could not be loaded or a failed write left the entry armed.
-    pub fn try_cancel(&mut self, id: &WakeId) -> Result<bool, CronError> {
+    /// The store could not be loaded, the checked target is not a durable entry at
+    /// the given revision, or a failed write left the entry armed.
+    pub fn try_cancel(&mut self, id: &WakeId, expected_revision: Option<u64>) -> Result<bool, CronError> {
         self.check_loaded()?;
         let mut snapshot = self.snapshot.clone();
         let Some(armed) = snapshot.entries.remove(&id.0) else {
             return Ok(false);
         };
+        if let Some(expected) = expected_revision {
+            armed.check_reminder_revision(expected)?;
+        }
         self.commit(snapshot, armed.entry.scope == Scope::Durable)?;
         Ok(true)
     }
@@ -248,6 +256,18 @@ impl<S: Store> Cron<S> {
             armed.advance(now, fired)
         });
         due.sort_by_key(|due| due.at);
+        if changed_durable {
+            for (id, armed) in &mut snapshot.entries {
+                if self
+                    .snapshot
+                    .entries
+                    .get(id)
+                    .is_some_and(|before| before.next != armed.next)
+                {
+                    armed.bump_revision()?;
+                }
+            }
+        }
         self.commit(snapshot, changed_durable)?;
         Ok((due, missed))
     }

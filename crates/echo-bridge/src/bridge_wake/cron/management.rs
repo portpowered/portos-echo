@@ -207,7 +207,7 @@ impl Timers {
         };
         tool_result(self.change(|cron, _| {
             let id = WakeId(args.id);
-            let cancelled = cron.try_cancel(&id)?;
+            let cancelled = cron.try_cancel(&id, None)?;
             Ok(success(json!({"id":id.0,"cancelled":cancelled})))
         }))
     }
@@ -225,6 +225,7 @@ pub(super) fn tool_result(result: Result<ToolResult, CronError>) -> Result<ToolR
             "unavailable",
             "Timers and calendar schedules are available here.",
         )),
+        Err(CronError::Stale) => Ok(refusal("bad_arguments", "That wake changed. Refresh it and try again.")),
         Err(CronError::Store) => Err(ToolError::Server("The wake store could not be accessed.".into())),
     }
 }
