@@ -73,10 +73,17 @@ session_max_seconds = 600 # Integer 3..2147483647, at least listen; bounds deleg
 speech_start_expiry_seconds = 20 # Integer 3..300; a speech start with no transcript text stops counting as speech after this.
 local_barge_cut = true # Boolean; false leaves barge-in to the Live model's own yield (no local hold or cut).
 
-# Optional watch parking settings. Remove these keys before downgrading.
+# Optional wake settings. Uncomment this table to customize it, then restart.
+# Remove the table before downgrading to a release that predates [wakes].
 # [wakes]
+# max_durable = 32 # Integer 1..128.
+# max_session = 8 # Integer 1..32.
+# min_period_seconds = 5 # Integer 1..20.
+# loop_max_minutes = 30 # Integer 1..120.
+# missed_grace_seconds = 300 # Integer 1..1200.
 # park_max_minutes = 120 # Integer 1..480, measured from call closure.
-# park_presence_camera = true # Permits local presence detection only with an armed presence watch and an open shutter.
+# park_presence_camera = true # Requires an armed presence watch and a known-open shutter.
+# motion_threshold = 6.0 # Finite number 0.0..255.0.
 
 # Private trace policy. Restart to apply.
 [trace]

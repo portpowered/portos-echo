@@ -337,7 +337,8 @@ changes:
 
 | Interface | Messages |
 | --- | --- |
-| `assistant-session` | `start-session` with text (the Echo speaks the reply), `end-session`; `session-ended` reports |
+| `assistant-session` | `start-session` starts a session or delivers text into the live one; `end-session`; `session-ended` reports |
+| `reminders-provider` | List, create, update and delete durable timers and schedules in the `echo` list |
 | `facial-expression` | Faces the active screen pack draws (with a screen) |
 | `generative-ui` | Show, update and read A2UI surfaces without a voice turn (with a screen) |
 | `snapshot` | One JPEG while the camera shutter is open (`SHUTTERED` otherwise) |
@@ -349,6 +350,47 @@ uncorrelated attribute reports. A remote start and a wake share one voice slot. 
 plugin is retired; an Echo paired for it is migrated on start. Details are in
 [configuration](configuration.md#port-os-endpoint) and the
 [endpoint commands design](design/2026-12-05-endpoint-commands.md).
+
+### Wake inbox and cron
+
+The bridge's wake inbox admits Port OS text starts and timer, schedule, loop and watch wakes. The existing
+Port OS authorization for the linked route governs remote starts. `assistant-session/start-session` accepts
+`initialText` and optional `context` (a JSON object up to 8192 bytes). An admitted idle start returns `STARTED`.
+A live call accepts text with `DELIVERED` on the same session id and presents it at a safe turn boundary,
+clear of user speech and reply playback. `whenActive: REFUSE` or a live start without text returns `BUSY`.
+
+The live inbox holds eight entries. A new tick can replace the same loop's pending tick, so a slow turn
+doesn't build a backlog. Session end drops pending session-only wakes. The cron service computes deadlines
+and commits durable timers and schedules to `<private>/cron/wakes.json` using a synced temp file and atomic
+rename, with mode 0600. World and the timers reducer coordinate due-event delivery. A durable wake missed
+at restart fires once inside the configured grace window (default 300 seconds). An older wake is recorded as
+`wake.missed`.
+
+The session owns its loops and watches. An armed loop holds the call open until stopped or capped. A call
+with only watches armed can close on idle and park the session. Its watches run locally and a watch wake
+can open a new call in the same session. Parked detection sends no microphone audio or camera frames upstream.
+Ending the session, including at the park cap, cancels its remaining loops and watches and keeps durable
+entries armed. The [wake configuration and tools](configuration.md#wakes-and-scheduling) link to the opt-in
+example and the endpoint inventory.
+
+### Shared audio, camera and media
+
+The speaker mixer owns Wyoming playback. It renders 20 ms frames of 24 kHz mono PCM and ducks clips under the
+reply by 12 dB, with 50 ms attack and 300 ms release before gain recovers. Lip analysis reads the reply before
+mixing. Clip input is WAV or MP3 through `symphonia`, limited to 10 MiB and ten minutes of decoded audio.
+The mic tap fans out resampled 16 kHz, 20 ms frames to bounded, lossy subscribers and makes no disk recording.
+
+The frame bus owns the repeating camera stream. The first subscriber starts it and the last releases it.
+JPEG subscribers share the fastest requested cadence, capped at 5 fps. Armed motion detection samples the bus
+at 2 fps. A shutter change or unknown observation ends subscriptions. While parked, local detection requires an
+armed presence watch, a known-open shutter and `wakes.park_presence_camera`.
+
+The core owns `<home>/media/photos/` and `<home>/media/images/`, with owner-only JPEG or PNG files, 24-hour
+retention and a 64 MiB total cap that evicts the oldest files first. The screen server projects them read-only
+through the paired `/media/photos/<name>` and `/media/images/<name>` routes. Its `/camera/latest.jpg` reads a
+current, shutter-admitted frame less than two seconds old from the bus. Without valid pairing these routes
+return HTTP 401. With pairing, missing media, out-of-root paths and unavailable camera frames return HTTP 404.
+The [photo workflow](configuration.md#show-edit-or-upload-a-photo) describes how the delegate uses the files.
 
 ### Connections
 
