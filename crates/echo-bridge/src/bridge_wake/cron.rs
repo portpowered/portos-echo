@@ -29,6 +29,7 @@ struct State {
     entries: Mutex<Result<Cron<FileStore>, CronError>>,
     trace: Trace,
     zone: TimeZone,
+    missed_grace: Duration,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
 }
@@ -53,6 +54,7 @@ impl Timers {
             limits,
             zone.unwrap_or_else(TimeZone::system),
             clock,
+            Duration::from_secs(u64::from(config.wakes.missed_grace_seconds)),
         ))
     }
 
@@ -62,12 +64,14 @@ impl Timers {
         limits: Limits,
         zone: TimeZone,
         clock: Option<(SystemTime, Instant)>,
+        missed_grace: Duration,
     ) -> Self {
         Self(Arc::new(State {
             entries: Mutex::new(Cron::load(FileStore::new(private), limits)),
             trace: trace.clone(),
             zone,
             clock,
+            missed_grace,
         }))
     }
 
@@ -104,15 +108,27 @@ impl Timers {
         result
     }
 
-    fn due(&self) -> Vec<Due> {
-        self.change(Cron::take_due).unwrap_or_else(|_| {
-            let _ = self
-                .0
-                .trace
-                .clone()
-                .record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
-            Vec::new()
-        })
+    fn due(&self, restart: &mut Option<Timestamp>) -> Vec<Due> {
+        let result = self.change(|cron, now| match *restart {
+            Some(restarted_at) => cron.recover(restarted_at, self.0.missed_grace),
+            None => cron.take_due(now).map(|due| (due, Vec::new())),
+        });
+        let mut trace = self.0.trace.clone();
+        let Ok((due, missed)) = result else {
+            let _ = trace.record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
+            return Vec::new();
+        };
+        *restart = None;
+        for missed in missed {
+            let _ = trace.record(
+                "wake.missed",
+                None,
+                serde_json::json!({
+                    "id":missed.id.0, "origin":origin(missed.kind).name(), "late_seconds":missed.late_seconds,
+                }),
+            );
+        }
+        due
     }
 
     fn end_session(&self) {
@@ -130,13 +146,8 @@ impl Timers {
         if command != Some(TimersCommand::DeliverWake { id: due.id.clone() }) {
             return None;
         }
-        let origin = match due.kind {
-            "schedule" => WakeOrigin::Schedule,
-            "loop" => WakeOrigin::Loop,
-            _ => WakeOrigin::Timer,
-        };
         Some(Wake {
-            origin,
+            origin: origin(due.kind),
             text: super::text::scheduled_text(&due, due.zone.as_ref().unwrap_or(&self.0.zone)),
             params: super::text::wake_params(due.params, None),
             speak: due.arm.speak,
@@ -150,7 +161,10 @@ impl Timers {
         let inbox = WakeInbox::new(voice.clone(), receiver, Some(&self.0.trace));
         let mut ends = voice.terminal();
         let world = self.world();
-        let _ = self.change(|_, _| Ok(()));
+        let mut restart = self
+            .change(|cron, now| Ok(cron.next_due().filter(|due| *due <= now).map(|_| now)))
+            .ok()
+            .flatten();
         let mut deliveries = FuturesUnordered::new();
         loop {
             tokio::select! {
@@ -160,13 +174,21 @@ impl Timers {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 () = world.timer_due.notified() => {
-                    for wake in self.due().into_iter().filter_map(|due| self.wake(due)) {
+                    for wake in self.due(&mut restart).into_iter().filter_map(|due| self.wake(due)) {
                         deliveries.push(inbox.post(wake));
                     }
                 }
                 Some(_) = deliveries.next() => {}
             }
         }
+    }
+}
+
+fn origin(kind: &str) -> WakeOrigin {
+    match kind {
+        "schedule" => WakeOrigin::Schedule,
+        "loop" => WakeOrigin::Loop,
+        _ => WakeOrigin::Timer,
     }
 }
 

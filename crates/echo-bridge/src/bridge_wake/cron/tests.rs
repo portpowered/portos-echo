@@ -17,6 +17,7 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
         Limits::default(),
         TimeZone::get("Europe/London").unwrap(),
         Some((epoch, Instant::now())),
+        Duration::from_secs(300),
     )
 }
 
@@ -177,7 +178,7 @@ async fn voice_wake_tools_list_and_cancel_by_id() {
         );
     }
     tokio::time::advance(Duration::from_secs(120)).await;
-    assert!(timers.due().is_empty());
+    assert!(timers.due(&mut None).is_empty());
     assert_eq!(client_output(&list, json!({})).await, json!({"wakes":[]}));
 }
 
@@ -198,10 +199,10 @@ async fn a_denied_timer_wake_records_one_private_safe_drop() {
     );
     assert_eq!(armed.content["id"], "w_1");
     tokio::time::advance(Duration::from_secs(1)).await;
-    let due = timers.due().pop().unwrap();
+    let due = timers.due(&mut None).pop().unwrap();
     let wake = timers.wake(due).unwrap();
     assert_eq!(inbox.post(wake).await, Err(super::super::WakeRefused::NotReady));
-    assert!(timers.due().is_empty());
+    assert!(timers.due(&mut None).is_empty());
     assert!(tokio::time::timeout(Duration::ZERO, voice.next_start()).await.is_err());
     let text = std::fs::read_to_string(path).unwrap();
     assert!(!text.contains(marker));
@@ -396,5 +397,43 @@ async fn timer_refusals_keep_last_good_deadline_and_file() {
     assert_eq!(
         timers.world().core_deadline(),
         Some(Instant::now() + Duration::from_secs(60))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn restart_traces_only_missed_wake_metadata() {
+    let private = tempfile::tempdir().unwrap();
+    let path = private.path().join("trace");
+    let trace = Trace::open(&path, "api_key").unwrap();
+    let timers = fixture(&trace, private.path());
+    assert_eq!(
+        runner(
+            &timers,
+            "set_timer",
+            json!({
+                "label":"Private label", "prompt":"Private prompt", "params":{"kind":"private fact"}, "in_seconds":60,
+            })
+        )
+        .content["id"],
+        "w_1"
+    );
+    drop(timers);
+
+    let restarted_at = "2026-12-07T06:56:01Z";
+    let timers = fixture_at(&trace, private.path(), restarted_at);
+    let mut restart = Some(restarted_at.parse().unwrap());
+    assert_eq!(timers.due(&mut restart).len(), 0);
+    assert_eq!(restart, None);
+    assert_eq!(timers.due(&mut restart).len(), 0);
+    let rows = std::fs::read_to_string(path).unwrap();
+    let missed: Vec<_> = rows
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .filter(|row| row["event"] == "wake.missed")
+        .collect();
+    assert_eq!(
+        missed,
+        [json!({"event":"wake.missed", "elapsed_ms":0,
+        "provider_auth_mode":"api_key", "id":"w_1", "origin":"timer", "late_seconds":301})]
     );
 }

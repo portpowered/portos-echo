@@ -5,12 +5,11 @@ mod store;
 
 pub use cron_expr::CronExpr;
 pub use echo_core_api::WakeId;
-pub use entry::{Arm, ArmedBy, Due, Entry, EntryEdit, EntryView, Kind, Scope, WatchSpec};
+pub use entry::{Arm, ArmedBy, Due, Entry, EntryEdit, EntryView, Kind, Missed, Scope, WatchSpec};
 pub use store::{FileStore, Store, StoreError};
 
 use entry::Armed;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Clone, Copy)]
@@ -41,7 +40,7 @@ pub enum CronError {
     Store,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default)]
 struct Snapshot {
     next_id: u64,
     entries: BTreeMap<String, Armed>,
@@ -59,7 +58,7 @@ impl<S: Store> Cron<S> {
     pub fn load(store: S, limits: Limits) -> Result<Self, CronError> {
         let bytes = store.read().map_err(|_| CronError::Store)?;
         let snapshot = bytes
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| CronError::Store))
+            .map(|bytes| store::decode(&bytes))
             .transpose()?
             .unwrap_or_default();
         Ok(Self {
@@ -106,7 +105,15 @@ impl<S: Store> Cron<S> {
         let mut snapshot = self.snapshot.clone();
         snapshot.next_id = snapshot.next_id.checked_add(1).ok_or(CronError::Store)?;
         let id = format!("w_{}", snapshot.next_id);
-        snapshot.entries.insert(id.clone(), Armed { entry, arm, next });
+        snapshot.entries.insert(
+            id.clone(),
+            Armed {
+                entry,
+                arm,
+                next,
+                fires: 0,
+            },
+        );
         self.commit(snapshot, scope == Scope::Durable)?;
         Ok((WakeId(id), next))
     }
@@ -168,30 +175,54 @@ impl<S: Store> Cron<S> {
     /// # Errors
     /// A failed write preserves the previous deadlines and delivers no wake.
     pub fn take_due(&mut self, now: Timestamp) -> Result<Vec<Due>, CronError> {
+        self.settle(now, None).map(|(due, _)| due)
+    }
+
+    /// Settle occurrences that were due when the service restarted. The grace
+    /// boundary is exclusive and a skipped occurrence yields timing metadata only.
+    ///
+    /// # Errors
+    /// A failed write leaves all prior deadlines armed for retry.
+    pub fn recover(&mut self, restarted_at: Timestamp, grace: Duration) -> Result<(Vec<Due>, Vec<Missed>), CronError> {
+        self.settle(restarted_at, Some(grace))
+    }
+
+    fn settle(&mut self, now: Timestamp, grace: Option<Duration>) -> Result<(Vec<Due>, Vec<Missed>), CronError> {
         let mut due = Vec::new();
+        let mut missed = Vec::new();
         let mut changed_durable = false;
         if self.next_due().is_none_or(|next| next > now) {
-            return Ok(due);
+            return Ok((due, missed));
         }
         let mut snapshot = self.snapshot.clone();
         snapshot.entries.retain(|id, armed| {
             if now < armed.next {
                 return true;
             }
-            changed_durable |= armed.entry.scope == Scope::Durable;
-            due.push(Due::from_armed(WakeId(id.clone()), armed, now));
-            armed.advance(now)
+            let durable = armed.entry.scope == Scope::Durable;
+            changed_durable |= durable;
+            let late = now.duration_since(armed.next).unsigned_abs();
+            let skip = durable && grace.is_some_and(|grace| late >= grace);
+            let id = WakeId(id.clone());
+            if skip {
+                missed.push(Missed {
+                    id,
+                    kind: armed.entry.kind.name(),
+                    late_seconds: late.as_secs(),
+                });
+            } else {
+                due.push(Due::from_armed(id, armed, now));
+            }
+            armed.advance(now, !skip)
         });
         due.sort_by_key(|due| due.at);
         self.commit(snapshot, changed_durable)?;
-        Ok(due)
+        Ok((due, missed))
     }
 
     fn commit(&mut self, snapshot: Snapshot, durable: bool) -> Result<(), CronError> {
         if durable {
-            let mut disk = snapshot.clone();
-            disk.entries.retain(|_, armed| armed.entry.scope == Scope::Durable);
-            let bytes = serde_json::to_vec(&disk).map_err(|_| CronError::Store)?;
+            let bytes = store::encode(&snapshot)?;
             self.store.write(&bytes).map_err(|_| CronError::Store)?;
         }
         self.snapshot = snapshot;

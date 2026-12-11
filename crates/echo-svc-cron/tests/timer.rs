@@ -1,7 +1,12 @@
-use echo_svc_cron::{Cron, CronError, CronExpr, Entry, EntryEdit, Kind, Limits, Scope, Store, StoreError, WakeId};
+use echo_svc_cron::{
+    Cron, CronError, CronExpr, Entry, EntryEdit, FileStore, Kind, Limits, Scope, Store, StoreError, WakeId,
+};
 use jiff::{Timestamp, Zoned, tz::TimeZone};
 use std::{
     cell::{Cell, RefCell},
+    fs,
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
     time::Duration,
 };
 
@@ -143,6 +148,98 @@ fn failed_write_preserves_accepted_arm_and_sequence() {
         cron.arm(entry(Kind::At(instant(2)), Scope::Durable), instant(0)),
         Ok(WakeId("w_2".into()))
     );
+}
+
+#[test]
+fn restart_reloads_durable_drops_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = || FileStore::new(directory.path());
+    let mut cron = Cron::load(store(), Limits::default()).unwrap();
+    let id = cron
+        .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
+        .unwrap();
+    cron.arm(entry(Kind::At(instant(300)), Scope::Session), instant(0))
+        .unwrap();
+    drop(cron);
+
+    let mut restarted = Cron::load(store(), Limits::default()).unwrap();
+    assert_eq!(restarted.next_due(), Some(instant(600)));
+    assert_eq!(restarted.take_due(instant(599)).unwrap().len(), 0);
+    let due = restarted.take_due(instant(600)).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].id, id);
+    assert_eq!(due[0].prompt, "Synthetic timer");
+    assert_eq!(Cron::load(store(), Limits::default()).unwrap().next_due(), None);
+}
+
+#[test]
+fn missed_under_grace_fires_once() {
+    let store = Memory::default();
+    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let id = cron
+        .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
+        .unwrap();
+    let mut restarted = Cron::load(&store, Limits::default()).unwrap();
+    let (due, missed) = restarted.recover(instant(899), Duration::from_secs(300)).unwrap();
+    assert_eq!((due.len(), missed.len()), (1, 0));
+    assert_eq!(
+        (due[0].id.clone(), due[0].at, due[0].fired_at),
+        (id, instant(600), instant(899))
+    );
+    assert_eq!(restarted.take_due(instant(900)).unwrap().len(), 0);
+}
+
+#[test]
+fn missed_over_grace_reported() {
+    for late_seconds in [300, 301] {
+        let store = Memory::default();
+        let mut cron = Cron::load(&store, Limits::default()).unwrap();
+        let id = cron
+            .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
+            .unwrap();
+        let mut restarted = Cron::load(&store, Limits::default()).unwrap();
+        let time = instant(600 + late_seconds);
+        let grace = Duration::from_secs(300);
+        let (due, missed) = restarted.recover(time, grace).unwrap();
+        assert_eq!((due.len(), missed.len()), (0, 1));
+        assert_eq!(
+            (&missed[0].id, missed[0].kind, missed[0].late_seconds),
+            (&id, "timer", late_seconds.unsigned_abs())
+        );
+        let (due, missed) = Cron::load(&store, Limits::default())
+            .unwrap()
+            .recover(time, grace)
+            .unwrap();
+        assert_eq!((due.len(), missed.len()), (0, 0));
+    }
+}
+
+#[test]
+fn torn_store_keeps_last_good() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cron");
+    let store = || FileStore::new(directory.path());
+    let mut cron = Cron::load(store(), Limits::default()).unwrap();
+    let id = cron
+        .arm(entry(Kind::At(instant(600)), Scope::Durable), instant(0))
+        .unwrap();
+    let complete = store().read().unwrap().unwrap();
+    let mut temporary = tempfile::NamedTempFile::new_in(&path).unwrap();
+    temporary.write_all(&complete[..complete.len() / 2]).unwrap();
+    let (_file, _unpublished) = temporary.keep().unwrap();
+    drop(cron);
+
+    assert_eq!(store().read().unwrap(), Some(complete.clone()));
+    let published = path.join("wakes.json");
+    assert_eq!(fs::metadata(&published).unwrap().permissions().mode() & 0o777, 0o600);
+    let mut restarted = Cron::load(store(), Limits::default()).unwrap();
+    let due = restarted.take_due(instant(600)).unwrap();
+    assert_eq!(due.iter().map(|entry| &entry.id).collect::<Vec<_>>(), [&id]);
+
+    let torn = &complete[..complete.len() / 2];
+    fs::write(published, torn).unwrap();
+    assert_eq!(Cron::load(store(), Limits::default()).err(), Some(CronError::Store));
+    assert_eq!(store().read().unwrap().as_deref(), Some(torn));
 }
 
 fn next(expr: &str, from: &str) -> String {

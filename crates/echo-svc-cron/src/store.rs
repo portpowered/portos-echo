@@ -1,9 +1,189 @@
+use super::{Arm, Armed, ArmedBy, CronError, CronExpr, Entry, Kind, Scope, Snapshot};
+use jiff::{Timestamp, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{
     fs::{self, DirBuilder, Permissions},
     io::{ErrorKind, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Disk {
+    version: u32,
+    entries: Vec<Record>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    id: String,
+    scope: Scope,
+    kind: StoredKind,
+    prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    params: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    speak: bool,
+    armed_at: Timestamp,
+    armed_by: ArmedBy,
+    next_due: Timestamp,
+    fires: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum StoredKind {
+    At {
+        at: Timestamp,
+    },
+    Every {
+        period_seconds: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_fires: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        until: Option<Timestamp>,
+    },
+    Cron {
+        expr: CronExpr,
+        #[serde(with = "jiff::fmt::serde::tz::required")]
+        tz: TimeZone,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_fires: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        until: Option<Timestamp>,
+    },
+}
+
+impl StoredKind {
+    fn from_kind(kind: &Kind) -> Result<Self, CronError> {
+        match kind {
+            Kind::At(at) => Ok(Self::At { at: *at }),
+            Kind::Every {
+                period,
+                max_fires,
+                until,
+            } if period.subsec_nanos() == 0 => Ok(Self::Every {
+                period_seconds: period.as_secs(),
+                max_fires: *max_fires,
+                until: *until,
+            }),
+            Kind::Cron {
+                expr,
+                tz,
+                max_fires,
+                until,
+            } => Ok(Self::Cron {
+                expr: expr.clone(),
+                tz: tz.clone(),
+                max_fires: *max_fires,
+                until: *until,
+            }),
+            _ => Err(CronError::Store),
+        }
+    }
+
+    fn into_kind(self, next: Timestamp, fires: u32) -> Result<Kind, CronError> {
+        let active = |limit: Option<u32>, until: Option<Timestamp>| {
+            limit.is_none_or(|limit| fires < limit) && until.is_none_or(|until| next <= until)
+        };
+        match self {
+            Self::At { at } if at == next && fires == 0 => Ok(Kind::At(at)),
+            Self::Every {
+                period_seconds,
+                max_fires,
+                until,
+            } if period_seconds > 0 && active(max_fires, until) => Ok(Kind::Every {
+                period: Duration::from_secs(period_seconds),
+                max_fires,
+                until,
+            }),
+            Self::Cron {
+                expr,
+                tz,
+                max_fires,
+                until,
+            } if tz.iana_name().is_some() && active(max_fires, until) => Ok(Kind::Cron {
+                expr,
+                tz,
+                max_fires,
+                until,
+            }),
+            _ => Err(CronError::Store),
+        }
+    }
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<Snapshot, CronError> {
+    let disk: Disk = serde_json::from_slice(bytes).map_err(|_| CronError::Store)?;
+    if disk.version != 1 {
+        return Err(CronError::Store);
+    }
+    let mut snapshot = Snapshot::default();
+    for row in disk.entries {
+        let sequence = row
+            .id
+            .strip_prefix("w_")
+            .and_then(|id| id.parse::<u64>().ok())
+            .ok_or(CronError::Store)?;
+        if sequence == 0
+            || row.id != format!("w_{sequence}")
+            || row.scope != Scope::Durable
+            || row.next_due <= row.armed_at
+        {
+            return Err(CronError::Store);
+        }
+        let armed = Armed {
+            entry: Entry {
+                kind: row.kind.into_kind(row.next_due, row.fires)?,
+                scope: row.scope,
+                prompt: row.prompt,
+                params: row.params,
+                label: row.label,
+            },
+            arm: Arm {
+                at: row.armed_at,
+                by: row.armed_by,
+                speak: row.speak,
+            },
+            next: row.next_due,
+            fires: row.fires,
+        };
+        snapshot.next_id = snapshot.next_id.max(sequence);
+        if snapshot.entries.insert(row.id, armed).is_some() {
+            return Err(CronError::Store);
+        }
+    }
+    Ok(snapshot)
+}
+
+pub(super) fn encode(snapshot: &Snapshot) -> Result<Vec<u8>, CronError> {
+    let entries = snapshot
+        .entries
+        .iter()
+        .filter(|(_, armed)| armed.entry.scope == Scope::Durable)
+        .map(|(id, armed)| {
+            Ok(Record {
+                id: id.clone(),
+                scope: armed.entry.scope,
+                kind: StoredKind::from_kind(&armed.entry.kind)?,
+                prompt: armed.entry.prompt.clone(),
+                params: armed.entry.params.clone(),
+                label: armed.entry.label.clone(),
+                speak: armed.arm.speak,
+                armed_at: armed.arm.at,
+                armed_by: armed.arm.by,
+                next_due: armed.next,
+                fires: armed.fires,
+            })
+        })
+        .collect::<Result<_, CronError>>()?;
+    serde_json::to_vec(&Disk { version: 1, entries }).map_err(|_| CronError::Store)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoreError;

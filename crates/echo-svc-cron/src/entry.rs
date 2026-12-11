@@ -5,12 +5,13 @@ use serde_json::{Map, Value};
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     Session,
     Durable,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub enum Kind {
     At(Timestamp),
     Every {
@@ -20,7 +21,6 @@ pub enum Kind {
     },
     Cron {
         expr: CronExpr,
-        #[serde(with = "jiff::fmt::serde::tz::required")]
         tz: TimeZone,
         max_fires: Option<u32>,
         until: Option<Timestamp>,
@@ -28,7 +28,7 @@ pub enum Kind {
     Watch(WatchSpec),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct WatchSpec;
 
 impl Kind {
@@ -97,7 +97,7 @@ pub struct EntryEdit {
     pub label: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct Entry {
     pub kind: Kind,
     pub scope: Scope,
@@ -107,6 +107,7 @@ pub struct Entry {
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ArmedBy {
     Voice,
     Runner,
@@ -122,18 +123,19 @@ impl ArmedBy {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy)]
 pub struct Arm {
     pub at: Timestamp,
     pub by: ArmedBy,
     pub speak: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub(super) struct Armed {
     pub(super) entry: Entry,
     pub(super) arm: Arm,
     pub(super) next: Timestamp,
+    pub(super) fires: u32,
 }
 
 impl Armed {
@@ -144,16 +146,14 @@ impl Armed {
         }
     }
 
-    pub(super) fn advance(&mut self, now: Timestamp) -> bool {
-        let max_fires = match &mut self.entry.kind {
+    pub(super) fn advance(&mut self, now: Timestamp, fired: bool) -> bool {
+        let max_fires = match &self.entry.kind {
             Kind::Every { max_fires, .. } | Kind::Cron { max_fires, .. } => max_fires,
             _ => return false,
         };
-        if let Some(left) = max_fires {
-            *left = left.saturating_sub(1);
-            if *left == 0 {
-                return false;
-            }
+        self.fires = self.fires.saturating_add(u32::from(fired));
+        if max_fires.is_some_and(|limit| self.fires >= limit) {
+            return false;
         }
         let Ok(next) = self.entry.kind.next_after(now, Duration::ZERO) else {
             return false;
@@ -161,6 +161,13 @@ impl Armed {
         self.next = next;
         true
     }
+}
+
+/// Timing-only metadata for a durable occurrence skipped during restart.
+pub struct Missed {
+    pub id: WakeId,
+    pub kind: &'static str,
+    pub late_seconds: u64,
 }
 
 pub struct Due {

@@ -10,6 +10,8 @@ mod goodbye_oracle;
 mod oracle;
 mod provider;
 pub(in crate::lab_run) mod time_answers;
+#[path = "duplex/timer.rs"]
+pub(in crate::lab_run) mod timer;
 #[path = "duplex/wake.rs"]
 pub(in crate::lab_run) mod wake;
 #[path = "duplex/wake_live.rs"]
