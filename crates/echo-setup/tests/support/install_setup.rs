@@ -5,11 +5,11 @@ use super::*;
 #[path = "cancel.rs"]
 mod cancel;
 
-type CliLines = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
+pub(super) type CliLines = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
 
 #[path = "../a2/service.rs"]
 mod service;
-pub(crate) use service::Service;
+pub(crate) use service::{PLAYED, Service};
 
 async fn settings_reply(listener: &tokio::net::TcpListener) -> Result {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -122,7 +122,7 @@ async fn prompted_cli(json: bool) -> Result {
     both_prompts(&mut lines, &screen, &barrier, json).await?;
     let instruction = lines.next_line().await?.ok_or("missing instruction")?;
     assert_public(&instruction);
-    assert!(instruction.contains("Say Computer near the Echo."));
+    assert!(instruction.contains("Say Computer, pause, then ask a question near the Echo."));
     // The CLI keeps polling confirm-check and each poll's fake adb reads this
     // file. fs::write truncates it first, so a poll could read it empty and
     // refuse the wake: write a sibling and rename it over instead.
@@ -137,7 +137,7 @@ async fn prompted_cli(json: bool) -> Result {
     } else {
         assert_eq!(
             result,
-            "Echo 0.2.0 installed, linked and confirmed a fresh wake and bridge run."
+            "Echo 0.2.0 installed, linked and confirmed a fresh wake and played reply."
         );
     }
     assert_eq!(lines.next_line().await?, None);

@@ -42,7 +42,7 @@ async fn run() -> i32 {
             || {
                 instruct(
                     &options,
-                    "Say Computer near the Echo. Waiting for a fresh wake and bridge run.",
+                    "Say Computer, pause, then ask a question near the Echo. Waiting for a played reply.",
                 )
             },
             |message| instruct(&options, message),
@@ -106,7 +106,7 @@ fn render(options: &cli::Options, event: &serde_json::Value) {
                 let version = event["version"].as_str().unwrap_or("unavailable");
                 let _ = writeln!(
                     io::stdout(),
-                    "Echo {version} installed, linked and confirmed a fresh wake and bridge run."
+                    "Echo {version} installed, linked and confirmed a fresh wake and played reply."
                 );
             }
             "status" if event.get("process").is_some() => {
@@ -146,6 +146,8 @@ mod tests {
         for (ok, error, code) in [
             (true, "", 0),
             (false, "setup_timeout", 3),
+            (false, "setup_call_start_failed", 3),
+            (false, "setup_wake_dropped", 3),
             (false, "setup_chatgpt_timeout", 3),
             (false, "setup_portos_timeout", 3),
             (false, "setup_chatgpt_code_expired", 3),
@@ -156,6 +158,31 @@ mod tests {
                 super::output::exit_code(&serde_json::json!({"ok":ok,"error":error})),
                 code
             );
+        }
+    }
+
+    #[test]
+    fn wake_stage_failures_use_fixed_text_and_json_at_exit_three() {
+        use super::{Failure, output};
+        for (error, fix) in [
+            (
+                "setup_call_start_failed",
+                "Call startup failed after the fresh wake (call.start_failed). Run doctor and retry setup.",
+            ),
+            (
+                "setup_wake_dropped",
+                "The fresh wake was dropped before a reply (wake.dropped). Run doctor and retry setup.",
+            ),
+        ] {
+            let event = output::terminal_event("install", Err(Failure(error)));
+            assert_eq!(
+                event,
+                serde_json::json!({
+                    "type":"result", "command":"install", "ok":false, "error":error, "fix":fix
+                })
+            );
+            assert_eq!(output::exit_code(&event), 3);
+            assert_eq!(output::error_line(error), format!("echo-setup: {error}. {fix}"));
         }
     }
 }

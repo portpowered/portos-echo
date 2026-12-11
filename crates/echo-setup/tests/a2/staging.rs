@@ -23,7 +23,7 @@ const STEPS: [&str; 4] = [
     "1. Verify the release and select one rooted Echo.",
     "2. Stage and install A2, then wait for reboot.",
     "3. Complete ChatGPT sign-in, then Port OS linking when required.",
-    "4. Say Computer. Confirm a fresh wake and run doctor.",
+    "4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.",
 ];
 
 fn fixture(options: &[&str]) -> std::result::Result<(Scratch, Options), Box<dyn std::error::Error>> {

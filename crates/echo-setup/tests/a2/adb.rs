@@ -103,14 +103,16 @@ fn repair(root: &Path, command: &str) -> io::Result<bool> {
 }
 
 fn fixture_transport(root: &Path, command: &str) -> io::Result<bool> {
-    if capacity(root, command)? {
-        return Ok(true);
-    }
+    let handled = capacity(root, command)?;
     #[cfg(target_os = "linux")]
-    if let Some(harness) = driver::find(root) {
+    if !handled && let Some(harness) = driver::find(root) {
         return driver::shell(root, &harness, command);
     }
-    Ok(false)
+    if !handled && staged_update(command).is_some() && root.join("update-response").exists() {
+        io::stdout().write_all(&fs::read(root.join("update-response"))?)?;
+        return Ok(true);
+    }
+    Ok(handled)
 }
 
 fn capacity(root: &Path, command: &str) -> io::Result<bool> {
