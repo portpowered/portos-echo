@@ -282,7 +282,7 @@ async fn media_call_invalid_answer_or_failed_peer_never_becomes_active() {
         assert_eq!(rows[0]["stage"], "answer_received");
         assert_eq!(rows[0]["media_state"], "Connecting");
         assert_eq!(rows[0]["cause"], media_error(error).to_string());
-        assert_eq!(rows[0].as_object().unwrap().len(), 7);
+        assert_eq!(rows[0].as_object().unwrap().len(), 6);
     }
 }
 
@@ -361,7 +361,7 @@ async fn media_call_cancelling_ice_then_cleanup_closes_generation_and_media() {
 
 #[tokio::test(start_paused = true)]
 async fn media_call_rejects_early_event_overflow_close_or_error_before_ice_with_traced_cause() {
-    for cause in ["early_full", "realtime_closed", "peer_failed", "app_server"] {
+    for cause in ["early_full", "realtime_closed", "peer_failed", "realtime_error"] {
         let (mut io, mut server) = fixture();
         let (peer, state, _tx) = peer(false, None);
         let directory = tempfile::tempdir().unwrap();
@@ -387,8 +387,8 @@ async fn media_call_rejects_early_event_overflow_close_or_error_before_ice_with_
                 "realtime_closed" => {
                     notification(&mut server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
                 }
-                "app_server" => {
-                    let error = json!({"threadId":"thread-1","message":"a\u{7}b"});
+                "realtime_error" => {
+                    let error = json!({"threadId":"thread-1","message":"provider body"});
                     notification(&mut server, "thread/realtime/error", error).await;
                 }
                 _ => _ = state.states.send_replace(PeerState::Failed),
@@ -398,11 +398,9 @@ async fn media_call_rejects_early_event_overflow_close_or_error_before_ice_with_
         tokio::select! { () = client => (), () = remote => unreachable!() }
         assert_eq!(state.closes.load(Ordering::SeqCst), 1);
         let row = trace_rows(&path).pop().unwrap();
-        assert_eq!(
-            (&row["event"], &row["cause"]),
-            (&json!("call.start_failed"), &json!(cause))
-        );
-        assert_eq!(row["realtime_error"].as_str(), (cause == "app_server").then_some("ab"));
+        assert_eq!(row["event"], "call.start_failed");
+        assert_eq!(row["cause"], cause);
+        assert!(!row.to_string().contains("provider body"));
     }
 }
 

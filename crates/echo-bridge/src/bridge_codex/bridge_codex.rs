@@ -143,8 +143,8 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     agent_first: call_text::AgentFirst,
     client: call_realtime::Client,
     images: Option<call_events::images::Images>,
-    /// The last `thread/realtime/error` message (`call.start_failed`).
-    realtime_error: Option<String>,
+    /// A `thread/realtime/error` arrived (`call.start_failed`); its message is never kept.
+    realtime_error: bool,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
@@ -170,7 +170,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             agent_first: call_text::AgentFirst::default(),
             client: call_realtime::Client::default(),
             images: None,
-            realtime_error: None,
+            realtime_error: false,
         }
     }
 

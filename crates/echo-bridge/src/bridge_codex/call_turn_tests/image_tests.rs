@@ -31,7 +31,7 @@ async fn completed_image_copied_to_media() {
         destination.display()
     );
     let item = json!({"type":"imageGeneration","id":"edit-test","status":"completed","savedPath":source});
-    exchange(root.path(), [("thread-1", "turn-1", item)], Some(&note)).await;
+    Box::pin(exchange(root.path(), [("thread-1", "turn-1", item)], Some(&note))).await;
     assert_eq!(std::fs::read(&destination).unwrap(), PNG);
     assert_eq!(
         std::fs::metadata(destination).unwrap().permissions().mode() & 0o777,

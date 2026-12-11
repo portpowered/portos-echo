@@ -209,6 +209,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             tokio::select! {
                 result = states.changed() => result.map_err(|_| Error::Unavailable)?,
                 event = self.call.next() => match event {
+                    Err(error) if self.call.realtime_error => return self.connect_failed("realtime_error", error),
                     Err(error) => return self.connect_failed("app_server", error),
                     Ok(Event::Closed) => return self.connect_failed("realtime_closed", Error::Unavailable),
                     Ok(Event::Other) => (),
@@ -224,7 +225,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         Err(error)
     }
 
-    /// A failed start adds its `cause` (the failed wait, else the error) and the app server's `realtime_error`.
+    /// A failed start adds its `cause`: the failed connect wait, else the error.
     fn diagnostic(&mut self, event: &'static str, error: Option<&Error>) -> Result<(), Error> {
         if let Some(trace) = &mut self.trace {
             let stage = self.state.view().unwrap_or_default().setup_stage.diagnostic();
@@ -232,7 +233,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 serde_json::json!({"stage":stage, "media_state":format!("{:?}", *self.peer.states().borrow())});
             if let Some(error) = error {
                 fields["cause"] = serde_json::json!(self.cause.map_or_else(|| error.to_string(), str::to_owned));
-                fields["realtime_error"] = serde_json::json!(self.call.realtime_error);
             }
             trace.record(event, None, fields)?;
         }
