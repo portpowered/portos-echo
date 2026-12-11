@@ -1,7 +1,7 @@
 use super::Controller;
 use crate::bridge_runtime::bridge_pacing::reply_lips::Lips;
 use crate::bridge_runtime::bridge_screen::captions::{self, Mark};
-use echo_core_api::{Command, Commands, Event, PacerCommand, PacerCommands, PacerEvent, Subsystem};
+use echo_core_api::{Command, Commands, Event, PacerCommand, PacerCommands, PacerEvent, PacerVoice, Subsystem};
 use echo_sub_pacer::{LipStats, Pacer, State};
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -31,6 +31,18 @@ fn step(world: &Controller, state: &mut super::State, event: &mut Event) -> Pace
     state.world.step(event, &mut out);
     world.check_step(state);
     out.take_pacer()
+}
+
+impl Controller {
+    /// The reply voice effect from `[audio]`: off unless it raises the pitch.
+    pub(crate) fn configure_voice(&self, audio: &echo_config::AudioConfig) {
+        let voice = (audio.voice_pitch_semitones > 0).then_some(PacerVoice {
+            semitones: audio.voice_pitch_semitones,
+            formant_percent: audio.voice_formant_percent,
+            presence_db: audio.voice_presence_db,
+        });
+        dispatch(self, &mut PacerEvent::ConfigureVoice(voice));
+    }
 }
 
 pub(super) fn current_controller() -> Option<Arc<Controller>> {

@@ -240,6 +240,13 @@ pub struct AudioConfig {
     /// libasp's speaker volume index (1 to 100) while a call is open; the
     /// device's own (`state/capture`, 80) comes back after. `None` sends none.
     pub call_asp_volume_index: Option<u8>,
+    /// The reply voice's pitch raise in semitones (0 to 12); 0 leaves the
+    /// reply audio untouched.
+    pub voice_pitch_semitones: u8,
+    /// Its formant lift in percent (0 to 40).
+    pub voice_formant_percent: u8,
+    /// Its presence lift at 3.5 kHz in decibels (0 to 20).
+    pub voice_presence_db: u8,
 }
 
 impl Default for AudioConfig {
@@ -248,7 +255,21 @@ impl Default for AudioConfig {
             reply_lead_ms: 200,
             call_reply_volume: None,
             call_asp_volume_index: None,
+            voice_pitch_semitones: 0,
+            voice_formant_percent: 0,
+            voice_presence_db: VOICE_PRESENCE_DB,
         }
+    }
+}
+
+/// The presence lift a raised voice gets unless set.
+pub const VOICE_PRESENCE_DB: u8 = 17;
+
+impl AudioConfig {
+    /// The formant lift that goes with a pitch raise: 1.8% a semitone, rounded.
+    #[must_use]
+    pub fn voice_formant_default(semitones: u8) -> u8 {
+        u8::try_from((u16::from(semitones) * 18 + 5) / 10).unwrap_or(u8::MAX)
     }
 }
 

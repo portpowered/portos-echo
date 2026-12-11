@@ -30,6 +30,16 @@ impl Ring {
         }
     }
 
+    /// Push `frame` ahead of the newest `behind` frames.
+    pub(crate) fn insert(&mut self, frame: &ReplyFrame, behind: usize) {
+        self.push(frame);
+        for offset in 0..behind.min(self.len.saturating_sub(1)) {
+            let newer = (self.head + self.len - 1 - offset) % REPLY_CAPACITY;
+            let older = (self.head + self.len - 2 - offset) % REPLY_CAPACITY;
+            self.slots.swap(newer, older);
+        }
+    }
+
     pub(crate) fn pop(&mut self) -> Option<ReplyFrame> {
         if self.len == 0 {
             return None;

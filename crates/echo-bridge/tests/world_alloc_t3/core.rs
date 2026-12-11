@@ -1,9 +1,9 @@
 use super::{FRAME_TIME, FRAMES, ResultRow, WARM, measure, voice_reducers};
 use echo_core_api::{
     BargeTrigger, CallCommand, CallEvent, CallHandle, CallPhase, CallSetupStage, Clock, Command, Commands,
-    DeviceControl, DeviceEvent, DeviceState, DeviceView, Event, PacerCommand, PacerCommands, PacerEvent, PausedClock,
-    PendingTrace, ReplyFrame, SeededRng, SessionCommand, SessionEvent, SessionHandle, SessionMark, SessionOutcome,
-    SessionTurnEvent, Subsystem, TraceRow, UplinkEvent, UplinkReceipt, World,
+    DeviceControl, DeviceEvent, DeviceState, DeviceView, Event, PacerCommand, PacerCommands, PacerEvent, PacerVoice,
+    PausedClock, PendingTrace, ReplyFrame, SeededRng, SessionCommand, SessionEvent, SessionHandle, SessionMark,
+    SessionOutcome, SessionTurnEvent, Subsystem, TraceRow, UplinkEvent, UplinkReceipt, World,
 };
 use echo_media::PcmFrame;
 use echo_sub_pacer::Pacer;
@@ -349,6 +349,48 @@ pub(super) fn pacing(runtime: &Runtime, world: &Witness) -> ResultRow {
     measure(runtime, world, "pacing", "probe+trace-drain", async {
         pace(world, FRAMES);
     })
+}
+
+/// Frame `index` of a 150 Hz sawtooth: a voice the effect raises.
+fn sawtooth(frame: &mut ReplyFrame, index: usize) {
+    for (offset, sample) in frame.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let phase = i32::try_from((index * 480 + offset) % 160).unwrap();
+        *sample = i16::try_from(phase * 150 - 12_000).unwrap().to_le_bytes();
+    }
+}
+
+fn pace_voiced(world: &Witness, frames: usize) {
+    let mut scratch = Box::new([0; 960]);
+    for index in 0..frames {
+        sawtooth(&mut scratch, index);
+        let (frame, returned) = world.due_frame(scratch);
+        scratch = returned;
+        // The effect holds three frames back: the reply's first ones are silent.
+        assert_eq!(frame == [0; 960], index < 3);
+        world.pacer(PacerEvent::FrameHanded { screen_wanted: None });
+        world.core().count(World::tick_pacer);
+        if index % 5 == 4 {
+            trace_tick(world);
+        }
+    }
+}
+
+/// The reply voice effect on the same path: every buffer is made when it is configured.
+pub(super) fn voiced_pacing(runtime: &Runtime, world: &Witness) -> ResultRow {
+    world.pacer(PacerEvent::ConfigureVoice(Some(PacerVoice {
+        semitones: 12,
+        formant_percent: 22,
+        presence_db: 17,
+    })));
+    world.pacer(PacerEvent::ReplyOpened);
+    pace_voiced(world, WARM);
+    world.pacer(PacerEvent::ReplyOpened);
+    let row = measure(runtime, world, "pacing-voice", "probe+trace-drain", async {
+        pace_voiced(world, FRAMES);
+    });
+    world.pacer(PacerEvent::ConfigureVoice(None));
+    world.pacer(PacerEvent::ReplyOpened);
+    row
 }
 
 fn barge_cycles(world: &Witness, count: usize) {

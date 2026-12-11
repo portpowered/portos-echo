@@ -41,6 +41,12 @@ session_idle_seconds = 120
 # call_reply_volume = 40
 # call_asp_volume_index = 80
 
+# A voice effect on the reply: semitones 0 to 12 (0, the default, is off), formant lift 0 to 40
+# percent (default 1.8 x semitones) and presence lift 0 to 20 dB (default 17). It holds the reply
+# back 60 ms (docs/configuration.md, "Reply voice effect").
+# [audio]
+# voice_pitch_semitones = 12
+
 # Camera vision: a Realtime call sees sampled camera frames. GPT-Live ignores it.
 # Settings > Voice model > Camera vision sets stream; the rate stays here.
 # [vision]

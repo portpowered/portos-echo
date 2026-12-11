@@ -1,5 +1,5 @@
 use super::*;
-use echo_core_api::{Clock, Command, PacerCommand, PausedClock, SeededRng, World};
+use echo_core_api::{Clock, Command, PacerCommand, PacerVoice, PacerVowel, PausedClock, SeededRng, World};
 use std::{io::Write, time::UNIX_EPOCH};
 
 struct Empty;
@@ -391,4 +391,109 @@ fn every_sequence_up_to_n_keeps_check() {
         "pacer sequences={count} bound={N} depth=0 staged=None wait=None quiescent=true"
     )
     .unwrap();
+}
+
+/// Frame `index` of a 150 Hz sawtooth, loud enough to open the mouth.
+fn sawtooth(index: usize) -> ReplyFrame {
+    let mut frame = [0; 960];
+    for (offset, sample) in frame.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let phase = i32::try_from((index * 480 + offset) % 160).unwrap();
+        *sample = i16::try_from(phase * 150 - 12_000).unwrap().to_le_bytes();
+    }
+    frame
+}
+
+const VOICE: PacerVoice = PacerVoice {
+    semitones: 12,
+    formant_percent: 22,
+    presence_db: 17,
+};
+
+/// The next frame written to the speaker, once it is due.
+fn write(world: &mut TestWorld) -> ReplyFrame {
+    let mut commands = offer(world);
+    if commands.notification().is_none() {
+        let due = Pacer::next_deadline(&world.pacer).unwrap();
+        world.clock.advance(due.saturating_sub(world.clock.now().monotonic));
+        commands = step(world, PacerEvent::Tick);
+    }
+    commands.take_frame().unwrap()
+}
+
+/// Push `frames` of the sawtooth, finish, and release everything: the
+/// written frames and the mouth samples published, without their times.
+fn speak(world: &mut TestWorld, frames: usize) -> (Vec<ReplyFrame>, Vec<(u8, PacerVowel)>) {
+    step(world, PacerEvent::ConfigureLips { delay: Some(ms(200)) });
+    open(world, 0, false);
+    for index in 0..frames {
+        push(world, Box::new(sawtooth(index)));
+    }
+    step(world, PacerEvent::InputFinished);
+    let (mut written, mut mouth) = (Vec::new(), Vec::new());
+    while world.pacer.view().depth > 0 {
+        written.push(write(world));
+        let mut commands = step(
+            world,
+            PacerEvent::FrameHanded {
+                screen_wanted: Some(true),
+            },
+        );
+        let batch = commands
+            .take_lips()
+            .into_iter()
+            .flat_map(|batch| batch.samples)
+            .flatten();
+        mouth.extend(batch.map(|sample| (sample.open, sample.vowel)));
+    }
+    (written, mouth)
+}
+
+#[test]
+fn pacer_voice_effects_the_speaker_and_leaves_the_lips_the_dry_voice() {
+    let dry: Vec<ReplyFrame> = (0..20).map(sawtooth).collect();
+    let (plain, plain_mouth) = speak(&mut world(), 20);
+    assert_eq!(plain, dry);
+    assert!(plain_mouth.iter().any(|(open, _)| *open > 50));
+
+    let mut voiced = world();
+    step(&mut voiced, PacerEvent::ConfigureVoice(Some(VOICE)));
+    let (written, mouth) = speak(&mut voiced, 20);
+    // The effect's three held frames play out as a tail, and the speaker gets
+    // exactly what the effect makes of the reply.
+    let mut effect = echo_audio::VoiceEffect::new(echo_audio::VoiceOptions {
+        semitones: 12,
+        formant_percent: 22,
+        presence_db: 17,
+    });
+    let effected: Vec<ReplyFrame> = dry
+        .iter()
+        .chain(&[[0; 960]; 3])
+        .map(|frame| {
+            let samples: [i16; 480] =
+                std::array::from_fn(|index| i16::from_le_bytes([frame[2 * index], frame[2 * index + 1]]));
+            let mut out = [0_i16; 480];
+            effect.process(&samples, &mut out);
+            let mut bytes = [0; 960];
+            for (pair, sample) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(out) {
+                *pair = sample.to_le_bytes();
+            }
+            bytes
+        })
+        .collect();
+    assert_eq!(written, effected);
+    assert_ne!(written[3..23], dry[..]);
+    assert!(written[20..].iter().any(|frame| frame.iter().any(|byte| *byte != 0)));
+    // The lips saw the dry reply, each frame when its sound was written.
+    assert_eq!(mouth, plain_mouth);
+    assert_eq!(voiced.pacer.position().handed, 20);
+
+    // A cut drops what the effect held: the next reply starts from silence.
+    step(&mut voiced, PacerEvent::Cut);
+    step(&mut voiced, PacerEvent::ReplyOpened);
+    push(&mut voiced, Box::new(sawtooth(0)));
+    assert_eq!(write(&mut voiced), [0; 960]);
+    handed(&mut voiced);
+    step(&mut voiced, PacerEvent::ConfigureVoice(None));
+    let (off, _) = speak(&mut voiced, 20);
+    assert_eq!(off, dry);
 }

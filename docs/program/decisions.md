@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 10
+last modified: 2026, december, 11
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,15 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-11 the coordinator added a reply voice effect for the owner's Miku-register voice: a streaming
+TD-PSOLA pitch and formant shift with a presence equaliser, in the pacer, behind `[audio] voice_pitch_semitones`
+(0 to 12, off by default), `voice_formant_percent` (default 1.8 × semitones) and `voice_presence_db` (default 17;
+`docs/configuration.md`, "Reply voice effect"). It ports the streaming prototype's hold-and-backfill variant, with
+a fixed 60 ms delay. Coordinator calls: off is the pacer of before, byte for byte. The ear and the mouth's timing
+follow the effected sound the Echo plays, and the lip analyser sees the dry reply delayed the same 60 ms, so the
+mouth's shapes stay in step. Three silent frames after the reply's end flush what the effect holds, and a cut, a
+reply reset or a run close drops it. No default is chosen until the owner hears it on the Echo.
 
 On 2026-12-10 the coordinator merged CI's short gates into one job, within the owner's CI speed lane
 ("merging small jobs"). The `checks` job runs `make checks`: `fmt-check`, `lint-shape`, `lint-deps`, `lint-rules`,

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 11
 status: active; accepted bridge configuration reference
 ---
 
@@ -629,6 +629,9 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `audio.reply_lead_ms` | Positive u16 multiple of 20 milliseconds, default 200; maximum send lead. | restart / no |
 | `audio.call_reply_volume` | Optional integer 0 to 100, unset by default (the volume is left alone). The Echo's speaker volume, on the endpoint's `set-volume` scale, from the start of a call to its end; the volume from before comes back unless it was moved during the call. Setting it shows the volume on the light ring. See [quiet speech and barge-in](#quiet-speech-and-barge-in). Trace: `call.audio_set`, `call.audio_restored`. | restart / no |
 | `audio.call_asp_volume_index` | Optional integer 1 to 100, unset by default (none sent; the device keeps its own, 80). libasp's speaker volume index on the call-mode capture from the start of a call to its end, then the device's own again. It scales everything the Echo plays while the capture is open. Trace as `audio.call_reply_volume`. | restart / no |
+| `audio.voice_pitch_semitones` | Integer 0 to 12, default 0 (off). Raises the pitch of the reply's voice by this many semitones before the Echo plays it: a pitch-synchronous (TD-PSOLA) shift with a formant lift and a presence lift, made in the bridge 20 ms frame by 20 ms frame. On, it holds the reply back a fixed 60 ms; the mouth on the screen stays in step with the sound. 0 sends the reply as it came, unchanged to the byte. See [reply voice effect](#reply-voice-effect). | restart / no |
+| `audio.voice_formant_percent` | Integer 0 to 40, default 1.8 × `voice_pitch_semitones`, rounded (22 at 12). How far the effect raises the voice's formants, as a percentage: the higher, the smaller the speaker sounds. Read only while `voice_pitch_semitones` is above 0. | restart / no |
+| `audio.voice_presence_db` | Integer 0 to 20, default 17. The effect's lift at 3.5 kHz, in dB, for a bright, forward voice. Read only while `voice_pitch_semitones` is above 0. | restart / no |
 | `clock` | Optional network-time table. The bridge measures its clock against SNTP servers and tells the model the measured time while the system clock is more than 2 s off; see [architecture](architecture.md#clock). | restart / no |
 | `clock.servers` | Array of at most 8 `host` or `host:port` names (port 123 when omitted). Default: `0.pool.ntp.org` to `3.pool.ntp.org`. `[]` turns measurement off. | restart / no |
 | `clock.interval_seconds` | Integer 60–86400, default 3600; time between measurements after the one at startup. | restart / no |
@@ -816,6 +819,22 @@ Change the keys in `bridge.toml` and restart the bridge, or choose the voice mod
 `live.protocol`, `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` (Thinking effort) and
 `vision.stream` in `settings.toml`, and the bridge restarts the voice once the conversation settles. A saved
 value wins over the base file.
+
+### Reply voice effect
+
+`[audio] voice_pitch_semitones` turns on a voice effect for the reply audio the pacer sends the Echo in a call.
+12 is a full octave, a high, bright, Miku-like register; 10 is a little
+lower and reads as more natural. Off (0, the default) the pacer sends the reply byte for byte as before.
+
+The effect runs in the bridge's pacer on each 20 ms frame (480 samples at 24 kHz) before it goes to the Echo. It
+finds the voice's pitch (YIN), marks each pitch period, and lays two-period grains back down closer together
+(TD-PSOLA). Each grain is squeezed by the formant lift first, then a presence equaliser runs on the result: a
+150 Hz high-pass, `voice_presence_db` at 3.5 kHz, +3 dB at 7 kHz and -4 dB at 300 Hz. Unvoiced sounds pass
+with the formant lift only. It costs about 70 µs a frame in a release build on a desktop PC.
+
+It holds the audio back a fixed 60 ms (3 frames). The reply's first 60 ms out are silent and the end of a reply
+plays 60 ms later; a cut drops what it holds. The mouth on the screen and the listen-while-speaking ear follow
+the effected sound: the mouth's shapes come from the reply as it was before the effect, delayed the same 60 ms.
 
 ### Quiet speech and barge-in
 
