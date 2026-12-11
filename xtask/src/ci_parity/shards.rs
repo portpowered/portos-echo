@@ -78,7 +78,7 @@ const ARMV7_STAGE: &str = "      - name: Record ARMv7 build identity
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
 // parts run in CI. The *_SHARD and part variables are empty unless a part names its partition.
-pub(super) const MAKE_SPLITS: [&str; 13] = [
+pub(super) const MAKE_SPLITS: [&str; 14] = [
     // The short gates side by side, the two that install the page's npm packages one after the other.
     "checks:\n\t$(MAKE) -k -j4 -O lint-shape lint-deps lint-rules lint-docs lint-ci-parity lint-self-tests checks-npm\n\n",
     "checks-npm:\n\tstatus=0; $(MAKE) fmt-check || status=1; $(MAKE) lint-scripts-web || status=1; exit $$status\n",
@@ -87,8 +87,10 @@ pub(super) const MAKE_SPLITS: [&str; 13] = [
     "test-unit: test-unit-rust test-unit-python test-unit-screen\n",
     "test-unit-rust:\n\tcargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)\n\tif [ -z \"$(NEXTEST_PARTITION)\" ] || [ \"$(NEXTEST_PARTITION)\" = count:1/4 ]; then $(MAKE) test-alloc; fi\n\n",
     "test-alloc:\n\tcargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate\n\n",
-    // The scenarios, bridge and component parts run side by side; `-k` runs each after another fails.
-    "test-sim-suites:\n\t$(MAKE) -k -j3 test-sim-scenarios test-sim-bridge test-sim-components\n",
+    // The two scenario partitions, bridge and component parts run side by side; `-k` runs each after
+    // another fails.
+    "test-sim-suites:\n\t$(MAKE) -k -j4 sim-scenarios-1 sim-scenarios-2 test-sim-bridge test-sim-components\n",
+    "sim-scenarios-1 sim-scenarios-2: sim-prereqs\n\t\"$(SIM_BIN_DIR)/echo-lab\" validate\n\t\"$(SIM_BIN_DIR)/echo-lab\" run --all --driver sim --partition $(@:sim-scenarios-%=%)/2\n",
     "SIM_BINS := echo-bridge echo-lab echo-lab-sim-bridge echo-lab-sim-script\nSIM_BIN_DIR = $${CARGO_TARGET_DIR:-target}/sim-bin\nsim-prereqs:\n\tcargo build --locked --workspace $(SIM_BINS:%=--bin %) $(ECHO_FEATURE_ARGS)\n\tsh scripts/hassmic-host.sh stage \"$${CARGO_TARGET_DIR:-target}/debug/echo-bridge\"\n\tmkdir -p \"$(SIM_BIN_DIR)\" && for bin in $(SIM_BINS); do ln -f \"$${CARGO_TARGET_DIR:-target}/debug/$$bin\" \"$(SIM_BIN_DIR)/$$bin\"; done\n",
     "test-sim-scenarios: sim-prereqs\n\t\"$(SIM_BIN_DIR)/echo-lab\" validate\n\t\"$(SIM_BIN_DIR)/echo-lab\" run --all --driver sim $(SCENARIO_SHARD)\n\n",
     "test-sim-host: sim-prereqs\n\tcargo nextest run --locked --workspace --test sim_host --bin echo-lab --run-ignored only $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --test-threads num-cpus --success-output immediate $(NEXTEST_SHARD)\n\n",

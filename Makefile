@@ -157,17 +157,22 @@ sim-prereqs:
 	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
 	mkdir -p "$(SIM_BIN_DIR)" && for bin in $(SIM_BINS); do ln -f "$${CARGO_TARGET_DIR:-target}/debug/$$bin" "$(SIM_BIN_DIR)/$$bin"; done
 
-# CI runs `make -k test-sim-suites`, all three parts side by side in one job after one shared setup. No
-# sim verdict is a wall-clock budget (the M3 cut, send window and flush and the M4 p95 are evidence; the
-# device holds them at T5), so the scenarios need no runner of their own. Every part runs even when
-# another fails, and a failure fails the target.
-.PHONY: test-sim-scenarios test-sim-bridge test-sim-components
+# CI runs `make -k test-sim-suites`, its parts side by side in one job after one shared setup. No sim
+# verdict is a wall-clock budget (the M3 cut, send window and flush and the M4 p95 are evidence; the
+# device holds them at T5), so the scenarios need no runner of their own: they run as two partitions
+# that together run each T3 scenario once. Every part runs even when another fails, and a failure fails
+# the target.
+.PHONY: test-sim-scenarios test-sim-bridge test-sim-components sim-scenarios-1 sim-scenarios-2
 test-sim-suites:
-	$(MAKE) -k -j3 test-sim-scenarios test-sim-bridge test-sim-components
+	$(MAKE) -k -j4 sim-scenarios-1 sim-scenarios-2 test-sim-bridge test-sim-components
 
 test-sim-scenarios: sim-prereqs
 	"$(SIM_BIN_DIR)/echo-lab" validate
 	"$(SIM_BIN_DIR)/echo-lab" run --all --driver sim $(SCENARIO_SHARD)
+
+sim-scenarios-1 sim-scenarios-2: sim-prereqs
+	"$(SIM_BIN_DIR)/echo-lab" validate
+	"$(SIM_BIN_DIR)/echo-lab" run --all --driver sim --partition $(@:sim-scenarios-%=%)/2
 
 # Nextest builds the bridge executable with the integration tests.
 test-sim-bridge: sim-prereqs screen-page

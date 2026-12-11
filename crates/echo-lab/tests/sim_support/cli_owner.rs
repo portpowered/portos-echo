@@ -1,5 +1,5 @@
 //! Private adapters retain the selected executable and collect its real child.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 fn install(source: &Path, target: &Path) {
@@ -62,7 +62,8 @@ pub fn print_stderr_tails(root: &Path) {
         let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
         let lines: Vec<_> = text.lines().collect();
         let tail = &lines[lines.len().saturating_sub(40)..];
-        eprintln!(
+        let _ = writeln!(
+            std::io::stderr(),
             "--- bridge child stderr {} (last {} of {} lines) ---\n{}",
             path.display(),
             tail.len(),

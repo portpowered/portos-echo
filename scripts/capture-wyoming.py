@@ -12,7 +12,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 SCENARIOS = ("describe", "wake-word", "duplex-reply", "pause", "wake-while-speaking")
 FORMAT = {"rate": 24000, "width": 2, "channels": 1}
-TIMEOUT = 15
+# A hang guard, not a verdict: a scenario needs about 10 s, and CI runs it beside builds and other suites.
+TIMEOUT = 30
 def parent_death_guard():
     """Prepare libc before fork; the child only arms and checks its parent."""
     expected = os.getpid()
