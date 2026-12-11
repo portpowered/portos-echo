@@ -144,7 +144,8 @@ runs:
       shell: sh
       run: |
         case "$BUILD_TARGET" in
-          build-host) cargo build --workspace --locked ;;
+          # The test binaries too: a pull request then rebuilds only the crates it changed.
+          build-host) cargo build --workspace --locked && make build-unit-rust ;;
           # CI's cheap ARMv7 profile (.cargo/config.toml); release dists build their own dist profile.
           build-echo) ECHO_CARGO_PROFILE=ci make build-echo ;;
           *) exit 2 ;;

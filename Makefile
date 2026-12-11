@@ -69,12 +69,17 @@ NEXTEST_SHARD = $(if $(NEXTEST_PARTITION),--partition $(NEXTEST_PARTITION) --no-
 SCENARIO_PARTITION ?=
 SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))
 
-.PHONY: test-unit-rust test-unit-python test-unit-screen test-alloc
+.PHONY: test-unit-rust build-unit-rust test-unit-python test-unit-screen test-alloc
 test-unit: test-unit-rust test-unit-python test-unit-screen
 
 test-unit-rust:
 	cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
 	if [ -z "$(NEXTEST_PARTITION)" ] || [ "$(NEXTEST_PARTITION)" = count:1/4 ]; then $(MAKE) test-alloc; fi
+
+# The unit and sim tests' binaries, compiled and not run. Main's warm host build runs this before it
+# saves its cache, so a pull request's test jobs recompile only what the pull request changed.
+build-unit-rust:
+	cargo test --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --no-run
 
 test-alloc:
 	cargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate
