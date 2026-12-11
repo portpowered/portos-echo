@@ -91,7 +91,7 @@ pub(super) async fn reply<T>(
             let (report, code) = if let Some(command) = ScreenCommands::name(&header) {
                 screen.reply(command, body, &header.id).await
             } else {
-                let reply = correlate(&header, body, received, lease).await;
+                let reply = correlate(&header, body, received, lease, trace).await;
                 let code = reply.code();
                 (Report::reply(&header.id, reply), code)
             };
@@ -151,6 +151,7 @@ async fn correlate(
     body: Value,
     received: Instant,
     lease: tokio::sync::watch::Receiver<()>,
+    trace: Option<&Trace>,
 ) -> Reply {
     match (header.interface(), header.name.as_str()) {
         (Some("assistant-session"), "start-session") if body.is_object() => {
@@ -158,7 +159,7 @@ async fn correlate(
                 return invalid();
             };
             if let Some(voice) = super::voice::Voice::current() {
-                voice.start(start, received, lease).await
+                voice.start(start, received, lease, trace).await
             } else {
                 super::voice::unavailable()
             }

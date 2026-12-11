@@ -47,6 +47,16 @@ impl World {
         configure: impl FnOnce(&Path) -> Result<(), String>,
         idle_audio: bool,
     ) -> Result<Self, String> {
+        Self::start_configured(options, output, script, |root, _| configure(root), idle_audio).await
+    }
+
+    pub(super) async fn start_configured(
+        options: &Options,
+        output: PathBuf,
+        script: &Value,
+        configure: impl FnOnce(&Path, &mut tokio::process::Command) -> Result<(), String>,
+        idle_audio: bool,
+    ) -> Result<Self, String> {
         let bridge = options
             .bridge
             .as_deref()
@@ -57,7 +67,7 @@ impl World {
         let provider = Provider::start(&options.python, script).await?;
         let mut command = tokio::process::Command::new(bridge);
         crate::lab_run::sim::m3::configure(&mut command, &root.0, satellite.address.port(), &provider.origin)?;
-        configure(&root.0)?;
+        configure(&root.0, &mut command)?;
         let mut bridge = Process::start_bridge(&mut command, false)?;
         bridge.expect("bridge.ready").await?;
         let trace = read_trace(&root.0)?;
