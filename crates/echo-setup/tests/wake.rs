@@ -226,12 +226,23 @@ async fn t3_wake_deadline_cancels_owned_adb_child_without_reporting_success() ->
 
 fn confirmation_fixture() -> Result<Fixture> {
     let fixture = Fixture::new(&cursor())?;
-    fs::write(fixture.0.join("confirm-cursor"), format!("{}{}", cursor(), cursor()))?;
+    fs::write(
+        fixture.0.join("confirm-cursor"),
+        format!("{}{}", cursor(), trace_cursor()),
+    )?;
+    fs::write(
+        fixture.0.join("trace-projection"),
+        "wyoming.run_started\trun-1\t-\nreply.played\trun-1\tplayed\nend\n",
+    )?;
     Ok(fixture)
 }
 
+fn trace_cursor() -> String {
+    cursor().replace(":42:", ":84:")
+}
+
 #[tokio::test]
-async fn t3_confirmation_requires_fresh_wake_link_and_run_on_one_selected_device() -> Result {
+async fn t3_confirmation_requires_fresh_wake_link_run_and_playback_on_one_selected_device() -> Result {
     let fixture = confirmation_fixture()?;
     let attempt = WakeConfirmation::begin(&fixture.options()?, deadline())
         .await
@@ -253,18 +264,22 @@ async fn t3_confirmation_requires_fresh_wake_link_and_run_on_one_selected_device
     }
     assert!(attempt.wait().await.map_err(fixed)?.complete());
     let calls = fixture.calls()?;
-    assert_eq!(calls.len(), 9);
+    assert_eq!(calls.len(), 15);
     assert_eq!(calls[0], ["devices"]);
     assert_eq!(calls[2][3], "sh -s -- --device confirm-cursor");
-    for args in &calls[3..] {
-        assert_eq!(args[..3], ["-s", "SYNTHETIC-DEVICE", "shell"]);
+    for pair in calls[3..].as_chunks::<2>().0 {
+        assert!(pair.iter().all(|args| args[..3] == ["-s", "SYNTHETIC-DEVICE", "shell"]));
         assert_eq!(
-            args[3],
+            pair[0][3],
             format!(
                 "sh -s -- --device confirm-check '{}' '{}'",
                 cursor().trim(),
-                cursor().trim()
+                trace_cursor().trim()
             )
+        );
+        assert_eq!(
+            pair[1][3],
+            format!("sh -s -- /data/local legacy '{}'", trace_cursor().trim())
         );
     }
     assert_eq!(
@@ -298,6 +313,12 @@ async fn t3_confirmation_refuses_partial_private_or_failed_observation_without_r
         "wake=confirmed\nlink=connected\nrun=started\nSYNTHETIC-ACCOUNT\n",
     )?;
     assert_eq!(attempt.wait().await, Err(Failure("setup_wake_unavailable")));
+    fs::write(
+        fixture.0.join("confirm-evidence"),
+        "wake=confirmed\nlink=connected\nrun=started\n",
+    )?;
+    fs::write(fixture.0.join("trace-projection"), "SYNTHETIC-ACCOUNT\nend\n")?;
+    assert_eq!(attempt.observe().await, Err(Failure("setup_wake_unavailable")));
     fs::write(fixture.0.join("operation-failed"), "")?;
     assert_eq!(attempt.observe().await, Err(Failure("setup_wake_unavailable")));
     assert_eq!(
@@ -331,7 +352,7 @@ async fn t3_confirmation_expired_deadline_has_no_adb_effect_and_partial_evidence
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(21)).await;
     assert_eq!(attempt.wait().await, Err(Failure("setup_timeout")));
-    assert_eq!(fixture.calls()?.len(), 4);
+    assert_eq!(fixture.calls()?.len(), 5);
     Ok(())
 }
 
@@ -343,10 +364,8 @@ async fn t3_confirmation_deadline_and_caller_cancellation_close_only_owned_adb_c
             .await
             .map_err(fixed)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
-        fs::write(
-            fixture.0.join("wake-barrier"),
-            listener.local_addr()?.port().to_string(),
-        )?;
+        let barrier = if cancel { "trace-barrier" } else { "wake-barrier" };
+        fs::write(fixture.0.join(barrier), listener.local_addr()?.port().to_string())?;
         fs::write(
             fixture.0.join("confirm-evidence"),
             "wake=confirmed\nlink=connected\nrun=started\n",
@@ -369,7 +388,7 @@ async fn t3_confirmation_deadline_and_caller_cancellation_close_only_owned_adb_c
         let closed = tokio::time::timeout(Duration::from_secs(5), peer.read(&mut byte)).await?;
         assert!(matches!(closed, Ok(0)) || closed.is_err());
         peer.shutdown().await?;
-        assert_eq!(fixture.calls()?.len(), 4);
+        assert_eq!(fixture.calls()?.len(), if cancel { 5 } else { 4 });
     }
     Ok(())
 }

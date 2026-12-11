@@ -27,6 +27,10 @@ fn prepare(fixture: &Fixture, health: u16) -> Result<TcpListener> {
         fixture.0.join("confirm-evidence"),
         "wake=pending\nlink=pending\nrun=pending\n",
     )?;
+    fs::write(
+        fixture.0.join("trace-projection"),
+        "wyoming.run_started\trun-1\t-\nreply.played\trun-1\tplayed\nend\n",
+    )?;
     Ok(TcpListener::from_std(screen)?)
 }
 

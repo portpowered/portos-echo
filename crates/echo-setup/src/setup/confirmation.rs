@@ -8,19 +8,29 @@ use crate::{
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// All three observations must come from the same invocation's log baselines.
-/// They establish detection, link and bridge run admission, never provider/audio success.
+mod trace;
+
+const UNAVAILABLE: Failure = Failure("setup_wake_unavailable");
+
+/// Wake, link, run admission and playback from the same invocation's log baselines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConfirmationEvidence {
     pub detected: bool,
     pub linked: bool,
     pub run_started: bool,
+    playback: Playback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Playback {
+    Pending,
+    Played,
 }
 
 impl ConfirmationEvidence {
     #[must_use]
     pub fn complete(self) -> bool {
-        self.detected && self.linked && self.run_started
+        self.detected && self.linked && self.run_started && self.playback == Playback::Played
     }
 }
 
@@ -74,7 +84,10 @@ impl WakeConfirmation {
             if !success {
                 return Err(Failure("setup_wake_unavailable"));
             }
-            evidence(&output)
+            let observed = evidence(&output)?;
+            let cursor = self.cursors.last().ok_or(UNAVAILABLE)?;
+            let projection = self.adb.setup_trace(cursor, trace::SCRIPT).await?;
+            observe_reply(observed, &projection)
         })
         .await
     }
@@ -82,17 +95,33 @@ impl WakeConfirmation {
     /// # Errors
     /// Fixed observation failure or the absolute setup deadline; no partial success.
     pub async fn wait(&self) -> Result<ConfirmationEvidence> {
-        bounded(self.deadline, async {
-            loop {
-                let observed = self.observe().await?;
-                if observed.complete() {
-                    return Ok(observed);
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-        })
-        .await
+        wait_for_reply(self.deadline, || self.observe()).await
     }
+}
+
+async fn wait_for_reply<F: Future<Output = Result<ConfirmationEvidence>>>(
+    deadline: Instant,
+    mut observe: impl FnMut() -> F,
+) -> Result<ConfirmationEvidence> {
+    loop {
+        let observed = bounded(deadline, observe()).await?;
+        if observed.complete() {
+            return Ok(observed);
+        }
+        tokio::time::sleep_until((Instant::now() + Duration::from_millis(250)).min(deadline)).await;
+    }
+}
+
+fn observe_reply(mut observed: ConfirmationEvidence, projection: &str) -> Result<ConfirmationEvidence> {
+    let outcome = trace::outcome(projection)?;
+    if observed.detected && observed.linked {
+        match outcome {
+            trace::Outcome::Pending => (),
+            trace::Outcome::Played => observed.playback = Playback::Played,
+            trace::Outcome::Failed(error) => return Err(error),
+        }
+    }
+    Ok(observed)
 }
 
 fn cursors(output: &str, count: usize) -> Result<Vec<String>> {
@@ -120,42 +149,9 @@ fn evidence(output: &str) -> Result<ConfirmationEvidence> {
         detected,
         linked,
         run_started,
+        playback: Playback::Pending,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn complete_requires_all_three_observations_and_exact_frames() -> Result<()> {
-        for wake in [
-            "pending\nlink=pending",
-            "confirmed\nlink=pending",
-            "confirmed\nlink=connected",
-        ] {
-            for run in ["pending", "started"] {
-                let observed = evidence(&format!("wake={wake}\nrun={run}\n"))?;
-                assert_eq!(observed.complete(), wake.ends_with("connected") && run == "started");
-            }
-        }
-        for raw in [
-            "wake=pending\nlink=connected\nrun=started\n",
-            "wake=confirmed\nlink=connected\nrun=started",
-            "wake=confirmed\nlink=connected\nrun=started\nSYNTHETIC-TOKEN\n",
-            "wake=confirmed\nlink=connected\nrun=started\nrun=started\n",
-        ] {
-            assert_eq!(evidence(raw), Err(Failure("setup_wake_unavailable")));
-        }
-        let cursor = format!("1:2:3:{}\n", "a".repeat(64));
-        assert!(cursors(&format!("{cursor}{cursor}"), 2).is_ok());
-        for raw in [
-            cursor.clone(),
-            format!("{cursor}{cursor}{cursor}"),
-            format!("{cursor}';id\n"),
-        ] {
-            assert_eq!(cursors(&raw, 2), Err(Failure("setup_wake_unavailable")));
-        }
-        Ok(())
-    }
-}
+mod tests;

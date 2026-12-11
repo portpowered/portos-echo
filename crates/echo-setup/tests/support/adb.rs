@@ -76,6 +76,14 @@ fn run_shell(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
         return wifi(root, &args[1..]);
     }
     let command = command.to_string_lossy();
+    if command.starts_with("sh -s -- /data/local ") {
+        let script = read_input(root)?;
+        if !script.starts_with(b"#!/bin/sh\n") {
+            return Err(io::Error::other("missing trace observer"));
+        }
+        notify(root, "trace-barrier", b"ready")?;
+        return io::stdout().write_all(&fs::read(root.join("trace-projection"))?);
+    }
     if !a2::shell(root, &command)? {
         shell(root, &command)?;
     }

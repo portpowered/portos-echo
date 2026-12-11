@@ -51,7 +51,7 @@ pub(super) async fn install(
         prepare_screen(&adb, deadline, cancelled).await?;
     }
     instruct("3. Complete ChatGPT sign-in, then Port OS linking when required.")?;
-    let wake = || instruct("4. Say Computer. Confirm a fresh wake and run doctor.");
+    let wake = || instruct("4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.");
     guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await?;
     let doctor = cancelled.until(crate::doctor::selected(&adb)).await?;
     if native && !options.json {

@@ -8,6 +8,8 @@ use std::{
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+pub const PLAYED: &str = "wyoming.run_started\trun-1\t-\nreply.played\trun-1\tplayed\nend\n";
+
 pub struct Service {
     pub(crate) address: std::net::SocketAddr,
     pub(crate) screen_address: std::net::SocketAddr,
@@ -43,6 +45,7 @@ impl Service {
             root.join("confirm-evidence"),
             "wake=confirmed\r\nlink=connected\r\nrun=started\r\n",
         )?;
+        fs::write(root.join("trace-projection"), PLAYED)?;
         fs::write(root.join("setup-pairing"), "SYNTHETIC-PAIR\n")?;
         let health_root = root.to_owned();
         let screen_root = root.to_owned();

@@ -200,6 +200,22 @@ impl Adb {
         .await
     }
 
+    /// Run the installer-owned, read-only projection with the already validated trace cursor.
+    pub(crate) async fn setup_trace(&self, cursor: &str, script: &str) -> Result<String> {
+        let owner = if self.owner == InstallPath::A2 { "a2" } else { "legacy" };
+        let command = format!("sh -s -- /data/local {owner} '{cursor}'");
+        let unavailable = Failure("setup_wake_unavailable");
+        let (success, output) = self
+            .execute(
+                &["shell".into(), command.into()],
+                Some(script.as_bytes()),
+                Duration::from_secs(600),
+            )
+            .await
+            .map_err(|_| unavailable)?;
+        if success { Ok(output) } else { Err(unavailable) }
+    }
+
     async fn execute(&self, arguments: &[OsString], input: Option<&[u8]>, budget: Duration) -> Result<(bool, String)> {
         let (success, output, _) = Box::pin(self.run(arguments, input, budget, false)).await?;
         Ok((success, output))

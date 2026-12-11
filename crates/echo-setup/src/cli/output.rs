@@ -25,6 +25,8 @@ pub fn exit_code(event: &Value) -> i32 {
         event["error"].as_str(),
         Some(
             "setup_timeout"
+                | "setup_call_start_failed"
+                | "setup_wake_dropped"
                 | "a2_boot_timeout"
                 | "setup_chatgpt_timeout"
                 | "setup_portos_timeout"
@@ -103,6 +105,10 @@ fn fix(error: &str) -> &'static str {
 
 fn install_fix(error: &str) -> &'static str {
     match error {
+        "setup_call_start_failed" => {
+            "Call startup failed after the fresh wake (call.start_failed). Run doctor and retry setup."
+        }
+        "setup_wake_dropped" => "The fresh wake was dropped before a reply (wake.dropped). Run doctor and retry setup.",
         "insufficient_device_space" => "Free space on /data and run install again.",
         "device_space_unverified" => "Check the selected device and /data access, then run install again.",
         "a2_lab_launcher_active" => {
