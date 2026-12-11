@@ -91,7 +91,6 @@ async fn sequence(world: &mut World) -> Result<(), String> {
             .await?;
     }
     spoken_stop(world).await?;
-    play_realtime_reply(world, Outcome::TimerVoice.ticks() + 1, "Good morning.", false).await?;
     settle(world).await
 }
 
@@ -135,6 +134,7 @@ fn verify(trace: &Trace, snapshot: &Value, requests: usize, artifacts: &mut Arti
     let spoken_uplink = rows.iter().any(|row| {
         row["event"] == "call.uplink"
             && row["phase"] == "run"
+            && row["events"]["conversation.item.input_audio_transcription.completed"] == 1
             && row["level"]["peak_dbfs"].as_f64().is_some_and(|peak| peak > -60.0)
     });
     if snapshot["calls"] != 1 || (ticks, requests, opens.len(), stops) != (2, 2, 2, 1) || frames == 0 || !spoken_uplink

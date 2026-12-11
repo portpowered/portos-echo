@@ -17,7 +17,7 @@ async fn wake_loop_listen_timer() {
 }
 
 async fn quiet_loop(origin: WakeOrigin) {
-    let stops = cron::with_loop_fixture(async |_, timers, voice, port, mut inbox| {
+    let stops = cron::with_loop_fixture(async |_, timers, voice, port, inbox| {
         let start = admit_text(origin, false).await;
         let mut source = Source::with_controller(200, false, port).unwrap();
         let armed = timers
@@ -57,11 +57,7 @@ async fn quiet_loop(origin: WakeOrigin) {
                     assert!(!work.await);
                 }
                 assert_eq!(opened.get(), 1);
-                let uplink = VoiceInput::default();
-                for _ in 0..4 {
-                    source.capture(Some(spoken_frame()), &uplink).unwrap();
-                }
-                assert!(uplink.0.borrow().iter().flatten().any(|&sample| sample != 0));
+                assert_spoken_uplink(&mut source);
                 let answer = stop
                     .scoped_output(r#"{"id":"w_1"}"#.into(), source.controller.token().clone())
                     .await;
@@ -130,7 +126,7 @@ async fn wake_loop_listen_window_and_stale_response() {
                     }
                     assert_eq!(opened.get(), 1);
                     let uplink = VoiceInput::default();
-                    advance(WINDOW - Duration::from_millis(1)).await;
+                    advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
                     assert!(!source.retire_expired_loop_capture());
                     advance(Duration::from_millis(1)).await;
                     source.capture(Some(spoken_frame()), &uplink).unwrap();
@@ -238,9 +234,17 @@ impl VoicePort for VoiceInput {
     async fn next(&mut self) -> Result<MediaEvent, Error> {
         pending().await
     }
-    async fn ready_audio(&mut self) -> Result<Option<echo_media::PcmFrame>, Error> {
-        Ok(None)
+    fn ready_audio(&mut self) -> impl Future<Output = Result<Option<echo_media::PcmFrame>, Error>> {
+        ready(Ok(None))
     }
+}
+
+fn assert_spoken_uplink(source: &mut Source) {
+    let uplink = VoiceInput::default();
+    for _ in 0..4 {
+        source.capture(Some(spoken_frame()), &uplink).unwrap();
+    }
+    assert!(uplink.0.borrow().iter().flatten().any(|&sample| sample != 0));
 }
 
 fn spoken_frame() -> MicFrame {
