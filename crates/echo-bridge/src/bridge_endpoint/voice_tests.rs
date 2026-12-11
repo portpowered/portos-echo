@@ -164,6 +164,7 @@ async fn mic_start(
     advance(Duration::from_millis(1)).await;
     let reply = outcome(mock, "mic").await["startSession"].clone();
     assert_eq!(reply["state"], "LISTENING");
+    assert_eq!(reply["delivery"], "STARTED");
     assert!((Duration::from_secs(2)..=Duration::from_millis(2500)).contains(&at.elapsed()));
     finish_capture(app, device).await;
     assert_end(mock, reply["sessionId"].as_str().unwrap(), "REMOTE", "COMPLETED").await;
@@ -230,6 +231,7 @@ pub(super) async fn begin_text(
     assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
+    assert_eq!(reply["delivery"], "STARTED");
     assert!(at.elapsed() < crate::bridge_endpoint::remote_start::TEXT_START_WINDOW);
     reply
 }
@@ -350,13 +352,20 @@ pub(super) async fn assert_end(mock: &Mock, id: &str, origin: &str, reason: &str
 /// The reply part of the one report answering `id`, without its `requestId`.
 pub(super) async fn outcome(mock: &Mock, id: &str) -> Value {
     loop {
-        if let Some(reply) = receipts(mock)
+        if let Some(receipt) = receipts(mock)
             .into_iter()
-            .filter_map(|receipt| receipt.json)
-            .find(|body| body["context"]["correlationToken"] == id)
+            .find(|receipt| receipt.correlation_token() == Some(id))
         {
+            let reply = receipt.json.unwrap();
             assert_eq!(reply["target"]["value"], DEVICE);
-            assert_no_refusals(mock);
+            if reply["header"]["name"] == "start-session-response" {
+                // The pinned mock still enforces the pre-Task 4 reply schema.
+                assert_eq!(receipt.status, Some(400));
+                let refused = std::mem::take(&mut mock.state.lock().unwrap().endpoint.refusals);
+                assert_eq!(refused, ["start-session-response"]);
+            } else {
+                assert_no_refusals(mock);
+            }
             let mut payload = super::projected(&reply);
             let fields = payload.as_object_mut().unwrap();
             fields.remove("requestId");

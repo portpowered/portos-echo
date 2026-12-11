@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 67ac67b2bdfc35b4eb9b943bec9f0af75ce7d464c2712688ba9315796b98a0ad
+// Schema SHA-256: 6c91dda01d2bc65b5ba2bc52c5b1e7cfa1df04dc6d33bfa5cc3ab7b4eba18421
 export type UiState =
     | { state: "ready"; message: string }
     | {
@@ -78,7 +78,12 @@ export type UiAction =
     | { action: "renew_open_ai_signin"; attempt_id: string }
     | { action: "cancel_portos_link"; attempt_id: string }
     | { action: "cancel_connect"; attempt_id: string };
-export type ScreenFrame = { seq: bigint; state: UiState; hide_clock?: boolean };
+export type ScreenFrame = {
+    seq: bigint;
+    state: UiState;
+    hide_clock?: boolean;
+    self_view?: SelfView;
+};
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
 export type CaptionEvent = {
     sent_ms: bigint;
@@ -101,6 +106,9 @@ export type CaptionLang = "und" | "ja" | "zh-hans" | "zh-hant" | "ko";
 export type CaptionSegment =
     | { kind: "text"; text: string }
     | { kind: "ruby"; text: string; reading: string };
+export type Corner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
+export type SelfView = { visible: boolean; corner: Corner; size: SelfViewSize };
+export type SelfViewSize = "small" | "medium";
 export const models = {
     UiState: {
         variants: [
@@ -250,8 +258,9 @@ export const models = {
             seq: { type: "u64" },
             state: { ref: "UiState" },
             hide_clock: { type: "boolean" },
+            self_view: { ref: "SelfView" },
         },
-        optional: ["hide_clock"],
+        optional: ["hide_clock", "self_view"],
     },
     MouthBatch: {
         fields: {
@@ -325,4 +334,20 @@ export const models = {
             },
         ],
     },
+    Corner: {
+        variants: [
+            { literal: "top_left" },
+            { literal: "top_right" },
+            { literal: "bottom_left" },
+            { literal: "bottom_right" },
+        ],
+    },
+    SelfView: {
+        fields: {
+            visible: { type: "boolean" },
+            corner: { ref: "Corner" },
+            size: { ref: "SelfViewSize" },
+        },
+    },
+    SelfViewSize: { variants: [{ literal: "small" }, { literal: "medium" }] },
 } as const;

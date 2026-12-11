@@ -1,5 +1,5 @@
 use super::*;
-use echo_contracts::endpoint::StartSession;
+use echo_contracts::endpoint::{StartSession, WhenActive};
 use echo_link::{CutStats, Error as LinkError, MicFrame, PcmFormat, PlayOutcome, ReplySink, RunFailure, RunStats};
 use std::{
     future::{pending, poll_fn, ready},
@@ -145,6 +145,8 @@ fn mic_start(voice: &Voice, lease: watch::Receiver<()>) -> impl Future<Output = 
             initial_text: None,
             listen: true,
             reason: "scripted microphone capture".into(),
+            context: None,
+            when_active: WhenActive::Deliver,
         },
         lease,
     )

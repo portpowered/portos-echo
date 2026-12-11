@@ -24,10 +24,12 @@ final class CameraWire {
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern PROOF_TEXT = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern FIELD = Pattern.compile(
-            "\\s*\"([A-Za-z]+)\"\\s*:\\s*(?:\"((?:[^\"\\\\\\x00-\\x1f]|\\\\[\"\\\\/bfnrt]|\\\\u[0-9a-fA-F]{4})*)\"|([0-9]+))\\s*([,}])");
+            "\\s*\"([A-Za-z]+)\"\\s*:\\s*(?:\"((?:[^\"\\\\\\x00-\\x1f]|\\\\[\"\\\\/bfnrt]|\\\\u[0-9a-fA-F]{4})*)\"|([0-9]+)|(true|false))\\s*([,}])");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
-    /** The only keys whose values are JSON numbers; every other value is a string. */
-    private static final List<String> NUMBERS = Arrays.asList("remainingMs", "intervalMs", "maxBytes", "maxMs");
+    private static final List<String> NUMBERS = Arrays.asList("remainingMs", "intervalMs", "maxBytes", "maxMs", "lookHz");
+    private static final List<String> BOOLEANS = Arrays.asList("look", "frames");
+    private static final List<String> STREAM_FIELDS = Arrays.asList("streamId", "cameraId", "intervalMs", "maxBytes",
+            "maxMs", "look", "lookHz", "frames");
 
     final String nonce;
     private final SecretKeySpec key;
@@ -133,9 +135,12 @@ final class CameraWire {
         if (camera == null || camera.trim().isEmpty() || camera.codePoints().anyMatch(Character::isISOControl)) {
             throw new IOException();
         }
-        if ("stream".equals(event) && fields.size() == 5) {
+        if ("stream".equals(event) && STREAM_FIELDS.containsAll(fields.keySet())) {
+            String rate = fields.get("lookHz");
             return new Frame(event, id, camera, 0, bounded(fields.get("intervalMs"), 100, 60000),
-                    bounded(fields.get("maxBytes"), 4096, MAX_JPEG), bounded(fields.get("maxMs"), 1000, 3600000));
+                    bounded(fields.get("maxBytes"), 4096, MAX_JPEG), bounded(fields.get("maxMs"), 1000, 3600000),
+                    "true".equals(fields.get("look")), rate == null ? null : bounded(rate, 1, 10),
+                    !"false".equals(fields.get("frames")));
         }
         if (!"capture".equals(event) || fields.size() != 3) throw new IOException();
         return new Frame(event, id, camera, bounded(fields.get("remainingMs"), 1, 3000));
@@ -156,12 +161,14 @@ final class CameraWire {
         int offset = 1;
         while (field.region(offset, data.length()).lookingAt()) {
             String key = field.group(1);
-            String value = field.group(2);
-            if (NUMBERS.contains(key) ? value != null : value == null) throw new IOException();
-            if (fields.put(key, value == null ? field.group(3) : unescape(value)) != null) throw new IOException();
+            String value;
+            if (NUMBERS.contains(key)) value = field.group(3);
+            else if (BOOLEANS.contains(key)) value = field.group(4);
+            else value = field.group(2) == null ? null : unescape(field.group(2));
+            if (value == null || fields.put(key, value) != null) throw new IOException();
             offset = field.end();
-            if ("}".equals(field.group(4)) && offset == data.length()) return fields;
-            if (!",".equals(field.group(4))) break;
+            if ("}".equals(field.group(5)) && offset == data.length()) return fields;
+            if (!",".equals(field.group(5))) break;
         }
         throw new IOException();
     }
@@ -210,12 +217,16 @@ final class CameraWire {
         final int interval;
         final int maxBytes;
         final int maxMs;
+        final boolean look;
+        final Integer lookHz;
+        final boolean frames;
 
         Frame(String event, String id, String camera, int remaining) {
-            this(event, id, camera, remaining, 0, 0, 0);
+            this(event, id, camera, remaining, 0, 0, 0, false, null, true);
         }
 
-        Frame(String event, String id, String camera, int remaining, int interval, int maxBytes, int maxMs) {
+        Frame(String event, String id, String camera, int remaining, int interval, int maxBytes, int maxMs,
+                boolean look, Integer lookHz, boolean frames) {
             this.event = event;
             this.id = id;
             this.camera = camera;
@@ -223,6 +234,9 @@ final class CameraWire {
             this.interval = interval;
             this.maxBytes = maxBytes;
             this.maxMs = maxMs;
+            this.look = look;
+            this.lookHz = lookHz;
+            this.frames = frames;
         }
     }
 }

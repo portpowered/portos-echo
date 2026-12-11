@@ -122,3 +122,26 @@ test("a frame hides the clock only when Settings turned it off", () => {
             decodeFrame(`{"seq":1,"state":${state},"hide_clock":${value}}`),
         );
 });
+
+test("a frame preserves optional self-view settings and exact sequence", () => {
+    const state = { state: "connected" };
+    const base = '{"seq":18446744073709551615,"state":{"state":"connected"}';
+    const legacy = { seq: 18446744073709551615n, state };
+    assert.deepEqual(decodeFrame(`${base}}`), legacy);
+    for (const self_view of [
+        { visible: true, corner: "bottom_right", size: "small" },
+        { visible: false, corner: "top_left", size: "medium" },
+    ]) {
+        const wire = `${base},"hide_clock":true,"self_view":${JSON.stringify(self_view)}}`;
+        assert.deepEqual(decodeFrame(wire), {
+            ...legacy,
+            hide_clock: true,
+            self_view,
+        });
+    }
+    assert.throws(() =>
+        decodeFrame(
+            `${base},"self_view":{"visible":true,"corner":"bottom_left","size":"large"}}`,
+        ),
+    );
+});

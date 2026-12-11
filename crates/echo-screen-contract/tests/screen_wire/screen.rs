@@ -6,7 +6,42 @@ pub(crate) fn shown(seq: u64, state: UiState) -> ScreenFrame {
         seq,
         state,
         hide_clock: false,
+        self_view: None,
     }
+}
+
+#[test]
+fn screen_frame_self_view_round_trips() -> Result<(), Box<dyn Error>> {
+    use serde_json::{from_value, json, to_value};
+
+    for (visible, corner, size) in [(true, "bottom_right", "small"), (false, "top_left", "medium")] {
+        let wire = json!({"seq":u64::MAX,"state":{"state":"connected"},"hide_clock":true,
+            "self_view":{"visible":visible,"corner":corner,"size":size}});
+        let frame: ScreenFrame = from_value(wire.clone())?;
+        assert_eq!(
+            (frame.seq, frame.state.clone(), frame.hide_clock),
+            (u64::MAX, UiState::Connected, true)
+        );
+        assert_eq!(to_value(frame)?, wire);
+    }
+    let bad = json!({"seq":7,"state":{"state":"connected"},
+        "self_view":{"visible":true,"corner":"bottom_left","size":"large"}});
+    assert!(from_value::<ScreenFrame>(bad).is_err());
+    Ok(())
+}
+
+#[test]
+fn screen_frame_without_self_view_omits_key() -> Result<(), Box<dyn Error>> {
+    round_trip(
+        &shown(7, UiState::Connected),
+        r#"{"seq":7,"state":{"state":"connected"}}"#,
+    )
+}
+
+#[test]
+fn screen_frame_rejects_null_self_view() {
+    let wire = r#"{"seq":7,"state":{"state":"connected"},"self_view":null}"#;
+    assert!(serde_json::from_str::<ScreenFrame>(wire).is_err());
 }
 
 #[test]
@@ -76,6 +111,7 @@ fn a_frame_hides_the_clock_only_when_settings_say_so() -> Result<(), Box<dyn Err
         seq: 7,
         state: UiState::Connected,
         hide_clock,
+        self_view: None,
     };
     round_trip(
         &frame(true),

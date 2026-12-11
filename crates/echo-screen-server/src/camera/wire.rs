@@ -84,14 +84,25 @@ pub(super) fn named(event: Option<Event>) -> Option<(&'static str, String)> {
             interval_ms,
             max_bytes,
             max_ms,
-        }) => (
-            "stream",
-            serde_json::json!({
+            look,
+            look_hz,
+            frames,
+        }) => {
+            let mut data = serde_json::json!({
                 "streamId": id, "cameraId": camera_id, "intervalMs": interval_ms,
                 "maxBytes": max_bytes, "maxMs": max_ms,
-            })
-            .to_string(),
-        ),
+            });
+            if look {
+                data["look"] = true.into();
+            }
+            if let Some(rate) = look_hz {
+                data["lookHz"] = rate.into();
+            }
+            if !frames {
+                data["frames"] = false.into();
+            }
+            ("stream", data.to_string())
+        }
         Some(Event::Capture {
             id,
             camera_id,

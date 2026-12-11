@@ -13,6 +13,7 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * Authenticated HTTP is owned by the Activity, separately from the WebView.
@@ -176,8 +177,18 @@ final class NativeCameraClient implements AutoCloseable {
 
     private synchronized void stream(CameraWire wire, CameraWire.Frame frame) throws IOException {
         if (closed || stream == null || streaming != null) throw new IOException();
-        streaming = new Streaming(wire, frame, stream, millis());
-        resumeStream();
+        Streaming current = new Streaming(wire, frame, stream, millis());
+        streaming = current;
+        selectStreamCapture(frame.frames, this::resumeStream, failure -> streamEnded(current, failure));
+    }
+
+    static void selectStreamCapture(boolean frames, Runnable startJpeg, Consumer<StillCapture.Failure> end) {
+        if (frames) {
+            startJpeg.run();
+        } else {
+            // The app has no look sampler yet. Report the failure without opening JPEG capture.
+            end.accept(StillCapture.Failure.CAMERA);
+        }
     }
 
     private void pauseStream() {

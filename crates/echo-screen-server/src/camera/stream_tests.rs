@@ -1,9 +1,12 @@
 use super::*;
+use axum::response::{IntoResponse, Sse};
+use std::convert::Infallible;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
+const VECTOR_DATA: &str = include_str!("../../../../tests/echo-screen/camera-vectors.tsv");
 
 fn vectors(name: &str) -> Vec<&'static str> {
-    include_str!("../../../../tests/echo-screen/camera-vectors.tsv")
+    VECTOR_DATA
         .lines()
         .find(|line| line.split('\t').nth(3) == Some(name) || line.split('\t').nth(2) == Some(name))
         .unwrap()
@@ -16,6 +19,9 @@ fn request(interval_ms: u64) -> StreamRequest {
         interval: Duration::from_millis(interval_ms),
         max_bytes: 49_152,
         max_duration: Duration::from_mins(30),
+        look: false,
+        look_hz: None,
+        frames: true,
     }
 }
 
@@ -28,28 +34,21 @@ fn opened(event: Option<Event>) -> Option<(String, String, u64, usize, u64)> {
             interval_ms,
             max_bytes,
             max_ms,
+            ..
         } => Some((id, camera_id, interval_ms, max_bytes, max_ms)),
         _ => None,
     }
 }
 
-#[test]
-fn stream_events_and_frames_match_the_shared_vectors() {
-    let event = Event::Stream {
-        id: ID.into(),
-        camera_id: "0".into(),
-        interval_ms: 1_000,
-        max_bytes: 49_152,
-        max_ms: 1_800_000,
-    };
-    assert_eq!(
-        wire::named(Some(event)).unwrap(),
-        ("stream", vectors("stream")[4].to_owned())
-    );
+#[tokio::test]
+async fn stream_events_and_frames_match_the_shared_vectors() {
+    let key: [u8; 32] = Sha256::digest(b"synthetic-screen-pair").into();
+    assert_signed_stream(&key, &vectors("stream"), false).await;
+    let look_only = VECTOR_DATA.lines().last().unwrap().split('\t').collect::<Vec<_>>();
+    assert_signed_stream(&key, &look_only, true).await;
     let stop = wire::named(Some(Event::StreamStop(ID.into()))).unwrap();
     assert_eq!(stop, ("stream_stop", vectors("stream_stop")[4].to_owned()));
 
-    let key: [u8; 32] = Sha256::digest(b"synthetic-screen-pair").into();
     let line = vectors("frame");
     let mut proof = [0_u8; 32];
     hex::decode_to_slice(line[0], &mut proof).unwrap();
@@ -74,6 +73,72 @@ fn stream_events_and_frames_match_the_shared_vectors() {
     );
     headers.insert(SEQ, "8".parse().unwrap());
     assert!(!Metadata::read(&headers).unwrap().verify(&key, ID, &proof, ID, &jpeg));
+}
+
+async fn assert_signed_stream(key: &[u8; 32], vector: &[&str], look_only: bool) {
+    let event = Event::Stream {
+        id: ID.into(),
+        camera_id: "0".into(),
+        interval_ms: 1_000,
+        max_bytes: 49_152,
+        max_ms: 1_800_000,
+        look: look_only,
+        look_hz: look_only.then_some(2),
+        frames: !look_only,
+    };
+    let frame = wire::frame(key, ID, Some(event)).unwrap();
+    let response = Sse::new(futures_util::stream::iter([Ok::<_, Infallible>(frame)])).into_response();
+    let body = to_bytes(response.into_body(), 512).await.unwrap();
+    let expected = format!("event: {}\nid: {}\ndata: {}\n\n", vector[3], vector[0], vector[4]);
+    assert_eq!(body.as_ref(), expected.as_bytes());
+}
+
+#[tokio::test]
+async fn stream_accepts_look_rate_bounds_and_refuses_outside_them_before_sending() {
+    let camera = Camera::default();
+    let (_connection, mut events) = camera.attach(ID.into()).unwrap();
+    let look_only = StreamRequest {
+        look: true,
+        frames: false,
+        ..request(1_000)
+    };
+    for rate in [0, 11] {
+        let request = StreamRequest {
+            look_hz: Some(rate),
+            ..look_only
+        };
+        assert_eq!(camera.stream("0", request).err(), Some(CaptureError::Camera));
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+    }
+    for rate in [1, 10] {
+        let request = StreamRequest {
+            look_hz: Some(rate),
+            ..look_only
+        };
+        let stream = camera.stream("0", request).unwrap();
+        let start = events.try_recv();
+        drop(stream);
+        let stop = events.try_recv();
+        assert!(
+            matches!(
+                (start, stop),
+                (
+                    Ok(Event::Stream {
+                        id,
+                        look: true,
+                        look_hz: Some(look_hz),
+                        frames: false,
+                        ..
+                    }),
+                    Ok(Event::StreamStop(stopped)),
+                ) if look_hz == rate && stopped == id
+            ),
+            "expected a look-only start and matching stop at {rate} Hz"
+        );
+    }
 }
 
 #[test]
