@@ -253,11 +253,12 @@ async fn generation<L: EchoLink>(
         })
     };
     tokio::pin!(playback);
+    // Keep the voice driver out of the playback join's inline state.
     let producer = async {
         tokio::select! {
             biased;
             () = cancelled => Err(Error::Control),
-            result = drive((client, events, microphone), port, (&speaker, &mut sink), (source, drain), options, observe) => result,
+            result = Box::pin(drive((client, events, microphone), port, (&speaker, &mut sink), (source, drain), options, observe)) => result,
         }
     };
     let Err(error) = tokio::try_join!(&mut playback, producer) else {
