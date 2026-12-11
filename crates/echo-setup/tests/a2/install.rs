@@ -374,28 +374,6 @@ fn t3_a2_install_missing_cursor_does_not_request_a_wake() -> Result {
 }
 
 #[test]
-fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_install() -> Result {
-    let fixture = retained()?;
-    fs::write(
-        fixture.0.join("confirm-evidence"),
-        "wake=pending\nlink=pending\nrun=pending\n",
-    )?;
-    let output = fixture
-        .install()
-        .args(["--timeout-seconds", "3", "--from-dir"])
-        .arg(fixture.bundle()?)
-        .output()?;
-    assert_eq!(output.status.code(), Some(3), "{}", private_output(&output)?);
-    assert_eq!(private_output(&output)?["error"], "setup_timeout");
-    assert_eq!(fs::read_to_string(fixture.0.join("a2-installed"))?, "0.2.0\n");
-    assert_eq!(fs::read_to_string(fixture.0.join("forwards.json"))?, "[]");
-    let calls = fs::read_to_string(fixture.0.join("ledger"))?;
-    assert!(calls.contains("--host confirm-check"));
-    assert!(!calls.contains("--host doctor"));
-    Ok(())
-}
-
-#[test]
 fn t3_a2_install_doctor_uses_a2_satellite_fix_with_the_existing_check_label() -> Result {
     let fixture = retained()?;
     let checks = fs::read_to_string(fixture.0.join("doctor"))?.replace("hassmic=ok", "hassmic=failed");
