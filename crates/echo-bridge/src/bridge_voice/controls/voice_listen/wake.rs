@@ -1,6 +1,11 @@
 //! A queued wake may enter the run only after the owning reply settles.
 use super::{Duration, Error, Future, Instant, Source, VoicePort};
-use crate::bridge_voice::WakeReply;
+
+pub enum WakeReply {
+    None,
+    Prompt,
+    Loop,
+}
 
 pub(super) fn at_boundary(source: &Source) -> bool {
     let controller = &source.controller;

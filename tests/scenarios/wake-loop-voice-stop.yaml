@@ -8,9 +8,10 @@ steps:
       - "wake.delivered {origin: timer, via: start}"
       - "loop.started {id: w_2, every_s: 5}"
       - "wake.delivered {id: w_2, origin: loop, via: inject, count: 2}"
-      - "mic.opened {by: loop, count: 2}"
       - "loop.stopped {id: w_2, by: voice}"
       - "wyoming.mic_frames {count_gte: 1}"
       - session.ended
+  - expect_trace:
+      - "mic.opened {by: loop, count: 2}"
 budgets: {}
 negative: []

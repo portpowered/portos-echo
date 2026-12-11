@@ -48,6 +48,7 @@ pub use voice_admission::{ServeNotice, ServeOptions, serve};
 pub use voice_config::Configured;
 pub use voice_entry::execute_process;
 pub use voice_host::{HostOptions, with_device};
+pub use voice_listen::wake::WakeReply;
 pub use voice_runtime::{RuntimeCompletion, RuntimeOptions, execute, execute_with_settings};
 pub use voice_session::{
     ConversationOptions, SessionNotice, SessionOptions, conversation, open_conversation, tool_conversation,
@@ -76,12 +77,6 @@ use std::{future::Future, time::Duration};
 use tokio::time::{Instant, timeout};
 use voice_source::Source;
 pub use voice_source::Stats;
-pub enum WakeReply {
-    None,
-    Prompt,
-    Loop,
-}
-
 /// The same run owner accepts production media and memory-only component ports.
 pub trait VoicePort {
     /// Bind the run identity, preserving queued tools' original binding.
@@ -93,7 +88,7 @@ pub trait VoicePort {
     fn wake_ready(&self) -> impl Future<Output = ()> + use<Self> {
         std::future::pending()
     }
-    /// Deliver one wake at the boundary. A speaking wake opens a response.
+    /// Deliver one wake at the settled reply boundary.
     fn deliver_wake(
         &mut self,
         _deadline: Instant,
@@ -127,11 +122,11 @@ pub trait VoicePort {
         std::future::ready(())
     }
     /// # Errors
-    /// The call must be active and the bounded media sender available.
+    /// The bounded media sender must be available on an active call.
     fn send(&self, frame: PcmFrame) -> Result<(), Error>;
     /// Queue a frame; false retains it with the caller when the sender is full.
     /// # Errors
-    /// Same errors as `send`; unbounded ports always accept.
+    /// See `send`.
     fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
         self.send(frame).map(|()| true)
     }
@@ -161,7 +156,6 @@ pub enum Notice {
         text: String,
         done: bool,
     },
-    /// A delegated turn is active during a gap in audible reply audio.
     Thinking,
     /// Audible reply audio reached the Echo's speaker.
     ReplyStarted,

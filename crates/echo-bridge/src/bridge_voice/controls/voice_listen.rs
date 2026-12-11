@@ -3,7 +3,7 @@
 pub(super) mod capture;
 use capture::{capture_after_reply, loop_window};
 #[path = "voice_listen/wake.rs"]
-mod wake;
+pub(super) mod wake;
 use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
 use crate::bridge_speaker::Speaker;
 use echo_core_api::{ReplyFrame, SessionOutcome, SessionTurnEvent, SessionWait};
