@@ -50,18 +50,17 @@ struct Candidate {
 
 impl Candidate {
     fn text(span: Range<usize>, text: &str, truncated: bool) -> Self {
-        let mut spellings = vec![text.as_bytes().to_vec()];
-        if !text.is_ascii()
-            && let Some(bytes) = text.chars().map(|ch| u8::try_from(u32::from(ch)).ok()).collect()
-        {
-            spellings.push(bytes);
-        }
         // Match complete words in prose as well as complete values (e.g. "echo: <bytes>").
-        spellings.extend(
-            text.split_whitespace()
-                .filter(|word| *word != text)
-                .map(|word| word.as_bytes().to_vec()),
-        );
+        let values = std::iter::once(text).chain(text.split_whitespace().filter(|word| *word != text));
+        let mut spellings = Vec::new();
+        for value in values {
+            spellings.push(value.as_bytes().to_vec());
+            if !value.is_ascii()
+                && let Some(bytes) = value.chars().map(|ch| u8::try_from(u32::from(ch)).ok()).collect()
+            {
+                spellings.push(bytes);
+            }
+        }
         let mut tokens = text
             .split(|ch: char| !(ch.is_ascii_alphanumeric() || "+/-_".contains(ch)))
             .peekable();
