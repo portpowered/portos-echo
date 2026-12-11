@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { globSync } from "node:fs";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,20 +95,24 @@ const fixtures = {
     }),
 };
 // Test files are independent: each has its own browser, server, ports and
-// temporary directories, so one runs on each processor.
-const suite = (env, files) =>
-    finished(
-        spawn(
-            process.execPath,
-            [
-                "--test",
-                "--test-timeout=30000",
-                `--test-concurrency=${availableParallelism()}`,
-                ...files,
-            ],
-            { env, stdio: ["ignore", "pipe", "pipe"] },
-        ),
+// temporary directories. One file runs on each processor; the fixture build
+// holds one processor until it ends.
+const slots = availableParallelism();
+const counts = ["tests", "pass", "fail", "cancelled", "skipped", "todo"];
+// One file's tests; its output is printed together when it ends.
+async function file(env, path) {
+    const started = Date.now();
+    const result = await finished(
+        spawn(process.execPath, ["--test", "--test-timeout=30000", path], {
+            env,
+            stdio: ["ignore", "pipe", "pipe"],
+        }),
     );
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    result.output += `ℹ file ${path} ${seconds}s\n`;
+    process.stdout.write(result.output);
+    return result;
+}
 const packRoot = await mkdtemp(join(tmpdir(), "screen-pack-test-"));
 const results = [];
 try {
@@ -135,26 +140,71 @@ try {
         ...fixtures,
         SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
     };
-    const page = suite(env, [
+    const pages = [
         "tests/*.test.mjs",
         "tests/groups/*.test.mjs",
         "tests/captions/*.test.mjs",
         "tests/vrm/*.test.mjs",
         "tests/render-snapshots/*.test.mjs",
-    ]);
-    const built = await fixture;
+    ].flatMap((pattern) => globSync(pattern).sort());
+    const integration = globSync("tests/integration/**/*.test.mjs").sort();
+    let built;
+    let free = slots - 1;
+    const wake = [];
+    const take = async () => {
+        while (free === 0) await new Promise((resolve) => wake.push(resolve));
+        free--;
+    };
+    const give = () => {
+        free++;
+        wake.shift()?.();
+    };
+    fixture.then((result) => {
+        built = result;
+        give();
+    });
+    // The integration tests start the fixture binaries, so they run as soon
+    // as the build ends, ahead of the remaining page tests.
+    const next = () =>
+        built?.status === 0 && integration.length > 0
+            ? integration.shift()
+            : pages.shift();
+    const running = [];
+    for (;;) {
+        await take();
+        const path = next();
+        if (path === undefined) {
+            give();
+            if (built === undefined) {
+                await fixture;
+                continue;
+            }
+            break;
+        }
+        running.push(
+            file(env, path).then((result) => {
+                give();
+                return result;
+            }),
+        );
+    }
+    results.push(...(await Promise.all(running)));
     if (built.error) throw built.error;
-    // The integration tests start the fixture binaries.
-    const integration =
-        built.status === 0
-            ? suite(env, ["tests/integration/**/*.test.mjs"])
-            : Promise.resolve({ status: built.status ?? 1, output: "" });
-    results.push(await page, await integration);
+    if (built.status !== 0)
+        results.push({ status: built.status ?? 1, output: "" });
 } finally {
     await rm(packRoot, { recursive: true, force: true });
 }
-const transcript = results.map(({ output }) => output).join("");
-process.stdout.write(transcript);
+// The totals over every file, as one run of node --test would print them.
+const total = Object.fromEntries(counts.map((name) => [name, 0]));
+for (const { output } of results)
+    for (const [, name, value] of output.matchAll(/^ℹ (\w+) (\d+)$/gm))
+        if (name in total) total[name] += Number(value);
+const transcript =
+    results.map(({ output }) => output).join("") +
+    `ℹ files ${results.length}\n` +
+    counts.map((name) => `ℹ ${name} ${total[name]}\n`).join("");
+process.stdout.write(transcript.slice(transcript.lastIndexOf("ℹ files")));
 await writeFile("test-results/summary.txt", transcript);
 for (const { error, status } of results) {
     if (error) throw error;
