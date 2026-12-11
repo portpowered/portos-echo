@@ -10,6 +10,9 @@ use super::{
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+/// The native bridge's stderr, in its private root.
+const BRIDGE_STDERR: &str = "bridge.stderr.log";
+
 #[derive(Default)]
 pub struct World {
     #[cfg(test)]
@@ -96,7 +99,8 @@ impl World {
             relay.address.port(),
             &self.live.as_ref().ok_or("M3: missing Live")?.origin,
         )?;
-        self.bridge = Some(Process::start_bridge(&mut command, false)?);
+        let log = std::fs::File::create(root.join(BRIDGE_STDERR)).map_err(|_| "M3: cannot capture bridge stderr")?;
+        self.bridge = Some(Process::start_bridge_with_log(&mut command, log)?);
         self.bridge
             .as_mut()
             .ok_or("M3: missing bridge")?
@@ -347,6 +351,15 @@ impl World {
 
     fn retain_trace(&self) -> Result<(), String> {
         let parent = self.root.parent().ok_or("M3: missing artifact parent")?;
+        // The bridge's own stderr diagnostics (for example its Wyoming stage)
+        // sit beside the trace, so a failed case can name its cause. A world
+        // whose bridge never launched has none.
+        match std::fs::copy(self.root.join(BRIDGE_STDERR), parent.join("m3.stderr.log")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err("M3: cannot retain bridge stderr".into());
+            }
+            _ => {}
+        }
         std::fs::copy(self.root.join("bridge.private.jsonl"), parent.join("m3.trace.jsonl"))
             .map(|_| ())
             .map_err(|_| "M3: cannot retain payload-free bridge trace".into())

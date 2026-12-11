@@ -28,12 +28,6 @@ test-group = 'bridge-codex-operator'
 filter = 'package(=echo-bridge) & binary(=bridge_t3) & test(/^process::startup_tests::pinned_host_/)'
 test-group = 'pinned-host-suites'
 
-# The M3 duplex cases assert real-time budgets (for example a 40 ms flush). Each one runs alone on
-# its runner, so a second process-heavy case in the same shard cannot stretch those timings.
-[[profile.ci.overrides]]
-filter = 'package(=echo-lab) & binary(=sim_host) & test(/^sim_support::duplex::m3_/)'
-threads-required = "num-test-threads"
-
 # The simulation suites keep the width they had at the runner's 4 threads: each of their cases
 # takes two of the eight slots. (sim_host and the echo-lab binary pass their own --test-threads.)
 [[profile.ci.overrides]]

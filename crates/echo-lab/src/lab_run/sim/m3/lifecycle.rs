@@ -206,17 +206,19 @@ fn native_failure_trace(root: &Path, name: &str) {
     // The driver copies this payload-free trace before removing its private
     // home, including failed runs. Expose the actual error signature in CI;
     // a missing trace must never be replaced with a synthetic observation.
+    // The whole trace, then the bridge's own stderr diagnostics, so a failure
+    // names what came first.
     if let Ok(trace) = std::fs::read_to_string(root.join("m3.trace.jsonl")) {
         for row in trace
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         {
-            if matches!(
-                row["event"].as_str(),
-                Some("bridge.error" | "live.closed" | "reply.played" | "run.started")
-            ) {
-                writeln!(std::io::stdout(), "case={name} {row}").unwrap();
-            }
+            writeln!(std::io::stdout(), "case={name} {row}").unwrap();
+        }
+    }
+    if let Ok(stderr) = std::fs::read_to_string(root.join("m3.stderr.log")) {
+        for line in stderr.lines() {
+            writeln!(std::io::stdout(), "case={name} stderr: {line}").unwrap();
         }
     }
 }

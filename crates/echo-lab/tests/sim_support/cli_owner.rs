@@ -1,5 +1,5 @@
 //! Private adapters retain the selected executable and collect its real child.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 fn install(source: &Path, target: &Path) {
@@ -47,6 +47,30 @@ pub fn selected(root: &Path, original: &str) -> String {
         std::fs::write(selection, original).unwrap();
     }
     target.to_str().unwrap().into()
+}
+
+/// The runner never publishes a bridge child's stderr; the selected adapter keeps it beside its
+/// receipt. A failing test prints each one's tail.
+pub fn print_stderr_tails(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root.join("owners")) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.extension().is_none_or(|extension| extension != "stderr") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+        let lines: Vec<_> = text.lines().collect();
+        let tail = &lines[lines.len().saturating_sub(40)..];
+        let _ = writeln!(
+            std::io::stderr(),
+            "--- bridge child stderr {} (last {} of {} lines) ---\n{}",
+            path.display(),
+            tail.len(),
+            lines.len(),
+            tail.join("\n")
+        );
+    }
 }
 
 pub fn assert_closed(root: &Path) {

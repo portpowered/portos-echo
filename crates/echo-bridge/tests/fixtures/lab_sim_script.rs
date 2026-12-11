@@ -151,9 +151,14 @@ fn collect_selected(executable: &std::path::Path, selection: &std::path::Path) -
         .ok_or_else(|| io::Error::other("missing adapter directory"))?;
     let receipt = receipt(root)?;
     let target = std::fs::read_to_string(selection)?;
-    let status = std::process::Command::new(target)
-        .args(std::env::args_os().skip(1))
-        .status()?;
+    let mut command = std::process::Command::new(target);
+    command.args(std::env::args_os().skip(1));
+    // The runner discards a bridge's stderr and never publishes it. This test copy keeps what would
+    // be discarded beside its receipt, so a failing sim_host test can print the tail.
+    if stderr_discarded() {
+        command.stderr(std::fs::File::create(receipt.with_extension("stderr"))?);
+    }
+    let status = command.status()?;
     std::fs::write(
         receipt.with_extension("collected"),
         json!({"owner_completed":true,"status":status.code()}).to_string(),
@@ -161,6 +166,21 @@ fn collect_selected(executable: &std::path::Path, selection: &std::path::Path) -
     Ok(std::process::ExitCode::from(
         u8::try_from(status.code().unwrap_or(1)).unwrap_or(1),
     ))
+}
+
+// Only a discarded stderr is redirected; one the runner reads (its exit diagnostic) stays inherited.
+#[cfg(unix)]
+fn stderr_discarded() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata("/proc/self/fd/2"), std::fs::metadata("/dev/null")) {
+        (Ok(own), Ok(null)) => own.dev() == null.dev() && own.ino() == null.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn stderr_discarded() -> bool {
+    false
 }
 
 fn receipt(root: &std::path::Path) -> io::Result<PathBuf> {

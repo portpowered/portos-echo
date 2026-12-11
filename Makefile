@@ -146,24 +146,37 @@ e2e-a2ui-tests:
 test-sim: test-sim-suites test-sim-host
 
 .PHONY: sim-prereqs
+# The sim binaries build with the workspace's features, as the warm build cache holds them; a `-p`
+# selection unifies features differently and recompiles about 180 dependencies. The scenarios run
+# their own links of these production-feature binaries, since the test builds beside them relink
+# target/debug with the test features.
+SIM_BINS := echo-bridge echo-lab echo-lab-sim-bridge echo-lab-sim-script
+SIM_BIN_DIR = $${CARGO_TARGET_DIR:-target}/sim-bin
 sim-prereqs:
-	cargo build --locked -p echo-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
+	cargo build --locked --workspace $(SIM_BINS:%=--bin %) $(ECHO_FEATURE_ARGS)
 	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
+	mkdir -p "$(SIM_BIN_DIR)" && for bin in $(SIM_BINS); do ln -f "$${CARGO_TARGET_DIR:-target}/debug/$$bin" "$(SIM_BIN_DIR)/$$bin"; done
 
-# CI runs `make -k test-sim-suites`, all three parts, in one job after one shared setup. The scenarios run
-# alone: the M3 driver holds real-time reply and barge-in budgets that a busy runner misses. The bridge and
-# component parts then run side by side. Every part runs even when another fails, and a failure fails the target.
-.PHONY: test-sim-scenarios test-sim-bridge test-sim-components
+# CI runs `make -k test-sim-suites`, its parts side by side in one job after one shared setup. No sim
+# verdict is a wall-clock budget (the M3 cut, send window and flush and the M4 p95 are evidence; the
+# device holds them at T5), so the scenarios need no runner of their own: they run as two partitions
+# that together run each T3 scenario once. Every part runs even when another fails, and a failure fails
+# the target.
+.PHONY: test-sim-scenarios test-sim-bridge test-sim-components sim-scenarios-1 sim-scenarios-2
 test-sim-suites:
-	status=0; $(MAKE) test-sim-scenarios || status=1; $(MAKE) -j2 test-sim-bridge test-sim-components || status=1; exit $$status
+	$(MAKE) -k -j4 sim-scenarios-1 sim-scenarios-2 test-sim-bridge test-sim-components
 
 test-sim-scenarios: sim-prereqs
-	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" validate
-	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" run --all --driver sim $(SCENARIO_SHARD)
+	"$(SIM_BIN_DIR)/echo-lab" validate
+	"$(SIM_BIN_DIR)/echo-lab" run --all --driver sim $(SCENARIO_SHARD)
+
+sim-scenarios-1 sim-scenarios-2: sim-prereqs
+	"$(SIM_BIN_DIR)/echo-lab" validate
+	"$(SIM_BIN_DIR)/echo-lab" run --all --driver sim --partition $(@:sim-scenarios-%=%)/2
 
 # Nextest builds the bridge executable with the integration tests.
 test-sim-bridge: sim-prereqs screen-page
-	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
+	cargo nextest run --locked --workspace --test bridge_t3 --run-ignored only $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
 
 # The captions full-stack test (design 2026-12-02-agent-captions, section 7.1). test-sim-bridge runs it too.
 # The screen server reads this commit's page bundle from web/screen/dist; headless Chromium loads it.
@@ -172,17 +185,14 @@ screen-page:
 	cd web/screen && npm ci && npm run build
 
 e2e-captions: screen-page
-	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate -E 'test(/^caption_e2e::/)'
+	cargo nextest run --locked --workspace --test bridge_t3 --run-ignored only $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate -E 'test(/^caption_e2e::/)'
 
 test-sim-components: sim-prereqs
 	sh tests/hassmic_host_smoke.sh
-	cargo nextest run -p echo-wyoming --test wyoming_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
-	cargo nextest run -p echo-device --test satellite_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
-	cargo nextest run -p echo-bridge --test sim_bridge_cli --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate
+	cargo nextest run --locked --workspace --test wyoming_t3 --test satellite_t3 --test sim_bridge_cli --run-ignored only $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate
 
 test-sim-host: sim-prereqs
-	cargo nextest run -p echo-lab --test sim_host --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)
-	cargo nextest run -p echo-lab --bin echo-lab --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)
+	cargo nextest run --locked --workspace --test sim_host --bin echo-lab --run-ignored only $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --test-threads num-cpus --success-output immediate $(NEXTEST_SHARD)
 
 .PHONY: hassmic-host capture-wyoming measure-barge-in
 hassmic-host:

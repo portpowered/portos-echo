@@ -623,7 +623,7 @@ host/Wyoming component tests and discovers all T3 scenarios. CI runs each half
 as one job. `run --all --partition K/N` runs every Nth T3 scenario in
 sorted order, starting at the Kth, so partitions 1/N to N/N run each scenario once.
 `make test-sim-host` runs the ignored `sim_host` integration cases and the
-binary's ignored T3 cases, each with two workers. Discovery prints pass/fail/not-runnable
+binary's ignored T3 cases in one nextest run. Discovery prints pass/fail/not-runnable
 outcomes and `executed`, `passed`, `failed`, `not_runnable` totals. A runnable
 failure or zero executed scenarios returns 1; M4 is never counted as passed.
 The test-only `echo-lab-sim-script` binary (an echo-bridge fixture) consumes explicit synthetic scripts
