@@ -179,7 +179,7 @@ fn assert_runner_snapshot(provider: &Value, context: &str, enabled: bool, mcp: O
     } else {
         assert_eq!(
             provider["models"],
-            json!([{"tools":["functions.extend_session","functions.end_session","functions.show_emotion","functions.list_emotes","functions.get_emote","functions.save_emote","functions.remove_emote","functions.play_audio","functions.stop_audio"],"outputs":0}])
+            json!([{"tools":["functions.extend_session","functions.end_session","functions.show_emotion","functions.list_emotes","functions.get_emote","functions.save_emote","functions.remove_emote","functions.play_audio","functions.stop_audio","functions.upload_file"],"outputs":0}])
         );
         assert_eq!(provider["skill_outputs"], json!([]));
     }

@@ -253,6 +253,7 @@ fn dialogue(world: &World, delegation: &str, negative: bool) -> Result<String, S
                 "remove_emote",
                 "play_audio",
                 "stop_audio",
+                "upload_file",
                 "ask_muse"
             ]),
         )?;

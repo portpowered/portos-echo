@@ -198,6 +198,7 @@ impl Transport {
             "remove_emote",
             "play_audio",
             "stop_audio",
+            "upload_file",
         ]);
         if scenario == Scenario::MuseReplacement && self.peer.started.load(Ordering::SeqCst) == 1 {
             expected.push("ask_muse");

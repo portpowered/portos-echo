@@ -9,6 +9,7 @@ use crate::bridge_a2ui::A2ui;
 use crate::bridge_cloud::Cloud;
 use crate::bridge_codex::{SessionCommand, SessionRequest};
 use crate::bridge_connections::{ConnectionRequest, ConnectionTool};
+use crate::bridge_wake::upload;
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -66,6 +67,7 @@ pub(in crate::bridge_voice) struct Session<H> {
     /// The Codex Cloud tools; none outside `ChatGPT` mode.
     cloud: Option<Cloud>,
     audio: Option<super::audio::Audio>,
+    upload: Option<upload::Upload>,
 }
 
 impl<H> Session<H> {
@@ -86,6 +88,7 @@ impl<H> Session<H> {
             connections: None,
             cloud: None,
             audio: None,
+            upload: None,
         }
     }
 
@@ -104,6 +107,12 @@ impl<H> Session<H> {
     #[must_use]
     pub(in crate::bridge_voice) fn with_audio(mut self, audio: super::audio::Audio) -> Self {
         self.audio = Some(audio);
+        self
+    }
+
+    #[must_use]
+    pub(in crate::bridge_voice) fn with_upload(mut self, upload: Option<upload::Upload>) -> Self {
+        self.upload = upload;
         self
     }
 }
@@ -144,6 +153,7 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         }
         // Raw arguments never leave this host; only the parsed command does.
         let command = match name {
+            upload::NAME => return Box::pin(self.upload.as_ref().ok_or(ToolError::Denied)?.call(&args)).await,
             READ_SKILL if self.skills.is_enabled() => return Ok(self.skills.read(&args)),
             EXTEND => match args.as_object().map(|object| (object.len(), object.get("seconds"))) {
                 Some((1, Some(seconds))) => seconds

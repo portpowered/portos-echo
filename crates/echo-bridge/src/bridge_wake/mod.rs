@@ -2,6 +2,7 @@
 mod inbox;
 mod live;
 mod text;
+pub(crate) mod upload;
 
 pub(crate) use inbox::{Via, WakeInbox, WakeRefused};
 pub(crate) use live::{CallInbox, LiveWakes, PendingWake, Settlement};

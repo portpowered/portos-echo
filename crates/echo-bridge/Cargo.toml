@@ -48,10 +48,10 @@ echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "0.9"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
 symphonia = { version = "=0.6.0", default-features = false, features = ["wav", "pcm", "mp3"] }
 thiserror = "2"
-tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
 rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
 base64 = "0.23"
 sha2 = "0.11"

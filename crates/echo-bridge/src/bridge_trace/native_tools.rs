@@ -1,5 +1,5 @@
 //! Observed pinned item shapes; wrapper items never imply nested effects.
-//! A connection's tool and `screen_render` keep structure only.
+//! Connection tools, screen rendering and uploads keep structure only.
 use super::delegation_payload::{content_free, is_connection_namespace};
 use crate::Error;
 use serde_json::{Value, json};
@@ -8,6 +8,10 @@ use tokio::time::Instant;
 
 /// The runner tool whose arguments can carry a connected service's content.
 const SCREEN_RENDER: &str = "screen_render";
+
+pub(super) fn content_free_local(name: &str) -> bool {
+    matches!(name, SCREEN_RENDER | crate::bridge_wake::upload::NAME)
+}
 
 #[derive(Default)]
 pub(super) struct Tools {
@@ -59,7 +63,7 @@ impl Tools {
         if let Some(namespace) = connection(item, connections) {
             let (arguments, result) = parts(item);
             content_free(&mut fields, Some(&namespace), arguments, result);
-        } else if name == SCREEN_RENDER {
+        } else if content_free_local(&name) {
             let (arguments, result) = parts(item);
             content_free(&mut fields, None, arguments, result);
         } else {
@@ -162,8 +166,19 @@ fn wrapper(name: &str) -> bool {
 fn local_kind(name: &str) -> &'static str {
     match name {
         "prompt_read" | "prompt_write" | "ask_muse" => "agent",
-        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion"
-        | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" | "play_audio" | "stop_audio" => "home",
+        "extend_session"
+        | "end_session"
+        | "screen_render"
+        | "screen_close"
+        | "screen_control"
+        | "show_emotion"
+        | "list_emotes"
+        | "get_emote"
+        | "save_emote"
+        | "remove_emote"
+        | "play_audio"
+        | "stop_audio"
+        | crate::bridge_wake::upload::NAME => "home",
         _ => "mcp",
     }
 }

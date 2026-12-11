@@ -176,7 +176,7 @@ impl ToolTrace {
             }),
         )?;
         // A content-free row counts the bytes the model sent; they are never written.
-        let arguments = if name == "screen_render" {
+        let arguments = if super::native_tools::content_free_local(name) {
             call.arguments.clone()
         } else {
             let mut payload = serde_json::Map::new();
