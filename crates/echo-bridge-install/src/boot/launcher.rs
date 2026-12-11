@@ -8,7 +8,6 @@ use std::{
 };
 
 use echo_boot::{Identity, Result, Role, Slot, layout};
-use echo_bridge::bridge_time::clock_command;
 use rustix::{
     process::{self, Gid, Signal, Uid},
     thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid},
@@ -56,8 +55,8 @@ pub(super) fn child(role: Role, slot: Slot) -> Command {
     command
 }
 
-pub(crate) fn launch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
-    super::result(run(args))
+pub fn launch(args: impl IntoIterator<Item = OsString>, clock_sync: super::ClockSync) -> ExitCode {
+    super::result(run(args, clock_sync))
 }
 
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
@@ -88,7 +87,7 @@ pub(crate) fn prepare_paired_screen(
     super::device_io::DeviceIo::open()?.prepare_paired_screen(apk, &url, super::device_io::log)
 }
 
-fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
+fn run(args: impl IntoIterator<Item = OsString>, clock_sync: super::ClockSync) -> Result<()> {
     require_root()?;
     let args = args
         .into_iter()
@@ -111,7 +110,7 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 super::device_io::log,
             )
         }
-        [action, parent] if action == "clock" => clock(parent),
+        [action, parent] if action == "clock" => clock(parent, clock_sync),
         [action, parent] if ["finish", "resume"].contains(&action.as_str()) => {
             drop_identity(Role::Core.identity(), parent)?;
             super::layout_io::acknowledge(action == "finish")
@@ -137,7 +136,7 @@ fn parse_slot(candidate: &str) -> Result<Slot> {
     }
 }
 
-fn clock(parent: &str) -> Result<()> {
+fn clock(parent: &str, clock_sync: super::ClockSync) -> Result<()> {
     drop_identity(
         Identity {
             uid: 0,
@@ -148,11 +147,7 @@ fn clock(parent: &str) -> Result<()> {
         },
         parent,
     )?;
-    let args = ["clock".to_owned(), "sync".to_owned()];
-    let command = clock_command::parse(&args)
-        .map_err(|_| "prepare clock sync")?
-        .ok_or("prepare clock sync")?;
-    command.execute(&mut std::io::stdout()).map_err(|_| "clock sync failed")
+    clock_sync()
 }
 
 fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {

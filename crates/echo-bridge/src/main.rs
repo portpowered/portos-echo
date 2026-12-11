@@ -3,13 +3,7 @@ use echo_bridge::{
 };
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
-#[path = "boot/mod.rs"]
-mod boot;
-#[path = "exec_role/mod.rs"]
-mod exec_role;
-#[path = "install/mod.rs"]
-mod install;
-mod screen_apk;
+use echo_bridge_install::{boot, exec_role, install, screen_apk};
 
 fn main() -> ExitCode {
     // The exec role's server re-executes this binary for its helpers.
@@ -27,13 +21,15 @@ fn main() -> ExitCode {
         Some("install") => return install::dispatch(args.skip(1)),
         Some("exec") => return exec_role::dispatch(args.skip(1)),
         #[cfg(any(target_os = "android", target_os = "linux"))]
-        Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1)),
+        Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1), clock_sync),
         Some("wifi") => return ExitCode::from(echo_bridge::device_wifi::usb_command(args.skip(1))),
         Some("--version") => {
             if args.nth(1).is_some() {
                 return input_error(&Error::Input);
             }
-            return outcome(screen_apk::version(std::io::stdout().lock()).map_err(|_| Error::Control));
+            return outcome(
+                screen_apk::version(std::io::stdout().lock(), env!("CARGO_PKG_VERSION")).map_err(|_| Error::Control),
+            );
         }
         Some("codex") => return outcome(bridge_operator::codex_tools(args.skip(1), &mut std::io::stdout())),
         Some("notices") => {
@@ -48,6 +44,16 @@ fn main() -> ExitCode {
         Ok(args) => bridge(&args),
         Err(_) => input_error(&Error::Input),
     }
+}
+
+// The boot launcher's clock role: `clock sync`, as the operator command runs it.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn clock_sync() -> Result<(), &'static str> {
+    let args = ["clock".to_owned(), "sync".to_owned()];
+    let command = clock_command::parse(&args)
+        .map_err(|_| "prepare clock sync")?
+        .ok_or("prepare clock sync")?;
+    command.execute(&mut std::io::stdout()).map_err(|_| "clock sync failed")
 }
 
 fn device(args: impl IntoIterator<Item = OsString>) -> ExitCode {

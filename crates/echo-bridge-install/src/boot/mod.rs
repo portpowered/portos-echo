@@ -27,7 +27,7 @@ mod screen;
 mod tests;
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub(super) use launcher::launch;
+pub use launcher::launch;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(super) use launcher::prepare_paired_screen;
 #[cfg(target_os = "android")]
@@ -41,7 +41,10 @@ enum Mode {
     Run,
 }
 
-pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+/// The bridge's `clock sync` command, which the private launcher runs in the clock role.
+pub type ClockSync = fn() -> echo_boot::Result<()>;
+
+pub fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let mut args = args.into_iter();
     let first = args.next();
     if args.next().is_none() {

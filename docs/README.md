@@ -138,6 +138,7 @@ Add each new tracked documentation page to this index in the same change.
 - [Realtime API (v2) calls through the embedded Codex app server](adr/0053-realtime-v2-call-protocol.md)
 - [A live VRM character whose emotes the agent writes](adr/0054-vrm-character-agent-emotes.md)
 - [Size and test-time caps for workspace crates](adr/0055-crate-budgets.md)
+- [Split echo-bridge into library crates](adr/0056-echo-bridge-library-crates.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 

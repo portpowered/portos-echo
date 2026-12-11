@@ -100,6 +100,10 @@ command from its first argument:
 | `install` | The on-device install, update, rollback and uninstall transaction run by `echo-setup` |
 | `state`, `clock`, `codex`, `wifi`, `import-muse`, `notices` | Operator commands: last-known-good snapshots, clock, tool declarations, USB Wi-Fi setup, Muse pairing, licenses |
 
+The `boot`, `install` and `exec` roles and the embedded screen APK live in the
+[echo-bridge-install](../crates/echo-bridge-install/src/lib.rs) library crate, linked into the same binary
+([ADR 0056](adr/0056-echo-bridge-library-crates.md)).
+
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
 [voice_runtime.rs](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs) owns trace, screen and health
@@ -150,7 +154,7 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
    callback port 8765, and loopback TCP to adb (5555 and 5037) is dropped for every uid but root
    ([ADR 0039](adr/0039-a2-boot-supervision.md), [firewall](../crates/echo-boot/src/firewall.rs)).
 2. **`boot run`**, started on `sys.boot_completed`. The supervisor
-   ([echo-boot](../crates/echo-boot/src/lib.rs) policy, [boot](../crates/echo-bridge/src/boot/mod.rs) effects):
+   ([echo-boot](../crates/echo-boot/src/lib.rs) policy, [boot](../crates/echo-bridge-install/src/boot/mod.rs) effects):
    - picks the slot: it records an attempt before each `current` start; the core must print `bridge.ready`, or
      `bridge.awaiting_signin` while it waits for ChatGPT sign-in on the screen, and stay up 60 s to clear failed
      tries. After three failed tries it validates and runs `previous` instead.
@@ -826,7 +830,7 @@ delegation. Measured values are in [baselines](program/baselines.md); this page 
   `private/` with the same owner and modes. The bridge never prints, traces or sends them.
 
 **Code:** [tool policy](../crates/echo-bridge/src/bridge_voice/controls/tool_policy.rs),
-[exec role](../crates/echo-bridge/src/exec_role/mod.rs), [boot launcher](../crates/echo-bridge/src/boot/launcher.rs)
+[exec role](../crates/echo-bridge-install/src/exec_role/mod.rs), [boot launcher](../crates/echo-bridge-install/src/boot/launcher.rs)
 and the [plan's trust boundary](program/plan.md#2-architecture).
 
 ## Crate map
@@ -1210,7 +1214,7 @@ Echo.
 
 | Sequence | Main files |
 | --- | --- |
-| (a) Boot | [boot roles](../crates/echo-bridge/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge/src/bridge_voice/voice_host.rs), [supervisor](../crates/echo-codex/src/codex_supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
+| (a) Boot | [boot roles](../crates/echo-bridge-install/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge/src/bridge_voice/voice_host.rs), [supervisor](../crates/echo-codex/src/codex_supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
 | (b) Wake | [Wyoming routing](../crates/echo-wyoming/src/wyoming_route.rs), [admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [earcon](../crates/echo-bridge/src/bridge_voice/earcon/earcon.rs), [view](../crates/echo-bridge/src/bridge_voice/voice_view.rs) |
 | (c) Setup | [call RPC](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs), [joint media owner](../crates/echo-bridge/src/bridge_codex/call_media.rs), [peer](../crates/echo-media/src/media_peer.rs), [signaling](../crates/echo-media/src/media_signal.rs) |
 | (d) Reply | [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [source/filler state](../crates/echo-bridge/src/bridge_voice/voice_source.rs), [audio conversion](../crates/echo-bridge/src/bridge_codex/call_audio.rs), [Wyoming playback](../crates/echo-wyoming/src/wyoming_session.rs), [page](../web/screen/src/page.ts) |

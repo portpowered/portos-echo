@@ -1,0 +1,34 @@
+[package]
+name = "echo-bridge-install"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+echo-boot = { version = "0.1.0", path = "../echo-boot" }
+echo-codex-embed = { version = "0.1.0", path = "../echo-codex-embed", features = ["embedded"] }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-device = { version = "0.1.0", path = "../echo-device" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+toml = "0.9"
+
+[build-dependencies]
+sha2 = "0.11"
+
+[dev-dependencies]
+# One migration test checks that the bridge's boot repair reads what install leaves.
+echo-bridge = { version = "0.1.0", path = "../echo-bridge" }
