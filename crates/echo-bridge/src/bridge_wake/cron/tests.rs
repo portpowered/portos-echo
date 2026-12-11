@@ -9,7 +9,7 @@ pub(super) fn fixture(trace: &Trace, private: &Path) -> Timers {
     fixture_at(trace, private, "2026-12-07T06:50:00Z")
 }
 
-pub(super) fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
+pub(crate) fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
     let epoch = SystemTime::from(at.parse::<Timestamp>().unwrap());
     Timers::open(
         private,

@@ -50,17 +50,21 @@ impl WakeInbox {
     }
 
     pub(crate) async fn post(&self, wake: Wake) -> Result<Delivered, WakeRefused> {
-        self.post_owned(PendingWake::new(wake, self.trace.clone(), None), None, false)
+        self.post_owned(PendingWake::new(wake, self.trace.clone(), None), None, None)
             .await
     }
 
-    pub(super) async fn post_claimed(&self, wake: Wake) -> Result<Settlement, WakeRefused> {
+    pub(super) async fn post_claimed(
+        &self,
+        wake: Wake,
+        settled: oneshot::Receiver<()>,
+    ) -> Result<Settlement, WakeRefused> {
         let (send, receive) = oneshot::channel();
         let receipt: Receipt = Box::new(move |_, outcome| {
             let _ = send.send(outcome);
         });
         let pending = PendingWake::new(wake, self.trace.clone(), Some(receipt));
-        match self.post_owned(pending, None, true).await?.via {
+        match self.post_owned(pending, None, Some(settled)).await?.via {
             Via::Start => Ok(Settlement::Delivered),
             Via::Inject => Ok(receive.await.unwrap_or(Settlement::Cancelled)),
         }
@@ -68,15 +72,16 @@ impl WakeInbox {
 
     pub(super) async fn post_scoped(&self, wake: PendingWake, owner: &RemoteEnd) -> Result<Delivered, WakeRefused> {
         self.voice.wait_for_scoped_wake(owner).await;
-        self.post_owned(wake, Some(owner.clone()), false).await
+        self.post_owned(wake, Some(owner.clone()), None).await
     }
 
     async fn post_owned(
         &self,
         wake: PendingWake,
         owner: Option<RemoteEnd>,
-        claimed: bool,
+        timer_settlement: Option<oneshot::Receiver<()>>,
     ) -> Result<Delivered, WakeRefused> {
+        let claimed = timer_settlement.is_some();
         let window = matches!(wake.wake.origin, WakeOrigin::Screen).then_some(SCREEN_START_WINDOW);
         let payload = StartSession {
             reason: "wake".into(),
@@ -90,7 +95,7 @@ impl WakeInbox {
             },
         };
         let reply = self
-            .submit(wake, payload, Instant::now(), window, (owner, claimed))
+            .submit(wake, payload, Instant::now(), window, (owner, timer_settlement))
             .await
             .ok_or(WakeRefused::NoSession)?;
         match reply {
@@ -128,7 +133,7 @@ impl WakeInbox {
             payload,
             received,
             None,
-            (None, false),
+            (None, None),
         )
         .await
         .unwrap_or_else(crate::bridge_endpoint::voice::unavailable)
@@ -140,7 +145,7 @@ impl WakeInbox {
         mut payload: StartSession,
         received: Instant,
         window: Option<Duration>,
-        (owner, claimed): (Option<RemoteEnd>, bool),
+        (owner, timer_settlement): (Option<RemoteEnd>, Option<oneshot::Receiver<()>>),
     ) -> Option<Reply> {
         if payload.when_active == WhenActive::Deliver {
             pending = match self.voice.inject_scoped(pending, None, owner.as_ref()) {
@@ -153,11 +158,13 @@ impl WakeInbox {
             return None;
         }
         let scope = owner.or_else(|| self.voice.park_scope());
+        let claimed = timer_settlement.is_some();
         payload.initial_text = Some(pending.wake.text.clone());
         payload.context.clone_from(&pending.wake.params);
         let started = WakeStart {
             origin: pending.wake.origin,
             speak: pending.wake.speak,
+            timer_settlement,
         };
         let reply =
             Box::pin(

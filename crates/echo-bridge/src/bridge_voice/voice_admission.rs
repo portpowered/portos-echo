@@ -482,7 +482,7 @@ async fn probe(client: &impl EchoLink) -> Result<(), Error> {
 mod tests;
 
 #[cfg(test)]
-pub(crate) use tests::endpoint_fixture;
+pub(crate) use tests::{endpoint_fixture, timer_generation_fixture};
 
 #[cfg(test)]
 #[path = "controls/prompts/admission_tests.rs"]

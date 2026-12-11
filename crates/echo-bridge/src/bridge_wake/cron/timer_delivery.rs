@@ -2,7 +2,10 @@ use super::{Claimed, Cron, CronError, FileStore, Schedule, Scope, Timers, WakeIn
 use crate::bridge_wake::{Settlement, WakeId, WakeRefused};
 use jiff::Timestamp;
 use serde_json::json;
-use tokio::time::{Duration, Instant};
+use tokio::{
+    sync::oneshot,
+    time::{Duration, Instant},
+};
 
 enum Outcome {
     Delivered,
@@ -14,6 +17,8 @@ enum Outcome {
 pub(super) struct PendingSettlement {
     outcome: Outcome,
     pub(super) retry_at: Instant,
+    // Releasing this sender lets a finished voice run leave the generation.
+    _settling: oneshot::Sender<()>,
 }
 
 impl Timers {
@@ -49,8 +54,9 @@ impl Timers {
             }
             return;
         }
+        let (settling, settled) = oneshot::channel();
         let outcome = match wake {
-            Some(wake) => inbox.post_claimed(wake).await,
+            Some(wake) => inbox.post_claimed(wake, settled).await,
             None => Err(WakeRefused::NoSession),
         };
         let _ = self.modify(|schedule, wall, now| {
@@ -65,6 +71,7 @@ impl Timers {
                     Some(PendingSettlement {
                         outcome,
                         retry_at: now + Duration::from_secs(1),
+                        _settling: settling,
                     }),
                 );
                 self.record_store_failed("settle");

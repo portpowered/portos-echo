@@ -31,14 +31,14 @@ pub(crate) struct Start {
     pub(crate) owner: Option<super::voice::RemoteEnd>,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct WakeStart {
     pub(crate) origin: WakeOrigin,
     pub(crate) speak: bool,
+    pub(crate) timer_settlement: Option<oneshot::Receiver<()>>,
 }
 
 impl WakeStart {
-    fn state(wake: Option<Self>) -> AssistantState {
+    fn state(wake: Option<&Self>) -> AssistantState {
         if wake.is_none_or(|wake| wake.speak) {
             AssistantState::Thinking
         } else {
@@ -87,7 +87,7 @@ impl Start {
     }
 
     pub(crate) fn text_state(&self) -> AssistantState {
-        WakeStart::state(self.wake)
+        WakeStart::state(self.wake.as_ref())
     }
 
     pub(crate) fn refuse(self, outcome: Reply) {
@@ -109,6 +109,7 @@ impl Start {
             None
         };
         Run {
+            timer_settlement: self.wake.as_mut().and_then(|wake| wake.timer_settlement.take()),
             initial: Mutex::new(text.zip(reply).map(|(text, reply)| TextTurn {
                 text,
                 params: self.payload.context,
@@ -126,6 +127,7 @@ impl Start {
 }
 
 pub(crate) struct Run {
+    timer_settlement: Option<oneshot::Receiver<()>>,
     initial: Mutex<Option<TextTurn>>,
     id: String,
     deadline: Instant,
@@ -146,7 +148,14 @@ tokio::task_local! { static INITIAL: Run; }
 
 impl Run {
     pub(crate) async fn scope<T>(self, work: impl Future<Output = T>) -> T {
-        INITIAL.scope(self, work).await
+        let mut scoped = std::pin::pin!(INITIAL.scope(self, work));
+        let result = scoped.as_mut().await;
+        // Drop the run's pending text reply before waiting for its durable timer
+        // decision. The scheduler still runs here, even if work failed.
+        if let Some(settled) = scoped.as_mut().take_value().and_then(|run| run.timer_settlement) {
+            let _ = settled.await;
+        }
+        result
     }
 }
 
@@ -167,6 +176,7 @@ pub(crate) fn text() -> bool {
 #[cfg(test)]
 pub(crate) fn text_fixture() -> Run {
     Run {
+        timer_settlement: None,
         initial: Mutex::new(None),
         id: "fixture-session".into(),
         deadline: Instant::now(),
@@ -201,7 +211,7 @@ where
             turn.as_ref().map(|turn| {
                 (
                     crate::bridge_wake::park::opening_text(&turn.text, turn.params.as_ref(), resuming),
-                    turn.wake.is_none_or(|wake| wake.speak),
+                    turn.wake.as_ref().is_none_or(|wake| wake.speak),
                 )
             })
         })
@@ -219,8 +229,24 @@ where
             call.open_with_context(&format!("Still armed:\n{summary}"));
         }
     }
-    call.start(options, tools, deadline).await?;
+    call.start(options, tools, deadline)
+        .await
+        .inspect_err(|_| close_failed_timer_reply())?;
     admit_text(call).await
+}
+
+fn close_failed_timer_reply() {
+    let _ = INITIAL.try_with(|run| {
+        if run.timer_settlement.is_some() {
+            // Let Cron observe this failure while the voice owner closes the call.
+            drop(
+                run.initial
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take(),
+            );
+        }
+    });
 }
 
 /// Acknowledge the opening text once the call has accepted it.
@@ -252,7 +278,7 @@ where
     }
     let voice = super::voice::Voice::current();
     let resuming = voice.as_ref().is_some_and(super::voice::Voice::park_opening);
-    let state = WakeStart::state(turn.wake);
+    let state = WakeStart::state(turn.wake.as_ref());
     if let Some(voice) = &voice {
         crate::bridge_wake::park::resume(voice, state)?;
     }
