@@ -53,7 +53,7 @@ impl Upload {
         let request = Request::parse(args)?;
         let request = request.expose();
         let (home, path) = (self.home.clone(), request.path.clone());
-        let (part, bytes, prefix) = tokio::task::spawn_blocking(move || file::part(&home, &path))
+        let (part, mut source) = tokio::task::spawn_blocking(move || file::part(&home, &path))
             .await
             .map_err(|_| ToolError::Transport)??;
         let builder = Client::builder()
@@ -69,6 +69,7 @@ impl Upload {
             Some(ca) => builder.add_root_certificate(ca.clone()),
             None => builder,
         };
+        let deadline = tokio::time::Instant::now() + DEADLINE;
         let mut response = builder
             .build()
             .map_err(|_| ToolError::Transport)?
@@ -80,7 +81,9 @@ impl Upload {
             .map_err(|error| http_error(&error))?;
         let status = response.status().as_u16();
         let secrets = request.reflections();
-        let body = receipt::body(&mut response, secrets.expose(), prefix.expose(), bytes).await?;
+        let body = tokio::time::timeout_at(deadline, receipt::body(&mut response, secrets.expose(), &mut source))
+            .await
+            .map_err(|_| ToolError::Timeout)??;
         if let Some(mut trace) = self.trace.clone()
             && let Ok(run) = trace.current_run()
         {
@@ -88,7 +91,7 @@ impl Upload {
                 "media.uploaded",
                 run.as_deref(),
                 json!({
-                    "host":request.url.host_str(), "bytes":bytes, "status":status
+                    "host":request.url.host_str(), "bytes":source.length, "status":status
                 }),
             );
         }
