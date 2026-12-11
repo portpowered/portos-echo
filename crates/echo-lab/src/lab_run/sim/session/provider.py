@@ -344,15 +344,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_CONNECT(self):
         observed['external'] += 1
-        if script is not None and script.photo:
+        if getattr(script, 'photo', None):
             observed.setdefault('blocked_routes', []).append(photo_edit.route(self.command, self.path))
         self.respond(403, b'{}')
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
-        if script is not None and script.photo and (self.path == '/mcp' or self.path.startswith('/v1/images/')):
+        photo = getattr(script, 'photo', None)
+        if photo and (self.path == '/mcp' or self.path.startswith('/v1/images/')):
             try:
-                code, data = script.photo.post(self.path, body)
+                code, data = photo.post(self.path, body)
                 self.respond(code, json.dumps(data).encode() if data is not None else b'')
             except (AssertionError, KeyError, TypeError) as error:
                 emit({'event': 'provider.failure', 'failure': photo_edit.failure(error)})
@@ -388,7 +389,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(201, answers.get(timeout=20).encode(), 'application/sdp', '/v1/live/rtc_local')
 
     def do_GET(self):
-        if script is not None and script.photo and (data := photo_edit.account(self.path)) is not None:
+        if getattr(script, 'photo', None) and (data := photo_edit.account(self.path)) is not None:
             self.respond(200, json.dumps(data).encode())
             return
         if self.path != '/v1/live/rtc_local':
