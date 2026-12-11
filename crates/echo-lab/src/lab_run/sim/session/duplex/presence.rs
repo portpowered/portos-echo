@@ -122,13 +122,7 @@ async fn run(world: &mut World) -> Result<(), String> {
         .wait("closed and parked", |world| world.count("session.parked") == 1, 100)
         .await?;
     quiet_while_parked(world).await?;
-    for pattern in ["shifted", "flat", "shifted", "flat"] {
-        world.presence_camera(pattern).await?;
-        world.step(PERIOD_MS).await?;
-        if world.count("watch.fired") == 1 {
-            break;
-        }
-    }
+    inject_motion(world).await?;
     world.run_id = "run-2";
     world
         .wait(
@@ -145,6 +139,17 @@ async fn run(world: &mut World) -> Result<(), String> {
     world
         .wait("resumed session ended", |world| world.count("session.ended") == 1, 100)
         .await
+}
+
+async fn inject_motion(world: &mut World) -> Result<(), String> {
+    for pattern in ["shifted", "flat", "shifted", "flat"] {
+        world.presence_camera(pattern).await?;
+        world.step(PERIOD_MS).await?;
+        if world.count("watch.fired") == 1 {
+            return Ok(());
+        }
+    }
+    Err("presence: no watch fire after alternating motion frames".into())
 }
 
 async fn quiet_while_parked(world: &mut World) -> Result<(), String> {
