@@ -496,6 +496,3 @@ mod mcp_trust_tests;
 #[cfg(test)]
 #[path = "voice_tools/muse_tests.rs"]
 mod muse_tests;
-#[cfg(test)]
-#[path = "../../bridge_wake/upload/tests.rs"]
-mod upload_tests;

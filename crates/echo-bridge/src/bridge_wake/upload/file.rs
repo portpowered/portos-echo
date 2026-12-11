@@ -1,17 +1,19 @@
 use crate::{bridge_notes::notes_files as files, media::MediaFiles};
 use echo_agent_api::ToolError;
-use futures_util::stream;
+use echo_contracts::secret::Secret;
+use futures_util::{StreamExt as _, stream};
 use reqwest::{Body, multipart::Part};
 use rustix::fs::{self, Mode, OFlags};
 use std::{
-    io,
+    io::{self, Read as _},
     path::{Component, Path},
 };
 use tokio::io::AsyncReadExt;
 
 type Reader = (tokio::fs::File, u64);
+type UploadPart = (Part, u64, Secret<Vec<u8>>);
 
-pub(super) fn part(home: &Path, path: &str) -> Result<(Part, u64), ToolError> {
+pub(super) fn part(home: &Path, path: &str) -> Result<UploadPart, ToolError> {
     let (root, relative) = within_root(home, path).ok_or(ToolError::Denied)?;
     let name = relative
         .file_name()
@@ -37,8 +39,7 @@ pub(super) fn part(home: &Path, path: &str) -> Result<(Part, u64), ToolError> {
     let file = fs::openat(&parent, name, flags, Mode::empty()).map_err(|_| ToolError::Denied)?;
     let stat = fs::fstat(&file).map_err(|_| ToolError::Denied)?;
     let length = files::regular(&stat).map_err(|_| ToolError::Denied)?;
-    let file = tokio::fs::File::from_std(file.into());
-    let body = Body::wrap_stream(stream::try_unfold((file, length), read_chunk));
+    let (body, prefix) = upload_body(file.into(), length)?;
     let mime = match relative
         .extension()
         .and_then(|ext| ext.to_str())
@@ -53,7 +54,19 @@ pub(super) fn part(home: &Path, path: &str) -> Result<(Part, u64), ToolError> {
         .file_name(name.to_owned())
         .mime_str(mime)
         .map_err(|_| ToolError::Transport)?;
-    Ok((part, length))
+    Ok((part, length, prefix))
+}
+
+fn upload_body(mut file: std::fs::File, length: u64) -> Result<(Body, Secret<Vec<u8>>), ToolError> {
+    // Inspect and send the same bytes from the same descriptor, even if the file changes later.
+    let size = usize::try_from(length.min(super::receipt::FILE_PREFIX as u64)).map_err(|_| ToolError::Transport)?;
+    let mut prefix = vec![0; size];
+    file.read_exact(&mut prefix).map_err(|_| ToolError::Transport)?;
+    let remaining = length - prefix.len() as u64;
+    let file = tokio::fs::File::from_std(file);
+    let first = stream::iter((!prefix.is_empty()).then(|| Ok(prefix.clone())));
+    let rest = stream::try_unfold((file, remaining), read_chunk);
+    Ok((Body::wrap_stream(first.chain(rest)), Secret::new(prefix)))
 }
 
 fn within_root<'a>(home: &Path, raw: &'a str) -> Option<(&'static str, &'a Path)> {
