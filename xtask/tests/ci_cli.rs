@@ -134,9 +134,9 @@ mod tests {
         session.write(".github/workflows/ci.yml", workflow);
         let (code, text) = session.run(&["ci-parity"]);
         assert_eq!(code, 0, "{text}");
-        assert!(text.starts_with("ci-parity: ok (16 checks)\nformat: make fmt-check\n"));
+        assert!(text.starts_with("ci-parity: ok (7 checks)\nchecks: make checks\n"));
         assert!(text.ends_with("build-echo: make build-echo\n"));
-        session.write("Makefile", "ci: fmt-check\n");
+        session.write("Makefile", "ci: checks\n");
         let (code, text) = session.run(&["ci-parity"]);
         assert_eq!(code, 1);
         assert!(text.contains("missing gate lint-rust"));
@@ -174,15 +174,15 @@ mod tests {
             session.write(&path, fixed);
             let (code, text) = session.run(&["ci-parity"]);
             assert_eq!(code, 0, "{text}");
-            assert!(text.starts_with("ci-parity: ok (16 checks)\nformat: make fmt-check\n"));
+            assert!(text.starts_with("ci-parity: ok (7 checks)\nchecks: make checks\n"));
             assert!(text.ends_with("build-echo: make build-echo\n"));
         }
         session.write(".github/workflows/steps.yml", "jobs:\n  build:\n    env:\n      DIR: literal\n    steps:\n      - run: true\n        env:\n          DIR: ${{ runner.temp }}\n        with:\n          path: ${{ runner.temp }}/output\n");
         assert_eq!(session.run(&["ci-parity"]).0, 0);
         let workflow = include_str!("../../.github/workflows/ci.yml");
         for changed in [
-            workflow.replace("    name: format", "    if: false\n    name: format"),
-            workflow.replace("  format:", "  renamed:"),
+            workflow.replace("    name: checks", "    if: false\n    name: checks"),
+            workflow.replace("  checks:", "  renamed:"),
         ] {
             session.write(".github/workflows/ci.yml", &changed);
             assert_eq!(session.run(&["ci-parity"]).0, 1);

@@ -464,16 +464,10 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
     // Only main runs the warm host build, which saves its cache; a pull request's would idle.
     let main_only = " && github.ref == 'refs/heads/main'";
     assert!(evaluate(&makefile, &workflow.replace(&host, &host.replace(main_only, ""))).is_err());
-    let code_jobs = [
-        host,
-        shards::part("test-echo-install-parts"),
-        shards::part("test-unit-rust"),
-        shards::part("test-unit-screen"),
-        shards::part("build-host-workspace"),
-        shards::single("test-sim-suites").unwrap(),
-        shards::single("test-sim-host").unwrap(),
-        gate_job("lint-rust"),
-    ];
+    let mut code_jobs = vec![host, gate_job("lint-rust")];
+    code_jobs.extend(["test-sim-suites", "test-sim-host"].map(|gate| shards::single(gate).unwrap()));
+    code_jobs.extend(["test-echo-install-parts", "test-unit-rust"].map(shards::part));
+    code_jobs.extend(["test-unit-screen", "build-host-workspace"].map(shards::part));
     for block in &code_jobs {
         assert!(block.contains(skip), "{block}");
         assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
