@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot, watch},
     time::Instant,
 };
 
@@ -28,6 +28,8 @@ struct Shared {
     start: Instant,
     state: Mutex<State>,
     changed: Notify,
+    /// Set once the last clock control has arrived (`bridge_clock::finish`).
+    ended: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -73,7 +75,20 @@ impl Context {
             start: Instant::now(),
             state: Mutex::default(),
             changed: Notify::new(),
+            ended: watch::channel(false).0,
         }))
+    }
+
+    /// No clock control can arrive any more: scenario time has stopped for good.
+    pub(super) fn end(&self) {
+        self.0.ended.send_modify(|ended| *ended = true);
+    }
+
+    /// Completes once scenario time has stopped. Cleanup then runs on resumed
+    /// host time, so a scenario deadline still pending must never come due.
+    pub(crate) async fn ended(&self) {
+        let mut ended = self.0.ended.subscribe();
+        let _ = ended.wait_for(|ended| *ended).await;
     }
 
     pub(crate) fn current() -> Option<Self> {

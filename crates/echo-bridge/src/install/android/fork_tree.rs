@@ -162,13 +162,16 @@ mod tests {
             .spawn()
             .unwrap();
         let mut bystander = Command::new("sleep").arg("300").spawn().unwrap();
+        // Ready when both bridges run: one in the loop's session, one in its own.
+        // A bridge's forked child shows the bridge's executable until it execs
+        // `sleep`, so counting processes would pass on one bridge and its child.
         for _ in 0..500 {
-            if count(roots[0]) >= 2 {
+            if sessions(roots[0]) >= 2 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(count(roots[0]) >= 2, "fixture tree did not start");
+        assert!(sessions(roots[0]) >= 2, "fixture tree did not start");
 
         let signalled = stop(Path::new("/proc"), &roots, Duration::from_secs(10)).unwrap();
         let _ = tree.wait();
@@ -186,15 +189,28 @@ mod tests {
         .unwrap();
     }
 
-    fn count(root: &str) -> usize {
+    /// `/proc` entries of processes whose executable is under `root`.
+    fn running(root: &str) -> impl Iterator<Item = fs::DirEntry> {
         fs::read_dir("/proc")
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|entry| {
+            .filter(move |entry| {
                 fs::read_link(entry.path().join("exe"))
                     .is_ok_and(|exe| exe.to_str().is_some_and(|exe| exe.starts_with(root)))
             })
-            .count()
+    }
+
+    fn count(root: &str) -> usize {
+        running(root).count()
+    }
+
+    /// Distinct sessions of the processes under `root`.
+    fn sessions(root: &str) -> usize {
+        running(root)
+            .filter_map(|entry| fs::read_to_string(entry.path().join("stat")).ok())
+            .filter_map(|stat| parse_stat(&stat).map(|(_, _, session)| session))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     }
 }

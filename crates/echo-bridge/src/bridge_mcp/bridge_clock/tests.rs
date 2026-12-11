@@ -29,7 +29,7 @@ async fn terminal_control_allows_cleanup_deadlines_without_another_clock_command
         let control = if clean { Ok(()) } else { Err(Error::Control) };
         assert_eq!(
             receipt::bounded(
-                super::drive(super::finish(owner, stop, control)),
+                super::drive(super::finish(owner, stop, control, &Context::for_voice_test())),
                 Duration::from_secs(1)
             )
             .await,
@@ -37,6 +37,44 @@ async fn terminal_control_allows_cleanup_deadlines_without_another_clock_command
         );
         assert!(collected.get(), "terminal input must await actual owner cleanup");
     }
+}
+
+/// Polls once: whether the future is still pending.
+async fn pending<F: Future>(mut future: std::pin::Pin<&mut F>) -> bool {
+    std::future::poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx).is_pending())).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn terminal_control_reaps_a_pending_face_instead_of_expiring_it_in_cleanup() {
+    use crate::bridge_mcp::bridge_presentation::Presentation;
+    use echo_screen_contract::UiState;
+    let context = Context::for_voice_test();
+    let (send, mut shown) = tokio::sync::mpsc::channel(4);
+    let screen = context.owning(async { Presentation::new(Some(send)) }).await;
+    let face = UiState::Emotion {
+        name: "happy".into(),
+        frame_ms: 80,
+        frames: vec!["(^_^)".into(), "(^o^)".into()],
+    };
+    screen
+        .emotion(face.clone(), tokio::time::Instant::now() + Duration::from_millis(160))
+        .unwrap();
+    assert_eq!(shown.try_recv(), Ok(face));
+    let expiry = screen.advance_emotion();
+    tokio::pin!(expiry);
+    // The face's expiry is already armed on scenario time when EOF arrives.
+    assert!(pending(expiry.as_mut()).await);
+    let (stop, cancelled) = tokio::sync::oneshot::channel();
+    let owner = async {
+        assert_eq!(cancelled.await, Ok(true));
+        // Cleanup outlasts the face on host time; model that with a fake step.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(pending(expiry.as_mut()).await, "a reaped face must not expire");
+        Ok(())
+    };
+    assert_eq!(super::finish(owner, stop, Ok(()), &context).await, Ok(()));
+    assert!(shown.try_recv().is_err());
 }
 
 #[test]
