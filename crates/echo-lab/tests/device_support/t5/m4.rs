@@ -159,37 +159,42 @@ fn t3_device_t5_m4_requires_explicit_speech_before_effects() {
 }
 
 #[test]
-fn t3_device_t5_m4_missing_endpoint_over_budget_and_late_tool_fail_closed() {
-    for (fixture, error) in [
-        (
-            json!({"missing_endpoint":true}),
-            "device: unmet prerequisite: matched finite M4 utterance endpoint",
-        ),
-        (
-            json!({"reply_delay_ms":1600}),
-            "device: first_audio_after_endpoint_ms_p95 observed ",
-        ),
-        (json!({"late_tool":true}), "expected 1 occurrences, observed 2"),
-    ] {
-        let (session, peer, address) = prepare_m4(fixture);
-        let output = m4_command(&session).output().unwrap();
-        peer.join().unwrap();
-        failed(&output, error);
-        if error.ends_with("observed ") {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let measured: f64 = stderr
-                .split(error)
-                .nth(1)
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap();
-            assert!(measured >= 1600.0, "{stderr}");
-            assert!(stderr.contains("ms exceeds 1500 ms"), "{stderr}");
-        }
-        assert_eq!(session.report()["result"], "fail");
-        assert_cleanup(&session, address);
+fn t3_device_t5_m4_missing_endpoint_and_late_tool_fail_closed() {
+    fails_closed(
+        json!({"missing_endpoint":true}),
+        "device: unmet prerequisite: matched finite M4 utterance endpoint",
+    );
+    fails_closed(json!({"late_tool":true}), "expected 1 occurrences, observed 2");
+}
+
+// The reply really arrives 1600 ms after the endpoint on the wire clock; its own test runs beside the others.
+#[test]
+fn t3_device_t5_m4_over_budget_reply_fails_closed() {
+    fails_closed(
+        json!({"reply_delay_ms":1600}),
+        "device: first_audio_after_endpoint_ms_p95 observed ",
+    );
+}
+
+fn fails_closed(fixture: Value, error: &str) {
+    let (session, peer, address) = prepare_m4(fixture);
+    let output = m4_command(&session).output().unwrap();
+    peer.join().unwrap();
+    failed(&output, error);
+    if error.ends_with("observed ") {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let measured: f64 = stderr
+            .split(error)
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(measured >= 1600.0, "{stderr}");
+        assert!(stderr.contains("ms exceeds 1500 ms"), "{stderr}");
     }
+    assert_eq!(session.report()["result"], "fail");
+    assert_cleanup(&session, address);
 }
