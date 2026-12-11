@@ -128,7 +128,8 @@ test("pack page: a VRM pack draws its character at the frame caps and plays an e
     await page.clock.runFor(100);
     const playing = await rate(page);
     assert.ok(playing >= 28 && playing <= 32, `emote ${playing} fps`);
-    // An emote the library lacks leaves the state pose, at rest again.
+    // An emote the library lacks leaves the state pose, at rest again, once
+    // the wave it replaced has blended out (300 ms, still at the active rate).
     await send(page, 5, {
         state: "emotion",
         name: "shrug",
@@ -136,7 +137,7 @@ test("pack page: a VRM pack draws its character at the frame caps and plays an e
         frame_ms: 0,
     });
     await until(page, () => window.emoteRequests.length === 2);
-    await page.clock.runFor(100);
+    await page.clock.runFor(400);
     const ended = await rate(page);
     assert.ok(ended >= 18 && ended <= 22, `ended ${ended} fps`);
     // No ChatGPT yet: she sleeps, greyed like a clip pack.
