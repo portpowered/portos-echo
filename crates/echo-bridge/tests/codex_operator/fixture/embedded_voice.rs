@@ -304,7 +304,9 @@ pub(in crate::codex_operator) fn chatgpt_auth(expired: bool) -> Vec<u8> {
 async fn serve(listener: TcpListener, refreshes: Arc<AtomicUsize>, refresh_reply: Arc<Mutex<Option<Value>>>) {
     loop {
         let (mut stream, _) = listener.accept().await.unwrap();
-        let request = bridge_wire_auth::request(&mut stream).await;
+        let Some((request, _)) = bridge_wire_auth::next_request(&mut stream, "provider").await else {
+            continue;
+        };
         let (status, payload) = if request.lines().next() == Some("POST /token HTTP/1.1") {
             refreshes.fetch_add(1, Ordering::SeqCst);
             match refresh_reply.lock().unwrap().take() {

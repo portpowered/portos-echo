@@ -140,11 +140,22 @@ impl Process {
     }
     pub(super) async fn collect(&mut self, code: i32) {
         let completion = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+        let mut missed = String::new();
         if completion.is_err() {
+            let threads = self.child.id().map_or_else(String::new, threads);
             self.child.kill().await.unwrap();
             self.child.wait().await.unwrap();
+            let error = self.stderr().await;
+            missed = format!(
+                "threads (comm:state:wchan): {threads}; stderr: {}",
+                diagnostics::safe(error.as_bytes())
+            );
         }
-        assert!(completion.is_ok(), "{} listener owner did not complete", self.name);
+        assert!(
+            completion.is_ok(),
+            "{} listener owner did not complete within 5 s; {missed}",
+            self.name
+        );
         let status = completion.unwrap().unwrap();
         let error = self.stderr().await;
         assert_eq!(status.code(), Some(code), "{}", diagnostics::safe(error.as_bytes()));
@@ -167,6 +178,32 @@ impl Drop for Process {
             task.abort();
         }
     }
+}
+
+// Where a child that missed its exit deadline waits, counted per distinct
+// thread name, scheduler state and kernel wait channel (Linux /proc only).
+fn threads(pid: u32) -> String {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return "unavailable".into();
+    };
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for task in tasks.flatten() {
+        let read = |name: &str| std::fs::read_to_string(task.path().join(name)).unwrap_or_default();
+        let stat = read("stat");
+        let state = stat
+            .rsplit_once(") ")
+            .and_then(|(_, rest)| rest.split(' ').next())
+            .unwrap_or("?")
+            .to_owned();
+        *counts
+            .entry(format!("{}:{state}:{}", read("comm").trim(), read("wchan").trim()))
+            .or_default() += 1;
+    }
+    let threads: Vec<_> = counts
+        .into_iter()
+        .map(|(thread, count)| format!("{count}x {thread}"))
+        .collect();
+    threads.join(", ")
 }
 
 #[path = "observer_tests.rs"]
