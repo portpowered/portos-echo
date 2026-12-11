@@ -9,18 +9,15 @@ use super::{
     VOICE_WAIT,
 };
 use crate::{
-    bridge_endpoint::{
-        remote_start,
-        voice::{Voice as Admission, unavailable},
-    },
+    bridge_endpoint::{remote_start, voice::Voice as Admission},
     bridge_trace::Trace,
-    bridge_voice::ServeNotice,
-    bridge_wake::cron::{quiet_timer_fixture, scope},
+    bridge_voice::{ServeNotice, timer_generation_fixture},
+    bridge_wake::cron::{Timers, quiet_timer_fixture, scope, timer_fixture_at},
 };
 use echo_contracts::endpoint::AssistantState;
 use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
 use serde_json::{Value, json};
-use std::{future::Future, sync::Mutex, time::Duration};
+use std::{future::Future, path::PathBuf, sync::Mutex, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, timeout, timeout_at},
@@ -32,13 +29,22 @@ struct Voice {
     states: watch::Sender<PeerState>,
     audio: mpsc::Receiver<PcmFrame>,
     spare: Mutex<Option<Box<Voice>>>,
+    fail_answer: bool,
 }
 
 fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
     let (frames, audio) = mpsc::channel(4);
     let states = watch::channel(PeerState::New).0;
     let spare = Mutex::new(spare.map(Box::new));
-    (Voice { states, audio, spare }, frames)
+    (
+        Voice {
+            states,
+            audio,
+            spare,
+            fail_answer: false,
+        },
+        frames,
+    )
 }
 
 impl MediaPeer for Voice {
@@ -49,9 +55,15 @@ impl MediaPeer for Voice {
         self.states.send_replace(PeerState::Connecting);
         std::future::ready(Ok("fixture-offer".into()))
     }
-    fn apply_answer(&self, _: &str) -> impl Future<Output = Result<(), echo_media::Error>> {
-        self.states.send_replace(PeerState::Connected);
-        std::future::ready(Ok(()))
+    async fn apply_answer(&self, _: &str) -> Result<(), echo_media::Error> {
+        let state = if self.fail_answer {
+            tokio::time::advance(Duration::from_secs(1)).await;
+            PeerState::Failed
+        } else {
+            PeerState::Connected
+        };
+        self.states.send_replace(state);
+        Ok(())
     }
     fn states(&self) -> watch::Receiver<PeerState> {
         self.states.subscribe()
@@ -78,36 +90,28 @@ impl MediaPeer for Voice {
 
 #[tokio::test(start_paused = true)]
 async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("trace");
-    let trace = Trace::open(&path, "api_key").unwrap();
-    let timers = quiet_timer_fixture(&trace, directory.path()).await;
+    let (test, mut timers) = TimerRetry::armed().await;
+    let mut due = test.armed_at + Duration::from_secs(60);
+    for (attempt, interval) in [(1, 10), (2, 30)] {
+        due = test.fail_generation(timers, due, attempt, interval).await;
+        timers = test.reload();
+    }
     let mut screen = timers.screen_wakes();
-    let saved = directory.path().join("cron/wakes.json");
+    let saved = test.saved();
     let admission = Admission::default();
     admission.observe(&ServeNotice::Ready).unwrap();
     let (mut io, mut server) = fixture();
     let (peer, _frames) = voice(None);
     let client = async {
-        let mut next = Instant::now() + Duration::from_secs(60);
-        for attempt in 1..=2 {
-            let start = timeout_at(next + Duration::from_secs(1), admission.next_start())
-                .await
-                .unwrap();
-            assert_eq!(start.received, next);
-            assert_quiet_claim(&saved, attempt);
-            start.refuse(unavailable());
-            next += Duration::from_secs([10, 30][attempt - 1]);
-        }
-        let start = timeout_at(next + Duration::from_secs(1), admission.next_start())
+        let start = timeout_at(due + Duration::from_secs(1), admission.next_start())
             .await
             .unwrap();
-        assert_eq!(start.received, next);
+        assert_eq!(start.received, due);
         assert_quiet_claim(&saved, 3);
         assert_eq!(start.text_state(), AssistantState::Listening);
         let run = start.admit("quiet-session", false);
         let mut call = MediaCall::new(&mut io, peer);
-        call.call.setup_trace = Some(trace);
+        call.call.setup_trace = Some(test.trace.clone());
         run.scope(remote_start::open(&mut call, &options(), vec![], deadline()))
             .await?;
         call.close(deadline()).await
@@ -131,8 +135,136 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
         items,
         json!([{"role":"developer","text":"Live prompt"},{"role":"user","text":text}])
     );
-    assert_quiet_timer_trace(&path);
+    assert_quiet_timer_trace(&test.private.path().join("trace"));
     assert_eq!(timer_entries(&saved), json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn timer_drops_once_after_four_failed_voice_generations() {
+    let (test, mut timers) = TimerRetry::armed().await;
+    let mut due = test.armed_at + Duration::from_secs(60);
+    for (attempt, interval) in [(1, 10), (2, 30), (3, 60), (4, 0)] {
+        due = test.fail_generation(timers, due, attempt, interval).await;
+        timers = test.reload();
+    }
+    let (mut io, _server) = fixture();
+    let (peer, _frames) = voice(None);
+    let work = timer_generation_fixture(&mut io, peer, timers, test.trace.clone());
+    assert!(timeout(Duration::from_secs(120), Box::pin(work)).await.is_err());
+    assert_eq!(timer_entries(&test.saved()), json!([]));
+    let rows = test.rows();
+    let outcomes = rows.iter().filter_map(|row| match row["event"].as_str() {
+        Some("wake.start_failed") => Some(json!([row["origin"], row["attempt"]])),
+        Some("wake.dropped") => Some(json!([row["origin"], row["reason"]])),
+        Some("wake.delivered") => Some(row.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        outcomes.collect::<Vec<_>>(),
+        [
+            json!(["timer", 1]),
+            json!(["timer", 2]),
+            json!(["timer", 3]),
+            json!(["timer", 4]),
+            json!(["timer", "start_failed"]),
+        ]
+    );
+    assert_eq!(rows.iter().filter(|row| row["event"] == "wake.received").count(), 4);
+}
+
+struct TimerRetry {
+    private: tempfile::TempDir,
+    trace: Trace,
+    armed_at: Instant,
+}
+
+impl TimerRetry {
+    async fn armed() -> (Self, Timers) {
+        let private = tempfile::tempdir().unwrap();
+        let trace = Trace::open(&private.path().join("trace"), "api_key").unwrap();
+        let timers = quiet_timer_fixture(&trace, private.path()).await;
+        (
+            Self {
+                private,
+                trace,
+                armed_at: Instant::now(),
+            },
+            timers,
+        )
+    }
+
+    fn saved(&self) -> PathBuf {
+        self.private.path().join("cron/wakes.json")
+    }
+
+    fn wall_time(&self, at: Instant) -> jiff::Timestamp {
+        let epoch = "2026-12-07T06:50:00Z".parse::<jiff::Timestamp>().unwrap();
+        epoch.checked_add(at - self.armed_at).unwrap()
+    }
+
+    fn reload(&self) -> Timers {
+        timer_fixture_at(
+            &self.trace,
+            self.private.path(),
+            &self.wall_time(Instant::now()).to_string(),
+        )
+    }
+
+    fn rows(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.private.path().join("trace"))
+            .unwrap()
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .collect()
+    }
+
+    async fn fail_generation(&self, timers: Timers, due: Instant, attempt: usize, interval: u64) -> Instant {
+        let (mut io, mut server) = fixture();
+        let (mut peer, _frames) = voice(None);
+        peer.fail_answer = true;
+        let work = timer_generation_fixture(&mut io, peer, timers, self.trace.clone());
+        let remote = async {
+            quiet_start(&mut server, |start| {
+                assert_eq!(Instant::now(), due);
+                assert_quiet_claim(&self.saved(), attempt);
+                assert!(
+                    start["params"]["initialItems"][1]["text"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("[Wake w_1")
+                );
+            })
+            .await;
+        };
+        let (result, ()) = timeout_at(
+            due + Duration::from_secs(5),
+            Box::pin(async { tokio::join!(Box::pin(work), remote) }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(crate::Error::Unavailable));
+        let rows = self.rows();
+        let failed = rows.iter().rfind(|row| row["event"] == "call.start_failed").unwrap();
+        assert_eq!(
+            json!([failed["stage"], failed["cause"]]),
+            json!(["answer_applied", "peer_failed"])
+        );
+        let settled = rows.last().unwrap();
+        if interval == 0 {
+            assert_eq!(settled["event"], "wake.dropped");
+            assert_eq!(timer_entries(&self.saved()), json!([]));
+        } else {
+            assert_eq!(settled["attempt"], attempt);
+            assert_eq!(settled["elapsed_ms"], failed["elapsed_ms"]);
+            let entries = timer_entries(&self.saved());
+            assert_eq!(entries.as_array().unwrap().len(), 1);
+            assert_eq!(entries[0]["id"], "w_1");
+            assert_eq!(entries[0]["claim"], json!({"attempt":attempt + 1}));
+            let next = due + Duration::from_secs(1 + interval);
+            assert_eq!(entries[0]["next_due"], self.wall_time(next).to_string());
+        }
+        due + Duration::from_secs(1 + interval)
+    }
 }
 
 fn assert_quiet_timer_trace(path: &std::path::Path) {
@@ -173,9 +305,19 @@ fn timer_entries(path: &std::path::Path) -> Value {
 }
 
 async fn quiet_call_items(server: &mut Server) -> Value {
+    let start = quiet_start(server, |_| {}).await;
+    let stop = read(server).await;
+    assert_eq!(stop["method"], "thread/realtime/stop");
+    write(server, json!({"id":stop["id"],"result":{}})).await;
+    notification(server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
+    start["params"]["initialItems"].clone()
+}
+
+async fn quiet_start(server: &mut Server, inspect: impl FnOnce(&Value)) -> Value {
     thread(server).await;
     let start = read(server).await;
     assert_eq!(start["method"], "thread/realtime/start");
+    inspect(&start);
     write(server, json!({"id":start["id"],"result":{}})).await;
     notification(
         server,
@@ -183,11 +325,7 @@ async fn quiet_call_items(server: &mut Server) -> Value {
         json!({"threadId":"thread-1","sdp":"fixture-answer"}),
     )
     .await;
-    let stop = read(server).await;
-    assert_eq!(stop["method"], "thread/realtime/stop");
-    write(server, json!({"id":stop["id"],"result":{}})).await;
-    notification(server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
-    start["params"]["initialItems"].clone()
+    start
 }
 
 /// The voice stays silent for the wait after its media connects; the bridge
