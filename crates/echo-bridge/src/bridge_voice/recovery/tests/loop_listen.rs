@@ -228,11 +228,11 @@ async fn acquire(
 }
 
 #[derive(Default)]
-struct VoiceInput(RefCell<Vec<Vec<i16>>>);
+struct VoiceInput(RefCell<Vec<echo_media::PcmFrame>>);
 
 impl VoicePort for VoiceInput {
     fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
-        self.0.borrow_mut().push(frame.to_vec());
+        self.0.borrow_mut().push(frame);
         Ok(())
     }
     async fn next(&mut self) -> Result<MediaEvent, Error> {

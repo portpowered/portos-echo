@@ -1,6 +1,6 @@
 //! Controlled duplex Wyoming peer using the existing M4 wire observer.
 use crate::lab_run::sim::m4::wire::{Timing, frame};
-use echo_contracts::wyoming::{Event, Header, encode};
+use echo_contracts::wyoming::{Event, Header, WyomingEvent, encode};
 use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
@@ -139,35 +139,46 @@ async fn serve(
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
             }
             "hassmic-start-run" => {
-                let request = event
-                    .header
-                    .data
-                    .as_ref()
-                    .and_then(|data| data["requestId"].as_str())
-                    .ok_or("duplex: missing capture reservation")?;
-                let opened = send(
-                    &mut write,
-                    "run-pipeline",
-                    json!({
-                        "start_stage":"asr","end_stage":"tts","restart_on_end":false,"requestId":request
-                    }),
-                    vec![],
-                )
-                .await?;
-                timing.capture(&opened, usize::MAX, started.elapsed())?;
-                send(
-                    &mut write,
-                    "audio-start",
-                    json!({"rate":16000,"width":2,"channels":1}),
-                    vec![],
-                )
-                .await?;
+                open_remote(&mut write, &mut timing, started, &event).await?;
                 requests.fetch_add(1, Ordering::Relaxed);
             }
             _ => {}
         }
         observed.send_replace(timing.clone());
     }
+}
+
+async fn open_remote(
+    write: &mut (impl AsyncWrite + Unpin),
+    timing: &mut Timing,
+    started: Instant,
+    event: &Event,
+) -> Result<(), String> {
+    let Ok(WyomingEvent::Other(_, data)) = event.typed() else {
+        return Err("duplex: malformed capture request".into());
+    };
+    let request = data["requestId"]
+        .as_str()
+        .ok_or("duplex: missing capture reservation")?;
+    let opened = send(
+        write,
+        "run-pipeline",
+        json!({
+            "start_stage":"asr","end_stage":"tts","restart_on_end":false,
+            "wake_word_name":"","requestId":request
+        }),
+        vec![],
+    )
+    .await?;
+    timing.capture(&opened, usize::MAX, started.elapsed())?;
+    send(
+        write,
+        "audio-start",
+        json!({"rate":16000,"width":2,"channels":1}),
+        vec![],
+    )
+    .await?;
+    Ok(())
 }
 
 async fn capture(

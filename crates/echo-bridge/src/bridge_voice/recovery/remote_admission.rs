@@ -14,7 +14,7 @@ use futures_util::FutureExt as _;
 use std::{cell::Cell, future::Future, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use tokio::task::coop::unconstrained;
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::{Instant, sleep_until};
 
 #[cfg(test)]
 #[path = "tests/remote_capture_cases.rs"]
