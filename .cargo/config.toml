@@ -66,3 +66,9 @@ opt-level = 3
 
 [profile.dev.package.regex-syntax]
 opt-level = 3
+
+# The resampler tests convert seconds of PCM through rubato's sinc interpolator, whose inner dot
+# product is rubato's own (non-generic) SIMD code. Unoptimized, echo-audio's
+# all_supported_rate_pairs_have_exact_stream_lengths took 6.6 s on hosted CI (MEASURE_AUDIO).
+[profile.dev.package.rubato]
+opt-level = 3
