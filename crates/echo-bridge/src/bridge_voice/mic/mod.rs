@@ -57,7 +57,11 @@ impl MicTap {
 impl Drop for MicTap {
     fn drop(&mut self) {
         if let Some(ring) = self.ring().upgrade() {
+            // A reader copying a slot during the wipe will see closure before returning it.
             ring.closed.store(true, SeqCst);
+            for sample in ring.frames.iter().flatten() {
+                sample.store(0, SeqCst);
+            }
         }
     }
 }
@@ -133,5 +137,44 @@ impl MicSub {
 
     fn skipped(&self, end: u64) -> u64 {
         (end - self.next).saturating_sub(CAPACITY)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MicSub, MicTap, SLOTS, SeqCst};
+    use std::io::Write;
+
+    fn nonzero_samples(reader: &MicSub) -> usize {
+        reader
+            .ring
+            .frames
+            .iter()
+            .flatten()
+            .filter(|sample| sample.load(SeqCst) != 0)
+            .count()
+    }
+
+    #[test]
+    fn tap_close_clears_pcm_with_live_subscriber() {
+        let mut tap = MicTap::default();
+        let mut reader = tap.subscribe();
+        for _ in 0..SLOTS {
+            tap.publish(&[12; 320]);
+        }
+        let before = nonzero_samples(&reader);
+        assert_eq!(before, 16_320);
+        assert_eq!(reader.dropped(), 1);
+
+        drop(tap);
+
+        let readable = usize::from(reader.try_recv().is_some());
+        let retained = nonzero_samples(&reader);
+        writeln!(
+            std::io::stdout().lock(),
+            "MIC-BOUNDARY before_close_nonzero_samples={before} after_close_readable_frames={readable} after_close_nonzero_samples={retained}"
+        )
+        .unwrap();
+        assert_eq!((readable, retained, reader.dropped()), (0, 0, 1));
     }
 }
