@@ -256,7 +256,7 @@ impl Timers {
         Some(Wake {
             origin: WakeOrigin::Loop,
             text: format!(
-                "[Loop {} Â· tick {tick} Â· stop with stop_loop]\n{} (tick {tick})",
+                "[Loop {} · tick {tick} · stop with stop_loop]\n{} (tick {tick})",
                 due.id.0, due.prompt
             ),
             params: due.params.take(),

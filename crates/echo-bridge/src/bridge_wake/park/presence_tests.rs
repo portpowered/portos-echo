@@ -171,6 +171,10 @@ async fn presence_stops_loop_with_final_facts() {
     absent(&fixture, &camera, &bus).await;
     let wake = inbox.take().unwrap().wake;
     assert_eq!(
+        wake.text,
+        "[Loop w_1 · tick 3 · stop with stop_loop]\nKeep waiting. (tick 3)"
+    );
+    assert_eq!(
         wake.params.unwrap()["fired"],
         json!({
             "presence":{"state":"left","method":"motion","absent_seconds":10,"people":null}
