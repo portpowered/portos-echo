@@ -128,7 +128,11 @@ fn sim_gates_run_their_whole_make_target_in_one_job() {
         (suites, "name: e2e-captions-evidence-", "name: other-evidence-"),
         (suites, "needs: [changes, warm-embedded-host]", "needs: [changes]"),
         (suites, "${{ !cancelled() && ", "${{ "),
-        (suites, "    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n", ""),
+        (
+            suites,
+            "    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n",
+            "",
+        ),
         (host, "run: make test-sim-host", "run: make test-sim-host || true"),
         (host, "    timeout-minutes: 20\n", "    timeout-minutes: 15\n"),
     ] {
@@ -161,7 +165,10 @@ fn make_targets_of_split_gates_equal_their_parts() {
             "test-unit: test-unit-rust test-unit-python test-unit-screen",
             "test-unit: test-unit-rust",
         ),
-        ("lint-ci-parity lint-self-tests checks-npm", "lint-self-tests checks-npm"),
+        (
+            "lint-ci-parity lint-self-tests checks-npm",
+            "lint-self-tests checks-npm",
+        ),
         ("$(MAKE) -k -j4 -O lint-shape", "$(MAKE) -j4 -O lint-shape"),
         ("|| status=1; exit $$status\n", "|| status=1; exit 0\n"),
         (

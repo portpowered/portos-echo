@@ -145,7 +145,8 @@ const ARMV7_FILTERED: &str = "    needs: [changes]\n    if: needs.changes.output
 const WARM_HOST: &str =
     "    needs: [changes]\n    if: needs.changes.outputs.code != 'false' && github.ref == 'refs/heads/main'\n";
 // Host jobs wait for main's warm build, whatever its result, and start with `changes` everywhere else.
-const AFTER_WARM_HOST: &str = "    needs: [changes, warm-embedded-host]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n";
+const AFTER_WARM_HOST: &str =
+    "    needs: [changes, warm-embedded-host]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n";
 
 // Every gate job starts at once: with the short gates in one job, the first wave fits the runners.
 pub(super) fn deferral(name: &str) -> &'static str {
