@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { globSync } from "node:fs";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,6 +98,16 @@ const fixtures = {
 // temporary directories. One file runs on each processor; the fixture build
 // holds one processor until it ends.
 const slots = availableParallelism();
+// Processor time over every processor, busy and idle, in milliseconds.
+const processorTime = () =>
+    cpus().reduce(
+        ([busy, idle], { times }) => [
+            busy + times.user + times.nice + times.sys + times.irq,
+            idle + times.idle,
+        ],
+        [0, 0],
+    );
+const before = processorTime();
 const counts = ["tests", "pass", "fail", "cancelled", "skipped", "todo"];
 // One file's tests; its output is printed together when it ends.
 async function file(env, path) {
@@ -140,14 +150,24 @@ try {
         ...fixtures,
         SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
     };
-    const pages = [
-        "tests/*.test.mjs",
+    // Each list once, the slowest files first (about 20 to 45 s each on a
+    // four-processor runner) so that no long file starts last.
+    const files = (...patterns) => [
+        ...new Set(patterns.flatMap((pattern) => globSync(pattern).sort())),
+    ];
+    const pages = files(
         "tests/groups/*.test.mjs",
+        "tests/render.test.mjs",
+        "tests/render-snapshots/*.test.mjs",
+        "tests/*.test.mjs",
         "tests/captions/*.test.mjs",
         "tests/vrm/*.test.mjs",
-        "tests/render-snapshots/*.test.mjs",
-    ].flatMap((pattern) => globSync(pattern).sort());
-    const integration = globSync("tests/integration/**/*.test.mjs").sort();
+    );
+    const integration = files(
+        "tests/integration/pack-gallery/install.test.mjs",
+        "tests/integration/companion/*.test.mjs",
+        "tests/integration/**/*.test.mjs",
+    );
     let built;
     let free = slots - 1;
     const wake = [];
@@ -204,8 +224,12 @@ const transcript =
     results.map(({ output }) => output).join("") +
     `ℹ files ${results.length}\n` +
     counts.map((name) => `ℹ ${name} ${total[name]}\n`).join("");
-process.stdout.write(transcript.slice(transcript.lastIndexOf("ℹ files")));
-await writeFile("test-results/summary.txt", transcript);
+const [busy, idle] = processorTime().map((time, i) => time - before[i]);
+const usage = `ℹ processors ${slots} busy ${Math.round((100 * busy) / (busy + idle))}%\n`;
+process.stdout.write(
+    transcript.slice(transcript.lastIndexOf("ℹ files")) + usage,
+);
+await writeFile("test-results/summary.txt", transcript + usage);
 for (const { error, status } of results) {
     if (error) throw error;
     if (status !== 0) process.exit(status ?? 1);
