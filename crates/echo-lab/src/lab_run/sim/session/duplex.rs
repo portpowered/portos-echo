@@ -196,11 +196,7 @@ impl World {
         self.bridge
             .send(&json!({"action":"presence_camera_fixture","input":input}))
             .await?;
-        let receipt = self.bridge.expect("bridge.presence_camera_fixture").await?;
-        if receipt["input"] != input {
-            return Err("duplex: wrong presence camera receipt".into());
-        }
-        Ok(())
+        presence_camera_receipt(input, self.run_id, self.allow_ready, async || self.bridge.line().await).await
     }
 
     pub fn epoch(&self) -> u64 {
@@ -297,9 +293,82 @@ impl World {
     }
 }
 
+async fn presence_camera_receipt(
+    input: &str,
+    run_id: &str,
+    allow_ready: bool,
+    mut next: impl AsyncFnMut() -> Result<Value, String>,
+) -> Result<(), String> {
+    const RECEIPT: &str = "bridge.presence_camera_fixture";
+    // Lifecycle records can arrive between the camera command and its receipt.
+    loop {
+        let row = next().await?;
+        match row["event"].as_str() {
+            Some(RECEIPT) if row["input"] == input => return Ok(()),
+            Some(RECEIPT) => return Err(format!("duplex: {RECEIPT} input mismatch for {input:?}")),
+            Some("bridge.run_completed") if row["run_id"] == run_id => (),
+            Some("bridge.ready") if allow_ready => (),
+            event => {
+                let received = event.unwrap_or("<missing event name>");
+                return Err(format!("duplex: expected {RECEIPT}, received {received}"));
+            }
+        }
+    }
+}
+
 fn read_trace(root: &Path) -> Result<Trace, String> {
     let bytes = std::fs::read(root.join("bridge.private.jsonl")).map_err(|_| "duplex: missing bridge trace")?;
     let mut trace = Trace::default();
     trace.append(&bytes)?;
     Ok(trace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn presence_camera_receipt_reads_past_lifecycle_events() {
+        let next_clock = json!({"event":"bridge.clock_advanced","milliseconds":500});
+        let mut rows = [
+            json!({"event":"bridge.run_completed","run_id":"run-1"}),
+            json!({"event":"bridge.ready"}),
+            json!({"event":"bridge.presence_camera_fixture","input":"flat"}),
+            next_clock.clone(),
+        ]
+        .into_iter();
+        assert_eq!(
+            presence_camera_receipt("flat", "run-1", true, async || rows.next().ok_or("EOF".into())).await,
+            Ok(())
+        );
+        assert_eq!(rows.next(), Some(next_clock));
+    }
+
+    #[tokio::test]
+    async fn presence_camera_receipt_rejects_unexpected_observations() {
+        for (row, expected) in [
+            (
+                json!({"event":"bridge.run_completed","run_id":"run-2"}),
+                "duplex: expected bridge.presence_camera_fixture, received bridge.run_completed",
+            ),
+            (
+                json!({"event":"bridge.ready"}),
+                "duplex: expected bridge.presence_camera_fixture, received bridge.ready",
+            ),
+            (
+                json!({"event":"bridge.clock_advanced","milliseconds":500}),
+                "duplex: expected bridge.presence_camera_fixture, received bridge.clock_advanced",
+            ),
+            (
+                json!({"event":"bridge.presence_camera_fixture","input":"shifted"}),
+                "duplex: bridge.presence_camera_fixture input mismatch for \"flat\"",
+            ),
+        ] {
+            let mut row = Some(row);
+            assert_eq!(
+                presence_camera_receipt("flat", "run-1", false, async || row.take().ok_or("EOF".into())).await,
+                Err(expected.into())
+            );
+        }
+    }
 }
