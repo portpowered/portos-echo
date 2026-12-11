@@ -191,6 +191,7 @@ async fn after_reply<L: EchoLink>(
         && !port.connect_waiting()
         && !port.wake_pending()
     {
+        crate::bridge_wake::park::request(&source.controller);
         return Ok(false);
     }
     source.controller.listen_after_reply(window(source, options)?)?;
