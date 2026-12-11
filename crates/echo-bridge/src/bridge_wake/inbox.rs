@@ -165,7 +165,7 @@ impl WakeInbox {
                     .submit_scoped(payload, received, self.lease.clone(), (window, Some(started)), scope),
             )
             .await;
-        if !matches!(reply, Reply::StartSession(_)) && !(claimed && reply.code() == "NOT_READY") {
+        if !(matches!(reply, Reply::StartSession(_)) || claimed && reply.code() == "NOT_READY") {
             pending.record("wake.dropped", json!({"reason":reply.code().to_ascii_lowercase()}));
         }
         Some(reply)

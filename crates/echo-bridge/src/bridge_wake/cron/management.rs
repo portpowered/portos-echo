@@ -227,7 +227,7 @@ impl Timers {
                 params: args.params,
                 label: args.label,
             };
-            if schedule.cron.update(&id, edit)? {
+            if !schedule.claimed_timers.contains_key(&id) && schedule.cron.update(&id, edit)? {
                 Ok(success(json!({"id":id.0})))
             } else {
                 Ok(refusal("bad_arguments", "That wake is no longer armed."))
