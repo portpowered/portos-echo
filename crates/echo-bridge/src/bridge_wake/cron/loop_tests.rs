@@ -37,6 +37,34 @@ fn arm(timers: &Timers, port: &SessionPort, every: u64, count: Option<u32>) -> V
         .content
 }
 
+#[tokio::test(start_paused = true)]
+async fn loop_stop_delegate_is_scoped_to_the_live_run() {
+    fixture_run(async |_, timers, voice, port, inbox| {
+        let token = Some(port.token());
+        let call = |name, args, run| timers.runner_tool(name, &args, run).unwrap().unwrap().content;
+        let durable = call("set_timer", json!({"label":"Tea","in_seconds":120}), None);
+        let first = arm(&timers, &port, 5, None);
+        let second = arm(&timers, &port, 5, None);
+        advance(Duration::from_secs(5)).await;
+        timers.poll(&voice);
+        for id in [&durable["id"], &first["id"]] {
+            let stale = std::sync::Arc::new(());
+            assert_eq!(call("stop_loop", json!({"id":id}), Some(&stale)), json!({"stopped":[]}));
+        }
+        assert_eq!(call("stop_loop", json!({"id":durable["id"]}), token), json!({"stopped":[]}));
+        assert_eq!(call("stop_loop", json!({"id":first["id"]}), token), json!({"stopped":[first["id"]]}));
+        assert_eq!(call("stop_loop", json!({"id":first["id"]}), token), json!({"stopped":[]}));
+        assert_eq!(inbox.take().unwrap().wake.loop_id.unwrap().0, second["id"]);
+        assert!(port.loop_hold().is_some());
+        assert_eq!(call("stop_loop", json!({}), token), json!({"stopped":[second["id"]]}));
+        assert_eq!(port.loop_hold(), None);
+        let wakes = call("list_wakes", json!({}), token);
+        assert_eq!(wakes["wakes"].as_array().unwrap().len(), 1);
+        assert_eq!(wakes["wakes"][0]["id"], durable["id"]);
+    })
+    .await;
+}
+
 async fn fixture_run(test: impl AsyncFnOnce(Trace, Timers, Voice, SessionPort, CallInbox)) {
     let private = tempfile::tempdir().unwrap();
     let path = private.path().join("trace");
