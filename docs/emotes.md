@@ -134,13 +134,13 @@ left on the viewer's right:
 
 The page runtime's tests pin each row of this table, so the agent can trust it.
 
-**Playing.** A show blends the emote in over 200 ms from the moment its definition arrives. The page does not know
-the show's duration (`show_emotion`'s `duration_ms`, 500–8000, default 4000 or the emote's own length when longer): the emotion frame carries none. When
-the bridge replaces the frame, the emote blends out over the next 300 ms, so a show looks about 300 ms longer than
-its `duration_ms`. A new emotion while one plays starts at once and the old one blends out under it. A definition
-that fails to load, or does not parse, leaves the state pose. Bones the emote names replace the state pose's rotation for
-those bones. Breathing and spring bones go on. While the voice speaks, lip sync owns `aa`, `ih`, `ou`, `ee` and
-`oh`, and the emote's weights for them are ignored. A blink is skipped while an emote sets `blink`.
+**Playing.** A show blends the emote in over 200 ms from the moment its definition arrives. The page does not know the
+show's duration (`show_emotion`'s `duration_ms`, 500–8000, default 4000 or the emote's own length when longer): the
+emotion frame carries none. When the bridge replaces the frame, the emote blends out over the next 300 ms, so a show
+looks about 300 ms longer than its `duration_ms`. A new emotion while one plays starts at once and the old one blends
+out under it. A definition that fails to load, or does not parse, leaves the state pose. Bones the emote names replace
+the state pose's rotation for those bones. Breathing and spring bones go on. While the voice speaks, lip sync owns `aa`,
+`ih`, `ou`, `ee` and `oh`, and the emote's weights for them are ignored. A blink is skipped while an emote sets `blink`.
 
 **Talking under an emote.** The emotion frame covers the speaking frame, but a VRM face keeps taking lip samples
 under it, and she takes the speaking pose when one arrives. While the mouth moves, every expression's
