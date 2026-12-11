@@ -8,7 +8,7 @@ use echo_config::BridgeConfig;
 /// The installed Echo configuration the declarations are read under.
 const ECHO_CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
 /// Stands in for the exec token: the reader registers the exec role's
-/// environment but never connects to it.
+/// environment but never reaches the exec role (see `Refuser`).
 const PREVIEW_TOKEN: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 /// Whose tool switches the declarations are read under.
@@ -31,8 +31,15 @@ pub(super) async fn declarations(switches: Switches) -> Result<Vec<serde_json::V
         Switches::Echo => codex_host::embedded_restrictions(&mut config, web_search),
         Switches::CodexDefaults => codex_host::embedded_codex_defaults(&mut config, web_search),
     }
+    // Held until the reader returns: the exec environment's only endpoint.
+    let mut refuser = None;
     if let Some(exec) = &echo.codex.exec {
         codex_host::lift_shell_switches(&mut config, exec, PREVIEW_TOKEN);
+        let (url, task) = Refuser::start().await?;
+        refuser = Some(task);
+        if let Some(environment) = config.exec_environment.as_mut() {
+            environment.url = url;
+        }
     }
     let exec_cwd = echo.codex.exec.as_ref().and_then(|exec| exec.workspace.to_str());
     // The declaration reader does not submit a turn. Disable provider warmup and
@@ -49,14 +56,63 @@ pub(super) async fn declarations(switches: Switches) -> Result<Vec<serde_json::V
     if switches == Switches::CodexDefaults {
         settings = settings.with_codex_defaults();
     }
-    echo_codex_embed::tool_declarations(
+    let declared = echo_codex_embed::tool_declarations(
         &home,
         (config.config_overrides, config.exec_environment),
         settings,
         echo_config::DEFAULT_DELEGATE_MODEL,
     )
     .await
-    .map_err(|_| Error::Unavailable)
+    .map_err(|_| Error::Unavailable);
+    drop(refuser);
+    declared
+}
+
+/// A loopback endpoint that answers every exec-server upgrade with 403.
+///
+/// Thread start prewarms the selected remote environment. Against the exec
+/// role's real address with nothing listening (any host but the Echo), Codex
+/// retries the refused connection until its five-second prewarm bound, on
+/// every read. A 403 at the upgrade is final, so the prewarm ends at once with
+/// the same outcome: no executor reached and the same declarations.
+struct Refuser(tokio::task::JoinHandle<()>);
+
+impl Refuser {
+    async fn start() -> Result<(String, Self), Error> {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        let address = listener.local_addr().map_err(|_| Error::Unavailable)?;
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(Self::refuse(stream));
+            }
+        });
+        Ok((format!("ws://{address}"), Self(task)))
+    }
+
+    /// Read the whole upgrade request, then refuse it, so the close is clean.
+    async fn refuse(mut stream: tokio::net::TcpStream) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|end| end == b"\r\n\r\n") && request.len() < 16 * 1024 {
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(read) => request.extend_from_slice(&chunk[..read]),
+            }
+        }
+        let refusal = b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+        if stream.write_all(refusal).await.is_ok() {
+            let _ = stream.shutdown().await;
+        }
+    }
+}
+
+impl Drop for Refuser {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 #[cfg(test)]
