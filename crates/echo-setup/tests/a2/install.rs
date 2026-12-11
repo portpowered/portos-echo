@@ -23,7 +23,7 @@ fn retained() -> Result<Fixture> {
     Ok(fixture)
 }
 
-#[path = "../support/a2_update.rs"]
+#[path = "../confirmation/update.rs"]
 mod update;
 
 #[test]

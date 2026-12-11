@@ -40,7 +40,7 @@ mod install_setup;
 #[path = "support/screen.rs"]
 mod screen;
 #[cfg(target_os = "linux")]
-#[path = "support/trace_projection.rs"]
+#[path = "confirmation/projection.rs"]
 mod trace_projection;
 
 struct Fixture(PathBuf, Option<install_setup::Service>);
