@@ -253,11 +253,11 @@ impl FileTarget {
     }
 
     fn read(&self) -> Result<Option<Stamp>, Errno> {
-        let Some(leaf) = self.relative.file_name() else {
+        let Some((parent, leaf)) = self.relative.parent().zip(self.relative.file_name()) else {
             return Err(Errno::INVAL);
         };
         let mut dir = fs::open(&self.home, DIRECTORY, Mode::empty())?;
-        for component in self.relative.iter().take(self.relative.components().count() - 1) {
+        for component in parent {
             // Each ancestor is opened relative to its verified parent without
             // following symlinks, including when a directory was replaced.
             match fs::openat(&dir, component, DIRECTORY, Mode::empty()) {

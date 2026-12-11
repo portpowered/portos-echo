@@ -59,6 +59,5 @@ async fn session_end_stops_loops() {
         .await;
         let reason = if explicit { "portos" } else { "session" };
         assert_eq!(stops, [("w_2".into(), reason.into()), ("w_3".into(), reason.into())]);
-        eprintln!("session end stops: {stops:?}; no later ticks; timer w_1 remains armed");
     }
 }

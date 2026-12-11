@@ -77,7 +77,6 @@ async fn loop_stop_delegate_is_scoped_to_the_live_run() {
         stops,
         [("w_2".into(), "delegate".into()), ("w_3".into(), "delegate".into())]
     );
-    eprintln!("delegate stops: {stops:?}; timer w_1 remains armed");
 }
 
 pub(crate) async fn fixture_run(
@@ -247,6 +246,11 @@ async fn loop_file_changes_emit_one_final_tick_with_facts() {
                     std::fs::write(&file, "new fixture").unwrap();
                 }
                 assert_eq!(read_conditions(&timers, &voice, 1).await, 1);
+                let stopped = timers
+                    .runner_tool("stop_loop", &json!({"id":"w_1"}), Some(port.token()))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(stopped.content, json!({"stopped":[]}));
                 let tick = inbox.take().unwrap();
                 assert_eq!(tick.wake.loop_id.as_ref().unwrap().0, "w_1");
                 assert!(tick.wake.text.ends_with("Marker (tick 1)"));
@@ -270,7 +274,6 @@ async fn loop_file_changes_emit_one_final_tick_with_facts() {
         )
         .await;
         assert_eq!(stops, [("w_1".into(), "condition".into())]);
-        eprintln!("file {change}: final tick 1 with matching fired facts, {stops:?}; w_2 remains armed");
     }
 }
 
@@ -324,9 +327,6 @@ async fn loop_refuses_bad_inputs_and_rechecks_replaced_ancestors() {
     )
     .await;
     assert_eq!(stops, [("w_1".into(), "delegate".into())]);
-    eprintln!(
-        "refusals: bad_arguments, outside_roots, unavailable, no_session, period_too_short, too_many; cancelled w_1"
-    );
 }
 
 fn assert_refused(result: &Value, code: &str) {
@@ -353,17 +353,24 @@ mod cloud {
         reads: Mutex<Vec<String>>,
     }
 
+    impl Reader {
+        fn unexpected<T: Send + 'static>(&self) -> CloudFuture<'_, T> {
+            self.reads.lock().unwrap().push("unexpected operation".into());
+            Box::pin(std::future::ready(Err(CloudError::Unavailable)))
+        }
+    }
+
     impl CloudTasks for Reader {
         fn environments(&self) -> CloudFuture<'_, Vec<CloudEnvironment>> {
-            panic!("only the read tool is allowed")
+            self.unexpected()
         }
 
         fn start<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str) -> CloudFuture<'a, CreatedCloudTask> {
-            panic!("only the read tool is allowed")
+            self.unexpected()
         }
 
         fn tasks<'a>(&'a self, _: Option<&'a str>, _: u8) -> CloudFuture<'a, Vec<CloudTaskRow>> {
-            panic!("only the read tool is allowed")
+            self.unexpected()
         }
 
         fn task<'a>(&'a self, id: &'a str) -> CloudFuture<'a, CloudTaskDetail> {
@@ -441,9 +448,6 @@ mod cloud {
         .await;
         assert_eq!(*fake.reads.lock().unwrap(), ["task_1"; 3]);
         assert_eq!(stops, [("w_1".into(), "condition".into())]);
-        eprintln!(
-            "Cloud w_1: error and unknown ignored; ready produced {{taskId:task_1,status:ready}}; exactly 3 reads"
-        );
     }
 
     #[tokio::test(start_paused = true)]

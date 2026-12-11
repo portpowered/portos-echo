@@ -33,7 +33,7 @@ pub(super) struct Loop {
 
 struct FinalTick {
     settled: Arc<AtomicBool>,
-    reason: StopReason,
+    condition_fired: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -208,7 +208,7 @@ impl Timers {
             entry.condition = None;
             entry.final_tick = Some(FinalTick {
                 settled: settled.clone(),
-                reason,
+                condition_fired: matches!(reason, StopReason::Condition),
             });
             let world = self.world();
             Box::new(move |_, _| {
@@ -219,6 +219,9 @@ impl Timers {
         let pending = PendingWake::new(wake, Some(self.0.trace.clone()), receipt);
         if let Err(pending) = voice.inject_for(pending, Some(&entry.token)) {
             pending.settle(crate::bridge_wake::Settlement::SessionEnded);
+        }
+        if entry.condition_fired() {
+            self.record_stop(entry, &due.id, StopReason::Condition);
         }
     }
 
@@ -292,7 +295,9 @@ impl Timers {
             voice.live_wakes().discard_loop(&entry.token, id);
         }
         schedule.cron.cancel(id);
-        self.record_loop(&entry, "loop.stopped", json!({"id":id.0,"by":by.name()}));
+        if !entry.condition_fired() {
+            self.record_stop(&entry, id, by);
+        }
         self.refresh_hold(schedule, entry.session);
     }
 
@@ -309,7 +314,9 @@ impl Timers {
         let matching: Vec<_> = schedule
             .loops
             .iter()
-            .filter(|(key, entry)| entry.session == session && id.is_none_or(|id| *key == id))
+            .filter(|(key, entry)| {
+                entry.session == session && !entry.condition_fired() && id.is_none_or(|id| *key == id)
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in &matching {
@@ -332,9 +339,17 @@ impl Timers {
     fn record_loop(&self, entry: &Loop, event: &str, fields: Value) {
         let _ = self.0.trace.clone().record(event, entry.run_id.as_deref(), fields);
     }
+
+    fn record_stop(&self, entry: &Loop, id: &WakeId, by: StopReason) {
+        self.record_loop(entry, "loop.stopped", json!({"id":id.0,"by":by.name()}));
+    }
 }
 
 impl Loop {
+    fn condition_fired(&self) -> bool {
+        self.final_tick.as_ref().is_some_and(|tick| tick.condition_fired)
+    }
+
     pub(super) fn condition_deadline(&self) -> Option<Instant> {
         self.condition.as_ref()?.deadline()
     }
@@ -352,7 +367,13 @@ impl Loop {
         self.final_tick
             .as_ref()
             .filter(|tick| tick.settled.load(Ordering::Acquire))
-            .map(|tick| tick.reason)
+            .map(|tick| {
+                if tick.condition_fired {
+                    StopReason::Condition
+                } else {
+                    StopReason::Cap
+                }
+            })
     }
 }
 

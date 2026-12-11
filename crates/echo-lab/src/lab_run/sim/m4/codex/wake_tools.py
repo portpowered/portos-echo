@@ -4,10 +4,10 @@ STRING = {'type': 'string'}
 PARAMS = {'type': 'object', 'properties': {}}
 LOOP_CONDITION = {'oneOf': [
     {'type': 'object', 'additionalProperties': False, 'required': ['source', 'path', 'change'],
-     'properties': {'source': {'const': 'file'}, 'path': STRING,
-                    'change': {'enum': ['created', 'modified', 'removed']}}},
+     'properties': {'source': {'type': 'string', 'enum': ['file']}, 'path': STRING,
+                    'change': {'type': 'string', 'enum': ['created', 'modified', 'removed']}}},
     {'type': 'object', 'additionalProperties': False, 'required': ['source', 'task_id'],
-     'properties': {'source': {'const': 'cloud_task'}, 'task_id': STRING}},
+     'properties': {'source': {'type': 'string', 'enum': ['cloud_task']}, 'task_id': STRING}},
 ]}
 
 

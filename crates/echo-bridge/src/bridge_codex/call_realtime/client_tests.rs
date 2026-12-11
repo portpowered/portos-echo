@@ -154,7 +154,6 @@ async fn voice_stop_loop_client_tool() {
     })
     .await;
     assert_eq!(stops, [("w_1".into(), "voice".into())]);
-    eprintln!("v2 list returned w_1; stop_1 returned [w_1]; stop_2 returned []; trace {stops:?}");
 }
 
 /// Device, 2026-12-08: "shake your head, then what is two plus two" showed
