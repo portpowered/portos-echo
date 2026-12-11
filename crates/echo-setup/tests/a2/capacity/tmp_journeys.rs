@@ -310,39 +310,50 @@ fn holder_process(root: &Path, comm: &str, fifo: &Path) -> Result {
 
 #[test]
 fn t3_install_disk_preflight_admits_only_a_stopped_supported_lab() -> Result {
-    for (fault, error) in [
-        ("supported layout", "a2_lab_residue_unsupported"),
-        ("active", "a2_lab_launcher_active"),
-        ("reused pid", "a2_lab_residue_unverified"),
-        ("empty pid", "a2_lab_residue_unverified"),
-        ("extra member", "a2_lab_residue_unverified"),
-        ("lost process view", "a2_lab_residue_unverified"),
-        ("replaced peer", "a2_lab_residue_unverified"),
-    ] {
-        let fixture = fixture(true)?;
-        lab_fixture(&fixture)?;
-        let private = fixture.0.join(FORK);
-        stopped_frame(
-            &fixture,
-            71 + b"fork config".len() + b"fork trace".len(),
-            "codex-home/tmp_pruned=1\n",
-        )?;
-        match fault {
-            "supported layout" => {}
-            "active" => holder_process(&fixture.0, "sleep\n", &private.join("lab-stdin"))?,
-            "reused pid" => holder_process(&fixture.0, "other\n", &private.join("lab-stdin"))?,
-            "empty pid" => fs::write(private.join("lab-holder.pid"), b"")?,
-            "extra member" => fs::write(private.join("bridge.toml.lab-owner/secret"), b"unknown")?,
-            "lost process view" => fs::remove_file(fixture.0.join("proc/1/stat"))?,
-            _ => {
-                fs::remove_file(private.join("lab-stdout.log"))?;
-                fs::write(private.join("lab-stdout.log"), b"replacement")?;
-            }
+    // Each case is an independent fixture walked by the real, fork-heavy shell;
+    // run them side by side instead of one after another.
+    std::thread::scope(|scope| -> Result {
+        let cases = [
+            ("supported layout", "a2_lab_residue_unsupported"),
+            ("active", "a2_lab_launcher_active"),
+            ("reused pid", "a2_lab_residue_unverified"),
+            ("empty pid", "a2_lab_residue_unverified"),
+            ("extra member", "a2_lab_residue_unverified"),
+            ("lost process view", "a2_lab_residue_unverified"),
+            ("replaced peer", "a2_lab_residue_unverified"),
+        ]
+        .map(|(fault, error)| scope.spawn(move || lab_case(fault, error).map_err(|failure| failure.to_string())));
+        for case in cases {
+            case.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         }
-        let (bundle, _) = verified_bundle(&fixture, 1, 81)?;
-        assert_install_refused(&fixture, bundle, error, &[DEFAULT])?;
-        assert_eq!(fs::read(private.join("trace.jsonl"))?, b"fork trace");
+        Ok(())
+    })
+}
+
+fn lab_case(fault: &str, error: &str) -> Result {
+    let fixture = fixture(true)?;
+    lab_fixture(&fixture)?;
+    let private = fixture.0.join(FORK);
+    stopped_frame(
+        &fixture,
+        71 + b"fork config".len() + b"fork trace".len(),
+        "codex-home/tmp_pruned=1\n",
+    )?;
+    match fault {
+        "supported layout" => {}
+        "active" => holder_process(&fixture.0, "sleep\n", &private.join("lab-stdin"))?,
+        "reused pid" => holder_process(&fixture.0, "other\n", &private.join("lab-stdin"))?,
+        "empty pid" => fs::write(private.join("lab-holder.pid"), b"")?,
+        "extra member" => fs::write(private.join("bridge.toml.lab-owner/secret"), b"unknown")?,
+        "lost process view" => fs::remove_file(fixture.0.join("proc/1/stat"))?,
+        _ => {
+            fs::remove_file(private.join("lab-stdout.log"))?;
+            fs::write(private.join("lab-stdout.log"), b"replacement")?;
+        }
     }
+    let (bundle, _) = verified_bundle(&fixture, 1, 81)?;
+    assert_install_refused(&fixture, bundle, error, &[DEFAULT])?;
+    assert_eq!(fs::read(private.join("trace.jsonl"))?, b"fork trace");
     Ok(())
 }
 
