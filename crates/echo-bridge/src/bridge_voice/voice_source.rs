@@ -6,6 +6,10 @@ use echo_link::MicFrame;
 use echo_media::PcmFrame;
 use tokio::time::Instant;
 
+#[path = "mic/mod.rs"]
+pub(crate) mod mic;
+use mic::MicTap;
+
 #[path = "recovery/voice_floor.rs"]
 mod voice_floor;
 
@@ -33,6 +37,7 @@ pub struct Stats {
 
 pub(super) struct Source {
     pub microphone: Option<CaptureAudio>,
+    mic_tap: MicTap,
     pub muted: bool,
     pub reply: ReplyAudio,
     pub controller: Controller,
@@ -159,6 +164,7 @@ impl Source {
     pub(super) fn with_controller(lead_ms: u16, muted: bool, controller: Controller) -> Result<Self, Error> {
         Ok(Self {
             microphone: None,
+            mic_tap: MicTap::default(),
             muted,
             reply: ReplyAudio::new(lead_ms)?,
             controller,
@@ -230,10 +236,9 @@ impl Source {
             }
             self.user_quiet();
             if let Some(microphone) = &mut self.microphone {
-                let result = microphone
-                    .finish()?
-                    .iter()
-                    .try_for_each(|frame| forward(&self.controller, &mut self.stats, frame, port));
+                let result = microphone.finish()?.iter().try_for_each(|frame| {
+                    forward_capture(&mut self.mic_tap, &self.controller, &mut self.stats, frame, port)
+                });
                 self.stats.microphone_tail = microphone.tail_samples();
                 result?;
             }
@@ -251,7 +256,7 @@ impl Source {
         for frame in microphone.process(&frame.format, &frame.payload)? {
             // The microphone is measured, never judged: every frame goes up.
             self.reply.microphone(frame);
-            forward(&self.controller, &mut self.stats, frame, port)?;
+            forward_capture(&mut self.mic_tap, &self.controller, &mut self.stats, frame, port)?;
         }
         Ok(false)
     }
@@ -299,6 +304,19 @@ impl Source {
         self.reply.discarded();
         Ok(())
     }
+}
+
+fn forward_capture(
+    tap: &mut MicTap,
+    controller: &Controller,
+    stats: &mut Stats,
+    frame: &PcmFrame,
+    port: &impl VoicePort,
+) -> Result<(), Error> {
+    if tap.has_subscriber() {
+        tap.publish(frame);
+    }
+    forward(controller, stats, frame, port)
 }
 
 /// Setup speech can arrive faster than the bounded sender encodes it. Give
@@ -405,3 +423,7 @@ pub(super) fn playback_failure(
 #[cfg(test)]
 #[path = "earcon/voice_source_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mic/tests.rs"]
+mod mic_tests;
