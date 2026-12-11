@@ -350,12 +350,16 @@ async fn assert_explicit_end(screen: bool) {
         }
     }
     assert!(fixture.voice.claim_park(Some(&owner), By::Wake).is_none());
+    terminal.try_recv().unwrap();
+    assert!(terminal.try_recv().is_err());
+    assert_park_ended(&fixture).await;
+}
+
+async fn assert_park_ended(fixture: &Fixture) {
     let rows = fixture.rows("session.ended");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["session_id"], fixture.id);
     assert_eq!(rows[0]["reason"], "explicit_end");
-    terminal.try_recv().unwrap();
-    assert!(terminal.try_recv().is_err());
     let wakes = fixture.listed().await;
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0]["label"], "Tea");
