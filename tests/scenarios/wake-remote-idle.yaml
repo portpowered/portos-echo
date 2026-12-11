@@ -1,0 +1,13 @@
+id: wake-remote-idle
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - endpoint: start-session
+  - expect_trace:
+      - run.started
+      - "wake.delivered {origin: portos, via: start}"
+      - "reply.played {outcome: played}"
+  - expect_speech_contains: [Wake marker]
+budgets: {}
+negative: []
