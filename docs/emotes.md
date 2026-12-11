@@ -108,7 +108,13 @@ returns every channel to the character's own state pose, so `{ "t_ms": 0 }` is "
 Legs are left out on purpose: the stage frames a VTuber bust, from just above the hair to the upper chest
 ([screen packs](screen-packs.md#vrm-characters)). A hand below the chest leaves the picture, so the built-in gestures
 hold every hand by her face or shoulder: from the arms at her sides, `rightUpperArm` about [0, 56, 39] with
-`rightLowerArm` about [-67, 152, 0] puts the right hand beside her face.
+`rightLowerArm` about [25, 1, -152] and `rightHand` [0, 4, 20] puts the right hand beside her face, palm to the
+viewer.
+
+**Keep the wrist straight.** A VRoid sleeve is skinned only to the forearm and the hand, so a hand bent far on its
+own x folds the cuff rim through the palm and fingers. Turn the palm with the forearm's twist instead and keep the
+hand's x near 0: the built-ins do. The same pose written as `rightLowerArm` [-67, 152, 0] with `rightHand`
+[88, 4, 20] puts the hand in the same place but clips.
 
 **Rotations** are local Euler angles, applied in the order XYZ, on three-vrm's normalized humanoid bones. Their
 zero is the model's T-pose: the character faces the viewer (+Z) with her arms straight out to her sides. With her
