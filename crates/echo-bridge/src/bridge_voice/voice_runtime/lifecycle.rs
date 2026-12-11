@@ -15,6 +15,8 @@ pub(in crate::bridge_voice) async fn execute_owned<C: LinkConnector, P: MediaPee
     (trace, time): (Trace, Option<Watch>),
 ) -> Result<RuntimeCompletion, Error> {
     crate::bridge_trace::tick_fixture::attach(&trace);
+    let local_wakes =
+        settings.is_none() && options.delegation.is_some() && crate::bridge_state::private_dir().is_some();
     let work = Box::pin(execute_runtime(
         options,
         connector,
@@ -23,7 +25,12 @@ pub(in crate::bridge_voice) async fn execute_owned<C: LinkConnector, P: MediaPee
         settings,
         trace.clone(),
     ));
-    let result = crate::bridge_voice::connection::runtime(trace.clone(), work).await;
+    let runtime = crate::bridge_voice::connection::runtime(trace.clone(), work);
+    let result = if local_wakes {
+        crate::bridge_endpoint::voice::local_scope(runtime).await
+    } else {
+        runtime.await
+    };
     if let Some(time) = time {
         time.stop().await;
     }

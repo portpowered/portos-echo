@@ -114,9 +114,9 @@ fn cancel_session_keeps_durable() {
         .unwrap();
     cron.arm(entry(Kind::At(instant(1)), Scope::Session), instant(0))
         .unwrap();
-    let before = store.read().unwrap();
+    let before = (&store).read().unwrap();
     assert_eq!(cron.cancel_session(), 1);
-    assert_eq!(store.read().unwrap(), before);
+    assert_eq!((&store).read().unwrap(), before);
     assert_eq!(cron.next_due(), Some(instant(8)));
     assert_eq!(cron.take_due(instant(8)).unwrap()[0].id, durable);
 }
@@ -129,7 +129,7 @@ fn failed_write_preserves_accepted_arm_and_sequence() {
         cron.arm(entry(Kind::At(instant(7)), Scope::Durable), instant(0)),
         Ok(WakeId("w_1".into()))
     );
-    let before = store.read().unwrap();
+    let before = (&store).read().unwrap();
     store.refused.set(true);
     assert_eq!(
         cron.arm(entry(Kind::At(instant(2)), Scope::Durable), instant(0)),
@@ -137,7 +137,7 @@ fn failed_write_preserves_accepted_arm_and_sequence() {
     );
     assert_eq!(cron.take_due(instant(7)).err(), Some(CronError::Store));
     assert_eq!(cron.next_due(), Some(instant(7)));
-    assert_eq!(store.read().unwrap(), before);
+    assert_eq!((&store).read().unwrap(), before);
     store.refused.set(false);
     assert_eq!(
         cron.arm(entry(Kind::At(instant(2)), Scope::Durable), instant(0)),

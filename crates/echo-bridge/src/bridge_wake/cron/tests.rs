@@ -58,25 +58,7 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         tokio::time::advance(Duration::from_secs(599)).await;
         assert!(inbox.take().is_none());
         tokio::time::advance(Duration::from_secs(1)).await;
-        let voice = tokio::time::timeout(Duration::from_millis(50), inbox.recv())
-            .await
-            .unwrap();
-        let runner = tokio::time::timeout(Duration::from_millis(50), inbox.recv())
-            .await
-            .unwrap();
-        assert_eq!(
-            voice.wake.text,
-            "Timer \"Tea\" is done.\n(set 06:50 Mon, Europe/London, label Tea)"
-        );
-        assert_eq!(voice.wake.origin.name(), "timer");
-        assert!(!voice.wake.speak);
-        assert_eq!(
-            runner.wake.text,
-            "Synthetic durable marker\n(set 06:50 Mon, Europe/London, label Another)"
-        );
-        assert_eq!(runner.wake.params, json!({"kind":"test"}).as_object().cloned());
-        assert!(runner.wake.speak);
-        assert!(inbox.take().is_none());
+        assert_live_deliveries(&mut inbox).await;
         assert!(
             !std::fs::read_to_string(trace_path)
                 .unwrap()
@@ -84,6 +66,33 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         );
     })
     .await;
+}
+
+async fn assert_live_deliveries(inbox: &mut super::super::CallInbox) {
+    let mut deliveries = Vec::new();
+    for _ in 0..2 {
+        let pending = tokio::time::timeout(Duration::from_millis(50), inbox.recv())
+            .await
+            .unwrap();
+        assert_eq!(pending.wake.origin.name(), "timer");
+        deliveries.push(pending);
+    }
+    assert!(inbox.take().is_none());
+    deliveries.sort_by(|first, second| first.wake.text.cmp(&second.wake.text));
+    let [runner, voice] = deliveries.as_slice() else {
+        unreachable!()
+    };
+    assert_eq!(
+        voice.wake.text,
+        "Timer \"Tea\" is done.\n(set 06:50 Mon, Europe/London, label Tea)"
+    );
+    assert!(!voice.wake.speak);
+    assert_eq!(
+        runner.wake.text,
+        "Synthetic durable marker\n(set 06:50 Mon, Europe/London, label Another)"
+    );
+    assert_eq!(runner.wake.params, json!({"kind":"test"}).as_object().cloned());
+    assert!(runner.wake.speak);
 }
 
 #[tokio::test(start_paused = true)]
