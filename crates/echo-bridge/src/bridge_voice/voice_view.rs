@@ -254,6 +254,10 @@ impl<'a> View<'a> {
                 self.screen.publish(UiState::Speaking)
             }
             SessionNotice::Run(Notice::ReplyPaused) => self.reply_paused(),
+            SessionNotice::Run(Notice::LoopMicOpened) => {
+                self.trace
+                    .record("mic.opened", self.run.as_deref(), json!({"by":"loop"}))
+            }
             SessionNotice::Run(Notice::SessionTool(receipt)) => {
                 let mut fields = json!({"tool":receipt.tool,"outcome":receipt.outcome});
                 if let (Some(deadline), Some(capped)) = (receipt.deadline_ms, receipt.capped) {

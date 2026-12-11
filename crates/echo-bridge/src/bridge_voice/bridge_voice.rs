@@ -76,6 +76,12 @@ use std::{future::Future, time::Duration};
 use tokio::time::{Instant, timeout};
 use voice_source::Source;
 pub use voice_source::Stats;
+pub enum WakeReply {
+    None,
+    Prompt,
+    Loop,
+}
+
 /// The same run owner accepts production media and memory-only component ports.
 pub trait VoicePort {
     /// Bind the run identity, preserving queued tools' original binding.
@@ -92,8 +98,8 @@ pub trait VoicePort {
         &mut self,
         _deadline: Instant,
         _cancelled: impl Future<Output = ()>,
-    ) -> impl Future<Output = Result<bool, Error>> {
-        std::future::ready(Ok(false))
+    ) -> impl Future<Output = Result<WakeReply, Error>> {
+        std::future::ready(Ok(WakeReply::None))
     }
     /// Bind Muse admission to the owning Wyoming run and its deadline.
     ///
@@ -162,6 +168,7 @@ pub enum Notice {
     /// The speaker went quiet: the mouth closes until audio resumes.
     ReplyPaused,
     ReplyPlayed,
+    LoopMicOpened,
     /// Per-reply counters while a persistent run retains capture.
     ReplySettled(Stats),
     SessionTool(session_tools::Receipt),

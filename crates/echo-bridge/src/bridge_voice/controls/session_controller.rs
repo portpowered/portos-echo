@@ -60,8 +60,8 @@ pub(super) async fn run_opened<L: EchoLink>(
     if options.listen_timeout.is_none() {
         observe(Notice::ReplyPlayed)?;
     }
-    source.stats.received_chunks = microphone.stats().received;
-    source.stats.dropped_chunks = microphone.stats().dropped;
+    source.stats.received_chunks += microphone.stats().received;
+    source.stats.dropped_chunks += microphone.stats().dropped;
     source.stats.reply_dropped += source.reply.dropped_frames();
     *source.stats.quality = source.settle(port.rtp_lost());
     Ok(source.stats)

@@ -11,9 +11,9 @@ use std::{fs::OpenOptions, io::Write as _, path::Path};
 
 pub const ID: &str = "wake-timer-durable";
 const EPOCH: u64 = 1_796_626_200; // 2026-12-07 06:50 UTC
-const DELAY_SECONDS: u64 = 600;
-const LABEL: &str = "Synthetic restart timer";
-const PROMPT: &str = "Synthetic durable timer marker.";
+pub(super) const DELAY_SECONDS: u64 = 600;
+pub(super) const LABEL: &str = "Synthetic restart timer";
+pub(super) const PROMPT: &str = "Synthetic durable timer marker.";
 
 pub struct DurableTimer<'a> {
     options: &'a Options,
@@ -90,7 +90,7 @@ impl Driver for DurableTimer<'_> {
     }
 }
 
-fn utc(root: &Path) -> Result<(), String> {
+pub(super) fn utc(root: &Path) -> Result<(), String> {
     let mut config = OpenOptions::new()
         .append(true)
         .open(root.join("configured.private/bridge.toml"))
@@ -98,7 +98,7 @@ fn utc(root: &Path) -> Result<(), String> {
     writeln!(config, "time_zone = 'UTC'").map_err(|_| "durable timer: cannot configure time zone".into())
 }
 
-async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), String> {
+pub(super) async fn arm(options: &Options, artifacts: &Artifacts) -> Result<(World, u64), String> {
     let script = json!([[{"call":"set_timer", "arguments":{"in_seconds":DELAY_SECONDS, "label":LABEL, "prompt":PROMPT}},
         {"call":"end_session", "arguments":{}}, {"silent":true}]]);
     let mut world = World::start_configured(

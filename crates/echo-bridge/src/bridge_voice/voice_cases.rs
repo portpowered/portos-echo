@@ -132,6 +132,7 @@ fn preemption_notice(notice: &Notice) -> &'static str {
         Notice::Device(_) => "device",
         Notice::SessionTool(_) => "session_tool",
         Notice::Mark(_) => "mark",
+        Notice::LoopMicOpened => "loop_mic",
         Notice::Thinking => "thinking",
     }
 }

@@ -94,7 +94,7 @@ impl Start {
         let _ = self.reply.send(outcome);
     }
 
-    pub(crate) fn admit(mut self, id: &str, followup: bool) -> Run {
+    pub(crate) fn admit(mut self, id: &str, remote_mic: bool) -> Run {
         let deadline = self.reply_deadline();
         let label = safe_reason(&self.payload.reason);
         let text = self.payload.initial_text.take();
@@ -119,7 +119,9 @@ impl Start {
             deadline,
             lease: self.lease,
             label,
-            followup: AtomicBool::new(followup),
+            followup: AtomicBool::new(typed && remote_mic && self.payload.listen),
+            loop_listen: None,
+            remote_mic,
             text: typed,
         }
     }
@@ -132,6 +134,8 @@ pub(crate) struct Run {
     pub(crate) lease: watch::Receiver<()>,
     label: &'static str,
     followup: AtomicBool,
+    loop_listen: Option<Duration>,
+    remote_mic: bool,
     text: bool,
 }
 
@@ -145,6 +149,13 @@ struct TextTurn {
 tokio::task_local! { static INITIAL: Run; }
 
 impl Run {
+    pub(crate) fn with_loop_listen(mut self, configured: Option<Duration>) -> Self {
+        if self.text && self.remote_mic {
+            self.loop_listen = configured;
+        }
+        self
+    }
+
     pub(crate) async fn scope<T>(self, work: impl Future<Output = T>) -> T {
         INITIAL.scope(self, crate::bridge_trace::remote_scope(work)).await
     }
@@ -174,8 +185,14 @@ pub(crate) fn text_fixture() -> Run {
         lease: watch::channel(()).1,
         label: "requested",
         followup: AtomicBool::new(false),
+        loop_listen: None,
+        remote_mic: true,
         text: true,
     }
+}
+
+pub(crate) fn loop_listen() -> Option<Duration> {
+    INITIAL.try_with(|run| run.loop_listen).ok().flatten()
 }
 
 pub(crate) fn take_followup() -> bool {

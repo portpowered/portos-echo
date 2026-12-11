@@ -17,11 +17,15 @@ impl VoicePort for WakePort {
     fn wake_ready(&self) -> impl Future<Output = ()> + use<> {
         self.inbox.ready()
     }
-    fn deliver_wake(&mut self, _: Instant, _: impl Future<Output = ()>) -> impl Future<Output = Result<bool, Error>> {
+    fn deliver_wake(
+        &mut self,
+        _: Instant,
+        _: impl Future<Output = ()>,
+    ) -> impl Future<Output = Result<crate::bridge_voice::WakeReply, Error>> {
         let wake = self.inbox.take().unwrap();
         self.sent.borrow_mut().push(wake.wake.text.clone());
         wake.settle(Settlement::Delivered);
-        std::future::ready(Ok(true))
+        std::future::ready(Ok(crate::bridge_voice::WakeReply::Prompt))
     }
     fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
         self.media.send(frame)

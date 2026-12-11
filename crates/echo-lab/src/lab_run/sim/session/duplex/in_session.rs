@@ -9,6 +9,10 @@ use crate::lab_run::{
 use serde_json::{Value, json};
 use std::path::Path;
 
+#[path = "loop_voice.rs"]
+mod loop_voice;
+pub use loop_voice::VOICE_STOP_ID;
+
 pub const ID: &str = "wake-loop-capped";
 pub const ALARM_ID: &str = "wake-loop-alarm";
 const LABEL: &str = "Synthetic loop";
@@ -21,6 +25,7 @@ const CLOCK_STEP_MS: u64 = 100;
 enum Outcome {
     Cap,
     Voice,
+    TimerVoice,
 }
 
 impl Outcome {
@@ -28,13 +33,14 @@ impl Outcome {
         match self {
             Self::Cap => 3,
             Self::Voice => 4,
+            Self::TimerVoice => 2,
         }
     }
 
     fn reason(self) -> &'static str {
         match self {
             Self::Cap => "cap",
-            Self::Voice => "voice",
+            Self::Voice | Self::TimerVoice => "voice",
         }
     }
 }
@@ -55,7 +61,11 @@ impl<'a> LoopJourney<'a> {
             .map_err(|_| "capped loop: runtime unavailable")?;
         Ok(Self {
             options,
-            outcome: if id == ALARM_ID { Outcome::Voice } else { Outcome::Cap },
+            outcome: match id {
+                ALARM_ID => Outcome::Voice,
+                VOICE_STOP_ID => Outcome::TimerVoice,
+                _ => Outcome::Cap,
+            },
             runtime,
             trace: None,
         })
@@ -66,7 +76,12 @@ impl Driver for LoopJourney<'_> {
     fn execute(&mut self, step: &Step, _: usize, _: Option<&Step>, artifacts: &mut Artifacts) -> Result<(), String> {
         match step {
             Step::Press(key) if key == "wake" && self.trace.is_none() => {
-                self.trace = Some(self.runtime.block_on(journey(self.options, self.outcome, artifacts))?);
+                let trace = if self.outcome == Outcome::TimerVoice {
+                    self.runtime.block_on(loop_voice::journey(self.options, artifacts))?
+                } else {
+                    self.runtime.block_on(journey(self.options, self.outcome, artifacts))?
+                };
+                self.trace = Some(trace);
                 Ok(())
             }
             Step::Trace(values) => {
@@ -116,29 +131,38 @@ fn configure(root: &Path, outcome: Outcome) -> Result<(), String> {
     let path = root.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| "capped loop: missing fixture config")?;
     let text = text.replace("session_listen_seconds = 15 ", "session_listen_seconds = 3 ");
-    let text = if outcome == Outcome::Cap {
+    let mut text = if outcome == Outcome::Cap {
         text.replace("session_max_seconds = 600 ", "session_max_seconds = 12 ")
     } else {
         text.replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
     };
+    if outcome == Outcome::TimerVoice {
+        text.push_str("\n[portos_endpoint]\nremote_mic = true\n");
+    }
     std::fs::write(path, text).map_err(|_| "capped loop: cannot configure session windows".into())
 }
 
 async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String> {
     world.satellite.wake().await?;
     world.connected().await?;
+    arm_loop(world, "w_1").await?;
+    match outcome {
+        Outcome::Cap => capped_turns(world).await,
+        Outcome::Voice => alarm_turns(world).await,
+        Outcome::TimerVoice => Err("loop: timer journey must begin from its durable wake".into()),
+    }
+}
+
+async fn arm_loop(world: &mut World, id: &str) -> Result<(), String> {
     world.provider.control(Control::Delegate(0)).await?;
     world
         .wait("loop arm", |world| world.provider.count("models") == 2, 0)
         .await?;
     let output = oracle::decode(&world.provider.observed.borrow()["models"][1]["outputs"][0]);
-    if output != Some(json!({"id":"w_1","label":LABEL,"every":"5 s"})) {
+    if output != Some(json!({"id":id,"label":LABEL,"every":"5 s"})) {
         return Err("capped loop: wrong provider arm result".into());
     }
-    match outcome {
-        Outcome::Cap => capped_turns(world).await,
-        Outcome::Voice => alarm_turns(world).await,
-    }
+    Ok(())
 }
 
 async fn capped_turns(world: &mut World) -> Result<(), String> {
@@ -158,10 +182,10 @@ async fn alarm_turns(world: &mut World) -> Result<(), String> {
     for index in 1..=ticks {
         realtime_tick(world, index).await?;
     }
-    stop_from_voice(world).await?;
+    stop_from_voice(world, "w_1").await?;
     settle(world).await?;
     let observed = world.provider.observed.borrow();
-    if !voice_completed(&observed) || observed["realtime_inputs"].as_array().map(Vec::len) != Some(ticks) {
+    if !voice_completed(&observed, "w_1") || observed["realtime_inputs"].as_array().map(Vec::len) != Some(ticks) {
         return Err("loop: wrong receipt or unexpected extra realtime tick".into());
     }
     Ok(())
@@ -221,12 +245,12 @@ async fn settle(world: &mut World) -> Result<(), String> {
         .await
 }
 
-async fn stop_from_voice(world: &mut World) -> Result<(), String> {
+async fn stop_from_voice(world: &mut World, id: &str) -> Result<(), String> {
     world
         .provider
         .control(Control::Realtime(json!({
             "type":"response.output_item.done",
-            "item":{"type":"function_call","name":"stop_loop","call_id":"alarm-stop","arguments":"{\"id\":\"w_1\"}"}
+            "item":{"type":"function_call","name":"stop_loop","call_id":"alarm-stop","arguments":json!({"id":id}).to_string()}
         })))
         .await?;
     world
@@ -251,6 +275,10 @@ async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String
 }
 
 pub(super) async fn play_realtime(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
+    play_realtime_reply(world, index, reply, true).await
+}
+
+async fn play_realtime_reply(world: &mut World, index: usize, reply: &str, trace_played: bool) -> Result<(), String> {
     let replies_in_run = world.count("reply.played");
     let id = format!("alarm-reply-{index}");
     world
@@ -291,7 +319,7 @@ pub(super) async fn play_realtime(world: &mut World, index: usize, reply: &str) 
         .wait(
             "realtime device and bridge Played",
             |world| {
-                world.count("reply.played") == replies_in_run + 1
+                (!trace_played || world.count("reply.played") == replies_in_run + 1)
                     && world.satellite.observed.borrow().replies_played() == index + 1
             },
             20,
@@ -345,7 +373,7 @@ fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &
     Ok(())
 }
 
-fn voice_completed(observed: &Value) -> bool {
+fn voice_completed(observed: &Value, id: &str) -> bool {
     let results = observed["realtime_tool_outputs"]
         .as_array()
         .into_iter()
@@ -353,5 +381,5 @@ fn voice_completed(observed: &Value) -> bool {
         .filter(|item| item["call_id"] == "alarm-stop")
         .map(|item| oracle::decode(&item["output"]))
         .collect::<Vec<_>>();
-    results == [Some(json!({"stopped":["w_1"]}))]
+    results == [Some(json!({"stopped":[id]}))]
 }

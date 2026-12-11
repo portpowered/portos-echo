@@ -1,4 +1,7 @@
 //! Keep capture and the run owned while a settled reply waits for activity.
+#[path = "voice_listen/capture.rs"]
+pub(super) mod capture;
+use capture::{capture_after_reply, loop_window};
 #[path = "voice_listen/wake.rs"]
 mod wake;
 use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
@@ -87,7 +90,9 @@ async fn reply_loop<L: EchoLink>(
                 return Err(Error::Control);
             }
             // An applied end cut the reply: it settles and the run closes.
-            let followup = options.listen_timeout.is_some() || source.controller.ending();
+            let followup = options.listen_timeout.is_some()
+                || loop_window(source, options).is_some()
+                || source.controller.ending();
             if !settle_cut(source, receipt_owed, followup, observe)? {
                 generation_options.response_deadline = source.controller.replacement_deadline()?;
                 source.controller.set_response_due(generation_options.response_deadline);
@@ -165,25 +170,22 @@ async fn after_reply<L: EchoLink>(
     if source.controller.ending() {
         return Ok(false);
     }
-    let mut followup = options.listen_timeout.is_some();
-    if followup && !source.controller.dispatch_waiting() && crate::bridge_endpoint::remote_start::take_followup() {
-        let deadline =
-            (Instant::now() + Duration::from_secs(2)).min(source.controller.run_ceiling().ok_or(Error::Deadline)?);
-        let next = super::remote_admission::followup(client, events, cancelled.as_mut(), deadline, |event| {
-            super::device(event, true, source, observe)
-        })
-        .await?;
-        if let Some(run) = next {
-            *microphone = run;
-            super::earcon::reset_capture();
-            source.controller.microphone_started();
-        } else {
-            followup = false;
-        }
-        if crate::bridge_endpoint::voice::close_requested() {
-            source.controller.request_end();
-            return Ok(false);
-        }
+    let mut effective = *options;
+    let loop_window = loop_window(source, options);
+    effective.listen_timeout = options.listen_timeout.or(loop_window);
+    let followup = capture_after_reply(
+        client,
+        (events, microphone),
+        source,
+        &effective,
+        loop_window,
+        cancelled.as_mut(),
+        observe,
+    )
+    .await?;
+    if crate::bridge_endpoint::voice::close_requested() {
+        source.controller.request_end();
+        return Ok(false);
     }
     if !followup
         && !source.controller.dispatch_waiting()
@@ -194,7 +196,7 @@ async fn after_reply<L: EchoLink>(
         crate::bridge_wake::park::request(&source.controller);
         return Ok(false);
     }
-    source.controller.listen_after_reply(window(source, options)?)?;
+    source.controller.listen_after_reply(window(source, &effective)?)?;
     think(client, source, observe).await?;
     let listening = listen(
         (events, microphone),
@@ -333,6 +335,7 @@ async fn listen<E: LinkEvents>(
     let mut held = false;
     let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
+        source.retire_expired_loop_capture();
         super::voice_wait::run_marks::report(source, observe)?;
         // A connection's sign-in waits for the phone: only the session's
         // ceiling ends the wait, and the idle window starts again after it.

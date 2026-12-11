@@ -374,18 +374,27 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     fn wake_ready(&self) -> impl Future<Output = ()> + use<'p, 'a, R, W, P, H> {
         self.wakes.ready()
     }
-    async fn deliver_wake(&mut self, deadline: Instant, cancelled: impl Future<Output = ()>) -> Result<bool, Error> {
+    async fn deliver_wake(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<crate::bridge_voice::WakeReply, Error> {
+        use crate::{bridge_voice::WakeReply, bridge_wake::WakeOrigin};
         let Some(pending) = self.wakes.take() else {
-            return Ok(false);
+            return Ok(WakeReply::None);
         };
-        let speak = pending.wake.speak;
+        let reply = match (pending.wake.speak, pending.wake.origin) {
+            (false, _) => WakeReply::None,
+            (true, WakeOrigin::Loop) => WakeReply::Loop,
+            (true, _) => WakeReply::Prompt,
+        };
         let result = self.port.send_wake(&pending.wake, deadline, cancelled).await;
         pending.settle(match result {
             Ok(()) => Settlement::Delivered,
             Err(Error::Control) => Settlement::Cancelled,
             Err(_) => Settlement::Failed,
         });
-        result.map(|()| speak)
+        result.map(|()| reply)
     }
     fn start_muse_run(&mut self, deadline: Instant) -> Result<(), Error> {
         if let Some(muse) = &mut self.muse {

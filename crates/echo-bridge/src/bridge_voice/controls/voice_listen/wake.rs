@@ -1,5 +1,6 @@
 //! A queued wake may enter the run only after the owning reply settles.
 use super::{Duration, Error, Future, Instant, Source, VoicePort};
+use crate::bridge_voice::WakeReply;
 
 pub(super) fn at_boundary(source: &Source) -> bool {
     let controller = &source.controller;
@@ -25,8 +26,10 @@ pub(super) async fn deliver(
         }
     };
     match port.deliver_wake(deadline, stopping).await {
-        Ok(true) => {
+        Ok(WakeReply::None) => Ok(false),
+        Ok(reply) => {
             source.resume_reply(false)?;
+            source.loop_reply = matches!(reply, WakeReply::Loop);
             Ok(true)
         }
         Err(Error::Control) if crate::bridge_endpoint::voice::close_requested() => {
@@ -34,6 +37,6 @@ pub(super) async fn deliver(
             port.retire_audio();
             Ok(false)
         }
-        result => result,
+        Err(error) => Err(error),
     }
 }

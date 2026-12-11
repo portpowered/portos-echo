@@ -2,7 +2,13 @@
 use crate::lab_run::sim::m4::wire::{Timing, frame};
 use echo_contracts::wyoming::{Event, Header, encode};
 use serde_json::{Value, json};
-use std::net::SocketAddr;
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -16,6 +22,7 @@ type Input = ((bool, bool), oneshot::Sender<Result<(), String>>);
 pub(in crate::lab_run::sim::session) struct Satellite {
     pub address: SocketAddr,
     pub observed: watch::Receiver<Timing>,
+    capture_requests: Arc<AtomicUsize>,
     inputs: mpsc::Sender<Input>,
     task: JoinHandle<Result<(), String>>,
 }
@@ -32,13 +39,16 @@ impl Satellite {
         let address = listener.local_addr().map_err(|_| "duplex: missing Wyoming address")?;
         let (observe, observed) = watch::channel(Timing::default());
         let (inputs, receive) = mpsc::channel(1);
+        let capture_requests = Arc::new(AtomicUsize::new(0));
+        let requests = capture_requests.clone();
         let task = tokio::spawn(async move {
             let (peer, _) = listener.accept().await.map_err(|_| "duplex: Wyoming accept failed")?;
-            serve(peer, receive, observe, audio).await
+            serve(peer, receive, observe, audio, requests).await
         });
         Ok(Self {
             address,
             observed,
+            capture_requests,
             inputs,
             task,
         })
@@ -50,6 +60,10 @@ impl Satellite {
 
     pub async fn wake(&self) -> Result<(), String> {
         self.input(true, false).await
+    }
+
+    pub fn capture_requests(&self) -> usize {
+        self.capture_requests.load(Ordering::Relaxed)
     }
 
     async fn input(&self, wake: bool, speak: bool) -> Result<(), String> {
@@ -82,6 +96,7 @@ async fn serve(
     mut inputs: mpsc::Receiver<Input>,
     observed: watch::Sender<Timing>,
     audio: bool,
+    requests: Arc<AtomicUsize>,
 ) -> Result<(), String> {
     let (mut read, mut write) = peer.into_split();
     let mut timing = Timing::default();
@@ -122,6 +137,32 @@ async fn serve(
             }
             "hassmic-end" => {
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
+            }
+            "hassmic-start-run" => {
+                let request = event
+                    .header
+                    .data
+                    .as_ref()
+                    .and_then(|data| data["requestId"].as_str())
+                    .ok_or("duplex: missing capture reservation")?;
+                let opened = send(
+                    &mut write,
+                    "run-pipeline",
+                    json!({
+                        "start_stage":"asr","end_stage":"tts","restart_on_end":false,"requestId":request
+                    }),
+                    vec![],
+                )
+                .await?;
+                timing.capture(&opened, usize::MAX, started.elapsed())?;
+                send(
+                    &mut write,
+                    "audio-start",
+                    json!({"rate":16000,"width":2,"channels":1}),
+                    vec![],
+                )
+                .await?;
+                requests.fetch_add(1, Ordering::Relaxed);
             }
             _ => {}
         }
