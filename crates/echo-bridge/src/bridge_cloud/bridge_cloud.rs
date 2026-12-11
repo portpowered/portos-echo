@@ -157,14 +157,27 @@ impl Cloud {
     async fn task(&self, args: &Value) -> Result<ToolResult, Failure> {
         let object = fields(args, &["task_id"])?;
         let id = text(object, "task_id", 128)?.ok_or(Failure::Invalid)?;
+        Ok(success(detail(&self.read_task(id).await?)))
+    }
+
+    pub(crate) fn valid_task_id(id: &str) -> bool {
         // The ID becomes a URL path segment upstream.
-        if !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-        {
+        (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    }
+
+    async fn read_task(&self, id: &str) -> Result<CloudTaskDetail, Failure> {
+        if !Self::valid_task_id(id) {
             return Err(Failure::Invalid);
         }
-        Ok(success(detail(&self.tasks.task(id).await?)))
+        Ok(self.tasks.task(id).await?)
+    }
+
+    pub(crate) async fn task_status(&self, id: &str) -> Option<&'static str> {
+        let task = self.read_task(id).await.ok()?;
+        (task.id == id).then_some(task.status)
     }
 
     async fn listed(&self) -> Result<Vec<CloudEnvironment>, Failure> {

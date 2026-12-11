@@ -55,7 +55,8 @@ fn wake_tool_names_and_aliases_are_reserved_even_when_disabled() {
             "update_wake",
             "list_wakes",
             "cancel_wake",
-            "start_loop"
+            "start_loop",
+            "stop_loop",
         ]
     );
     for spec in specs {

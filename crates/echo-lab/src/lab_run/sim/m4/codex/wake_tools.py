@@ -2,6 +2,13 @@
 
 STRING = {'type': 'string'}
 PARAMS = {'type': 'object', 'properties': {}}
+LOOP_CONDITION = {'oneOf': [
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'path', 'change'],
+     'properties': {'source': {'const': 'file'}, 'path': STRING,
+                    'change': {'enum': ['created', 'modified', 'removed']}}},
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'task_id'],
+     'properties': {'source': {'const': 'cloud_task'}, 'task_id': STRING}},
+]}
 
 
 def tool(name, description, properties, required=None):
@@ -28,5 +35,7 @@ WAKE_TOOLS = [
     tool('start_loop', 'Repeat a wake in the current voice session until its cap.', {
         'label': STRING, 'every_seconds': {'type': 'integer'}, 'prompt': STRING,
         'params': PARAMS, 'max_minutes': {'type': 'integer'}, 'max_fires': {'type': 'integer'},
+        'until': LOOP_CONDITION,
     }, ['label', 'every_seconds', 'prompt']),
+    tool('stop_loop', 'Stop one loop by ID or all loops in the current voice session.', {'id': STRING}, []),
 ]

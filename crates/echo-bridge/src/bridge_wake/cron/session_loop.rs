@@ -1,13 +1,15 @@
 use super::{
     Schedule, Timers,
+    condition::{Condition, Poll, Reading},
     management::{bad_arguments, success, tool_result},
     timer_tool::{present, refusal, spoken_duration, valid_params},
 };
-use crate::bridge_endpoint::voice::Voice;
+use crate::bridge_endpoint::voice::{RemoteEnd, Voice};
 use crate::bridge_wake::{PendingWake, Wake, WakeMode, WakeOrigin};
 use echo_agent_api::{ToolError, ToolResult};
 use echo_core_api::{SessionHandle, TimersCommand, TimersEvent};
-use echo_svc_cron::{Due, Entry, Kind, Scope};
+use echo_svc_cron::{CronError, Due, Entry, Kind, Scope, WakeId};
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -24,7 +26,37 @@ pub(super) struct Loop {
     token: Arc<()>,
     run_id: Option<String>,
     pub(super) cap: Instant,
-    final_tick: Option<Arc<AtomicBool>>,
+    remote_end: Option<RemoteEnd>,
+    condition: Option<Condition>,
+    final_tick: Option<FinalTick>,
+}
+
+struct FinalTick {
+    settled: Arc<AtomicBool>,
+    reason: StopReason,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum StopReason {
+    Cap,
+    Condition,
+    Delegate,
+    PortOs,
+    Session,
+    Voice,
+}
+
+impl StopReason {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cap => "cap",
+            Self::Condition => "condition",
+            Self::Delegate => "delegate",
+            Self::PortOs => "portos",
+            Self::Session => "session",
+            Self::Voice => "voice",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -55,31 +87,58 @@ impl StartArgs {
         if args.every_seconds < 5 {
             return Err(refusal("period_too_short", "Choose a period of at least five seconds."));
         }
-        if args.until.is_some() {
-            return Err(refusal("unavailable", "Use a time cap or a tick count for this loop."));
-        }
         Ok(args)
     }
 }
 
 impl Timers {
     pub(super) fn start_loop(&self, args: Value, token: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
-        let args = match StartArgs::parse(args) {
+        let mut args = match StartArgs::parse(args) {
             Ok(args) => args,
             Err(refused) => return Ok(refused),
         };
         let Some(token) = token else { return Ok(no_session()) };
-        let period = Duration::from_secs(args.every_seconds);
+        if self.world().loop_session(token).is_none() {
+            return Ok(no_session());
+        }
+        let condition = match args.until.take().map(|until| self.0.conditions.arm(until)).transpose() {
+            Ok(condition) => condition,
+            Err(refused) => return Ok(refused),
+        };
         let span = args.max_minutes.map_or(self.0.loop_max, |minutes| {
             self.0.loop_max.min(Duration::from_secs(u64::from(minutes) * 60))
         });
         tool_result(self.modify(|schedule, now, instant| {
-            let world = self.world();
-            let Some(session) = world.loop_session(token) else {
+            let Some(session) = self.world().loop_session(token) else {
                 return Ok(no_session());
             };
-            let cap = instant + span;
-            let entry = Entry {
+            let remote_end = self.0.voice.get().and_then(Voice::remote_end);
+            if remote_end.as_ref().is_some_and(RemoteEnd::requested) {
+                return Ok(no_session());
+            }
+            let entry = Loop {
+                session,
+                token: token.clone(),
+                run_id: self.0.trace.current_run().ok().flatten(),
+                cap: instant + span,
+                remote_end,
+                condition,
+                final_tick: None,
+            };
+            self.arm_loop(schedule, now, args, entry)
+        }))
+    }
+
+    fn arm_loop(
+        &self,
+        schedule: &mut Schedule,
+        now: Timestamp,
+        args: StartArgs,
+        entry: Loop,
+    ) -> Result<ToolResult, CronError> {
+        let period = Duration::from_secs(args.every_seconds);
+        let id = schedule.cron.arm(
+            Entry {
                 kind: Kind::Every {
                     period,
                     max_fires: args.max_fires,
@@ -89,29 +148,22 @@ impl Timers {
                 prompt: args.prompt,
                 params: args.params,
                 label: Some(args.label.clone()),
-            };
-            let id = schedule.cron.arm(entry, now)?;
-            let run_id = self.0.trace.current_run().ok().flatten();
-            let entry = Loop {
-                session,
-                token: token.clone(),
-                run_id,
-                cap,
-                final_tick: None,
-            };
-            schedule.loops.insert(id.clone(), entry);
-            if !self.refresh_hold(schedule, session) {
-                schedule.loops.remove(&id);
-                schedule.cron.cancel(&id);
-                return Ok(no_session());
-            }
-            if let Some(entry) = schedule.loops.get(&id) {
-                self.record_loop(entry, "loop.started", json!({"id":id.0, "every_s":args.every_seconds}));
-            }
-            Ok(success(
-                json!({"id":id.0,"label":args.label,"every":spoken_duration(period)}),
-            ))
-        }))
+            },
+            now,
+        )?;
+        let session = entry.session;
+        schedule.loops.insert(id.clone(), entry);
+        if !self.refresh_hold(schedule, session) {
+            schedule.loops.remove(&id);
+            schedule.cron.cancel(&id);
+            return Ok(no_session());
+        }
+        if let Some(entry) = schedule.loops.get(&id) {
+            self.record_loop(entry, "loop.started", json!({"id":id.0, "every_s":args.every_seconds}));
+        }
+        Ok(success(
+            json!({"id":id.0,"label":args.label,"every":spoken_duration(period)}),
+        ))
     }
 
     fn refresh_hold(&self, schedule: &Schedule, session: SessionHandle) -> bool {
@@ -126,24 +178,24 @@ impl Timers {
 
     pub(super) fn poll(&self, voice: &Voice) -> Vec<Due> {
         let result = self.modify(|schedule, wall, now| {
-            self.retire_loops(schedule, voice, now);
+            self.retire_loops(schedule, now);
             let (mut due, missed) = schedule.cron.try_take_due(wall)?;
             due.retain_mut(|due| {
                 if due.loop_id.is_none() {
                     return true;
                 }
                 if let Some(entry) = schedule.loops.get_mut(&due.id) {
-                    self.post_tick(entry, voice, due);
+                    self.post_tick(entry, voice, due, StopReason::Cap);
                 }
                 false
             });
-            self.retire_loops(schedule, voice, now);
+            self.retire_loops(schedule, now);
             Ok((due, missed))
         });
         self.report_due(result)
     }
 
-    fn post_tick(&self, entry: &mut Loop, voice: &Voice, due: &mut Due) {
+    fn post_tick(&self, entry: &mut Loop, voice: &Voice, due: &mut Due, reason: StopReason) {
         if self.world().loop_session(&entry.token) != Some(entry.session) {
             return;
         }
@@ -153,7 +205,11 @@ impl Timers {
         let Some(wake) = self.loop_wake(due) else { return };
         let receipt: Option<super::super::live::Receipt> = last.then(|| {
             let settled = Arc::new(AtomicBool::new(false));
-            entry.final_tick = Some(settled.clone());
+            entry.condition = None;
+            entry.final_tick = Some(FinalTick {
+                settled: settled.clone(),
+                reason,
+            });
             let world = self.world();
             Box::new(move |_, _| {
                 settled.store(true, Ordering::Release);
@@ -188,26 +244,89 @@ impl Timers {
         })
     }
 
-    pub(super) fn retire_loops(&self, schedule: &mut Schedule, voice: &Voice, now: Instant) {
+    pub(super) fn start_conditions(&self) -> Vec<Poll> {
+        self.modify(|schedule, _, now| {
+            self.retire_loops(schedule, now);
+            Ok(schedule
+                .loops
+                .iter_mut()
+                .filter_map(|(id, entry)| entry.condition.as_mut()?.start(id, now))
+                .collect())
+        })
+        .unwrap_or_default()
+    }
+
+    pub(super) fn condition_read(&self, voice: &Voice, id: &WakeId, reading: Reading) {
+        let _ = self.modify(|schedule, wall, now| {
+            self.retire_loops(schedule, now);
+            if let Some(entry) = schedule.loops.get_mut(id)
+                && let Some(facts) = entry
+                    .condition
+                    .as_mut()
+                    .and_then(|condition| condition.complete(reading))
+                && let Some(mut due) = schedule.cron.finish_loop(id, wall)
+            {
+                due.params = super::super::text::wake_params(due.params, Some(facts));
+                self.post_tick(entry, voice, &mut due, StopReason::Condition);
+                self.retire_loops(schedule, now);
+            }
+            Ok(())
+        });
+    }
+
+    pub(super) fn retire_loops(&self, schedule: &mut Schedule, now: Instant) {
         let world = self.world();
         let retired: Vec<_> = schedule
             .loops
             .iter()
             .filter_map(|(id, entry)| Some((id.clone(), entry.stop_reason(&world, now)?)))
             .collect();
-        let mut affected = Vec::new();
         for (id, by) in retired {
-            let Some(entry) = schedule.loops.remove(&id) else {
-                continue;
-            };
-            voice.live_wakes().discard_loop(&entry.token, &id);
-            schedule.cron.cancel(&id);
-            self.record_loop(&entry, "loop.stopped", json!({"id":id.0,"by":by}));
-            affected.push(entry.session);
+            self.retire_loop(schedule, &id, by);
         }
-        for session in affected {
-            self.refresh_hold(schedule, session);
+    }
+
+    pub(super) fn retire_loop(&self, schedule: &mut Schedule, id: &WakeId, by: StopReason) {
+        let Some(entry) = schedule.loops.remove(id) else { return };
+        if let Some(voice) = self.0.voice.get() {
+            voice.live_wakes().discard_loop(&entry.token, id);
         }
+        schedule.cron.cancel(id);
+        self.record_loop(&entry, "loop.stopped", json!({"id":id.0,"by":by.name()}));
+        self.refresh_hold(schedule, entry.session);
+    }
+
+    pub(super) fn stop_matching(
+        &self,
+        schedule: &mut Schedule,
+        id: Option<&WakeId>,
+        token: Option<&Arc<()>>,
+        reason: StopReason,
+    ) -> Vec<WakeId> {
+        let Some(session) = token.and_then(|token| self.world().loop_session(token)) else {
+            return Vec::new();
+        };
+        let matching: Vec<_> = schedule
+            .loops
+            .iter()
+            .filter(|(key, entry)| entry.session == session && id.is_none_or(|id| *key == id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &matching {
+            self.retire_loop(schedule, id, reason);
+        }
+        matching
+    }
+
+    pub(super) fn shutdown_loops(&self) {
+        let _ = self.modify(|schedule, _, now| {
+            self.retire_loops(schedule, now);
+            let remaining: Vec<_> = schedule.loops.keys().cloned().collect();
+            for id in remaining {
+                self.retire_loop(schedule, &id, StopReason::Session);
+            }
+            Ok(())
+        });
     }
 
     fn record_loop(&self, entry: &Loop, event: &str, fields: Value) {
@@ -216,19 +335,24 @@ impl Timers {
 }
 
 impl Loop {
-    fn stop_reason(&self, world: &crate::bridge_world::Controller, now: Instant) -> Option<&'static str> {
-        if self.cap <= now
-            || self
-                .final_tick
-                .as_ref()
-                .is_some_and(|sent| sent.load(Ordering::Acquire))
-        {
-            Some("cap")
-        } else if world.loop_session(&self.token) != Some(self.session) {
-            Some("session")
-        } else {
-            None
+    pub(super) fn condition_deadline(&self) -> Option<Instant> {
+        self.condition.as_ref()?.deadline()
+    }
+
+    fn stop_reason(&self, world: &crate::bridge_world::Controller, now: Instant) -> Option<StopReason> {
+        if self.remote_end.as_ref().is_some_and(RemoteEnd::requested) {
+            return Some(StopReason::PortOs);
         }
+        if self.cap <= now {
+            return Some(StopReason::Cap);
+        }
+        if world.loop_session(&self.token) != Some(self.session) {
+            return Some(StopReason::Session);
+        }
+        self.final_tick
+            .as_ref()
+            .filter(|tick| tick.settled.load(Ordering::Acquire))
+            .map(|tick| tick.reason)
     }
 }
 

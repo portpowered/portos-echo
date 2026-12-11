@@ -18,6 +18,7 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
         TimeZone::get("Europe/London").unwrap(),
         Some((epoch, Instant::now())),
         Duration::from_secs(1_800),
+        super::condition::Conditions::default(),
     )
 }
 
@@ -31,7 +32,7 @@ async fn client_output(tool: &crate::bridge_codex::ClientTool, args: Value) -> V
 
 pub(crate) async fn quiet_timer_fixture(trace: &Trace, private: &Path) -> Wake {
     let timers = fixture(trace, private);
-    let [timer, _, _] = timers.client_tools();
+    let [timer, ..] = timers.client_tools();
     let args = json!({"label":"Tea", "in_seconds":60, "speak":false, "params":{"kind":"fixture"}});
     assert_eq!(client_output(&timer, args).await["id"], "w_1");
     drop(timers);
@@ -53,7 +54,7 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
     let mut inbox = super::super::CallInbox::new(voice.live_wakes());
     inbox.bind(true);
     scope(Some((timers.clone(), &voice)), async {
-        let [client, _, _] = timers.client_tools();
+        let [client, ..] = timers.client_tools();
         assert_eq!(client.spec()["name"], "set_timer");
         let voice_args = json!({"label":"Tea","in_seconds":600,"speak":false});
         let voice = client_output(&client, voice_args).await;
@@ -202,7 +203,7 @@ async fn voice_wake_tools_list_and_cancel_by_id() {
     let private = tempfile::tempdir().unwrap();
     let trace = Trace::open(&private.path().join("trace"), "api_key").unwrap();
     let timers = fixture(&trace, private.path());
-    let [timer, list, cancel] = timers.client_tools();
+    let [timer, list, cancel, _] = timers.client_tools();
     assert_eq!(
         [
             timer.spec()["name"].clone(),

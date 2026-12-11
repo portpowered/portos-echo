@@ -1,5 +1,6 @@
 use super::{
     Timers, local_time,
+    session_loop::StopReason,
     timer_tool::{absolute, present, refusal, spoken_duration, timer_spec, valid_params},
 };
 use crate::bridge_codex::ClientTool;
@@ -18,17 +19,19 @@ enum Tool {
     List,
     Cancel,
     Loop,
+    StopLoop,
 }
 
-const RUNNER: [Tool; 6] = [
+const RUNNER: [Tool; 7] = [
     Tool::Timer,
     Tool::Schedule,
     Tool::Update,
     Tool::List,
     Tool::Cancel,
     Tool::Loop,
+    Tool::StopLoop,
 ];
-const VOICE: [Tool; 3] = [Tool::Timer, Tool::List, Tool::Cancel];
+const VOICE: [Tool; 4] = [Tool::Timer, Tool::List, Tool::Cancel, Tool::StopLoop];
 pub(crate) const NAMES: [&str; RUNNER.len()] = [
     Tool::Timer.name(),
     Tool::Schedule.name(),
@@ -36,6 +39,7 @@ pub(crate) const NAMES: [&str; RUNNER.len()] = [
     Tool::List.name(),
     Tool::Cancel.name(),
     Tool::Loop.name(),
+    Tool::StopLoop.name(),
 ];
 
 pub(crate) fn runner_specs() -> [ToolSpec; RUNNER.len()] {
@@ -51,6 +55,7 @@ impl Tool {
             Self::List => "list_wakes",
             Self::Cancel => "cancel_wake",
             Self::Loop => "start_loop",
+            Self::StopLoop => "stop_loop",
         }
     }
 
@@ -82,12 +87,12 @@ impl Tool {
             Self::Loop => (
                 "Repeat a wake in the current voice session until its cap.",
                 json!(["label", "every_seconds", "prompt"]),
-                json!({
-                    "label":{"type":"string"}, "every_seconds":{"type":"integer","minimum":5},
-                    "prompt":{"type":"string"}, "params":{"type":"object"},
-                    "max_minutes":{"type":"integer","minimum":1,"maximum":30},
-                    "max_fires":{"type":"integer","minimum":1,"maximum":u32::MAX}
-                }),
+                loop_properties(),
+            ),
+            Self::StopLoop => (
+                "Stop one loop by ID or all loops in the current voice session.",
+                json!([]),
+                json!({"id":{"type":"string"}}),
             ),
         };
         ToolSpec {
@@ -106,8 +111,9 @@ impl Tool {
             Self::Schedule => timers.schedule(args),
             Self::Update => timers.update(args),
             Self::List => timers.list(&args),
-            Self::Cancel => timers.cancel(args),
+            Self::Cancel => timers.cancel(args, by, run),
             Self::Loop => timers.start_loop(args, run),
+            Self::StopLoop => timers.stop_loop(args, by, run),
         }
     }
 }
@@ -116,11 +122,11 @@ impl Timers {
     pub(crate) fn client_tools(&self) -> [ClientTool; VOICE.len()] {
         VOICE.map(|tool| {
             let timers = self.clone();
-            ClientTool::new(tool.spec(), move |arguments: String| {
+            ClientTool::scoped(tool.spec(), move |arguments, run| {
                 let timers = timers.clone();
                 async move {
                     let args = serde_json::from_str(&arguments).unwrap_or(Value::Null);
-                    match tool.call(&timers, args, ArmedBy::Voice, None) {
+                    match tool.call(&timers, args, ArmedBy::Voice, run.as_ref()) {
                         Ok(result) => result.content.to_string(),
                         Err(error) => json!(error.to_string()).to_string(),
                     }
@@ -228,16 +234,60 @@ impl Timers {
         }))
     }
 
-    fn cancel(&self, args: Value) -> Result<ToolResult, ToolError> {
+    fn cancel(&self, args: Value, by: ArmedBy, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
         let Ok(args) = serde_json::from_value::<IdArgs>(args) else {
             return Ok(bad_arguments());
         };
-        tool_result(self.modify(|schedule, _, _| {
+        tool_result(self.modify(|schedule, _, now| {
             let id = WakeId(args.id);
-            let cancelled = !schedule.loops.contains_key(&id) && schedule.cron.try_cancel(&id, None)?;
+            self.retire_loops(schedule, now);
+            let cancelled = if schedule.loops.contains_key(&id) {
+                !self.stop_matching(schedule, Some(&id), run, stop_reason(by)).is_empty()
+            } else {
+                schedule.cron.try_cancel(&id, None)?
+            };
             Ok(success(json!({"id":id.0,"cancelled":cancelled})))
         }))
     }
+
+    fn stop_loop(&self, args: Value, by: ArmedBy, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
+        let Ok(args) = serde_json::from_value::<StopArgs>(args) else {
+            return Ok(bad_arguments());
+        };
+        let id = args.id.map(WakeId);
+        tool_result(self.modify(|schedule, _, now| {
+            self.retire_loops(schedule, now);
+            let stopped: Vec<_> = self
+                .stop_matching(schedule, id.as_ref(), run, stop_reason(by))
+                .into_iter()
+                .map(|id| id.0)
+                .collect();
+            Ok(success(json!({"stopped":stopped})))
+        }))
+    }
+}
+
+fn stop_reason(by: ArmedBy) -> StopReason {
+    match by {
+        ArmedBy::Runner => StopReason::Delegate,
+        ArmedBy::Voice => StopReason::Voice,
+    }
+}
+
+fn loop_properties() -> Value {
+    json!({
+        "label":{"type":"string"}, "every_seconds":{"type":"integer","minimum":5},
+        "prompt":{"type":"string"}, "params":{"type":"object"},
+        "max_minutes":{"type":"integer","minimum":1,"maximum":30},
+        "max_fires":{"type":"integer","minimum":1,"maximum":u32::MAX},
+        "until":{"oneOf":[
+            {"type":"object","additionalProperties":false,"required":["source","path","change"],
+             "properties":{"source":{"const":"file"},"path":{"type":"string"},
+                           "change":{"enum":["created","modified","removed"]}}},
+            {"type":"object","additionalProperties":false,"required":["source","task_id"],
+             "properties":{"source":{"const":"cloud_task"},"task_id":{"type":"string"}}}
+        ]}
+    })
 }
 
 pub(super) fn tool_result(result: Result<ToolResult, CronError>) -> Result<ToolResult, ToolError> {
@@ -300,4 +350,11 @@ struct UpdateArgs {
 #[serde(deny_unknown_fields)]
 struct IdArgs {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopArgs {
+    #[serde(default, deserialize_with = "present")]
+    id: Option<String>,
 }

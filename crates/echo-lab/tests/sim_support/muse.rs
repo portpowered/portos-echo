@@ -95,7 +95,8 @@ fn check_native(native: &Value, case: &Value) {
         "update_wake",
         "list_wakes",
         "cancel_wake",
-        "start_loop"
+        "start_loop",
+        "stop_loop",
     ]);
     assert_eq!(
         native["models"],

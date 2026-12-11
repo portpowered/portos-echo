@@ -1,7 +1,10 @@
 //! The generation's timer owner. World decides when to wake it and authorizes
 //! each delivery, while the inbox owns live and idle admission.
+mod condition;
 #[cfg(test)]
 mod loop_tests;
+#[cfg(test)]
+pub(crate) use loop_tests::{fixture_run as with_loop_fixture, poll_fixture as poll_loop_fixture};
 mod management;
 mod session_loop;
 #[cfg(test)]
@@ -24,7 +27,7 @@ use std::{
     collections::BTreeMap,
     future::Future,
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, SystemTime},
 };
 use tokio::{sync::watch, time::Instant};
@@ -37,6 +40,8 @@ struct State {
     trace: Trace,
     zone: TimeZone,
     loop_max: Duration,
+    voice: OnceLock<Voice>,
+    conditions: condition::Conditions,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
 }
@@ -47,7 +52,11 @@ struct Schedule {
 }
 
 impl Timers {
-    pub(crate) fn configured(config: &BridgeConfig, trace: &Trace) -> Option<Self> {
+    pub(crate) fn configured(
+        config: &BridgeConfig,
+        trace: &Trace,
+        cloud: Option<crate::bridge_cloud::Cloud>,
+    ) -> Option<Self> {
         let private = crate::bridge_state::private_dir()?;
         let limits = Limits {
             max_durable: config.wakes.max_durable,
@@ -68,6 +77,10 @@ impl Timers {
             zone.unwrap_or_else(TimeZone::system),
             clock,
             Duration::from_secs(u64::from(config.wakes.loop_max_minutes) * 60),
+            condition::Conditions {
+                home: config.home.as_ref().map(|home| home.dir.clone()),
+                cloud,
+            },
         ))
     }
 
@@ -78,6 +91,7 @@ impl Timers {
         zone: TimeZone,
         clock: Option<(SystemTime, Instant)>,
         loop_max: Duration,
+        conditions: condition::Conditions,
     ) -> Self {
         let entries = timestamp(clock).map(|now| {
             let (cron, missed) = Cron::load(FileStore::new(private), limits, now);
@@ -93,6 +107,8 @@ impl Timers {
             zone,
             clock,
             loop_max,
+            conditions,
+            voice: OnceLock::new(),
         }))
     }
 
@@ -133,6 +149,12 @@ impl Timers {
         let deadline = deadline
             .into_iter()
             .chain(schedule.loops.values().map(|entry| entry.cap))
+            .chain(
+                schedule
+                    .loops
+                    .values()
+                    .filter_map(session_loop::Loop::condition_deadline),
+            )
             .min();
         self.world().set_timer_deadline(deadline);
         result
@@ -192,13 +214,14 @@ impl Timers {
                 .record("wake.store_failed", None, serde_json::json!({"operation":"load"}));
         }
         let mut deliveries = FuturesUnordered::new();
+        let mut readings = FuturesUnordered::new();
         loop {
             tokio::select! {
                 biased;
                 ended = ends.recv() => match ended {
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         let _ = self.modify(|schedule, _, now| {
-                            self.retire_loops(schedule, voice, now);
+                            self.retire_loops(schedule, now);
                             Ok(())
                         });
                     }
@@ -207,6 +230,12 @@ impl Timers {
                 () = world.timer_due.notified() => {
                     for wake in self.poll(voice).into_iter().filter_map(|due| self.wake(due)) {
                         deliveries.push(inbox.post(wake));
+                    }
+                    readings.extend(self.start_conditions());
+                }
+                Some(reading) = readings.next() => {
+                    if let Some((id, reading)) = reading {
+                        self.condition_read(voice, &id, reading);
                     }
                 }
                 Some(_) = deliveries.next() => {}
@@ -247,10 +276,12 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
         return work.await;
     };
     let _reminders = crate::bridge_endpoint::bind_reminder_owner(&timers);
+    let _ = timers.0.voice.set(voice.clone());
     let output = tokio::select! {
         output = work => output,
         () = timers.run(voice) => std::future::pending().await,
     };
+    timers.shutdown_loops();
     timers.world().set_timer_deadline(None);
     output
 }

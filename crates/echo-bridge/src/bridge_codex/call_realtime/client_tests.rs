@@ -107,6 +107,56 @@ fn output(id: &str, output: &str) -> Value {
         "item": {"type": "function_call_output", "call_id": id, "output": output}})
 }
 
+#[tokio::test(start_paused = true)]
+async fn voice_stop_loop_client_tool() {
+    let stops = crate::bridge_wake::cron::with_loop_fixture(async |_, timers, _, port, _| {
+        let armed = timers
+            .runner_tool(
+                "start_loop",
+                &json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic tick"}),
+                Some(port.token()),
+            )
+            .unwrap()
+            .unwrap()
+            .content;
+        assert_eq!(armed, json!({"id":"w_1","label":"Alarm","every":"5 s"}));
+        let mut client = show_emotion(Arc::default());
+        client.tools.extend(timers.client_tools());
+        let names: Vec<_> = client.specs().into_iter().map(|spec| spec["name"].clone()).collect();
+        assert_eq!(
+            names,
+            ["show_emotion", "set_timer", "list_wakes", "cancel_wake", "stop_loop"].map(Value::from)
+        );
+        let channel = Arc::new(Channel::default());
+        let events: Arc<dyn EventChannel> = channel.clone();
+        let mut realtime = Realtime::new(Some(events)).with_tools(&client);
+        realtime.run_token = Some(port.token().clone());
+        for item in [
+            call("list_wakes", "list_1", "{}"),
+            call("stop_loop", "stop_1", r#"{"id":"w_1"}"#),
+            call("stop_loop", "stop_2", "{}"),
+        ] {
+            let event = json!({"type":"response.output_item.done","item":item}).to_string();
+            assert!(realtime.server_event(Some(event), Instant::now()).is_empty());
+            while realtime.running.join_next().await.is_some() {}
+        }
+        let expected_list = json!({"wakes":[{"id":"w_1","kind":"loop","label":"Alarm",
+            "next":"06:50 Mon, Europe/London","state":"armed","armed_by":"runner"}]}); // lint-rules: allow-literal synthetic time fixture
+        assert_eq!(
+            sent(&channel),
+            [
+                output("list_1", &expected_list.to_string()),
+                output("stop_1", r#"{"stopped":["w_1"]}"#),
+                output("stop_2", r#"{"stopped":[]}"#),
+            ]
+        );
+        assert_eq!(port.loop_hold(), None);
+    })
+    .await;
+    assert_eq!(stops, [("w_1".into(), "voice".into())]);
+    eprintln!("v2 list returned w_1; stop_1 returned [w_1]; stop_2 returned []; trace {stops:?}");
+}
+
 /// Device, 2026-12-08: "shake your head, then what is two plus two" showed
 /// the shake and never said "four". Once the response that made the calls
 /// is done, one `response.create` follows their outputs. None follows a

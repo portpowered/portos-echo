@@ -285,7 +285,6 @@ impl Tools {
             notes: Notes::new(config.home.as_ref(), trace.clone()),
         });
         self.trace = Some(trace.clone());
-        self.timers = cron::Timers::configured(config, trace);
         self.a2ui = screen.a2ui();
         if let Some(a2ui) = &self.a2ui {
             a2ui.attach_portos(config, self.grant(), self.portos_permissions.clone());
@@ -293,6 +292,7 @@ impl Tools {
         self.faces = emotion::Faces::offered(screen, trace).map(|faces| faces.voiced(config.live.protocol));
         self.connections = connections::Offer::open(config, screen, trace);
         self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());
+        self.timers = cron::Timers::configured(config, trace, self.cloud.clone());
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }

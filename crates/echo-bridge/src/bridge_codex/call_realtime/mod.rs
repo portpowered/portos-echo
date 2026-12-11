@@ -54,6 +54,7 @@ pub(super) struct Realtime {
     /// The voice's own tools (`client`), their calls still running, and each
     /// call's response with word of its output sent.
     tools: Vec<client::ClientTool>,
+    run_token: Option<Arc<()>>,
     running: tokio::task::JoinSet<()>,
     sent: Vec<(String, tokio::sync::oneshot::Receiver<()>)>,
 }
