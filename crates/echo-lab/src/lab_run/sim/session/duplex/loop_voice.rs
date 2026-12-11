@@ -21,8 +21,8 @@ pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Res
             options,
             &script,
             |root| {
-                configure(root, Outcome::TimerVoice)?;
-                timer::utc(root)
+                timer::utc(root)?;
+                configure(root, Outcome::TimerVoice)
             },
             epoch,
         )
