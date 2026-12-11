@@ -124,7 +124,7 @@ jobs:
           path: .cache/screen-packs
           key: screen-packs-${{ runner.os }}-${{ steps.screen-packs.outputs.key }}
       - name: test-unit-screen
-        run: make -j2 test-unit-python test-unit-screen
+        run: make test-unit-python test-unit-screen
       - name: Publish screen screenshot evidence
         if: always()
         id: screen-evidence
