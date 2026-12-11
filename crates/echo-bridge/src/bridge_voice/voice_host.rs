@@ -45,7 +45,8 @@ pub(super) async fn with_capture<C: LinkConnector, T>(
     let (stop, stopping) = watch::channel(false);
     let startup_stop = stopping.clone();
     let deadline = options.deadline;
-    let operation = with_host_options(
+    // Boxed: the generation and the device session stay off the caller's stack.
+    let mut operation = Box::pin(with_host_options(
         options,
         async {
             stopped(startup_stop).await;
@@ -57,8 +58,8 @@ pub(super) async fn with_capture<C: LinkConnector, T>(
             admitted.set(true);
             device(io, connector, (deadline, failsafe_seconds), stopping, session).await
         },
-    );
-    tokio::pin!(operation, cancelled);
+    ));
+    tokio::pin!(cancelled);
     tokio::select! {
         biased;
         () = cancelled => {

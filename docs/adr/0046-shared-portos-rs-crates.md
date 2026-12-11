@@ -19,7 +19,7 @@ is not Echo-specific moves to a separate workspace, `portos-rs`, which Echo depe
 
 ## Decision
 
-Echo depends on six `portos-rs` crates:
+Echo depends on eight `portos-rs` crates:
 
 - `portos-types`: secrets, clocks, the reducer contract (`Reducer`, `Broken`) and endpoint wire types,
   including the route interfaces and the reminders-provider messages.
@@ -33,18 +33,26 @@ Echo depends on six `portos-rs` crates:
 - `portos-timers`: wake ids, the timers events and commands, `CORE_TICK` and the core tick reducer.
 - `portos-cron`: the cron service: timers, schedules, loops and watches, presence, and the durable v1
   snapshot behind its `Store` trait.
+- `portos-jsonrpc`: bounded JSONL framing, request admission and correlation, and caller-driven stream or
+  in-process IO. The envelope dialect is a type parameter, and Echo uses `Codex`.
+- `portos-codex`: the Codex app-server wire types, thread settings, MCP connection and `ChatGPT` connector
+  entries, and the supervisor of one private Codex home and its generations.
 
 `echo-contracts`, `echo-core-api`, `echo-mcp-auth` and `echo-svc-cron` re-export the moved items under their
 existing paths. `echo-sub-session`, `echo-sub-delegation` and `echo-sub-timers` stay as World's adapters: each
 implements `Subsystem` by handing its own `Event` variant and command slot to the portos-rs reducer.
-`echo-svc-cron` keeps the file that holds the durable entries (`FileStore`, Unix permissions). Echo's command
-handlers, its state reports, the Codex client, World and its configuration stay in Echo.
+`echo-svc-cron` keeps the file that holds the durable entries (`FileStore`, Unix permissions). `echo-codex`
+re-exports the Codex client under its old module paths (`codex_codec`, `codex_rpc`, `codex_io`,
+`codex_protocol`, `codex_connections`, `codex_supervisor`). It keeps Echo's exec environment id,
+`EXEC_ENVIRONMENT_ID`, which `ThreadSettings::with_exec_environment` now takes as an argument. Echo's command
+handlers, its state reports, World, its configuration and the embedded Codex stay in Echo. The embedded Codex
+is `echo-codex-embed`, built from the `codex.release` source pin. portos-rs pins no Codex source.
 
 Echo takes the crates as git dependencies on `https://github.com/portpowered/portos-rs`, pinned by `rev` to
 one `portos-rs` commit in the root `Cargo.toml`; `deny.toml` allows that git source. Moving to a newer
-`portos-rs` commit is a reviewed change to the six revs and `Cargo.lock`. The crates add no third-party
+`portos-rs` commit is a reviewed change to the eight revs and `Cargo.lock`. The crates add no third-party
 packages: every dependency they use is already in Echo's lock.
 
 ## Packages covered
 
-portos-types, portos-auth, portos-device, portos-session, portos-timers, portos-cron
+portos-types, portos-auth, portos-device, portos-session, portos-timers, portos-cron, portos-jsonrpc, portos-codex

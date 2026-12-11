@@ -120,6 +120,8 @@ const RULES: &[Rule] = &[
             "echo-bridge*",
             "echo-camera",
             "echo-codex",
+            "portos-codex",
+            "portos-jsonrpc",
             "echo-delegation",
             "echo-device",
             "echo-device-sys",

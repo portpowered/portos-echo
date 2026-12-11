@@ -52,7 +52,7 @@ pub(super) async fn declarations(switches: Switches) -> Result<Vec<serde_json::V
     let catalog = crate::bridge_voice::default_session_catalog()?;
     let mut settings = echo_codex::ThreadSettings::new(catalog.tools().to_vec())
         .with_web_search(web_search.as_str())
-        .with_exec_environment(exec_cwd);
+        .with_exec_environment(echo_codex::EXEC_ENVIRONMENT_ID, exec_cwd);
     if switches == Switches::CodexDefaults {
         settings = settings.with_codex_defaults();
     }
