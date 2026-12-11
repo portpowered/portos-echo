@@ -877,10 +877,15 @@ or `33`. Remove the table before downgrading to a bridge that predates `[wakes]`
 | Task | Tools and scope |
 | --- | --- |
 | Set a one-shot timer | Voice or delegate calls `set_timer` with `label` and either `in_seconds` or RFC 3339 `at`. It returns `id`, `label`, `due` and `in`. A timer survives restart. |
-| Set a recurring schedule | The delegate uses `set_schedule` with a five-field `cron`, `label` and `prompt`. `tz` accepts an IANA zone and defaults to the Echo's zone. `until` and `max_fires` can bound the schedule. It survives restart. |
+| Set a recurring schedule | The delegate uses `set_schedule` with a five-field `cron`, `label` and `prompt`. Supply an IANA zone in `tz` to override the default. `until` and `max_fires` can bound the schedule. It survives restart. |
 | Inspect or cancel | Voice or delegate calls `list_wakes` for the armed ids, or `cancel_wake` with an id. Port OS callers manage durable entries through [`reminders-provider`](design/2026-12-05-endpoint-commands.md#inventory). |
 | Repeat within the session | The delegate uses `start_loop` with `label`, `every_seconds` and `prompt`. The loop holds the call open until stopped or capped. Voice or delegate uses `stop_loop` with an id, or omits it to stop all loops in the session. |
 | Wait for a condition | The delegate uses `watch` with `label`, `on`, `prompt` and `timeout_seconds` (10–7200). It fires once on a match or with `timedOut: true` on expiry. The delegate can edit armed wake text and parameters with `update_wake`. |
+
+When `tz` is omitted, `set_schedule` uses `time_zone` from `[codex]` if the zone resolves. If the setting is
+absent or cannot be resolved, it uses the bridge host's system time zone. For example, with
+`codex.time_zone = "America/New_York"` and a bridge host on UTC, `cron = "0 9 * * *"` with no `tz` fires at
+09:00 New York time. An unrecognized explicit `tz` is refused as `bad_zone`.
 
 `watch.on` and `start_loop.until` accept a `file` change (`created`, `modified` or `removed`) under
 `<home>/workspace` or `<home>/media`, a terminal `cloud_task` when Codex Cloud is available, or `presence` with
@@ -950,8 +955,11 @@ read gets HTTP 404 for missing or invalid media paths, or from `/camera/latest.j
 or unknown or the frame is at least two seconds old. Reading that route never starts a camera capture.
 
 The delegate can use `upload_file` with an allowed local `path` and a presigned HTTPS `upload_url` that accepts
-a multipart POST. `headers` and `field` are optional and the field defaults to `file`. Managed photos and
-images and regular workspace files are eligible. The tool refuses paths outside those roots and symlinks.
+a multipart POST. `headers` and `field` are optional and the field defaults to `file`. The tool accepts regular
+files with one hard link under `<home>/media` or `<home>/workspace`. Files in `<home>/media/photos/` or
+`<home>/media/images/` must also resolve through the bridge's published media store. The tool refuses paths
+outside the two roots and symlinks.
+
 For clips, `play_audio` takes one `path` under `<home>/media` or `<home>/workspace`, or an HTTPS `url`. It
 supports WAV and MP3, with `volume` from 0 to 1 and optional `loop`. Pass the returned `clip_id` to `stop_audio`,
 or omit the id to stop all clips. See the [media architecture](architecture.md#shared-audio-camera-and-media)

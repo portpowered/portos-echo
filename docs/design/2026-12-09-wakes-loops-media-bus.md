@@ -108,7 +108,7 @@ flowchart LR
     subgraph Sources
         TX[Port OS assistant-session/start-session]
         FL[Port OS flow: scheduler → endpoint-dispatch]
-        CR[echo-svc-cron: timers, schedules, loops]
+        CR[portos-cron: timers, schedules, loops]
         WA[watchers: file, cloud task, motion]
         LC[any on-device component or tool]
     end
@@ -188,11 +188,11 @@ What this enables:
   `assistant-session/start-session {reason: "alarm", initialText: "Alarm: wake the user up. The room may be
   dark…", context: {kind: "alarm", label}}`. No Echo code is needed beyond the inbox.
 
-### 4.3 The cron service: timers, schedules and loops (`echo-svc-cron`)
+### 4.3 The cron service: timers, schedules and loops
 
-This is the service the single-binary plan names. It owns the store, computes due times and posts `TimerDue {id}`
-into World. The `echo-sub-timers` reducer reacts and emits `DeliverWake`, which the inbox carries out. Clock and
-store are injected.
+`portos-cron` computes due times with an injected clock and uses the durable file store provided by
+`echo-svc-cron`. The bridge reports due entries to World. The `portos-timers` reducer, through the
+`echo-sub-timers` adapter, emits `DeliverWake`, which the inbox carries out.
 
 | Kind | Fires | Lifetime | Store |
 | --- | --- | --- | --- |
@@ -278,7 +278,9 @@ The core owns `<home>/media/photos/` and `<home>/media/images/`. The exec role o
 - **Clean-up.** The bridge removes managed photos and images older than 24 h and caps them at a combined 64 MiB,
   oldest first. Files are mode 0600.
 - **Upload.** The delegate calls `upload_file` with an allowed `path` and a presigned HTTPS `upload_url` that
-  accepts multipart POST. `headers` and `field` are optional. The default field is `file`. For Notion, call
+  accepts multipart POST. It admits regular files with one hard link under `<home>/media` or `<home>/workspace`.
+  Files in `media/photos/` and `media/images/` must also resolve through the published media store.
+  `headers` and `field` are optional. The default field is `file`. For Notion, call
   `create-file-upload` first, then upload and attach the file. The bridge sends the bytes directly. Traces carry
   host and size without the URL, request headers or bytes.
 
@@ -344,7 +346,7 @@ finishes the work.
 | Tool | Voice | Runner | Arguments | Result |
 | --- | --- | --- | --- | --- |
 | `set_timer` | yes | yes | `label`, `in_seconds` or `at` (RFC 3339), `prompt?`, `params?`, `speak?` | `{id, label, due, in}` |
-| `set_schedule` | no | yes | `label`, `cron` (5 fields), `tz?` (default: the Echo's zone), `prompt`, `params?`, `until?`, `max_fires?` | `{id, label, next, in}` |
+| `set_schedule` | no | yes | `label`, `cron` (5 fields), `tz?` (IANA zone override), `prompt`, `params?`, `until?`, `max_fires?` | `{id, label, next, in}` |
 | `start_loop` | no | yes | `label`, `every_seconds` (minimum 5 by default), `prompt`, `params?`, `max_minutes?` (configured cap defaults to 30), `max_fires?`, `until?: Condition` | `{id, label, every}` |
 | `watch` | no | yes | `label`, `on: Condition`, `prompt`, `params?`, `timeout_seconds` (10–7200), `speak?` | `{id, label, state}` |
 | `update_wake` | no | yes | `id`, `prompt?`, `params?`, `label?` | `{id}` |
@@ -355,6 +357,9 @@ finishes the work.
 Notes on the table:
 
 - **Schemas.** Every schema has `additionalProperties: false`.
+- **Schedule time zone.** An explicit `tz` overrides the default and is refused as `bad_zone` if it cannot be
+  resolved. With `tz` omitted, `set_schedule` uses `time_zone` from `[codex]` if it resolves, or the bridge host's
+  system time zone if the setting is absent or unresolved.
 - **Times in results.** `due` and `next` are local times with the zone (`"07:00 Mon, Europe/London"`). `in` is a
   spoken-length duration (`"9 h 12 min"`).
 - **Why the voice gets four tools.** "Set a pasta timer", "what timers do I have", "cancel it" and "I'm up" are the

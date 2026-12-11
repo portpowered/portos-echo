@@ -144,7 +144,7 @@ implementation.
 | Show, edit or upload a saved photo | `generative-ui/show-surface` for display | A2UI `Image` uses `/media/photos/<name>` or `/media/images/<name>`. `image_gen` edits the latest thread image and `upload_file` sends an allowed local file. | Paired, read-only screen routes and delegate tools | Implemented |
 | Remote start | `assistant-session/start-session` (1.0) | `{reason, initialText?, listen?, context?, whenActive?}` | Wake inbox starts the call or delivers text to the live one | Implemented |
 | Captions | a `captions` interface | `{enabled}` | the caption scope | Follow-up |
-| Durable timers and schedules | `reminders-provider` (1.0) | `list-reminders`, `create-reminder`, `update-reminder`, `delete-reminder` | `echo-svc-cron` projects durable entries into list `echo`. Create arms a one-shot timer. The delegate can also arm schedules with `set_schedule`. | Implemented |
+| Durable timers and schedules | `reminders-provider` (1.0) | `list-reminders`, `create-reminder`, `update-reminder`, `delete-reminder` | The bridge projects durable `portos-cron` entries into list `echo`. Create arms a one-shot timer. The delegate can also arm schedules with `set_schedule`. | Implemented |
 | Session loops and watches | Local `start_loop`, `stop_loop` and `watch` tools | Loop cadence or watch condition and timeout | The session owns them. `list_wakes` and `cancel_wake` cover both lifetimes. Ending the session clears loops and watches. | Implemented |
 
 `context` is an optional JSON object limited to 8192 bytes in compact JSON. `whenActive` accepts `DELIVER`

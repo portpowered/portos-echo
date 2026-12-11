@@ -360,11 +360,11 @@ A live call accepts text with `DELIVERED` on the same session id and presents it
 clear of user speech and reply playback. `whenActive: REFUSE` or a live start without text returns `BUSY`.
 
 The live inbox holds eight entries. A new tick can replace the same loop's pending tick, so a slow turn
-doesn't build a backlog. Session end drops pending session-only wakes. The cron service computes deadlines
-and commits durable timers and schedules to `<private>/cron/wakes.json` using a synced temp file and atomic
-rename, with mode 0600. World and the timers reducer coordinate due-event delivery. A durable wake missed
-at restart fires once inside the configured grace window (default 300 seconds). An older wake is recorded as
-`wake.missed`.
+doesn't build a backlog. Session end drops pending session-only wakes. `portos-cron` computes deadlines.
+The `echo-svc-cron` file store commits durable timers and schedules to `<private>/cron/wakes.json` using a
+synced temp file and atomic rename, with mode 0600. World and the `portos-timers` reducer coordinate
+due-event delivery. A durable wake missed at restart fires once inside the configured grace window
+(default 300 seconds). An older wake is recorded as `wake.missed`.
 
 The session owns its loops and watches. An armed loop holds the call open until stopped or capped. A call
 with only watches armed can close on idle and park the session. Its watches run locally and a watch wake
