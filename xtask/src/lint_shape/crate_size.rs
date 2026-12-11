@@ -15,7 +15,8 @@ pub struct Lines {
 #[derive(Debug, PartialEq)]
 pub struct Budgets {
     cap: Lines,
-    // Crates already over a cap when it landed, at their count then. A count may only go down.
+    // Crates already over a cap when it landed, at their count then. A count rises only by a pull
+    // request's own net lines, with the reason in its body (ADR 0055).
     ratchet: BTreeMap<String, (Option<usize>, Option<usize>)>,
 }
 
@@ -121,7 +122,10 @@ pub fn check(counts: &BTreeMap<String, Lines>, budgets: &Budgets, members: &Memb
                 Some(limit) if count > limit => lines.push(diagnostic(
                     &manifest,
                     "crate-lines",
-                    &format!("{name} {part} has {count} Rust lines, over its ratchet of {limit}; it may only shrink"),
+                    &format!(
+                        "{name} {part} has {count} Rust lines, over its ratchet of {limit}; shrink it, or raise the \
+                         entry by this PR's own net lines with the reason in its body (ADR 0055)"
+                    ),
                 )),
                 None if count > cap => lines.push(diagnostic(
                     &manifest,
@@ -208,7 +212,8 @@ mod tests {
             got,
             [
                 "crates/a/Cargo.toml: crate-lines: echo-a src has 11 Rust lines, over the cap of 10; split the crate",
-                "crates/a/inner/Cargo.toml: crate-lines: echo-a-inner src has 20 Rust lines, over its ratchet of 19; it may only shrink",
+                "crates/a/inner/Cargo.toml: crate-lines: echo-a-inner src has 20 Rust lines, over its ratchet of 19; shrink it, or \
+                 raise the entry by this PR's own net lines with the reason in its body (ADR 0055)",
                 "crate-budgets.toml: crate-lines: ratchet.echo-gone names no workspace crate; remove it",
             ]
         );

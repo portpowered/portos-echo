@@ -35,10 +35,16 @@ flake. Line counts are deterministic and track compile time closely enough.
     20,000 lines one crate's test target compiles in about 13 s, which leaves room for the 5 min target.
 - **A ratchet.** Crates already over a cap when it landed (`echo-bridge`, and `echo-lab` for `src`) are listed at
   their count then.
-  - A listed count is the crate's own cap. It may only go down: the crate split lowers it, and the entry goes
-    once the crate is within the cap.
+  - A listed count is the crate's own cap. The crate split lowers it, and the entry goes once the crate is
+    within the cap.
   - The lint fails on an entry that is within the cap or names no crate, so stale entries do not linger.
-  - Raising an entry is a reviewed change to this file, against this ADR.
+  - **A feature or fix may raise an entry by its own net lines.** A pull request that has to add code to a
+    listed crate raises only that crate's entry, by the net lines its own diff adds there, and states the delta
+    and the reason in its body. It measures on its final head after rebasing onto main. Anything else that raises
+    an entry is a reviewed change to this file, against this ADR. The ratchet stops silent growth; it does not
+    freeze the crate while the split runs.
+  - A split pull request lowers an entry to the crate's count on its own head, rebased onto main just before it
+    merges, so it never erases room that a just-merged fix used.
 - **A unit-test time cap.** `make test-unit-rust` asks nextest for a JUnit report and then runs
   `cargo xtask test-budget`, which sums each crate's test seconds and prints the table, largest first, into the job
   summary every run.
@@ -54,8 +60,8 @@ flake. Line counts are deterministic and track compile time closely enough.
 
 - A crate that grows past 20,000 lines must be split before it can merge.
 - A crate whose tests grow past their cap must make them cheaper (fake clocks, smaller tests) or split.
-- Pull requests that add lines to `echo-bridge` or `echo-lab` must take the same number out of the crate, until
-  the split brings them under the cap.
+- Until the split brings them under the cap, a pull request that adds lines to `echo-bridge` or `echo-lab` raises
+  their entry by exactly its own net lines and says why. The lint prints the count to use.
 
 ## Packages covered
 
