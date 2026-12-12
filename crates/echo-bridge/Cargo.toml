@@ -13,6 +13,7 @@ default = ["codex-embed"]
 codex-embed = ["echo-codex-embed/embedded"]
 
 [dependencies]
+echo-bridge-codex = { version = "0.1.0", path = "../echo-bridge-codex" }
 echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
 echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint" }
 echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
@@ -78,6 +79,7 @@ hyper-util = { version = "0.1", features = ["tokio", "service"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+echo-bridge-codex = { version = "0.1.0", path = "../echo-bridge-codex", features = ["fake"] }
 echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
 echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint", features = ["fake"] }
 echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }

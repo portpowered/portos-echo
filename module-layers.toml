@@ -9,8 +9,6 @@ layers = [
     # 0 core shims
     ["bridge_time"],
     ["bridge_health"],
-    # 5 codex
-    ["bridge_codex"],
     # 6 voice
     ["bridge_voice"],
     # 7 binary wiring

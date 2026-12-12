@@ -276,7 +276,7 @@ async fn read_text<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     }
 }
 
-pub(crate) trait RetainedCall: super::VoicePort {
+pub trait RetainedCall: super::VoicePort {
     fn refresh_wake_time(
         &mut self,
         deadline: Instant,

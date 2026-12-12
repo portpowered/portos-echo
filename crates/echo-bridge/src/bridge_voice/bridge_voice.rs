@@ -60,6 +60,9 @@ pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatc
     voice_tools::session_catalog(Vec::new(), &[])
 }
 #[cfg(test)]
+#[path = "codex_tests/codex_tests.rs"]
+mod codex_tests;
+#[cfg(test)]
 #[path = "endpoint_tests/endpoint_tests.rs"]
 mod endpoint_tests;
 #[cfg(test)]

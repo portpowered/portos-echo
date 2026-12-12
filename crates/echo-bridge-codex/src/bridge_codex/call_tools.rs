@@ -3,10 +3,10 @@ mod connections;
 mod muse;
 mod session_parts;
 mod work;
-pub(crate) use muse::MuseTool;
+pub use muse::MuseTool;
 #[cfg(test)]
 pub(super) use muse::tests::HeldMuse;
-pub(crate) use session_parts::SessionWiring;
+pub use session_parts::SessionWiring;
 pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
 use super::{Event, MediaCall, MediaEvent, RetainedCall, VoicePort};
@@ -96,7 +96,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         })
     }
 
-    pub(crate) fn trace_deadline(&mut self) {
+    pub fn trace_deadline(&mut self) {
         if let Some(turn) = self.delegation.turn() {
             self.port.trace_timeout(&turn);
         }

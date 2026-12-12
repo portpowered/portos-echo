@@ -11,20 +11,20 @@ pub use crate::bridge_operator::HostOptions;
 pub use call_audio::{CaptureAudio, ReplyAudio};
 #[cfg(test)]
 use call_events::live_history;
-pub(crate) use call_events::rpc_error;
+pub use call_events::rpc_error;
 pub use call_host::{with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent, voice_port::VoicePort};
-pub(crate) use call_realtime::ClientTool;
-pub(crate) use call_text::RetainedCall;
-pub(crate) use call_tools::MuseTool;
-pub(crate) use call_tools::SessionWiring;
-pub use call_tools::{SessionCommand, SessionRequest, ToolBudget, ToolSession};
+pub use call_realtime::ClientTool;
+pub use call_text::RetainedCall;
+pub use call_tools::{MuseTool, SessionCommand, SessionRequest, SessionWiring, ToolBudget, ToolSession};
 #[cfg(test)]
 mod call_failure_tests;
 #[cfg(test)]
 mod call_tests;
 #[cfg(test)]
 mod call_turn_tests;
+#[cfg(any(test, feature = "fake"))]
+pub mod fixture;
 
 use crate::Error;
 use echo_codex::{

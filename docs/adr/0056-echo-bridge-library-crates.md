@@ -90,6 +90,12 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   only tests did. The endpoint hub's tests, which run the voice runtime's endpoint fixture
   (`bridge_voice::endpoint_fixture`), stay in `echo-bridge` beside it (`bridge_voice::endpoint_tests`). Its two
   configuration tests, which need no voice, move down with the endpoint (`bridge_endpoint::config_tests`).
+- **Layer 5, `echo-bridge-codex`.** The call engine (`bridge_codex`): signaling, the joint media call, the
+  realtime and text paths and the tool session move to `echo-bridge-codex`, and `echo-bridge` re-exports it as
+  `echo_bridge::bridge_codex`. No production reference from it reached above layer 5, so the move needed no new
+  port. The move is mechanical: files move whole, and only paths, visibility and imports change. The call tests
+  that run the voice owner (`bridge_voice::{conversation, tool_conversation, serve}`) stay in `echo-bridge` beside
+  it (`bridge_voice::codex_tests`); a test file that held both kinds is split by test.
 
 ## Target layers
 
@@ -154,6 +160,7 @@ How each upward reference is broken:
 | endpoint tests → voice: `bridge_voice::endpoint_fixture` | Move: the hub's command, pairing, setup, snapshot, speaker and voice tests go up beside the fixture (`bridge_voice::endpoint_tests`); the endpoint's loopback runtime they build is a `fake` item (`Runtime::loopback`), which takes the link's exchange so the feature needs no mock dependency |
 | endpoint, A2UI tests → voice: `Art`, `ServeNotice`; → runtime: `bridge_presentation` | Move: the tests read them where they live, in layer 1 (`echo_bridge_world::{faces::Art, bridge_presentation}`) and the admission module (`bridge_wake::admission::ServeNotice`) |
 | endpoint TLS tests → binary tests: `bridge_tls_peer::certificate` | Move: the test certificate goes down to a `fake` item (`bridge_endpoint::fixture::certificate`), which returns an error instead of panicking; the bridge's local HTTPS peer calls it |
+| codex tests → voice: `conversation`, `tool_conversation`, `serve`, the voice retry's timer fixtures | Move: the tests that run the voice owner go up beside it (`bridge_voice::codex_tests`); the signaling, peer and tool fixtures they share with the call's own tests are `fake` items (`bridge_codex::fixture`) that check the wire and return an error instead of panicking, and each crate's tests call them through shims under the old names |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -197,10 +204,17 @@ A pull request that finds an edge this table misses follows the same order of pr
   surface (`A2ui::cover`) and the camera view's current look (`bridge_vision::look`). It only adds items, and
   `Runtime::loopback` returns `None` instead of panicking. The items `echo-bridge` uses from the moved modules are
   `pub` instead of `pub(crate)`; `echo-bridge` still imports the modules privately.
+- `echo-bridge-codex`'s `fake` feature gives `echo-bridge`'s tests the call fixtures (`bridge_codex::fixture`: the
+  in-memory JSONL app server and its checked replies, the controlled and silent-voice peers, the tool host, catalog
+  and budget, and a setup-trace seam) and the reply's mouth fixtures (`ReplyAudio::{try_mouth_fixture,
+  try_push_pcm, try_handoff}`). It only adds items, and each returns an error instead of panicking; the bridge's
+  tests unwrap them through shims under the old names (`bridge_voice::codex_tests`, `reply_fixture`). The items
+  `echo-bridge` uses are `pub` instead of `pub(crate)`.
 
 ## Packages covered
 
 - `echo-bridge`
+- `echo-bridge-codex`
 - `echo-bridge-core`
 - `echo-bridge-endpoint`
 - `echo-bridge-host`

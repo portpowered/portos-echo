@@ -7,7 +7,7 @@ on:
       - 'crates/echo-bridge-wake/src/bridge_camera/**'
       - 'crates/echo-bridge-endpoint/src/bridge_endpoint/voice.rs'
       - 'crates/echo-bridge-endpoint/src/bridge_endpoint/remote_start.rs'
-      - 'crates/echo-bridge/src/bridge_codex/call_text/**'
+      - 'crates/echo-bridge-codex/src/bridge_codex/call_text/**'
       - 'crates/echo-bridge-world/src/bridge_world/session.rs'
       - 'crates/echo-bridge-world/src/bridge_trace.rs'
       # The session model, the session and timers reducers and the cron service come from

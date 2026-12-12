@@ -304,7 +304,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     }
 }
 
-pub(crate) fn rpc_error(error: RpcError) -> Error {
+#[must_use]
+pub fn rpc_error(error: RpcError) -> Error {
     match error {
         RpcError::Deadline => Error::Deadline,
         RpcError::Malformed => Error::Decode,

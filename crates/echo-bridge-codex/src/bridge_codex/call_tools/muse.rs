@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::{sync::oneshot, time::Instant};
 
-pub(crate) struct MuseTool {
+pub struct MuseTool {
     backend: Arc<dyn MuseBackend>,
     trace: Trace,
     run: Option<Run>,
@@ -25,7 +25,8 @@ struct Run {
 
 impl MuseTool {
     /// `backend` is the bridge's Muse link (`bridge_muse::Muse`).
-    pub(crate) fn new(backend: Arc<dyn MuseBackend>, trace: Trace, access: Option<Access>) -> Self {
+    #[must_use]
+    pub fn new(backend: Arc<dyn MuseBackend>, trace: Trace, access: Option<Access>) -> Self {
         Self {
             backend,
             trace,
@@ -133,7 +134,7 @@ pub(super) async fn invoke<B: MuseBackend + ?Sized>(
 
 /// The Muse service a tool call hands its task to (ADR 0056): the in-process Muse link in the bridge, or any other
 /// `AgentBackend`, such as a test's held backend.
-pub(crate) trait MuseBackend: Send + Sync {
+pub trait MuseBackend: Send + Sync {
     /// Run one admitted task to the tool's answer.
     fn execute_task<'a>(
         &'a self,

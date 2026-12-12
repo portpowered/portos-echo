@@ -13,7 +13,7 @@
 //! output from the tool; nothing here ends the call.
 use super::Realtime;
 use crate::bridge_codex::MediaCall;
-pub(crate) use crate::bridge_wake::ClientTool;
+pub use crate::bridge_wake::ClientTool;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::{
@@ -48,7 +48,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Medi
     /// Offer a realtime (v2) call these tools of the voice's own; a GPT-Live
     /// (v3) start offers none.
     #[must_use]
-    pub(crate) fn with_client_tools(mut self, tools: Vec<ClientTool>) -> Self {
+    pub fn with_client_tools(mut self, tools: Vec<ClientTool>) -> Self {
         self.call.client.tools = tools;
         self
     }

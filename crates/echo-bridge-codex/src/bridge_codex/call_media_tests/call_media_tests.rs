@@ -1,129 +1,13 @@
 //! T1: joint call owner at controlled memory-only signaling and PCM boundaries.
 use super::super::call_tests::*;
+use super::super::fixture::{Controlled, peer};
 use super::*;
-use echo_media::PeerConfig;
 use serde_json::json;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-use tokio::sync::{mpsc, watch};
+use std::sync::{Arc, atomic::Ordering};
 
-struct State {
-    states: watch::Sender<PeerState>,
-    sent: Mutex<Vec<PcmFrame>>,
-    answers: Mutex<Vec<String>>,
-    offers: AtomicUsize,
-    offer_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
-    offer_error: Mutex<Option<echo_media::Error>>,
-    closes: AtomicUsize,
-    resets: AtomicUsize,
-    reset_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
-    observer: Mutex<Option<echo_media::SetupObserver>>,
-    applied: tokio::sync::Notify,
-    ready: bool,
-    answer_error: Option<echo_media::Error>,
-}
-struct Controlled {
-    state: Arc<State>,
-    audio: mpsc::Receiver<PcmFrame>,
-}
-fn peer(ready: bool, answer_error: Option<echo_media::Error>) -> (Controlled, Arc<State>, mpsc::Sender<PcmFrame>) {
-    let (states, _) = watch::channel(PeerState::New);
-    let state = Arc::new(State {
-        states,
-        sent: Mutex::default(),
-        answers: Mutex::default(),
-        offers: AtomicUsize::new(0),
-        offer_gate: Mutex::default(),
-        offer_error: Mutex::default(),
-        closes: AtomicUsize::new(0),
-        resets: AtomicUsize::new(0),
-        reset_gate: Mutex::default(),
-        observer: Mutex::default(),
-        applied: tokio::sync::Notify::new(),
-        ready,
-        answer_error,
-    });
-    let (tx, audio) = mpsc::channel(4);
-    (
-        Controlled {
-            state: state.clone(),
-            audio,
-        },
-        state,
-        tx,
-    )
-}
 fn trace_rows(path: impl AsRef<std::path::Path>) -> Vec<serde_json::Value> {
     let text = std::fs::read_to_string(path).unwrap();
     text.lines().map(|row| serde_json::from_str(row).unwrap()).collect()
-}
-impl MediaPeer for Controlled {
-    fn create(_: PeerConfig) -> impl std::future::Future<Output = Result<Self, echo_media::Error>> {
-        std::future::ready(Err(echo_media::Error::InvalidConfig))
-    }
-    async fn offer(&self) -> Result<String, echo_media::Error> {
-        self.state.offers.fetch_add(1, Ordering::SeqCst);
-        self.state.states.send_replace(PeerState::Connecting);
-        let gate = self.state.offer_gate.lock().unwrap().clone();
-        if let Some(gate) = gate {
-            gate.notified().await;
-        }
-        if let Some(error) = *self.state.offer_error.lock().unwrap() {
-            return Err(error);
-        }
-        Ok("fixture-offer".into())
-    }
-    fn apply_answer(&self, sdp: &str) -> impl std::future::Future<Output = Result<(), echo_media::Error>> {
-        self.state.answers.lock().unwrap().push(sdp.into());
-        if let Some(error) = self.state.answer_error {
-            return std::future::ready(Err(error));
-        }
-        self.state.applied.notify_one();
-        if self.state.ready {
-            self.state.states.send_replace(PeerState::Connected);
-        }
-        std::future::ready(Ok(()))
-    }
-    fn observe_setup(&self, observer: echo_media::SetupObserver) -> Result<(), echo_media::Error> {
-        let mut stored = self.state.observer.lock().unwrap();
-        if stored.is_some() {
-            return Err(echo_media::Error::State);
-        }
-        *stored = Some(observer);
-        Ok(())
-    }
-    fn states(&self) -> watch::Receiver<PeerState> {
-        self.state.states.subscribe()
-    }
-    fn send(&self, frame: PcmFrame) -> Result<(), echo_media::Error> {
-        if *self.state.states.borrow() != PeerState::Connected {
-            return Err(echo_media::Error::NotConnected);
-        }
-        self.state.sent.lock().unwrap().push(frame);
-        Ok(())
-    }
-    async fn recv(&mut self) -> Result<Option<PcmFrame>, echo_media::Error> {
-        Ok(self.audio.recv().await)
-    }
-    async fn reset_receive(&mut self) -> Result<(), echo_media::Error> {
-        let gate = self.state.reset_gate.lock().unwrap().clone();
-        if let Some(gate) = gate {
-            gate.notified().await;
-        }
-        while self.audio.try_recv().is_ok() {}
-        self.state.resets.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-    fn dropped_frames(&self) -> DropCounts {
-        DropCounts::default()
-    }
-    fn close(&mut self) -> impl std::future::Future<Output = Result<(), echo_media::Error>> {
-        self.state.closes.fetch_add(1, Ordering::SeqCst);
-        self.state.states.send_replace(PeerState::Closed);
-        std::future::ready(Ok(()))
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -158,14 +42,8 @@ async fn media_call_ready_drain_is_nonblocking_ordered_and_distinguishes_eof() {
 #[path = "voice_media_cases.rs"]
 mod voice;
 
-#[path = "voice_session_cases.rs"]
-mod session;
-
 #[path = "voice_tools_cases.rs"]
 mod tools;
-
-#[path = "voice_realtime/arrival_gap.rs"]
-mod arrival_gap;
 
 #[path = "voice_prompt_cases.rs"]
 mod prompts;

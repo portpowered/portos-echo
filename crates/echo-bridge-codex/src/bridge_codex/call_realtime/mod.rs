@@ -272,6 +272,6 @@ impl Realtime {
 mod client;
 mod phase;
 pub(super) use client::Client;
-pub(crate) use client::ClientTool;
+pub use client::ClientTool;
 #[cfg(test)]
 mod tests;

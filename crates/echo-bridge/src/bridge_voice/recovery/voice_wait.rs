@@ -108,6 +108,7 @@ fn error(wait: SessionWait) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reply_fixture::ReplyFixture;
     use echo_core_api::SessionTurnEvent;
     use std::time::Duration;
 

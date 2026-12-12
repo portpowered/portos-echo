@@ -82,8 +82,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             trace.timeout(turn);
         }
     }
-
-    pub(crate) fn trace_tools(
+    pub fn trace_tools(
         &mut self,
         trace: crate::bridge_trace::Trace,
         catalog: &echo_delegation::codex_dispatch::Catalog,
@@ -96,8 +95,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         observer.connector_urls(screen);
         self.call.tool_trace = Some(observer);
     }
-
-    pub(crate) fn trace_setup(&mut self, trace: crate::bridge_trace::Trace) -> Result<(), Error> {
+    /// # Errors
+    /// The peer refused the setup observer.
+    pub fn trace_setup(&mut self, trace: crate::bridge_trace::Trace) -> Result<(), Error> {
         self.peer
             .observe_setup(setup_observer(trace.clone(), self.trace_failed.clone()))
             .map_err(media_error)?;
@@ -358,7 +358,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         result.and_then(|event| diagnostic.map(|()| event))
     }
 
-    pub(crate) fn retire_audio(&mut self) {
+    pub fn retire_audio(&mut self) {
         self.state.send(|call| CallEvent::RetireReceive { call });
     }
 
