@@ -52,20 +52,12 @@ pub(super) fn current_controller() -> Option<Arc<Controller>> {
 pub struct PacerPort(Arc<Controller>);
 
 impl PacerPort {
+    /// Open on the scope's World, or on `standalone` outside one. The caller picks `standalone`, so its own
+    /// `#[cfg(test)]` decides whether component fixtures get the voice fixture's floor: a feature here would also
+    /// reach the caller's integration tests, which run the real World.
     #[must_use]
-    pub fn open(lead_ms: u16, adaptive: bool) -> Self {
-        let world = current_controller().unwrap_or_else(|| {
-            // Standalone component fixtures script their arrivals against the floor.
-            #[cfg(any(test, feature = "fake"))]
-            {
-                Controller::for_voice_fixture()
-            }
-            #[cfg(not(any(test, feature = "fake")))]
-            {
-                Controller::new()
-            }
-        });
-        let port = Self(world);
+    pub fn open(lead_ms: u16, adaptive: bool, standalone: fn() -> Arc<Controller>) -> Self {
+        let port = Self(current_controller().unwrap_or_else(standalone));
         port.send(PacerEvent::RunOpened { lead_ms, adaptive });
         port
     }
