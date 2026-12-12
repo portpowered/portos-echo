@@ -1,11 +1,14 @@
 //! PCM boundaries for the run owner; media owns Opus and the 48 kHz track.
-use crate::{Error, bridge_world::PacerPort};
+use crate::{
+    Error,
+    bridge_world::{Controller, PacerPort},
+};
 use echo_audio::PcmResampler;
 use echo_core_api::{Command, PacerCommand, PacerEvent, ReplyFrame};
 use echo_link::PcmFormat;
 use echo_media::PcmFrame;
 use echo_sub_pacer::{Heard, LipStats, Playout, State};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 const CAPTURE_BYTES: usize = 8192;
@@ -148,30 +151,21 @@ fn reply_converter() -> Result<Converter, Error> {
     Converter::new(crate::bridge_audio::format(16_000), 24_000)
 }
 
-/// The World a reply paces on outside a voice scope. Standalone component fixtures script their arrivals against
-/// the voice fixture's floor; the bridge and its integration tests use a fresh World.
-#[cfg(test)]
-fn standalone_world() -> std::sync::Arc<crate::bridge_world::Controller> {
-    crate::bridge_world::Controller::for_voice_fixture()
-}
-
-#[cfg(not(test))]
-fn standalone_world() -> std::sync::Arc<crate::bridge_world::Controller> {
-    crate::bridge_world::Controller::new()
-}
-
 impl ReplyAudio {
+    /// `standalone` is the World the reply paces on outside a voice scope (`PacerPort::open`): a fresh one
+    /// (`Controller::new`) in the bridge; component fixtures pass the voice fixture's floor.
+    ///
     /// # Errors
     /// Reports PCM converter initialization failure.
-    pub fn new(lead_ms: u16) -> Result<Self, Error> {
+    pub fn new(lead_ms: u16, standalone: fn() -> Arc<Controller>) -> Result<Self, Error> {
         let adaptive = crate::clock_receipt::Context::current().is_none();
-        Self::with_pacing(lead_ms, adaptive)
+        Self::with_pacing(lead_ms, adaptive, standalone)
     }
 
-    fn with_pacing(lead_ms: u16, adaptive: bool) -> Result<Self, Error> {
+    fn with_pacing(lead_ms: u16, adaptive: bool, standalone: fn() -> Arc<Controller>) -> Result<Self, Error> {
         Ok(Self {
             converter: reply_converter()?,
-            port: PacerPort::open(lead_ms, adaptive, standalone_world),
+            port: PacerPort::open(lead_ms, adaptive, standalone),
             scratch: Some(Box::new([0; 960])),
             partial: 0,
             microphone: PacerEvent::MicrophoneFrame(Box::new([0; 320])),
@@ -335,7 +329,7 @@ impl ReplyAudio {
 
     #[cfg(test)]
     pub(crate) fn mouth_fixture() -> Self {
-        Self::with_pacing(u16::MAX, false).unwrap()
+        Self::with_pacing(u16::MAX, false, Controller::for_voice_fixture).unwrap()
     }
 
     #[cfg(test)]

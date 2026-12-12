@@ -20,32 +20,6 @@ pub(super) fn declare_imagegen(params: &mut serde_json::Value, config: Option<&e
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-tokio::task_local! {
-    pub(crate) static TEST_LAUNCHER: Box<
-        dyn Fn(echo_codex::codex_supervisor::SupervisorConfig) -> Result<Supervisor, echo_codex::codex_supervisor::ProcessError>
-            + Send
-            + Sync,
-    >;
-}
-
-/// The generation launch for `HostOptions`: the bridge's own tests start the fake
-/// `TEST_LAUNCHER` scopes; everything else starts the embedded Codex.
-#[cfg_attr(
-    all(test, target_os = "linux"),
-    expect(clippy::unnecessary_wraps, reason = "production builds answer None")
-)]
-pub(crate) fn launch() -> Option<codex_host::Launch> {
-    #[cfg(all(test, target_os = "linux"))]
-    {
-        Some(|config| TEST_LAUNCHER.try_with(|launch| launch(config)).ok())
-    }
-    #[cfg(not(all(test, target_os = "linux")))]
-    {
-        None
-    }
-}
-
 /// Run one authenticated session with exclusive initialized process IO.
 /// The caller owns screen/readiness publication, calls and media cleanup inside
 /// `session`. It must not publish Connected merely because account admission
@@ -56,6 +30,7 @@ pub(crate) fn launch() -> Option<codex_host::Launch> {
 /// and normal completion all await shutdown before releasing the home.
 /// The absolute deadline covers initialization and authentication, not the
 /// admitted session's lifetime. A nominated key is used only in API-key mode.
+/// It starts the embedded Codex; a test's fake starts through `HostOptions::launch`.
 pub async fn with_host<T>(
     config: &CodexConfig,
     mode: LiveMode,
@@ -72,7 +47,7 @@ pub async fn with_host<T>(
             api_key,
             routes: None,
             deadline,
-            launch: launch(),
+            launch: None,
         },
         cancelled,
         session,

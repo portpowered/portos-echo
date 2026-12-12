@@ -8,10 +8,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::Notify;
 
-tokio::task_local! {
-    pub(in crate::bridge_codex) static BACKEND: Arc<HeldMuse>;
-}
-
 #[derive(Default)]
 pub(in crate::bridge_codex) struct HeldMuse {
     pub(in crate::bridge_codex) submissions: Mutex<Vec<Task>>,

@@ -1,6 +1,9 @@
 //! T3 configured startup with typed Codex generations, a paused clock and loopback presentation.
 use super::Clock;
-use crate::{Error, bridge_codex::TEST_LAUNCHER, bridge_voice::Configured};
+use crate::{
+    Error,
+    bridge_voice::{Configured, TEST_LAUNCHER},
+};
 use echo_codex::{
     codex_io::{LocalFuture, LocalTransport},
     codex_supervisor::{HomeMode, LocalGeneration, LocalHome, LocalLauncher, Supervisor, SupervisorConfig},

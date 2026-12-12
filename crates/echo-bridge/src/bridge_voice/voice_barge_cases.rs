@@ -361,7 +361,8 @@ async fn assert_retired_and_replacement(source: &mut Source, port: &mut Port) {
     source.audio(&[456; 320]).unwrap();
     media(done(), port, source, &mut |_| Ok(())).await.unwrap();
     assert!(source.reply.finished());
-    let mut fresh = crate::bridge_codex::ReplyAudio::new(200).unwrap();
+    let mut fresh =
+        crate::bridge_codex::ReplyAudio::new(200, crate::bridge_world::Controller::for_voice_fixture).unwrap();
     fresh.push(&[456; 320]).unwrap();
     fresh.finish().unwrap();
     assert_eq!(

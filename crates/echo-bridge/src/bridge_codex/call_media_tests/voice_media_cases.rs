@@ -436,7 +436,8 @@ async fn ordinary_single_and_tool_replies_preserve_pcm_without_receive_reset() {
                 call.next().await.unwrap().into_parts().0,
                 Some(Event::Transcript { .. })
             ));
-            let mut reply = crate::bridge_codex::ReplyAudio::new(200).unwrap();
+            let mut reply =
+                crate::bridge_codex::ReplyAudio::new(200, crate::bridge_world::Controller::for_voice_fixture).unwrap();
             for _ in 0..10 {
                 tx.send([456; 320]).await.unwrap();
                 let Some(frame) = call.next().await.unwrap().into_parts().1 else {

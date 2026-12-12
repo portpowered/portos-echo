@@ -49,6 +49,9 @@ pub use crate::bridge_wake::admission::{Notice, ServeNotice, SessionNotice, Stat
 pub use voice_admission::{ServeOptions, serve};
 pub use voice_config::Configured;
 pub use voice_entry::execute_process;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use voice_host::TEST_LAUNCHER;
+pub(crate) use voice_host::launch;
 pub use voice_host::{HostOptions, with_device};
 pub use voice_runtime::{RuntimeCompletion, RuntimeOptions, execute, execute_with_settings};
 pub use voice_session::{ConversationOptions, SessionOptions, conversation, open_conversation, tool_conversation};

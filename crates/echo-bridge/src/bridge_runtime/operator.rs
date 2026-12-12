@@ -74,7 +74,7 @@ pub async fn execute_controlled(
         live.mode,
         Some(&live.credential_file),
         None,
-        crate::bridge_codex::launch(),
+        crate::bridge_voice::launch(),
     )?;
     execute_with_supervisor(
         (config, operation),

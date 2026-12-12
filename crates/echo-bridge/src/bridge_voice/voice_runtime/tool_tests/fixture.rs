@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge_codex::TEST_LAUNCHER;
+use crate::bridge_voice::TEST_LAUNCHER;
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, Supervisor, SupervisorConfig};
 use std::future::Future;
 

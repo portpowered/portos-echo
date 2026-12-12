@@ -160,6 +160,7 @@ async fn round_trip() {
             effort: None,
             speed: echo_config::DelegateSpeed::Standard,
             time_zone: None,
+            wake_time: echo_bridge::bridge_time::now,
             web_search: echo_config::WebSearch::default(),
             exec_cwd: None,
             connections: None,
@@ -197,7 +198,7 @@ async fn audio_round_trip<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWr
     }
     assert_eq!(capture.finish().unwrap().len(), 0);
     assert_eq!(capture.tail_samples(), 0);
-    let mut reply = ReplyAudio::new(200).unwrap();
+    let mut reply = ReplyAudio::new(200, echo_bridge_world::bridge_world::Controller::new).unwrap();
     let mut samples = Vec::new();
     while samples.len() < 3 * 320 {
         match call.next().await.unwrap().into_parts() {

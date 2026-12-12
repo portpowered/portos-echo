@@ -1,11 +1,7 @@
 //! T1: the app-server reply and next dispatch do not wait for expired work.
 use super::*;
 use crate::{
-    bridge_codex::{
-        MuseTool, SessionWiring, VoicePort,
-        call_tools::{HeldMuse, MUSE_BACKEND},
-    },
-    bridge_muse::Muse,
+    bridge_codex::{MuseTool, SessionWiring, VoicePort, call_tools::HeldMuse},
     bridge_trace::Trace,
     bridge_world::Controller,
 };
@@ -23,13 +19,11 @@ async fn cancelled_tool_call_is_answered_once_after_grace_with_no_settle() {
     for mouth_wake in [false, true] {
         cancelled_tool_call_grace(mouth_wake, None).await;
     }
-    let muse = Arc::new(HeldMuse::default());
-    MUSE_BACKEND
-        .scope(muse.clone(), cancelled_tool_call_grace(false, Some(&muse)))
-        .await;
+    cancelled_tool_call_grace(false, Some(Arc::new(HeldMuse::default()))).await;
 }
 
-async fn cancelled_tool_call_grace(mouth_wake: bool, muse: Option<&HeldMuse>) {
+async fn cancelled_tool_call_grace(mouth_wake: bool, held: Option<Arc<HeldMuse>>) {
+    let muse = held.as_deref();
     let (mut io, mut server) = fixture();
     let (peer, _, _tx) = peer(true, None);
     let mut call = MediaCall::new(&mut io, peer);
@@ -50,8 +44,8 @@ async fn cancelled_tool_call_grace(mouth_wake: bool, muse: Option<&HeldMuse>) {
     let mouth_world = mouth_wake.then(|| budget.world());
     let mut session = ToolSession::new(&mut call, host, catalog, budget).unwrap();
     let root = tempfile::tempdir().unwrap();
-    if muse.is_some() {
-        session = wire_muse(session, root.path());
+    if let Some(held) = &held {
+        session = wire_muse(session, root.path(), held.clone());
     }
     start_slow_tool(&mut session, &mut server, &state, muse).await;
     turn(&mut server, "turn/completed", "turn-1").await;
@@ -64,10 +58,9 @@ async fn cancelled_tool_call_grace(mouth_wake: bool, muse: Option<&HeldMuse>) {
     closed.unwrap();
 }
 
-fn wire_muse<'p, 'a>(session: Session<'p, 'a>, root: &Path) -> Session<'p, 'a> {
+fn wire_muse<'p, 'a>(session: Session<'p, 'a>, root: &Path, backend: Arc<HeldMuse>) -> Session<'p, 'a> {
     let trace = Trace::open(&root.join("trace"), "api_key").unwrap();
     trace.tool_run(Some("run-1")).unwrap();
-    let backend = Arc::new(Muse::start(root, None, None));
     let mut session = session.wired(SessionWiring {
         requests: mpsc::channel(1).1,
         run: watch::channel(None).0,

@@ -12,9 +12,6 @@ pub use call_audio::{CaptureAudio, ReplyAudio};
 #[cfg(test)]
 use call_events::live_history;
 pub(crate) use call_events::rpc_error;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use call_host::TEST_LAUNCHER;
-pub(crate) use call_host::launch;
 pub use call_host::{with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent, voice_port::VoicePort};
 pub(crate) use call_realtime::ClientTool;
@@ -96,6 +93,8 @@ pub struct Options<'a> {
     pub effort: Option<&'a str>,
     pub speed: echo_config::DelegateSpeed,
     pub time_zone: Option<&'a str>,
+    /// The clock a wake's time context reads: the bridge's `bridge_time::wake_time`, which its tests pin.
+    pub wake_time: fn() -> std::time::SystemTime,
     pub web_search: echo_config::WebSearch,
     /// The exec role's workspace: Codex's shell and file tools run there. `None` keeps them off.
     pub exec_cwd: Option<&'a str>,
@@ -126,7 +125,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     io: &'a mut RpcIo<R, W>,
     phase: Phase,
     thread: Option<String>,
-    time_zone: Option<String>,
+    wake_clock: call_text::WakeClock,
     early: VecDeque<Event>,
     /// Pending interrupt, deadline, and whether a missed ack is tolerated.
     interrupt: Option<(RequestId, Instant, bool)>,
@@ -156,7 +155,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             io,
             phase: Phase::Fresh,
             thread: None,
-            time_zone: None,
+            wake_clock: call_text::WakeClock(None, echo_bridge_core::bridge_time::now),
             early: VecDeque::new(),
             interrupt: None,
             interrupted: None,
@@ -272,7 +271,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
                 .map_err(rpc_error)?;
         }
         self.thread = Some(thread);
-        self.time_zone = options.time_zone.map(str::to_owned);
+        self.wake_clock = call_text::WakeClock(options.time_zone.map(str::to_owned), options.wake_time);
         Ok(())
     }
 

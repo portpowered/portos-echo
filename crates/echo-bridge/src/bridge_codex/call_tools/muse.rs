@@ -1,19 +1,15 @@
 //! Muse authority is bound to a native handoff, turn and live Wyoming run.
 mod muse_work;
-use crate::{
-    Error,
-    bridge_muse::{Access, Muse},
-    bridge_trace::Trace,
-};
+use crate::{Error, bridge_muse::Access, bridge_trace::Trace};
 use echo_agent_api::{AgentBackend, Task};
 use echo_codex::codex_protocol::{ToolContent, ToolResult};
 use echo_contracts::ids::DelegationId;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::{sync::oneshot, time::Instant};
 
 pub(crate) struct MuseTool {
-    backend: Arc<Muse>,
+    backend: Arc<dyn MuseBackend>,
     trace: Trace,
     run: Option<Run>,
     access: Option<Access>,
@@ -28,7 +24,8 @@ struct Run {
 }
 
 impl MuseTool {
-    pub(crate) fn new(backend: Arc<Muse>, trace: Trace, access: Option<Access>) -> Self {
+    /// `backend` is the bridge's Muse link (`bridge_muse::Muse`).
+    pub(crate) fn new(backend: Arc<dyn MuseBackend>, trace: Trace, access: Option<Access>) -> Self {
         Self {
             backend,
             trace,
@@ -76,7 +73,7 @@ impl MuseTool {
         }
     }
 
-    pub(super) fn invocation(&self, turn: &str) -> Option<Invocation<Muse>> {
+    pub(super) fn invocation(&self, turn: &str) -> Option<Invocation<dyn MuseBackend>> {
         if self.access.as_ref().is_some_and(|access| !access.allows()) {
             return None;
         }
@@ -91,7 +88,7 @@ impl MuseTool {
     }
 }
 
-pub(super) struct Invocation<B> {
+pub(super) struct Invocation<B: ?Sized> {
     backend: Arc<B>,
     trace: Trace,
     run: String,
@@ -99,8 +96,8 @@ pub(super) struct Invocation<B> {
     delegation: DelegationId,
 }
 
-pub(super) async fn invoke(
-    invocation: Option<Invocation<impl AgentBackend>>,
+pub(super) async fn invoke<B: MuseBackend + ?Sized>(
+    invocation: Option<Invocation<B>>,
     args: &Value,
     mut stop: oneshot::Receiver<()>,
 ) -> ToolResult {
@@ -131,27 +128,37 @@ pub(super) async fn invoke(
         // Required by the existing Muse wire. The service does not enforce this field.
         max_tool_calls: 8,
     };
-    execute(&*backend, task, &run, trace, stop).await
+    backend.execute_task(task, &run, trace, stop).await
 }
 
-async fn execute(
-    backend: &impl AgentBackend,
-    task: Task,
-    run: &str,
-    trace: Trace,
-    stop: oneshot::Receiver<()>,
-) -> ToolResult {
-    #[cfg(not(test))]
-    let result = muse_work::execute(backend, task, run, trace, stop).await;
-    #[cfg(test)]
-    let result = match tests::BACKEND.try_with(Arc::clone) {
-        Ok(fixture) => muse_work::execute(&*fixture, task, run, trace, stop).await,
-        Err(_) => muse_work::execute(backend, task, run, trace, stop).await,
-    };
-    match result {
-        Ok(Some(result)) => reply(&result.text, result.success()),
-        Ok(None) => reply("tool request cancelled", false),
-        Err(_) => reply(crate::bridge_muse::UNAVAILABLE, false),
+/// The Muse service a tool call hands its task to (ADR 0056): the in-process Muse link in the bridge, or any other
+/// `AgentBackend`, such as a test's held backend.
+pub(crate) trait MuseBackend: Send + Sync {
+    /// Run one admitted task to the tool's answer.
+    fn execute_task<'a>(
+        &'a self,
+        task: Task,
+        run: &'a str,
+        trace: Trace,
+        stop: oneshot::Receiver<()>,
+    ) -> Pin<Box<dyn Future<Output = ToolResult> + 'a>>;
+}
+
+impl<B: AgentBackend + Send + Sync> MuseBackend for B {
+    fn execute_task<'a>(
+        &'a self,
+        task: Task,
+        run: &'a str,
+        trace: Trace,
+        stop: oneshot::Receiver<()>,
+    ) -> Pin<Box<dyn Future<Output = ToolResult> + 'a>> {
+        Box::pin(async move {
+            match muse_work::execute(self, task, run, trace, stop).await {
+                Ok(Some(result)) => reply(&result.text, result.success()),
+                Ok(None) => reply("tool request cancelled", false),
+                Err(_) => reply(crate::bridge_muse::UNAVAILABLE, false),
+            }
+        })
     }
 }
 

@@ -182,6 +182,7 @@ pub(in crate::bridge_voice) fn admission_options() -> ServeOptions<'static> {
             effort: Some("low"),
             speed: echo_config::DelegateSpeed::Standard,
             time_zone: Some("Europe/Berlin"),
+            wake_time: crate::bridge_time::wake_time,
             web_search: echo_config::WebSearch::default(),
             exec_cwd: None,
             connections: None,
