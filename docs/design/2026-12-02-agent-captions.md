@@ -232,7 +232,7 @@ in place, so a lookup touches a few pages of read-only data and nothing is copie
   `Cut` for a barge-in, `End` for the remote end, a new run or the port closing); only `End` clears
   the strip. Any new pacer input variant goes through the same
   review as the A2 pacer variants (ADR 0036).
-- **Screen** ([`bridge_screen.rs`](../../crates/echo-bridge/src/bridge_runtime/bridge_screen.rs)):
+- **Screen** ([`bridge_screen.rs`](../../crates/echo-bridge/src/bridge_screen.rs)):
   `captions(config)` next to `lips(config)`, returning `None` with no screen or with captions off.
   Mute, the call's end and face-hiding states send `Clear`.
 - **Config** (`[screen]`, documented in `docs/configuration.md` and `examples/bridge.example.toml`):

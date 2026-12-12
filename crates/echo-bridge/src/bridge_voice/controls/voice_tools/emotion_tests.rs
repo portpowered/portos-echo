@@ -3,7 +3,7 @@
 //! `show_emotion` and guidance. The face catalog's own tests are in
 //! `echo-bridge-world`.
 use super::{Faces, TOOLS, Tools};
-use crate::{bridge_runtime::bridge_screen::Screen, bridge_trace::Trace};
+use crate::{bridge_screen::Screen, bridge_trace::Trace};
 use echo_agent_api::ToolHost;
 use echo_config::{BridgeConfig, ScreenConfig};
 use serde_json::{Value, json};

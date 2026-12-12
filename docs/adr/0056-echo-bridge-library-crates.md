@@ -161,6 +161,7 @@ How each upward reference is broken:
 | endpoint, A2UI tests → voice: `Art`, `ServeNotice`; → runtime: `bridge_presentation` | Move: the tests read them where they live, in layer 1 (`echo_bridge_world::{faces::Art, bridge_presentation}`) and the admission module (`bridge_wake::admission::ServeNotice`) |
 | endpoint TLS tests → binary tests: `bridge_tls_peer::certificate` | Move: the test certificate goes down to a `fake` item (`bridge_endpoint::fixture::certificate`), which returns an error instead of panicking; the bridge's local HTTPS peer calls it |
 | codex tests → voice: `conversation`, `tool_conversation`, `serve`, the voice retry's timer fixtures | Move: the tests that run the voice owner go up beside it (`bridge_voice::codex_tests`); the signaling, peer and tool fixtures they share with the call's own tests are `fake` items (`bridge_codex::fixture`) that check the wire and return an error instead of panicking, and each crate's tests call them through shims under the old names |
+| voice → runtime: `bridge_screen::{Screen, approval::Approvals}` | Move: the screen server handle (`bridge_screen`) leaves the binary's wiring for its own module, one layer below the voice and above the health listener it reads. The voice and the operator's command-line sign-in reference it downward; `bridge_runtime` still re-exports `VoiceScreen` |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 

@@ -8,7 +8,7 @@ use super::super::{
 };
 use crate::{
     bridge_notes::Local,
-    bridge_runtime::bridge_screen::Screen,
+    bridge_screen::Screen,
     bridge_trace::{ToolTrace, Trace},
     bridge_wake::upload,
     media::MediaFiles,

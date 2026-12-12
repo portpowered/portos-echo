@@ -113,10 +113,7 @@ fn sender_failure_leaves_the_oldest_unsent_frame_and_propagates_the_error() {
 #[tokio::test(start_paused = true)]
 async fn acknowledgement_playout_returns_directly_to_screen_thinking() {
     use super::super::{ServeNotice, SessionNotice, voice_listen::playout_notice, voice_view::View};
-    use crate::{
-        bridge_health::Health, bridge_presentation::Presentation, bridge_runtime::bridge_screen::Screen,
-        bridge_trace::Trace,
-    };
+    use crate::{bridge_health::Health, bridge_presentation::Presentation, bridge_screen::Screen, bridge_trace::Trace};
     use echo_screen_contract::UiState;
 
     for queued_audio in [false, true] {
@@ -225,7 +222,7 @@ async fn settled_reply_with_a_first_audio_sample_records_one_timing_row() {
     let path = directory.path().join("trace");
     let mut trace = crate::bridge_trace::Trace::open(&path, "chatgpt").unwrap();
     let health = crate::bridge_health::Health::offline();
-    let screen = crate::bridge_runtime::bridge_screen::Screen::bind(None).await.unwrap();
+    let screen = crate::bridge_screen::Screen::bind(None).await.unwrap();
     let mut view = View::new(&screen, &health, &mut trace);
     view.observe(ServeNotice::Listening).unwrap();
     let mut stats = Stats::default();

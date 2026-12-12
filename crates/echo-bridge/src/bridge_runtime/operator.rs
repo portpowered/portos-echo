@@ -7,7 +7,7 @@ use crate::{
         Prepared,
         codex_host::{self, ACCOUNT_TIMEOUT, account_error},
     },
-    bridge_runtime::bridge_screen::Screen,
+    bridge_screen::Screen,
 };
 use echo_config::LiveMode;
 use echo_screen_contract::UiState;

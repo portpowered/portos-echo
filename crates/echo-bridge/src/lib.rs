@@ -5,6 +5,8 @@ compile_error!("echo-bridge requires its codex-embed feature");
 pub use echo_bridge_codex::bridge_codex;
 pub use echo_bridge_core::bridge_audio;
 pub mod bridge_health;
+// The screen server handle the voice and the binary's wiring share.
+mod bridge_screen;
 use echo_bridge_core::bridge_private;
 pub use echo_bridge_host::{bridge_input, bridge_operator, bridge_settings};
 pub use echo_bridge_state::{bridge_mcp, bridge_muse};
