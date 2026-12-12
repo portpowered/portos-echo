@@ -281,6 +281,28 @@ function more(node: HTMLElement, view: HTMLElement): void {
 const watched = new WeakSet<HTMLElement>();
 const gear = () => measure(document.querySelector(".corner-control"));
 
+/**
+ * Calls `arrange` when the window resizes and when a pack's stage mounts in
+ * `host`, the first after a reload or a new pack's: a surface the bridge
+ * replayed before the stage was up had no side slot, and has one now.
+ * Returns what stops both.
+ */
+export function rearrange(host: HTMLElement, arrange: () => void): () => void {
+    const staged = (record: MutationRecord) =>
+        [...record.addedNodes].some(
+            (node) => node instanceof Element && node.matches(".pack-stage"),
+        );
+    const stage = new MutationObserver((records) => {
+        if (records.some(staged)) arrange();
+    });
+    stage.observe(host, { childList: true });
+    window.addEventListener("resize", arrange);
+    return () => {
+        stage.disconnect();
+        window.removeEventListener("resize", arrange);
+    };
+}
+
 /** Lays out the open surface over the page's presentation `host`; `captions`
  *  says whether the captions strip is on, so the side slot keeps its band. */
 export function placer(host: HTMLElement, captions: () => boolean) {

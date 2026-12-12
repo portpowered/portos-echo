@@ -25,6 +25,7 @@ import {
     asked,
     measure,
     placer,
+    rearrange,
     theme,
     unlay,
     type Placed,
@@ -476,8 +477,7 @@ export function mountA2ui(
     }
     stream.addEventListener(EVENT, received as EventListener);
     stream.addEventListener("open", reopened);
-    const resized = () => arrange();
-    window.addEventListener("resize", resized);
+    const unwatch = rearrange(host, () => arrange());
     return {
         update(next: UiState): void {
             if (next.state !== state) media(next.state, state);
@@ -491,7 +491,7 @@ export function mountA2ui(
             disposed = true;
             stream.removeEventListener(EVENT, received as EventListener);
             stream.removeEventListener("open", reopened);
-            window.removeEventListener("resize", resized);
+            unwatch();
             created.unsubscribe();
             deleted.unsubscribe();
             processor.dispose();
