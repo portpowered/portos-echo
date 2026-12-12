@@ -181,7 +181,12 @@ async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     tokio::time::resume();
     notification(server, "turn/completed", ids).await;
-    let start = read(server).await;
+    // A call that fails closes its IO: leave its result to the client.
+    let mut line = String::new();
+    if tokio::io::AsyncBufReadExt::read_line(server, &mut line).await.unwrap() == 0 {
+        return std::future::pending().await;
+    }
+    let start: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(start["method"], "thread/realtime/start");
     let now = || tokio::time::Instant::now().into_std();
     let mut fake = echo_live::LivePeer::bind(([127, 0, 0, 1], 0).into(), now())
