@@ -82,8 +82,8 @@ orders the first microphone observation before delegation without sorting or
 filtering the trace. Golden changes require a separately observed run and
 review of each semantic difference.
 
-`cargo build -p echo-bridge --bin echo-lab-sim-bridge --locked` builds the
-test-purpose Wyoming bridge (an echo-bridge fixture binary, beside `echo-lab`).
+`cargo build -p echo-bridge-world --bin echo-lab-sim-bridge --locked` builds the
+test-purpose Wyoming bridge (an echo-bridge-world fixture binary, beside `echo-lab`).
 It has no model or tool execution. Supply
 `ECHO_LAB_WYOMING_ADDR=127.0.0.1:<port>` and an absolute native
 `ECHO_LAB_TRACE_PATH` naming a fresh JSONL file. Addresses are numeric IPv4
@@ -491,8 +491,8 @@ M4 remains not runnable until the W2 assembled bridge and agent integration.
 
 ## Sim runner
 
-Build once with `make hassmic-host` and `cargo build -p echo-lab -p echo-bridge --bins --locked`;
-echo-bridge owns the `echo-lab-sim-bridge` and `echo-lab-sim-script` fixtures.
+Build once with `make hassmic-host` and `cargo build -p echo-lab -p echo-bridge -p echo-bridge-world --bins --locked`;
+echo-bridge-world owns the `echo-lab-sim-bridge` and `echo-lab-sim-script` fixtures.
 The host requires the development packages documented by
 `scripts/hassmic-host.sh`; see [Linux hosts](../../docs/README.md#linux-hosts).
 The runner never builds binaries, installs packages or accesses hardware.
@@ -645,7 +645,7 @@ sorted order, starting at the Kth, so partitions 1/N to N/N run each scenario on
 binary's ignored T3 cases in one nextest run. Discovery prints pass/fail/not-runnable
 outcomes and `executed`, `passed`, `failed`, `not_runnable` totals. A runnable
 failure or zero executed scenarios returns 1; M4 is never counted as passed.
-The test-only `echo-lab-sim-script` binary (an echo-bridge fixture) consumes explicit synthetic scripts
+The test-only `echo-lab-sim-script` binary (an echo-bridge-world fixture) consumes explicit synthetic scripts
 at the child-process boundary; it is never the W1 acceptance bridge.
 
 M1 uses the production bridge by default:

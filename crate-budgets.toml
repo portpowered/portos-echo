@@ -13,7 +13,6 @@ tests = 20000
 # delta and the reason in its PR body (ADR 0055).
 [ratchet.echo-bridge]
 src = 51003
-tests = 20192
 
 # Seconds of unit tests per crate in test-unit-rust, summed over its tests from nextest's JUnit report;
 # `cargo xtask test-budget` checks them after the run. Each cap is about twice the slowest of four main

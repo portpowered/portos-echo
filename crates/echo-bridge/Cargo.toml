@@ -92,20 +92,8 @@ echo-live = { version = "0.1.0", path = "../echo-live", features = ["fake"] }
 echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
 tokio = { version = "1", features = ["test-util", "process"] }
 
-# The bridge is the only shipped binary. These fixtures drive the bridge's private World witness
-# (HelperWorld) for echo-lab's sim driver and T3 tests; echo-lab finds them beside its own binary.
-# build-echo builds only the echo-bridge binary for the Echo.
+# The bridge is the only shipped binary. echo-bridge-world owns the lab fixtures that drive its World
+# witness (echo-lab-sim-bridge, echo-lab-sim-script). build-echo builds only this binary for the Echo.
 [[bin]]
 name = "echo-bridge"
 path = "src/main.rs"
-
-[[bin]]
-name = "echo-lab-sim-bridge"
-path = "tests/fixtures/lab_sim_bridge/main.rs"
-bench = false
-
-[[bin]]
-name = "echo-lab-sim-script"
-path = "tests/fixtures/lab_sim_script.rs"
-test = false
-bench = false

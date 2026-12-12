@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2026, december, 12
 status: accepted
 ---
 
@@ -65,7 +65,7 @@ Measured on main `7f8e4303`, reading `crate::`, `super::` and `self::` paths and
   - Code that passes `env!("CARGO_MANIFEST_DIR")` or `include_str!`s a Python helper keeps the path it had: the
     helper moves with its code, or the path still names `crates/echo-lab`. Example: the wake clip hands the lab's
     manifest directory to `wake_clip.py`. The Makefile's Python test directories (`sim/host_tests`,
-    `device/clip_tests`) and `echo-bridge`'s `lab_sim_script.rs`, which names `sim/host_tests/owner.py`, follow
+    `device/clip_tests`) and `echo-bridge-world`'s `lab_sim_script.rs`, which names `sim/host_tests/owner.py`, follow
     the files.
   - The sim's T3 tests are `#[ignore]`d and run in `make test-sim-host` through `--bin echo-lab`, and in
     `targeted.yml` through `-p echo-lab --bin echo-lab`. A pull request that moves one adds the new crate's lib

@@ -43,3 +43,16 @@ tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "
 
 [dev-dependencies]
 tempfile = "3"
+
+# Test-purpose fixtures that drive the World witness (HelperWorld) for echo-lab's sim driver and T3
+# tests; echo-lab finds them beside its own binary. They never ship: build-echo builds only echo-bridge.
+[[bin]]
+name = "echo-lab-sim-bridge"
+path = "tests/fixtures/lab_sim_bridge/main.rs"
+bench = false
+
+[[bin]]
+name = "echo-lab-sim-script"
+path = "tests/fixtures/lab_sim_script.rs"
+test = false
+bench = false

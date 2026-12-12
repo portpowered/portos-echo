@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use echo_bridge::world_witness::HelperWorld;
+use echo_bridge_world::bridge_world::witness::HelperWorld;
 
 pub(super) struct Trace<'a> {
     file: File,

@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use echo_bridge::world_witness::HelperWorld;
+use echo_bridge_world::bridge_world::witness::HelperWorld;
 use echo_wyoming::WyomingClient;
 use serde_json::{Value, json};
 

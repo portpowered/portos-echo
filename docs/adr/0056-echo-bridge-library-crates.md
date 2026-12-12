@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2026, december, 12
 status: accepted
 ---
 
@@ -173,6 +173,10 @@ A pull request that finds an edge this table misses follows the same order of pr
   the clock receipt's voice-test seam and drawn emote art. Tests that need a layer above stay in `echo-bridge`:
   the reply playout and lip sync tests (they use the call's `ReplyAudio`) and the face tests that go through
   the voice tools or a served screen.
+- `echo-bridge-world` owns the lab's fixture binaries, `echo-lab-sim-bridge` and `echo-lab-sim-script`, and their
+  T3 witness (`sim_bridge_cli`): they drive only the World witness (`bridge_world::witness::HelperWorld`). They
+  never ship; `build-echo` builds only the `echo-bridge` binary. The move took `echo-bridge`'s `tests` from 20,192
+  to 19,305 lines, within ADR 0055's cap, so its `tests` ratchet entry is gone.
 - `echo-bridge-state`'s `fake` feature gives `echo-bridge`'s tests the grant owner's test constructor
   (`Runtime::open`), its auth client for approving a mock link and the paused-clock driver (`bridge_mcp::drive`).
   The bridge's MCP trust tests and their local HTTPS peer stay in `echo-bridge`: they go through the voice tools.
