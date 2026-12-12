@@ -21,11 +21,17 @@ use std::{
 };
 use tokio::{sync::watch, time::Instant};
 
+/// A tick's listen window lapses this long before the next tick fires, so its
+/// device run ends before that tick's reply opens playback: `hassmic-end`
+/// would abort the reply, and the run is held until it settles.
+const LAPSE_LEAD: Duration = Duration::from_millis(500);
+
 pub(super) struct Loop {
     session: SessionHandle,
     token: Arc<()>,
     run_id: Option<String>,
     pub(super) cap: Instant,
+    period: Duration,
     remote_end: Option<RemoteEnd>,
     condition: Option<Condition>,
     final_tick: Option<FinalTick>,
@@ -137,6 +143,7 @@ impl Timers {
                 token: token.clone(),
                 run_id: self.0.trace.current_run().ok().flatten(),
                 cap: instant + span,
+                period: Duration::from_secs(args.every_seconds),
                 remote_end,
                 condition,
                 final_tick: None,
@@ -207,7 +214,7 @@ impl Timers {
                 } else if due.loop_id.is_none() {
                     deliveries.push(claim);
                 } else if let Some(entry) = schedule.loops.get_mut(&due.id) {
-                    self.post_tick(entry, voice, due, StopReason::Cap);
+                    self.post_tick(entry, voice, due, StopReason::Cap, wall);
                 }
             }
             self.retire_loops(schedule, now);
@@ -219,7 +226,7 @@ impl Timers {
         deliveries
     }
 
-    fn post_tick(&self, entry: &mut Loop, voice: &Voice, due: &mut Due, reason: StopReason) {
+    fn post_tick(&self, entry: &mut Loop, voice: &Voice, due: &mut Due, reason: StopReason, wall: Timestamp) {
         if self.world().loop_session(&entry.token) != Some(entry.session) {
             return;
         }
@@ -249,9 +256,14 @@ impl Timers {
         if entry.condition_fired() {
             entry.capture = None;
         }
+        // A tick's listen window ends before the next tick, timed from this
+        // tick's schedule, not from a late poll: past it the next tick's reply
+        // plays and the device microphone hears nobody.
         if !last {
+            let next = (due.at + entry.period).duration_since(wall);
+            let next = Duration::try_from(next).unwrap_or_default().saturating_sub(LAPSE_LEAD);
             pending.capture = entry.capture.as_ref().map(|lifetime| LoopCapture {
-                cap: entry.cap,
+                cap: entry.cap.min(Instant::now() + next),
                 lifetime: lifetime.subscribe(),
             });
         }
@@ -335,7 +347,7 @@ impl Timers {
             && let Some(mut due) = schedule.cron.finish_loop(id, wall)
         {
             due.params = super::super::text::wake_params(due.params, Some(facts));
-            self.post_tick(entry, voice, &mut due, StopReason::Condition);
+            self.post_tick(entry, voice, &mut due, StopReason::Condition, wall);
         }
     }
 

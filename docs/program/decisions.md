@@ -700,6 +700,9 @@ settles, since `hassmic-end` aborts a playing duplex reply (dev.63 left it open 
 refused every later request). `mic.completed.uncaptured_chunks` counts unmuted device
 chunks no run took. A request while some other device run is open is not sent; the loop
 traces `mic.loop_skipped` with reason `open`, and `device` only for a device that did not answer.
+A loop tick's listen window also ends 500 ms before the next tick's scheduled fire (owner, 2026-12-12): past it
+the next tick's reply plays, nobody is heard, and the run's end waits for that reply (dev.66:
+324 unheard chunks with an 18 s window and 20 s ticks).
 
 The coordinator's A2 boot answer (2026-12-02) picks fix (a): init execs `/system/bin/sh -c
 "exec /data/local/echo/bin/boot ..."` under `seclabel u:r:su:s0`, because /data is nosuid and
