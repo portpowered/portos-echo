@@ -150,6 +150,12 @@ if it does not answer; without `remote_mic` it returns `NOT_SUPPORTED`. A text s
 requests follow-up tries capture after its first reply has played. An explicit remote end cancels
 delegated work and closes playback and capture.
 
+`remote_mic` gates only a Port OS caller's own `listen: true` start. The listen window after each
+tick of a loop armed in this session does not need it: the user armed that loop, or the timer it
+rings for, by voice on this Echo, so the bridge opens device capture through the in-tree hassmic
+`hassmic-start-run` request and traces `mic.opened` with `by: loop`. A wake word spoken during a
+Live run with a loop armed opens capture the same way.
+
 The bridge reports full state on every gateway connection, after it finds its route, and at least
 every ten minutes while connected. It posts no state report while the gateway is disconnected:
 Port OS marks the device `DISCONNECTED` 30 s after its socket is gone and `CONNECTED` when it

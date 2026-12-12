@@ -676,8 +676,11 @@ The coordinator's remote-mic answer authorizes a UUID in `hassmic-start-run.data
 and the same optional field in `run-pipeline.data`. Only a live matching reservation accepts
 the response. An untagged pipeline is a local wake. Drop and trace unmatched or expired IDs.
 The operator base switch `portos_endpoint.remote_mic` defaults to false. When false,
-a no-text start returns `NOT_READY` within the immediate reply bound. Native peer support
-belongs to EXT-HASSMIC.
+a no-text start returns `NOT_READY` within the immediate reply bound. EXT-HASSMIC is done
+in-tree: the embedded hassmic answers `hassmic-start-run {requestId}` with a follow-up pipeline
+run that echoes the id, refused while muted, with no client or while a run is busy. A loop
+armed in this session listens after its ticks without `remote_mic`; only a Port OS caller's own
+`listen: true` start still needs the switch.
 
 The coordinator's A2 boot answer (2026-12-02) picks fix (a): init execs `/system/bin/sh -c
 "exec /data/local/echo/bin/boot ..."` under `seclabel u:r:su:s0`, because /data is nosuid and

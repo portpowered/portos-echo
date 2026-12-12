@@ -76,6 +76,15 @@ impl Satellite for Fake {
         self.record(Observation::Core("Continue".into()));
         false
     }
+    /// The core's refusal stands in as mute; a run it starts calls the
+    /// start hook before returning, as `pipeline_start` does.
+    fn start_run(&self) -> bool {
+        self.record(Observation::Core("StartRun".into()));
+        if !self.muted {
+            start(self);
+        }
+        !self.muted
+    }
     fn muted(&self) -> bool {
         self.muted
     }
@@ -186,6 +195,46 @@ fn capture_info_and_pong_keep_the_fixed_wire_values() {
             b""
         ),]
     );
+}
+
+/// T1: the client's own run listens at once and its `run-pipeline` carries
+/// the id back; a refused or malformed request starts nothing and leaves no
+/// id for the next wake word's run.
+#[test]
+fn a_client_run_echoes_its_request_id_once() {
+    let core = Fake::default();
+    core.accept(c"hassmic-start-run", c"{\"requestId\":\"run-7\"}", &[]);
+    start(&core);
+    assert_eq!(
+        core.observations.take(),
+        [
+            Observation::Core("StartRun".into()),
+            frame(
+                b"run-pipeline",
+                br#"{"start_stage":"asr","end_stage":"tts","restart_on_end":false,"requestId":"run-7"}"#,
+                b""
+            ),
+            frame(
+                b"run-pipeline",
+                br#"{"start_stage":"asr","end_stage":"tts","restart_on_end":false,"wake_word_name":"computer_en-US"}"#,
+                b""
+            ),
+        ]
+    );
+    let muted = Fake {
+        muted: true,
+        ..Fake::default()
+    };
+    muted.accept(c"hassmic-start-run", c"{\"requestId\":\"run-8\"}", &[]);
+    muted.accept(c"hassmic-start-run", c"{\"requestId\":\"a\\\"b\"}", &[]);
+    muted.accept(c"hassmic-start-run", c"{}", &[]);
+    assert_eq!(muted.observations.take(), [Observation::Core("StartRun".into())]);
+    let legacy = Fake {
+        duplex: false,
+        ..Fake::default()
+    };
+    legacy.accept(c"hassmic-start-run", c"{\"requestId\":\"run-9\"}", &[]);
+    assert_eq!(legacy.observations.take(), []);
 }
 
 #[test]

@@ -29,6 +29,7 @@ pub(super) async fn deliver(
         Ok(WakeReply::None) => Ok(false),
         Ok(WakeReply::Prompt(capture)) => {
             source.resume_reply(false)?;
+            source.loop_owner.clone_from(&capture);
             source.loop_reply = capture;
             Ok(true)
         }

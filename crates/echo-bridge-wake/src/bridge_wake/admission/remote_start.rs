@@ -129,7 +129,6 @@ impl Start {
             label,
             followup: AtomicBool::new(typed && remote_mic && self.payload.listen),
             loop_listen: None,
-            remote_mic,
             text: typed,
         }
     }
@@ -144,7 +143,6 @@ pub struct Run {
     label: &'static str,
     followup: AtomicBool,
     loop_listen: Option<Duration>,
-    remote_mic: bool,
     text: bool,
 }
 
@@ -158,11 +156,13 @@ pub struct TextTurn {
 tokio::task_local! { static INITIAL: Run; }
 
 impl Run {
+    /// The window after each tick of a loop armed in this session, whatever
+    /// started it: the user armed that loop (or the timer it rings for) in
+    /// their own session. `remote_mic` gates only a Port OS caller's own
+    /// `listen: true` start (`admit`, `prepare_capture`).
     #[must_use]
     pub fn with_loop_listen(mut self, configured: Option<Duration>) -> Self {
-        if self.text && self.remote_mic {
-            self.loop_listen = configured;
-        }
+        self.loop_listen = configured;
         self
     }
 
@@ -205,7 +205,6 @@ pub fn text_fixture() -> Run {
         label: "requested",
         followup: AtomicBool::new(false),
         loop_listen: None,
-        remote_mic: true,
         text: true,
     }
 }

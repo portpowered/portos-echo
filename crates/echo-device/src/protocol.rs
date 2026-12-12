@@ -2,6 +2,7 @@
 
 use echo_device_sys::{Action, Core, Event, Protocol, VERSION};
 use std::{
+    cell::RefCell,
     ffi::CStr,
     io::{self, Write},
     sync::atomic::{AtomicI64, AtomicU32, Ordering},
@@ -13,6 +14,12 @@ use std::{
 mod tests;
 
 pub(super) static WYOMING: Wyoming = Wyoming { behind: Behind::new() };
+
+thread_local! {
+    /// The client's id for the run `hassmic-start-run` is starting: the core
+    /// calls the start hook on this thread before the request returns.
+    static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 pub(super) struct Wyoming {
     behind: Behind,
@@ -71,6 +78,7 @@ trait Satellite {
     fn wake_word(&self) -> Vec<u8>;
     fn listening(&self) -> bool;
     fn continue_reply(&self) -> bool;
+    fn start_run(&self) -> bool;
     fn muted(&self) -> bool;
     fn volume(&self) -> i32;
     fn output_muted(&self) -> bool;
@@ -109,6 +117,9 @@ impl Satellite for Core {
     }
     fn continue_reply(&self) -> bool {
         self.continue_reply()
+    }
+    fn start_run(&self) -> bool {
+        self.start_run()
     }
     fn muted(&self) -> bool {
         self.muted()
@@ -159,6 +170,7 @@ fn handle(core: &impl Satellite, event: &Event<'_>) {
         b"hassmic-set-asp-volume" => set_asp_volume(core, event),
         b"hassmic-flush" => core.apply(Action::Flush),
         b"hassmic-end" => core.apply(Action::End),
+        b"hassmic-start-run" => start_run(core, event),
         b"error" => server_error(core, event),
         _ => {}
     }
@@ -174,6 +186,28 @@ fn run_satellite(core: &impl Satellite, event: &Event<'_>) {
     }
     log(b"satellite: running", b"");
     core.apply(Action::Link(true, true));
+}
+
+/// The client's own run (`{"requestId": id}`): it listens at once, and its
+/// `run-pipeline` carries the id back. Only under -D, as the core refuses one
+/// while muted, unlinked or with a run already open.
+fn start_run(core: &impl Satellite, event: &Event<'_>) {
+    let mut buffer = [0; 80];
+    let id = event.text(c"requestId", true, &mut buffer).to_bytes();
+    let valid = (1..=64).contains(&id.len())
+        && id
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':'));
+    if !valid || !core.duplex() {
+        log(b"hassmic-start-run: no -D or no valid requestId, ignored", b"");
+        return;
+    }
+    REQUEST.with_borrow_mut(|request| request.extend_from_slice(id));
+    let started = core.start_run();
+    REQUEST.with_borrow_mut(Vec::clear);
+    if !started {
+        log(b"hassmic-start-run: muted, unlinked or a run is open, refused", b"");
+    }
 }
 
 fn words(core: &impl Satellite, transcript: Option<&Event<'_>>) {
@@ -244,12 +278,21 @@ fn server_error(core: &impl Satellite, event: &Event<'_>) {
 
 fn start(core: &impl Satellite) {
     let mut data = Data::<256>::new();
-    let stage = if core.local_wake() { "asr" } else { "wake" };
+    let request = REQUEST.with_borrow(Clone::clone);
+    let stage = if core.local_wake() || !request.is_empty() {
+        "asr"
+    } else {
+        "wake"
+    };
     let _ = write!(
         data,
         r#"{{"start_stage":"{stage}","end_stage":"tts","restart_on_end":false"#
     );
-    if core.local_wake() {
+    if !request.is_empty() {
+        let _ = data.write_all(br#","requestId":""#);
+        let _ = data.write_all(&request);
+        let _ = data.write_all(b"\"");
+    } else if core.local_wake() {
         let _ = data.write_all(br#","wake_word_name":"#);
         wake_word(core, &mut data);
     }

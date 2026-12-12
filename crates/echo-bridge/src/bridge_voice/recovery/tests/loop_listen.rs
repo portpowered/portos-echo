@@ -359,6 +359,8 @@ fn speak(mic: &mpsc::Sender<MicFrame>) {
 
 #[path = "loop_listen/reservation.rs"]
 mod reservation;
+#[path = "loop_listen/wake_word.rs"]
+mod wake_word;
 #[path = "loop_listen/wyoming.rs"]
 mod wyoming;
 
@@ -404,7 +406,9 @@ async fn admit_text(origin: WakeOrigin, listen: bool) -> Run {
         &Options {
             silent: || Mic::idle(""),
             buffered: |run, _| run,
-            remote_mic: true,
+            // As on the Echo, off unless the start itself listens: a loop
+            // armed in the session listens after its ticks either way.
+            remote_mic: listen,
         },
         (&mut false, &mut Gate::new(None)),
         &mut |_| Ok(()),

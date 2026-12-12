@@ -189,4 +189,15 @@ const char *echo_hassmic_wake_word(void)
     return index >= 0 && index < count ? list[index].id : "alexa";
 }
 void echo_hassmic_shutdown(int fd) { shutdown(fd, SHUT_RDWR); }
+/* -D: the client's own run (hassmic-start-run), listening at once with no wake word, as a follow-up question's.
+ * Not while muted, unlinked or not running, or while a run is already open.  1: started */
+int echo_hassmic_start_run(void)
+{
+    if (!core_duplex || !connected || !satellite_running || core_muted() || atomic_load(&streaming) || state != IDLE)
+        return 0;
+    follow_up = 1;
+    pipeline_start(0);
+    follow_up = 0;
+    return 1;
+}
 "#;

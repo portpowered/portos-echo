@@ -91,6 +91,31 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     Ok(!for_loop)
 }
 
+/// A wake word in a Port OS or timer run, which the device sends as a fresh
+/// run (`run-pipeline` without a request id): it opens capture for one loop
+/// window when the run's loop is armed and nothing is captured now. Otherwise
+/// the run drops it, as before.
+pub(in crate::bridge_voice) fn wake_word<R: MicrophoneRun>(
+    source: &mut Source,
+    microphone: &mut Option<R>,
+    run: R,
+    observe: &mut impl FnMut(Notice) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let window = crate::bridge_endpoint::remote_start::loop_listen();
+    let owner = source
+        .loop_owner
+        .clone()
+        .filter(|owner| loop_capture_allowed(source, owner));
+    let (Some(owner), Some(window), true) = (owner, window, source.controller.microphone_finished()) else {
+        return Ok(());
+    };
+    source.count_capture(microphone.replace(run));
+    super::super::earcon::reset_capture();
+    source.controller.microphone_started();
+    source.loop_capture = Some((owner.clone(), (Instant::now() + window).min(owner.cap)));
+    observe(Notice::LoopMicOpened)
+}
+
 fn loop_capture_allowed(source: &Source, owner: &LoopCapture) -> bool {
     owner.active() && !source.muted && !source.controller.ending() && !crate::bridge_endpoint::voice::close_requested()
 }
