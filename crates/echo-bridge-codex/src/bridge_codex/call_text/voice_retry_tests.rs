@@ -92,7 +92,7 @@ fn assert_attempt_rows(path: &std::path::Path) {
     let events = rows(path, "call.voice_events");
     assert_eq!(
         events,
-        [json!({"attempt":1,"types":{"response.created":1,"tool.call":1},"fields":{}})]
+        [json!({"attempt":1,"types":{"response.created":1,"tool.call":1}})]
     );
     let uplink = rows(path, "call.voice_uplink")
         .iter()
