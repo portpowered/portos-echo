@@ -57,7 +57,6 @@ pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatc
 }
 #[cfg(test)]
 pub(crate) use voice_tools::Art;
-pub(crate) use voice_tools::Faces;
 #[cfg(test)]
 #[path = "recovery/tests/quiescence.rs"]
 pub(crate) mod quiescence;

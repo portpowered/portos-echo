@@ -9,7 +9,7 @@ use super::{
     VOICE_WAIT,
 };
 use crate::{
-    bridge_endpoint::{remote_start, voice::Voice as Admission},
+    bridge_endpoint::voice::Voice as Admission,
     bridge_trace::Trace,
     bridge_voice::{ServeNotice, timer_generation_fixture},
     bridge_wake::cron::{Timers, quiet_timer_fixture, scope, timer_fixture_at},
@@ -124,9 +124,7 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
         let run = start.admit("quiet-session", false);
         let mut call = MediaCall::new(&mut io, peer);
         call.call.setup_trace = Some(test.trace.clone());
-        let (opened, settled) = run
-            .scope(remote_start::open(&mut call, &options(), vec![], deadline()))
-            .await;
+        let (opened, settled) = run.scope(call.start_with_opening(&options(), vec![], deadline())).await;
         opened?;
         let _ = settled.unwrap().await;
         call.close(deadline()).await

@@ -7,6 +7,7 @@
 use super::{Status, note};
 use crate::bridge_mcp::Grant;
 use std::{
+    future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -146,9 +147,29 @@ pub(super) async fn linked_owner(
 /// exchange tells us whether this endpoint has just been paired for the first time.
 pub(super) fn exchanged(trace: Option<&crate::bridge_trace::Trace>, attempts: u32, existing_link: bool) {
     note(trace, "endpoint.exchanged", serde_json::json!({ "attempts": attempts }));
-    if !existing_link {
-        crate::bridge_voice::connection::paired(trace);
+    if !existing_link && PAIRED.try_with(|listener| listener.paired(trace)).is_err() {
+        let skipped = serde_json::json!({ "reason": "speaker_unavailable" });
+        note(trace, "connect.chime_skipped", skipped);
     }
+}
+
+/// Who chimes when the endpoint is paired for the first time: the voice runtime's connect
+/// earcon, which sits above the endpoint, so the endpoint owns this port (ADR 0056).
+pub(crate) trait PairedListener: Sync {
+    /// The endpoint was just paired for the first time.
+    fn paired(&self, trace: Option<&crate::bridge_trace::Trace>);
+}
+
+tokio::task_local! { static PAIRED: &'static dyn PairedListener; }
+
+/// Run `work` with `listener` hearing the first pairings made inside it; outside a scope a
+/// first pairing records that no speaker chimed. A plain function, not `async`: the scope
+/// wraps `work` once instead of holding it twice.
+pub(crate) fn paired_scope<F: Future>(
+    listener: &'static dyn PairedListener,
+    work: F,
+) -> impl Future<Output = F::Output> {
+    PAIRED.scope(listener, work)
 }
 
 #[cfg(test)]

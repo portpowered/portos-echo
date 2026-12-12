@@ -120,7 +120,7 @@ where
                         if let Some(trace) = trace { call.trace_setup(trace)?; }
                         open_call(
                             opened, options.session.listen_timeout, options.session.session_max, options.session.response_timeout,
-                            crate::bridge_endpoint::remote_start::open(&mut call, &options.call, options.tools, options.deadline),
+                            call.start_with_opening(&options.call, options.tools, options.deadline),
                         ).await
                     } => result,
                 }

@@ -18,7 +18,7 @@ pub(crate) use call_host::launch;
 pub use call_host::{with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent};
 pub(crate) use call_realtime::ClientTool;
-pub(crate) use call_text::{HeldReply, RetainedCall};
+pub(crate) use call_text::RetainedCall;
 pub(crate) use call_tools::MuseTool;
 pub(crate) use call_tools::SessionWiring;
 pub use call_tools::{SessionCommand, SessionRequest, ToolBudget, ToolSession};

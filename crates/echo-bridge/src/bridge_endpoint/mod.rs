@@ -7,6 +7,7 @@ mod route;
 #[path = "pairing/sign_in.rs"]
 mod sign_in;
 use crate::bridge_camera::{self as snapshot, note};
+pub(crate) use sign_in::{PairedListener, paired_scope};
 #[cfg(test)]
 pub(crate) use snapshot::own_tests;
 pub(crate) use snapshot::{OwnCamera, presence_fixture, stream as camera_stream};

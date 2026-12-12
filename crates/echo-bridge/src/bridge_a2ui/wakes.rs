@@ -1,7 +1,7 @@
 //! Project timers and the parked session on the one paired A2UI surface.
 use super::{A2ui, store::Store};
 use crate::{
-    bridge_endpoint::voice::{ParkChanges, Voice},
+    bridge_wake::admission::{ParkChanges, Voice},
     bridge_wake::cron::{ScreenTimer, ScreenWakes, Timers},
 };
 use echo_screen_contract::a2ui::{
