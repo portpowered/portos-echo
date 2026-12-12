@@ -190,9 +190,16 @@ async fn long_turn(server: &mut Server, started: &tokio::sync::Notify, ready: &t
     tokio::time::pause();
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     tokio::time::resume();
+    let item = json!({"type":"agentMessage","phase":"final_answer","text":"Synthetic answer."});
+    let answer = json!({"threadId":"thread-1","turnId":"turn-1","item":item});
+    send(server, json!({"method":"item/completed","params":answer})).await;
     send(server, json!({"method":"turn/completed","params":ids})).await;
     let start = receive(server).await;
     assert_eq!(start["method"], "thread/realtime/start");
+    // dev.57: the voice on a renewed offer stayed silent. Its start carries
+    // the agent's answer as the history's last item; the voice was asked.
+    let last = start["params"]["initialItems"].as_array().unwrap().last().unwrap();
+    assert!(last["text"].as_str().unwrap().ends_with("Synthetic answer."));
     answer_live(server, &start, ready).await
 }
 

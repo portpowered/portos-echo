@@ -33,6 +33,8 @@ use tokio::{
 mod live_wake;
 #[path = "voice_retry_tests/shutdown.rs"]
 mod shutdown;
+#[path = "voice_retry_tests/silent_frames.rs"]
+mod silent_frames;
 
 /// A voice's media: connects on its answer and yields only queued frames;
 /// renews once into its spare, whose offer is `retry-offer`.
