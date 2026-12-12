@@ -136,15 +136,14 @@ async fn settings_restart_waits_for_delegation_and_beats_ready_followup() {
             {
                 let mut drain = None;
                 let mut observe = |_| Ok(());
-                let work = super::super::listen(
+                let mut work = Box::pin(super::super::listen(
                     (&mut input.events, &mut input.microphone),
                     &mut port,
                     (&mut source, &mut drain),
                     true,
                     std::future::pending(),
                     &mut observe,
-                );
-                tokio::pin!(work);
+                ));
                 poll_fn(|cx| {
                     assert!(work.as_mut().poll(cx).is_pending());
                     Poll::Ready(())
