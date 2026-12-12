@@ -300,7 +300,7 @@ async fn voice_barge_discards_unflushed_converter_and_pending_backpressure_frame
     let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
     wake(&observer, 0);
-    let mut mic = microphone(&mut events).await;
+    let mut mic = Some(microphone(&mut events).await);
     let (mut port, tx) = port();
     let mut source = Source::new(200, false).unwrap();
     source.controller.microphone_ended();

@@ -7,7 +7,9 @@ pub(super) mod wake;
 use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
 use crate::bridge_speaker::Speaker;
 use echo_core_api::{ReplyFrame, SessionOutcome, SessionTurnEvent, SessionWait};
-use echo_link::{EchoLink, LinkEvent, LinkEvents, ReplySink};
+#[cfg(test)]
+use echo_link::LinkEvent;
+use echo_link::{EchoLink, LinkEvents, ReplySink};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
