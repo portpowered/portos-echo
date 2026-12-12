@@ -17,6 +17,24 @@ async function waitForTrace(bridge, event) {
     }
 }
 
+/**
+ * Sets the viewport and returns once the page has handled its resize event.
+ * The screen lays the open surface out again in its own resize listener,
+ * added at mount, so it has run by the time this later one does. Waiting
+ * for `data-placed="full"` alone is not enough: a surface replayed after a
+ * reload before the pack's stage is up has no side slot, so it is already
+ * "full", laid out for the old width, before the resize reaches the page.
+ */
+async function resize(page, viewport) {
+    await page.evaluate(() => {
+        window.e2eResized = new Promise((resolve) =>
+            window.addEventListener("resize", () => resolve(), { once: true }),
+        );
+    });
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => window.e2eResized);
+}
+
 let browser;
 before(async () => (browser = await launchBrowser()));
 after(() => browser?.close());
@@ -174,10 +192,13 @@ test("armed Timer tiles show a countdown and stop only their own wake", async (t
     await page.reload();
     await alarmStop.waitFor();
     assert.equal(await alarm.getByRole("timer").textContent(), "0:03");
-    await page.setViewportSize({ width: 360, height: 600 });
-    await panel.and(page.locator('[data-placed="full"]')).waitFor();
+    await resize(page, { width: 360, height: 600 });
+    assert.equal(await panel.getAttribute("data-placed"), "full");
     const box = await teaStop.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= 360);
+    assert.ok(
+        box && box.x >= 0 && box.x + box.width <= 360,
+        `Stop fits 360 px: ${JSON.stringify(box)}`,
+    );
     await alarmStop.tap();
     const first = await posted((body) => body.action?.name === "echo.stopWake");
     assert.equal(first.action.surfaceId, "reading");
@@ -362,8 +383,8 @@ test("parked Waiting tile cancels its session", async (t) => {
     );
     const label = panel.getByText("Waiting: " + longLabel, { exact: true });
     await label.waitFor();
-    await page.setViewportSize({ width: 360, height: 600 });
-    await panel.and(page.locator('[data-placed="full"]')).waitFor();
+    await resize(page, { width: 360, height: 600 });
+    assert.equal(await panel.getAttribute("data-placed"), "full");
     const panelBox = await panel.boundingBox();
     for (const item of [label, cancel]) {
         const box = await item.boundingBox();
