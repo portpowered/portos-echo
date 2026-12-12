@@ -180,15 +180,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     }
 
     /// One frame arrived. WebRTC keeps sending silent frames between replies
-    /// (dev.56 on the Echo: every loop tick stayed queued behind them), so
-    /// only a frame with sound is the voice's output for a wake (`live_wake`).
+    /// and before a voice speaks, so only a frame with sound is the voice's
+    /// output: for a wake (`live_wake`; dev.56: every loop tick stayed queued
+    /// behind silence) and for its turn (`voice_check`; dev.57: a voice that
+    /// sent only silence after a 33 s agent turn was never retried).
     pub(in crate::bridge_codex) fn frame_heard(&mut self, frame: Option<&echo_media::PcmFrame>) {
         let Some(frame) = frame else { return };
         if self.call.agent_first.live_wake.frame(frame) {
             self.call.agent_first.live_wake.audio(Instant::now());
-            self.call.agent_first.live_wake.voiced();
+            self.voiced();
         }
-        self.started();
     }
 
     fn voiced(&mut self) {
@@ -196,7 +197,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.started();
     }
 
-    /// The voice took its turn (`voice_check`): any frame counts, as before.
+    /// The voice took its turn (`voice_check`).
     fn started(&mut self) {
         let first = &mut self.call.agent_first;
         if first.stage == Stage::Live {
