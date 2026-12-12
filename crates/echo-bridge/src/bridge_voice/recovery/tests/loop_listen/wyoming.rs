@@ -2,7 +2,7 @@
 use super::*;
 use crate::bridge_voice::retained_link::{Capture, Handle, Retained};
 use echo_contracts::wyoming::{Decoder, Event as Frame, Header, WyomingEvent, encode};
-use echo_wyoming::{ClientOptions, WyomingClient, adapter::connector};
+use echo_wyoming::{ClientOptions, adapter::connector};
 use std::{collections::VecDeque, net::Ipv4Addr};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -16,11 +16,11 @@ enum Receipt {
     Mute(bool),
 }
 
-fn observe(notice: Notice, receipts: &mpsc::Sender<Receipt>) -> Result<(), Error> {
+fn observe(notice: &Notice, receipts: &mpsc::Sender<Receipt>) -> Result<(), Error> {
     let receipt = match notice {
         Notice::Device(LinkEvent::Played) => Receipt::Played,
         Notice::LoopMicOpened => Receipt::Opened,
-        Notice::Device(LinkEvent::Mute(muted)) => Receipt::Mute(muted),
+        Notice::Device(LinkEvent::Mute(muted)) => Receipt::Mute(*muted),
         _ => return Ok(()),
     };
     receipts.try_send(receipt).map_err(|_| Error::Unavailable)
@@ -36,7 +36,9 @@ async fn retired_wyoming_run() {
         let token = session.token().clone();
         let first = arm(&timers, &token, 5).await;
         let second = arm(&timers, &token, 8).await;
-        let (mut link, mut peer) = Peer::connect().await;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let adapter = connector(listener.local_addr().unwrap(), ClientOptions::default());
+        let (mut link, mut peer) = Peer::connect(adapter, &listener).await;
         let mut events = link.events().unwrap();
         let seen = Seen::default();
         let (input, media) = mpsc::channel(4);
@@ -57,7 +59,7 @@ async fn retired_wyoming_run() {
             &mut port,
             (options(None), Instant::now(), Some(session)),
             pending(),
-            |notice| observe(notice, &receipts),
+            |notice| observe(&notice, &receipts),
         ));
         let alarm = Alarm {
             timers,
@@ -119,6 +121,7 @@ async fn mute_after_retirement(peer: &mut Peer, observed: &mut mpsc::Receiver<Re
     retire(&alarm.timers, &alarm.token, &alarm.first).await;
     // Paced silence proves the bridge has retired capture before mute can end the wire run.
     tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
     advance(Duration::from_millis(1)).await;
     wait_for_uplink(seen, &seen.silence, silence + 1).await;
     peer.mute(true, observed).await;
@@ -137,9 +140,8 @@ async fn wait_for_uplink(seen: &Seen, counter: &Cell<usize>, expected: usize) {
 struct Peer(TcpStream, Decoder, VecDeque<Frame>);
 
 impl Peer {
-    async fn connect() -> (Handle<WyomingClient>, Self) {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let retained = Retained::new(connector(listener.local_addr().unwrap(), ClientOptions::default()));
+    async fn connect<C: LinkConnector>(connector: C, listener: &TcpListener) -> (Handle<C::Link>, Self) {
+        let retained = Retained::new(connector);
         let (link, accepted) = tokio::join!(retained.connect(), listener.accept());
         let link = link.unwrap();
         let mut peer = Self(accepted.unwrap().0, Decoder::new(), VecDeque::new());
