@@ -1,8 +1,8 @@
 use super::{Timers, condition::Conditions, tests::fixture};
 use crate::{
-    bridge_endpoint::voice::Voice,
     bridge_trace::Trace,
     bridge_voice::ServeNotice,
+    bridge_wake::admission::Voice,
     bridge_wake::{CallInbox, Via, WakeInbox, park::By},
     bridge_world::{SessionPort, scope},
 };

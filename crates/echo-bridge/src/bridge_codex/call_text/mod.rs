@@ -22,7 +22,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let text = crate::bridge_voice::wake_time_context(self.time_zone.as_deref())?;
+        let text = crate::bridge_time::wake_time_context(self.time_zone.as_deref())?;
         self.append_text("developer", &text, deadline, cancelled).await
     }
 
@@ -419,7 +419,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let mut text = crate::bridge_voice::wake_time_context(self.call.time_zone.as_deref())?;
+        let mut text = crate::bridge_time::wake_time_context(self.call.time_zone.as_deref())?;
         if let Some(screen) = screen {
             text.push_str("\nScreen now: ");
             text.push_str(screen);

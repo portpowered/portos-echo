@@ -1,5 +1,6 @@
 //! T1: the voice's own tools on a realtime (v2) call, from its data channel.
 use super::*;
+use echo_agent_api::ToolSpec;
 use echo_media::{EventChannel, EventFuture};
 use std::sync::Mutex;
 use tokio::time::Instant;

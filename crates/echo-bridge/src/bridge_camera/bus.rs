@@ -223,14 +223,11 @@ impl State {
 }
 
 impl Newest {
-    pub(in crate::bridge_endpoint::snapshot) fn newest(&self, max_age: Duration) -> Option<Arc<StreamFrame>> {
+    pub(in crate::bridge_camera) fn newest(&self, max_age: Duration) -> Option<Arc<StreamFrame>> {
         self.fresh(max_age).map(|(frame, _)| frame)
     }
 
-    pub(in crate::bridge_endpoint::snapshot) fn fresh(
-        &self,
-        max_age: Duration,
-    ) -> Option<(Arc<StreamFrame>, Duration)> {
+    pub(in crate::bridge_camera) fn fresh(&self, max_age: Duration) -> Option<(Arc<StreamFrame>, Duration)> {
         let mut state = self.0.lock().ok()?;
         state.validate();
         let latest = state.active.as_ref()?.latest.as_ref()?;

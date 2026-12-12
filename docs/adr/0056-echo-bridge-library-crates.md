@@ -90,12 +90,13 @@ How each upward reference is broken:
 
 | From → to: items | Fix |
 | --- | --- |
-| wake, A2UI → endpoint: `voice::{Voice, ParkChanges, RemoteEnd, SCREEN_START_WINDOW, unavailable}`, `remote_start::WakeStart` | Split: the endpoint's admission hub (`voice.rs`, `voice/park.rs`, `remote_start.rs`) and the wakes' parking and inbox types become one admission module in layer 3, below wakes and the endpoint |
-| wake, vision → endpoint: `OwnCamera`, `camera_stream::*` | Split: the camera frame bus leaves the endpoint for layer 3 |
-| endpoint → voice: `Notice`, `ServeNotice`, `SessionNotice` | Move to the admission module |
+| wake, A2UI → endpoint: `voice::{Voice, ParkChanges, RemoteEnd, SCREEN_START_WINDOW, unavailable}`, `remote_start::WakeStart` | Split: the endpoint's admission hub (`voice.rs`, `voice/park.rs`), its speaker link and the start's low half (`remote_start::{Start, Run, WakeStart}`) join the wakes' parking and inbox types in `bridge_wake::admission`, one module in layer 3 below the endpoint. Opening the call with the start's first text (`remote_start::open`) stays in the endpoint; the endpoint's old paths re-export the rest |
+| wake, vision → endpoint: `OwnCamera`, `camera_stream::*`, `presence_fixture::*` | Split: the camera (its source, still capture, frame bus, own view and presence fixture) leaves the endpoint's `snapshot` for `bridge_camera` in layer 3, below the wakes; the endpoint keeps its snapshot command tests and re-exports the old paths |
+| wake → endpoint: `bind_reminder_owner` | Move: the slot that publishes the voice generation's timer owner goes to `bridge_wake::admission::reminder_owner`; the endpoint scopes and reads it |
+| endpoint → voice: `Notice`, `ServeNotice`, `SessionNotice` | Move to the admission module (`bridge_wake::admission`), with the `Stats` and session tool `Receipt` they carry; `bridge_voice` re-exports them |
 | endpoint, settings → voice: `Faces`, `Faces::offered` | Move: the face catalog goes to layer 1 |
 | endpoint, settings → voice: `connection::{paired, signin_completed}` | Invert: pairing and settings publish a sign-in event through the World; voice plays the earcon |
-| endpoint, A2UI, media → voice: `endpoint_timestamp`; codex → voice: `wake_time_context` | Move to core's `utc` (the first done in `echo-bridge-core`) |
+| endpoint, A2UI, media → voice: `endpoint_timestamp`; codex → voice: `wake_time_context` | Move to core's `utc`: the timestamp and the pure time context (`utc::time_context`). The wake time's test seam (`TEST_WAKE_TIME`) is `#[cfg(test)]` in `echo-bridge`, so `wake_time` and `wake_time_context` go to its layer-0 shim `bridge_time` |
 | world, operator, settings → runtime: `bridge_screen::{Screen, captions, caption_strip}`, `bridge_pacing::reply_lips::Lips` | Split: the screen model moves to layer 1; the screen server, which needs A2UI, Codex and the endpoint, stays above |
 | operator, settings, private → runtime: `bridge_kill` | Move to core |
 | world, screen model, face catalog → mcp: `bridge_presentation::{Presentation, Face, failure_state}` | Move: the presentation is the screen model and goes to layer 1 |
@@ -107,7 +108,8 @@ How each upward reference is broken:
 | codex, input, operator, notes → voice: `normalize_skill_arguments`, `RunnerSkills`, `default_session_catalog`, `prompts` | Move to layer 2 (host) |
 | connections → codex: `CURATED_APPS`, `config_edits` | Move: the connections' Codex config edits move to `bridge_connections::config_edits`, which the call host reads |
 | settings, operator → codex: `HostOptions`; operator → settings: `prepare_codex_env` | Move: the Codex host configuration joins `bridge_operator::codex_host` in layer 2 |
-| endpoint, vision, wake → codex: `MediaCall`, `Options`, `HeldReply`, `ClientTool` | Invert: a feature asks for a call through the World's `CallPort`; Codex implements it |
+| endpoint, vision → codex: `MediaCall`, `Options`, `HeldReply` | Invert: a feature asks for a call through the World's `CallPort`; Codex implements it |
+| wake → codex: `ClientTool` | Move: the voice's own function tool is data the timers and the voice build; it goes to `bridge_wake::ClientTool`, and the call engine reads it through `name`, `spec` and `runner` |
 | state → connections: `credentials::{adopt_legacy, file}` | Move: the credential file layout goes to state |
 | trace → wake, A2UI, endpoint: `cron::NAMES`, `upload::NAME`, `Seen`, `remote_start::remote` | Move to the trace: tool names, the seen-render hashes and the remote-start marker are what it records |
 | mcp → voice, runtime, Muse: `voice_entry::execute`, `Control`, `SIM_CLOCK` | Move: the simulated-clock driver (`bridge_mcp::bridge_clock`) is an entry point and goes to the binary (`bridge_runtime::bridge_clock`) |

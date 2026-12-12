@@ -30,8 +30,8 @@ pub(crate) mod reminders;
 
 use super::{PendingWake, Wake, WakeInbox, WakeMode, WakeOrigin};
 use crate::{
-    bridge_endpoint::voice::{RemoteEnd, Voice},
     bridge_trace::Trace,
+    bridge_wake::admission::{RemoteEnd, Voice},
     bridge_world::Controller,
 };
 use echo_config::BridgeConfig;
@@ -60,7 +60,7 @@ struct State {
     park_max: Duration,
     voice: OnceLock<Voice>,
     conditions: condition::Conditions,
-    presence_camera: Option<crate::bridge_endpoint::camera_stream::FrameBus>,
+    presence_camera: Option<crate::bridge_camera::stream::FrameBus>,
     wakes: echo_config::WakesConfig,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
@@ -126,7 +126,7 @@ impl Timers {
         config: &BridgeConfig,
         trace: &Trace,
         cloud: Option<crate::bridge_cloud::Cloud>,
-        camera: Option<&crate::bridge_endpoint::OwnCamera>,
+        camera: Option<&crate::bridge_camera::OwnCamera>,
     ) -> Option<Self> {
         let private = crate::bridge_state::private_dir()?;
         let limits = Limits {
@@ -152,10 +152,8 @@ impl Timers {
         );
         let state = Arc::get_mut(&mut timers.0)?;
         state.park_max = Duration::from_secs(u64::from(config.wakes.park_max_minutes) * 60);
-        let fixture = crate::bridge_endpoint::presence_fixture::CAMERA
-            .try_with(Arc::clone)
-            .ok();
-        let synthetic = fixture.map(crate::bridge_endpoint::presence_fixture::FakeCamera::own);
+        let fixture = crate::bridge_camera::presence_fixture::CAMERA.try_with(Arc::clone).ok();
+        let synthetic = fixture.map(crate::bridge_camera::presence_fixture::FakeCamera::own);
         state.presence_camera = synthetic.as_ref().or(camera).and_then(presence::bus);
         state.wakes = config.wakes;
         Some(timers)
@@ -441,7 +439,7 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
     let Some((timers, voice)) = timers else {
         return work.await;
     };
-    let _reminders = crate::bridge_endpoint::bind_reminder_owner(&timers);
+    let _reminders = crate::bridge_wake::admission::reminder_owner::bind(&timers);
     let _ = timers.0.voice.set(voice.clone());
     let output = CURRENT
         .scope(timers.clone(), async {

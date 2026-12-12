@@ -4,7 +4,7 @@ use super::{
     session_watch::{MAX_TIMEOUT, MIN_TIMEOUT},
     timer_tool::{absolute, present, refusal, spoken_duration, timer_spec, valid_params},
 };
-use crate::bridge_codex::ClientTool;
+use crate::bridge_wake::ClientTool;
 use echo_agent_api::{ToolError, ToolResult, ToolSpec};
 use echo_svc_cron::{Arm, ArmedBy, CronError, CronExpr, Entry, EntryEdit, Kind, Scope, WakeId};
 use jiff::tz::TimeZone;

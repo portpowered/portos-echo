@@ -1,10 +1,11 @@
-//! A snapshot request owns one cancellable capture and its shutter observation.
-use super::commands::{invalid, refusal};
+//! The Echo's camera: its source, the still capture a snapshot request owns with its shutter observation,
+//! the repeating frame bus (`stream`) and the agent's own view (`OwnCamera`). The Port OS endpoint, the
+//! wakes' presence watch and the call's vision read it; it sits below them all (ADR 0056, layer 3).
 use crate::bridge_trace::Trace;
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub(super) use echo_camera::Shutter;
+pub(crate) use echo_camera::Shutter;
 use echo_contracts::endpoint::{GetSnapshot, MAX_SNAPSHOT_BYTES, Reply, SnapshotReply};
-pub(super) use echo_screen_server::CaptureError;
+pub(crate) use echo_screen_server::CaptureError;
 use echo_screen_server::{CameraLink, CameraRefused};
 use serde_json::Value;
 use std::{
@@ -18,10 +19,10 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-pub(super) struct MediaFence(Option<(Arc<crate::bridge_world::Controller>, u64)>);
+pub(crate) struct MediaFence(Option<(Arc<crate::bridge_world::Controller>, u64)>);
 
 impl MediaFence {
-    pub(super) fn new(trace: Option<&Trace>) -> Result<Self, Reply> {
+    pub(crate) fn new(trace: Option<&Trace>) -> Result<Self, Reply> {
         let Some(world) = trace.map(Trace::world) else {
             return Ok(Self(None));
         };
@@ -29,7 +30,7 @@ impl MediaFence {
         Ok(Self(Some((world, stamp))))
     }
 
-    pub(super) fn check(&self) -> Result<(), Reply> {
+    pub(crate) fn check(&self) -> Result<(), Reply> {
         if self
             .0
             .as_ref()
@@ -40,7 +41,7 @@ impl MediaFence {
         Ok(())
     }
 
-    pub(super) async fn invalidated(&self) {
+    pub(crate) async fn invalidated(&self) {
         let Some((world, _)) = &self.0 else {
             return std::future::pending().await;
         };
@@ -59,16 +60,16 @@ mod own;
 pub(crate) mod presence_fixture;
 pub(crate) mod stream;
 #[cfg(target_os = "android")]
-pub(super) use native::NativeCamera;
+pub(crate) use native::NativeCamera;
 pub(crate) use own::OwnCamera;
 #[cfg(test)]
 pub(crate) use own::tests as own_tests;
 
-pub(super) const CAPTURE_WINDOW: Duration = Duration::from_secs(3);
+pub(crate) const CAPTURE_WINDOW: Duration = Duration::from_secs(3);
 /// Port OS refuses a `sampledAtMs` more than 300 s from its own clock.
 const SAMPLE_SKEW: Duration = Duration::from_secs(300);
 
-pub(super) struct Sample {
+pub(crate) struct Sample {
     pub jpeg: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -77,9 +78,9 @@ pub(super) struct Sample {
     pub capture: Option<echo_screen_server::CameraCapture>,
 }
 
-pub(super) type CaptureFuture<'a> = Pin<Box<dyn Future<Output = Result<Sample, CaptureError>> + Send + 'a>>;
+pub(crate) type CaptureFuture<'a> = Pin<Box<dyn Future<Output = Result<Sample, CaptureError>> + Send + 'a>>;
 
-pub(super) trait CameraSource: Send + Sync {
+pub(crate) trait CameraSource: Send + Sync {
     fn available(&self) -> bool {
         true
     }
@@ -107,8 +108,8 @@ pub(super) trait CameraSource: Send + Sync {
 /// Clones share one capture lock: the endpoint handler and the agent's own
 /// snapshot take turns on the same camera.
 #[derive(Default, Clone)]
-pub(super) struct Camera {
-    pub(super) source: Option<Arc<dyn CameraSource>>,
+pub(crate) struct Camera {
+    pub(crate) source: Option<Arc<dyn CameraSource>>,
     capture: Arc<Mutex<()>>,
     /// The running stream's newest frame, which answers the agent's own
     /// snapshot during a call.
@@ -117,7 +118,7 @@ pub(super) struct Camera {
 
 impl Camera {
     /// Keep observing the shutter while the caller prepares the inline report.
-    pub(super) async fn reply<T>(
+    pub(crate) async fn reply<T>(
         &self,
         body: Value,
         received: Instant,
@@ -125,7 +126,7 @@ impl Camera {
         prepare: impl FnOnce(SnapshotReply, i64) -> T,
     ) -> Result<T, Reply> {
         if !body.is_object() || serde_json::from_value::<GetSnapshot>(body).is_err() {
-            return Err(invalid());
+            return Err(Reply::refused("INVALID_REQUEST"));
         }
         let media = MediaFence::new(trace)?;
         // No camera path is permanent; a stream the app has not attached
@@ -148,7 +149,7 @@ impl Camera {
         // The T5 exposure check reads this row; it never holds pixels.
         let fields = serde_json::json!({"width": sample.width, "height": sample.height,
             "jpeg_bytes": sample.jpeg.len(), "capture": sample.capture});
-        super::note(trace, "endpoint.snapshot_capture", fields);
+        note(trace, "endpoint.snapshot_capture", fields);
         let (snapshot, sampled_at_ms) = sample.encode()?;
         let reply = prepare(snapshot, sampled_at_ms);
         check_commit(source.as_ref(), &shutter, deadline, trace)?;
@@ -205,7 +206,7 @@ fn shutter_open(state: Shutter, trace: Option<&Trace>) -> Result<(), Reply> {
         Shutter::Open => Ok(()),
         Shutter::Closed => Err(shuttered()),
         Shutter::Unknown => {
-            super::note(
+            note(
                 trace,
                 "endpoint.camera_error",
                 serde_json::json!({"reason": "shutter input unavailable"}),
@@ -220,7 +221,7 @@ fn capture_failure(error: CaptureError, trace: Option<&Trace>) -> Reply {
         // A stream that detached mid-capture is retryable like contention.
         CaptureError::Unavailable | CaptureError::Busy => camera_busy(),
         CaptureError::PermissionDenied => {
-            super::note(
+            note(
                 trace,
                 "endpoint.camera_error",
                 serde_json::json!({"reason": "camera permission denied"}),
@@ -264,29 +265,36 @@ impl Sample {
     }
 }
 
+/// One trace row, when the run has a trace; the endpoint records through it too.
+pub(crate) fn note(trace: Option<&Trace>, event: &'static str, fields: Value) {
+    if let Some(trace) = trace {
+        let _ = trace.clone().record(event, None, fields);
+    }
+}
+
 fn shuttered() -> Reply {
-    refusal("SHUTTERED")
+    Reply::refused("SHUTTERED")
 }
 
 fn timed_out() -> Reply {
-    refusal("TIMEOUT")
+    Reply::refused("TIMEOUT")
 }
 
 fn camera_error() -> Reply {
-    refusal("CAMERA_ERROR")
+    Reply::refused("CAMERA_ERROR")
 }
 
 fn unsupported() -> Reply {
-    refusal("NOT_SUPPORTED")
+    Reply::refused("NOT_SUPPORTED")
 }
 
 fn camera_busy() -> Reply {
-    refusal("CAMERA_BUSY")
+    Reply::refused("CAMERA_BUSY")
 }
 
 /// Trace the native camera stream from its first state: attach, detach and the
 /// fixed reason of the latest refused attach. Never a nonce, key or address.
-pub(super) async fn observe(source: Option<Arc<dyn CameraSource>>, trace: Option<Trace>) {
+pub(crate) async fn observe(source: Option<Arc<dyn CameraSource>>, trace: Option<Trace>) {
     if let Some(mut link) = source.and_then(|source| source.link()) {
         loop {
             let now = *link.borrow_and_update();
@@ -297,7 +305,7 @@ pub(super) async fn observe(source: Option<Arc<dyn CameraSource>>, trace: Option
             });
             let session = if now.attached { "attached" } else { "detached" };
             let fields = serde_json::json!({ "session": session, "refused": refused });
-            super::note(trace.as_ref(), "endpoint.camera", fields);
+            note(trace.as_ref(), "endpoint.camera", fields);
             if link.changed().await.is_err() {
                 break;
             }

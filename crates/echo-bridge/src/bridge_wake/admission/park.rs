@@ -2,7 +2,6 @@
 use super::{AssistantState, Ended, EndedReason, RECENT_ENDS, RemoteEnd, Reply, Session, Voice, ended, unavailable};
 use crate::{
     Error,
-    bridge_endpoint::commands,
     bridge_wake::park::{By, Episode, Phase},
 };
 use std::sync::atomic::Ordering;
@@ -87,10 +86,10 @@ impl Voice {
     pub(crate) fn start_refusal_for(&self, owner: Option<&RemoteEnd>) -> Option<Reply> {
         let view = self.state.borrow();
         if view.muted {
-            return Some(commands::refusal("MUTED"));
+            return Some(Reply::refused("MUTED"));
         }
         if view.disabled {
-            return Some(commands::refusal("DISABLED"));
+            return Some(Reply::refused("DISABLED"));
         }
         if let Some(active) = view.active.as_ref().filter(|active| !can_start(active, owner)) {
             return Some(Reply::busy(&active.id, active.origin));

@@ -1,6 +1,6 @@
 //! One connected call spans wakes and awaits signaling and media cleanup on return.
 pub(super) use super::session_controller::validate;
-use super::{Notice, Options, Stats, VoicePort, run_opened};
+use super::{Notice, Options, SessionNotice, VoicePort, run_opened};
 use crate::bridge_world::{SessionPort, close_call, open_call};
 use crate::{
     Error,
@@ -30,19 +30,6 @@ pub struct SessionOptions {
     pub played_timeout: Duration,
     pub reply_lead_ms: u16,
     pub muted: bool,
-}
-
-/// Observations contain no provider bodies, SDP or credentials.
-pub enum SessionNotice {
-    Connected,
-    Started,
-    Run(Notice),
-    /// Capture EOF settled; this is independent of individual reply receipts.
-    MicrophoneCompleted(Stats),
-    /// One reply settled; capture and the run may remain active.
-    ReplyCompleted(Stats),
-    /// Explicit run end and capture EOF settled successfully.
-    Completed(Stats),
 }
 
 pub struct ConversationOptions<'a> {

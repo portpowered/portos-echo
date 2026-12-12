@@ -6,7 +6,7 @@ use super::{
     timestamp,
 };
 use crate::{
-    bridge_endpoint::voice::{RemoteEnd, Voice},
+    bridge_wake::admission::{RemoteEnd, Voice},
     bridge_wake::{
         PendingWake, Settlement, Wake, WakeMode, WakeOrigin,
         park::{Episode, Phase},

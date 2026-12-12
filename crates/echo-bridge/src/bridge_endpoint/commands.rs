@@ -6,7 +6,7 @@
 //! (`wire::message`). A speaker command's ack is an attribute report of the
 //! resulting `speaker` state, or an `error-dispatch` instead. A screen command
 //! (`generative-ui`, `facial-expression`) is answered by `super::screen`.
-pub(super) mod reminder_owner;
+pub(super) use crate::bridge_wake::admission::reminder_owner;
 
 use super::{screen::ScreenCommands, snapshot::Camera};
 use crate::{bridge_trace::Trace, bridge_wake::cron::reminders};

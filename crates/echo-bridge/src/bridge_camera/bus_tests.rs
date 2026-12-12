@@ -1,11 +1,9 @@
 //! T1: the real camera adapter and bus with in-memory camera observations.
 use super::*;
-use crate::bridge_endpoint::{
+use crate::bridge_camera::{
+    Camera, CameraSource, CaptureError, CaptureFuture, Shutter,
     own_tests::{COMPACT, FRAME, FULL, JPEG, own_camera},
-    snapshot::{
-        Camera, CameraSource, CaptureError, CaptureFuture, Shutter,
-        stream::{RawStream, push_frame},
-    },
+    stream::{RawStream, push_frame},
 };
 use crate::bridge_vision::{camera_view, run, speech_scope};
 use echo_media::{EventChannel, EventFuture};

@@ -1,6 +1,6 @@
 //! T3: the real exec server probes its workspace under a different Linux UID.
 use super::{Conditions, Timers, arm, file, fixture_with, tool};
-use crate::bridge_endpoint::voice::Voice;
+use crate::bridge_wake::admission::Voice;
 use echo_config::BridgeConfig;
 use rustix::process::{getegid, geteuid};
 use serde_json::{Value, json};

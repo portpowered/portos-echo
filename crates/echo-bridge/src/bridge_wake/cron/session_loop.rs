@@ -4,7 +4,7 @@ use super::{
     management::{bad_arguments, success, tool_result},
     timer_tool::{present, refusal, spoken_duration, valid_params},
 };
-use crate::bridge_endpoint::voice::{RemoteEnd, Voice};
+use crate::bridge_wake::admission::{RemoteEnd, Voice};
 use crate::bridge_wake::{LoopCapture, PendingWake, Wake, WakeMode, WakeOrigin};
 use echo_agent_api::{ToolError, ToolResult};
 use echo_core_api::{SessionHandle, TimersCommand, TimersEvent};

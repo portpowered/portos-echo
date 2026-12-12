@@ -1,21 +1,19 @@
 //! Endpoint ownership is scoped to the configured Settings generation.
 mod commands;
 pub(crate) use commands::refusal;
-pub(crate) use commands::reminder_owner::bind as bind_reminder_owner;
 pub(crate) mod remote_start;
 #[path = "pairing/route.rs"]
 mod route;
 #[path = "pairing/sign_in.rs"]
 mod sign_in;
-mod snapshot;
+use crate::bridge_camera::{self as snapshot, note};
 #[cfg(test)]
 pub(crate) use snapshot::own_tests;
 pub(crate) use snapshot::{OwnCamera, presence_fixture, stream as camera_stream};
 #[path = "screen/commands.rs"]
 mod screen;
+use crate::bridge_wake::admission::speaker;
 pub(crate) use screen::ScreenCommands;
-#[path = "speaker/control.rs"]
-mod speaker;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -420,12 +418,6 @@ impl Runtime {
 
 /// Record one endpoint lifecycle event. Fields carry fixed reasons, counts and
 /// HTTP statuses only: never ids, names, tokens or URLs.
-fn note(trace: Option<&crate::bridge_trace::Trace>, event: &'static str, fields: serde_json::Value) {
-    if let Some(trace) = trace {
-        let _ = trace.clone().record(event, None, fields);
-    }
-}
-
 /// Trace every change of the status Settings presents, from its first change.
 async fn observe(mut status: watch::Receiver<Status>, trace: Option<crate::bridge_trace::Trace>) {
     let mut last = status.borrow_and_update().clone();

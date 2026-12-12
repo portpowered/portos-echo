@@ -1,4 +1,7 @@
-//! One admission path for wakes into the voice owner.
+//! One admission path for wakes into the voice owner, and the session admission hub they and the
+//! endpoint share (`admission`).
+pub(crate) mod admission;
+mod client_tool;
 pub(crate) mod cron;
 mod inbox;
 mod live;
@@ -6,6 +9,7 @@ pub(crate) mod park;
 mod text;
 pub(crate) mod upload;
 
+pub(crate) use client_tool::ClientTool;
 pub(crate) use echo_core_api::WakeId;
 pub(crate) use inbox::{Via, WakeInbox, WakeRefused};
 pub(crate) use live::{CallInbox, LiveWakes, PendingWake, Settlement};

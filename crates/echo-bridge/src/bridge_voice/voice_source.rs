@@ -1,7 +1,7 @@
-use super::{Error, VoicePort, session_controller::Controller};
+use super::{Error, Stats, VoicePort, session_controller::Controller};
 use crate::bridge_codex::{CaptureAudio, ReplyAudio};
 use crate::bridge_wake::LoopCapture;
-use echo_bridge_world::bridge_pacing::{Cut, Discard, QUIET, ReplyMeter, ReplyQuality};
+use echo_bridge_world::bridge_pacing::{Discard, QUIET, ReplyMeter, ReplyQuality};
 use echo_core_api::{CallCommand, CallCommands, SessionOutcome, SessionTurnEvent, UplinkEvent, UplinkReceipt};
 use echo_link::{MicFrame, MicrophoneRun};
 use echo_media::PcmFrame;
@@ -16,25 +16,6 @@ mod voice_floor;
 
 /// One uplink frame: 320 samples at 16 kHz.
 const SILENCE_PERIOD: std::time::Duration = std::time::Duration::from_millis(20);
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Stats {
-    pub received_chunks: u64,
-    pub dropped_chunks: u64,
-    pub microphone_chunks: u64,
-    pub microphone_frames: u64,
-    pub microphone_tail: usize,
-    /// Speech evicted because the media sender stalled past the backlog bound.
-    pub uplink_dropped: u64,
-    pub reply_received: u64,
-    pub reply_sent: u64,
-    pub reply_dropped: u64,
-    pub reply_ducked: u64,
-    /// The settled reply's pacing and discard facts, boxed to keep notices small.
-    pub quality: Box<ReplyQuality>,
-    /// The barge-in that cut the settled reply.
-    pub cut: Option<Box<Cut>>,
-}
 
 pub(super) struct Source {
     pub microphone: Option<CaptureAudio>,

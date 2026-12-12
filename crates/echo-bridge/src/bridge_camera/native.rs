@@ -6,7 +6,7 @@ use std::{
 };
 use tokio::{io::unix::AsyncFd, sync::watch, time::Instant};
 
-pub(in crate::bridge_endpoint) struct NativeCamera {
+pub(crate) struct NativeCamera {
     exchange: echo_screen_server::Camera,
     id: String,
     active: Mutex<Weak<Switch>>,

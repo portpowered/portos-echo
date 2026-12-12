@@ -4,6 +4,7 @@ use echo_core_api::{SessionOutcome, SessionWait};
 use tokio::time::Instant;
 #[path = "run_marks.rs"]
 pub(super) mod run_marks;
+#[cfg(test)]
 pub(super) use echo_core_api::SessionMark as Mark;
 #[cfg(test)]
 pub(super) use echo_sub_session::{HANDBACK_GRACE, QUIET_HANDBACK_GRACE};

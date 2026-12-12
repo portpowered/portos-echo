@@ -13,71 +13,18 @@
 //! output from the tool; nothing here ends the call.
 use super::Realtime;
 use crate::bridge_codex::MediaCall;
-use echo_agent_api::ToolSpec;
+pub(crate) use crate::bridge_wake::ClientTool;
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::oneshot,
 };
 
-type Output = Pin<Box<dyn Future<Output = String> + Send>>;
-/// One call's run: its arguments as the model sent them (a JSON string), to
-/// the output text the model reads.
-type Run = Arc<dyn Fn(String, Option<Arc<()>>) -> Output + Send + Sync>;
-
 /// Calls still running when another arrives; any more are not run.
 const RUNNING: usize = 8;
 /// Codex's own v2 tool for a turn that needs no words: no reply follows it.
 const SILENCE: &str = "remain_silent";
-
-/// A function tool of the voice's own.
-#[derive(Clone)]
-pub(crate) struct ClientTool {
-    name: String,
-    /// The Realtime API function tool object the start sends.
-    spec: Value,
-    run: Run,
-}
-
-impl ClientTool {
-    pub(crate) fn new<F, R>(spec: ToolSpec, run: F) -> Self
-    where
-        F: Fn(String) -> R + Send + Sync + 'static,
-        R: Future<Output = String> + Send + 'static,
-    {
-        Self::scoped(spec, move |arguments, _| run(arguments))
-    }
-
-    pub(crate) fn scoped<F, R>(spec: ToolSpec, run: F) -> Self
-    where
-        F: Fn(String, Option<Arc<()>>) -> R + Send + Sync + 'static,
-        R: Future<Output = String> + Send + 'static,
-    {
-        Self {
-            spec: json!({"type": "function", "name": spec.name, "description": spec.description,
-                "parameters": spec.input_schema}),
-            name: spec.name,
-            run: Arc::new(move |arguments, token| -> Output { Box::pin(run(arguments, token)) }),
-        }
-    }
-
-    /// The function tool object the start sends.
-    #[cfg(test)]
-    pub(crate) fn spec(&self) -> &Value {
-        &self.spec
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn tool_output(&self, arguments: String) -> String {
-        (self.run)(arguments, None).await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn scoped_output(&self, arguments: String, token: Arc<()>) -> String {
-        (self.run)(arguments, Some(token)).await
-    }
-}
 
 /// What a realtime (v2) start offers beyond Codex's own tools.
 #[derive(Clone, Default)]
@@ -89,7 +36,7 @@ pub(in crate::bridge_codex) struct Client {
 
 impl Client {
     pub(in crate::bridge_codex) fn specs(&self) -> Vec<Value> {
-        self.tools.iter().map(|tool| tool.spec.clone()).collect()
+        self.tools.iter().map(|tool| tool.spec().clone()).collect()
     }
 
     pub(in crate::bridge_codex) fn handoff_image(&self) -> Option<&str> {
@@ -125,7 +72,7 @@ impl Realtime {
 
     /// Whether `name` is a tool the call runs itself.
     pub(super) fn runs(&self, name: &Value) -> bool {
-        self.tools.iter().any(|tool| name.as_str() == Some(tool.name.as_str()))
+        self.tools.iter().any(|tool| name.as_str() == Some(tool.name()))
     }
 
     /// Whether a reply follows this finished response: it called a tool
@@ -147,14 +94,14 @@ impl Realtime {
         let call_id = item["call_id"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control));
-        let tool = self.tools.iter().find(|tool| item["name"] == tool.name.as_str());
+        let tool = self.tools.iter().find(|tool| item["name"] == tool.name());
         let (Some(call_id), Some(tool), Some(events)) = (call_id, tool, self.events.clone()) else {
             return;
         };
         if item["type"] != "function_call" || self.running.len() >= RUNNING || self.sent.len() >= RUNNING {
             return;
         }
-        let (run, call_id) = (tool.run.clone(), call_id.to_owned());
+        let (run, call_id) = (tool.runner(), call_id.to_owned());
         // A malformed call's arguments still reach the tool, which answers with an error.
         let arguments = item["arguments"].as_str().unwrap_or_default().to_owned();
         let (sent, output_sent) = oneshot::channel();

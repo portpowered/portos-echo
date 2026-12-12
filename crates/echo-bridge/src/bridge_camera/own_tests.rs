@@ -1,6 +1,6 @@
 //! T3 cases for the agent's snapshot of this Echo, served by its own camera.
 use super::*;
-use crate::bridge_endpoint::snapshot::{
+use crate::bridge_camera::{
     CameraSource, CaptureError, CaptureFuture, Sample, Shutter,
     stream::{Frame, FrameBus, FrameRequest, FrameUpdate, RawStream, push_frame},
 };
@@ -42,7 +42,7 @@ impl FakeCamera {
         self.set_shutter(Shutter::Closed);
     }
 
-    pub(in crate::bridge_endpoint::snapshot) fn set_shutter(&self, state: Shutter) {
+    pub(in crate::bridge_camera) fn set_shutter(&self, state: Shutter) {
         self.shutter.send_replace(state);
     }
 
