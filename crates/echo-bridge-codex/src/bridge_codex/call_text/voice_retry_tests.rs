@@ -71,21 +71,34 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
         voice_rows(&path),
         [
             json!(["call.answer_applied", null]),
+            json!(["call.voice_uplink", null]),
             json!(["call.voice_events", null]),
             json!(["call.voice_retry", null]),
             json!(["call.realtime_start_sent", "voice_retry"]),
             json!(["call.answer_received", null]),
             json!(["call.answer_applied", null]),
             json!(["call.voice_first_audio", null]),
+            json!(["call.voice_uplink", null]),
         ]
     );
-    let events = rows(&path, "call.voice_events");
+    assert_attempt_rows(&path);
+    // The retry's first sound, timed from the answer.
+    assert_eq!(first_audio(&path), [(json!(2), json!(VOICE_WAIT.as_millis()))]);
+}
+
+/// The silent attempt's data-channel events, and each attempt's uplink once:
+/// the silent one at its end, the retry at its first sound.
+fn assert_attempt_rows(path: &std::path::Path) {
+    let events = rows(path, "call.voice_events");
     assert_eq!(
         events,
         [json!({"attempt":1,"types":{"response.created":1,"tool.call":1}})]
     );
-    // The retry's first sound, timed from the answer.
-    assert_eq!(first_audio(&path), [(json!(2), json!(VOICE_WAIT.as_millis()))]);
+    let uplink = rows(path, "call.voice_uplink")
+        .iter()
+        .map(|row| row["attempt"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(uplink, [json!(1), json!(2)]);
 }
 
 /// The retry keeps the prompt and drops the user's request, which the silent

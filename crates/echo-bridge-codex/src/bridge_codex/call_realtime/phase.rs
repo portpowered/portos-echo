@@ -179,7 +179,18 @@ fn rtcp(now: &UplinkReport, then: &UplinkReport) -> Value {
 impl Realtime {
     /// The call accepted one uplink frame.
     pub(in crate::bridge_codex) fn uplinked(&self, frame: &PcmFrame) {
-        self.phase.uplinked(frame, Instant::now());
+        let now = Instant::now();
+        self.phase.uplinked(frame, now);
+        if let Ok(mut pacing) = self.pacing.lock() {
+            pacing.add(frame, now);
+        }
+    }
+
+    /// The uplink's evenness since it was last taken, and start over.
+    pub(in crate::bridge_codex) fn take_pacing(&self) -> serde_json::Value {
+        self.pacing
+            .lock()
+            .map_or(serde_json::Value::Null, |mut pacing| pacing.take(Instant::now()))
     }
 
     /// The run's microphone chunks arrive in `format`.

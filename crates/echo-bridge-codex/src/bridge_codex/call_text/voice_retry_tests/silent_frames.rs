@@ -40,5 +40,6 @@ async fn a_live_voice_sending_only_silent_frames_is_started_once_more() {
     let (result, retried) = tokio::join!(client, remote);
     assert!(retried, "the silent voice was never stopped and started again");
     assert_eq!(result.unwrap(), Some([7; 320]));
-    assert_eq!(voice_rows(&path)[1], json!(["call.voice_retry", null]));
+    // The silent voice's uplink row, then its retry.
+    assert_eq!(voice_rows(&path)[2], json!(["call.voice_retry", null]));
 }

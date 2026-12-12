@@ -84,6 +84,8 @@ pub(in crate::bridge_codex) struct AgentFirst {
     /// attempt whose first sound is traced (`call.voice_first_audio`).
     answered: Option<Instant>,
     audio_noted: u8,
+    /// The last voice attempt whose uplink is traced (`call.voice_uplink`).
+    uplink_noted: u8,
     /// The retry's stop closed the silent voice; the fresh peer's offer.
     closed: bool,
     offer: Option<String>,
