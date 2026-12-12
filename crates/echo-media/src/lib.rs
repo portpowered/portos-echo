@@ -82,6 +82,23 @@ pub enum Error {
     Closed,
 }
 
+impl Error {
+    /// The category's fixed name, for traces: never native or remote text.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InvalidConfig => "invalid_config",
+            Self::InvalidSdp => "invalid_sdp",
+            Self::State => "state",
+            Self::NotConnected => "not_connected",
+            Self::Deadline => "deadline",
+            Self::Transport => "transport",
+            Self::Audio => "audio",
+            Self::Closed => "closed",
+        }
+    }
+}
+
 /// Cumulative oldest-frame evictions, independently for each direction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DropCounts {

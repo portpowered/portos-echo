@@ -68,22 +68,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         if first.stage != Stage::Renewing || !first.closed {
             return Ok(());
         }
-        let (Some(offer), Some(mut params)) = (first.offer.take(), first.last.clone()) else {
+        let Some(offer) = first.offer.take() else {
             return Ok(());
         };
-        params["transport"]["sdp"] = offer.into();
-        let id = self
-            .io
-            .begin_request("thread/realtime/start", &params)
-            .map_err(rpc_error)?;
-        if let Some(old) = self.agent_first.pending.replace(id) {
-            self.io.cancel(&old);
-        }
-        self.agent_first.stage = Stage::Starting;
-        self.note(
-            "call.realtime_start_sent",
-            json!({"voice_source": "account", "after": "voice_retry"}),
-        )
+        self.start_voice(Some(offer), "voice_retry")
     }
 
     fn voice_silent(&mut self, after: &str) -> Result<(), Error> {
@@ -121,16 +109,41 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         Ok(())
     }
 
-    /// Put the fresh peer in place of the silent voice's and offer it.
+    /// A held offer gone stale in the agent turn (`OFFER_FRESH`) is made
+    /// afresh on a new peer before the voice starts, as a retry's is.
+    pub(in crate::bridge_codex) fn renew_offer(&mut self) -> Result<(), Error> {
+        if self.call.agent_first.stage != Stage::Offering || self.renewal.is_some() {
+            return Ok(());
+        }
+        let failed = self.trace_failed.clone();
+        let observer = self.call.setup_trace.clone().map(|trace| setup_observer(trace, failed));
+        match self.peer.renew(observer) {
+            Some(renewal) => self.renewal = Some(renewal),
+            // A peer that cannot renew starts the voice on its own offer.
+            None => self.call.start_answer(None, "agent_turn")?,
+        }
+        Ok(())
+    }
+
+    /// Put the fresh peer in place of the stale or silent voice's and offer it.
     pub(in crate::bridge_codex) fn renewed(
         &mut self,
         renewed: Result<(P, String), echo_media::Error>,
     ) -> Result<(), Error> {
-        let Ok((peer, offer)) = renewed else {
-            return self.call.voice_silent("renew_failed");
+        let offering = self.call.agent_first.stage == Stage::Offering;
+        let (peer, offer) = match renewed {
+            Ok(renewed) => renewed,
+            Err(error) if offering => {
+                self.call.note("call.offer_failed", json!({"cause": error.name()}))?;
+                return Err(Error::Unavailable);
+            }
+            Err(_) => return self.call.voice_silent("renew_failed"),
         };
-        // Dropping the silent voice's peer releases it.
+        // Dropping the stale or silent voice's peer releases it.
         drop(std::mem::replace(&mut self.peer, peer));
+        if offering {
+            return self.call.start_answer(Some(offer), "offer_renewed");
+        }
         self.call.agent_first.offer = Some(offer);
         self.call.restart_voice()
     }
