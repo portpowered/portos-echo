@@ -165,22 +165,19 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
 
 /// The fake app server: a minute-long agent turn, then the voice start's
 /// offer answered by the Live fake, which it serves until it is connected.
+/// A call that fails closes its IO, leaving its result to the client.
 async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
-    thread(server).await;
-    let turn = read(server).await;
-    write(server, json!({"id":turn["id"],"result":{"turn":{"id":"turn-1"}}})).await;
+    let thread = receive(server).await;
     let ids = json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}});
-    notification(server, "turn/started", ids.clone()).await;
+    send(server, json!({"id":thread["id"],"result":{"thread":{"id":"thread-1"}}})).await;
+    let turn = receive(server).await;
+    send(server, json!({"id":turn["id"],"result":{"turn":{"id":"turn-1"}}})).await;
+    send(server, json!({"method":"turn/started","params":ids.clone()})).await;
     tokio::time::pause();
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     tokio::time::resume();
-    notification(server, "turn/completed", ids).await;
-    // A call that fails closes its IO: leave its result to the client.
-    let mut line = String::new();
-    if tokio::io::AsyncBufReadExt::read_line(server, &mut line).await.unwrap() == 0 {
-        return std::future::pending().await;
-    }
-    let start: Value = serde_json::from_str(&line).unwrap();
+    send(server, json!({"method":"turn/completed","params":ids})).await;
+    let start = receive(server).await;
     assert_eq!(start["method"], "thread/realtime/start");
     let now = || tokio::time::Instant::now().into_std();
     let mut fake = echo_live::LivePeer::bind(([127, 0, 0, 1], 0).into(), now())
@@ -190,14 +187,9 @@ async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
         .answer(start["params"]["transport"]["sdp"].as_str().unwrap())
         .await
         .unwrap();
-    let sdp = json!({"method":"thread/realtime/sdp","params":{"threadId":"thread-1","sdp":answer}});
-    for reply in [json!({"id":start["id"],"result":{}}), sdp] {
-        let line = format!(
-            "{reply}
-"
-        );
-        let _ = tokio::io::AsyncWriteExt::write_all(server.get_mut(), line.as_bytes()).await;
-    }
+    send(server, json!({"id":start["id"],"result":{}})).await;
+    let sdp = json!({"threadId":"thread-1","sdp":answer});
+    send(server, json!({"method":"thread/realtime/sdp","params":sdp})).await;
     loop {
         if fake.ready() {
             ready.notify_one();
@@ -208,6 +200,26 @@ async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
             () = tokio::time::sleep_until(next) => fake.timeout(now()).await.unwrap(),
         }
     }
+}
+
+async fn receive(server: &mut Server) -> Value {
+    let mut line = String::new();
+    if tokio::io::AsyncBufReadExt::read_line(server, &mut line)
+        .await
+        .unwrap_or(0)
+        == 0
+    {
+        std::future::pending::<()>().await;
+    }
+    serde_json::from_str(&line).unwrap()
+}
+
+async fn send(server: &mut Server, value: Value) {
+    let line = format!(
+        "{value}
+"
+    );
+    let _ = tokio::io::AsyncWriteExt::write_all(server.get_mut(), line.as_bytes()).await;
 }
 
 /// The fake app server: answer the agent turn, then accept the voice start.
