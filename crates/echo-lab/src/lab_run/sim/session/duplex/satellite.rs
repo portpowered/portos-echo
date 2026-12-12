@@ -23,8 +23,7 @@ pub(in crate::lab_run::sim::session) struct Satellite {
     pub address: SocketAddr,
     pub observed: watch::Receiver<Timing>,
     capture_requests: Arc<AtomicUsize>,
-    /// Count `hassmic-start-run` but open no run, and from then on play no
-    /// reply (no `played`), as the Echo did on dev.59 to dev.61.
+    /// Count `hassmic-start-run` but open no run, as the Echo did on dev.58.
     deaf: Arc<AtomicBool>,
     inputs: mpsc::Sender<Input>,
     task: JoinHandle<Result<(), String>>,
@@ -71,8 +70,7 @@ impl Satellite {
         self.input(true, None).await
     }
 
-    /// From now on, answer no capture request; one unanswered request stops
-    /// every later reply from playing.
+    /// From now on, answer no capture request.
     pub fn ignore_capture_requests(&self) {
         self.deaf.store(true, Ordering::Relaxed);
     }
@@ -139,8 +137,6 @@ async fn serve(
         timing.allow_idle_audio();
     }
     let mut playing = false;
-    // A capture request went unanswered: the Echo played nothing after it.
-    let mut stalled = false;
     let started = Instant::now();
     loop {
         let next = frame(&mut read);
@@ -167,7 +163,6 @@ async fn serve(
             }
             "audio-start" if playing => return Err("duplex: concurrent speaker streams".into()),
             "audio-start" => playing = true,
-            "audio-stop" | "hassmic-flush" if playing && stalled => playing = false,
             "audio-stop" | "hassmic-flush" if playing => {
                 let played = send(&mut write, "played", json!({}), vec![]).await?;
                 timing.capture(&played, usize::MAX, started.elapsed())?;
@@ -177,9 +172,7 @@ async fn serve(
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
             }
             "hassmic-start-run" => {
-                if deaf.load(Ordering::Relaxed) {
-                    stalled = true;
-                } else {
+                if !deaf.load(Ordering::Relaxed) {
                     open_remote(&mut write, &mut timing, started, &event).await?;
                 }
                 requests.fetch_add(1, Ordering::Relaxed);
@@ -205,10 +198,9 @@ async fn open_remote(
     let opened = send(
         write,
         "run-pipeline",
-        json!({
-            "start_stage":"asr","end_stage":"tts","restart_on_end":false,
-            "wake_word_name":"","requestId":request
-        }),
+        // hassmic's own payload for a requested run: no `wake_word_name`
+        // (echo-device `a_client_run_echoes_its_request_id_once`).
+        json!({"start_stage":"asr","end_stage":"tts","restart_on_end":false,"requestId":request}),
         vec![],
     )
     .await?;

@@ -18,36 +18,6 @@ async fn wake_loop_listen_timer() {
     quiet_loop(WakeOrigin::Timer).await;
 }
 
-/// The Echo's own setting: a text start without `remote_mic` has no device
-/// run, so its ticks ask the device for none (dev.59 to dev.61: one
-/// unanswered request left every later reply unplayed).
-#[tokio::test(start_paused = true)]
-async fn a_text_loop_without_remote_mic_asks_the_device_for_no_run() {
-    cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
-        let start = admit(WakeOrigin::Portos, false, false).await;
-        arm(&timers, session.token(), 15).await;
-        let (fixture, mut events) = Satellite::new().await;
-        let (input, media) = mpsc::channel(4);
-        let seen = Seen::default();
-        let mut port = TestVoice {
-            inbox,
-            media,
-            seen: &seen,
-            stop: None,
-        };
-        let mut work = run(&fixture.link, &mut events, &mut port, (start, session), &seen);
-        settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {});
-        advance(Duration::from_secs(15)).await;
-        let _ = cron::poll_loop_fixture(&timers, &voice);
-        settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {});
-        pump(work.as_mut());
-        assert_eq!((fixture.link.requests(), seen.opened.get()), (0, 0));
-        assert_eq!(*seen.skipped.borrow(), ["no_device_run"]);
-    })
-    .await
-    .unwrap();
-}
-
 async fn quiet_loop(origin: WakeOrigin) {
     let stops = cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
         let start = admit_text(origin, false).await;
@@ -410,10 +380,6 @@ mod wake_word;
 mod wyoming;
 
 async fn admit_text(origin: WakeOrigin, listen: bool) -> Run {
-    admit(origin, listen, true).await
-}
-
-async fn admit(origin: WakeOrigin, listen: bool, remote_mic: bool) -> Run {
     let voice = Voice::default();
     voice.observe(&ServeNotice::Ready).unwrap();
     let (_lease, rx) = watch::channel(());
@@ -455,7 +421,9 @@ async fn admit(origin: WakeOrigin, listen: bool, remote_mic: bool) -> Run {
         &Options {
             silent: || Mic::idle(""),
             buffered: |run, _| run,
-            remote_mic,
+            // As on the Echo, off unless the start itself listens: a loop
+            // armed in the session listens after its ticks either way.
+            remote_mic: listen,
         },
         (&mut false, &mut Gate::new(None)),
         &mut |_| Ok(()),

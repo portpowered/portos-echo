@@ -237,6 +237,42 @@ fn a_client_run_echoes_its_request_id_once() {
     assert_eq!(legacy.observations.take(), []);
 }
 
+/// T1: the bridge reads the client's own run as hassmic sends it, without a
+/// `wake_word_name`, through the decode echo-wyoming's router applies to every
+/// control frame. Until the bridge took it, the frame failed that decode and
+/// the bridge dropped its link to the device, and with it the run (dev.59 to
+/// dev.62).
+#[test]
+fn the_bridge_reads_a_client_run_as_sent() {
+    use echo_contracts::wyoming::{Event, Header, WyomingEvent};
+    let core = Fake::default();
+    core.accept(c"hassmic-start-run", c"{\"requestId\":\"run-7\"}", &[]);
+    let sent = core
+        .observations
+        .take()
+        .into_iter()
+        .find_map(|observation| match observation {
+            Observation::Frame(kind, data, _) if kind == b"run-pipeline" => Some(data),
+            _ => None,
+        });
+    let header = Header {
+        r#type: "run-pipeline".into(),
+        data: Some(serde_json::from_slice(&sent.unwrap()).unwrap()),
+        data_length: 0,
+        payload_length: 0,
+    };
+    let event = Event {
+        header,
+        data: None,
+        payload: Vec::new(),
+    };
+    let read = match event.typed() {
+        Ok(WyomingEvent::RunPipeline(run)) => Some((run.extra.get("requestId").cloned(), run.wake_word_name)),
+        _ => None,
+    };
+    assert_eq!(read, Some((Some("run-7".into()), String::new())));
+}
+
 #[test]
 fn controls_validate_existing_placements_and_preserve_run_order() {
     let core = Fake::default();

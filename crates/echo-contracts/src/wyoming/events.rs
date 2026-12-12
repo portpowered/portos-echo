@@ -30,6 +30,10 @@ pub struct RunPipelineData {
     pub start_stage: String,
     pub end_stage: String,
     pub restart_on_end: bool,
+    /// The wake word that started the run; empty when none did. hassmic names
+    /// it only for its own wake: the run a client asks for (`hassmic-start-run`)
+    /// carries `requestId` instead.
+    #[serde(default)]
     pub wake_word_name: String,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,

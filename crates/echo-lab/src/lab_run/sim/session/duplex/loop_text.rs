@@ -1,9 +1,6 @@
-//! A GPT-Live loop armed by a Port OS text start: no microphone run is open.
-//! With `remote_mic`, each tick's reply opens one loop capture (dev.58 on the
-//! Echo). Without it, as on the Echo, no tick asks the device for a run: the
-//! deaf device here, like the Echo (dev.59 to dev.61), answers no capture
-//! request and then plays no reply, so one request would silence every later
-//! tick. Each tick is spoken.
+//! A GPT-Live loop armed by a Port OS text start: no microphone run is open,
+//! so each tick's reply must open one loop capture (dev.58 on the Echo). A
+//! deaf device answers no capture request (dev.59): each tick is still spoken.
 use super::{
     Artifacts, CLOCK_STEP_MS, LABEL, OPENING, Options, Outcome, PERIOD_MS, PROMPT, Trace, World, json, live_tick,
     settle, wake,
@@ -46,19 +43,19 @@ pub(super) async fn journey(options: &Options, deaf: bool, artifacts: &mut Artif
     Ok(trace)
 }
 
-/// `remote_mic` and a listen window shorter than the tick period: each
+/// No `remote_mic` and a listen window shorter than the tick period: each
 /// tick's listen lapses and parks the run before the next tick.
 fn short_window(root: &Path) -> Result<(), String> {
-    configure(root, 3, true)
+    configure(root, 3)
 }
 
-/// The Echo's own settings: no `remote_mic`, and an 18 s window, longer than
-/// the 15 s tick period, so the next tick enters while the run still listens.
+/// The Echo's own window, 18 s, longer than the 15 s tick period: the next
+/// tick enters while the run still listens after the last one.
 fn echo_window(root: &Path) -> Result<(), String> {
-    configure(root, 18, false)
+    configure(root, 18)
 }
 
-fn configure(root: &Path, window: u32, remote_mic: bool) -> Result<(), String> {
+fn configure(root: &Path, window: u32) -> Result<(), String> {
     let path = root.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| "text loop: missing fixture config")?;
     let text = text
@@ -66,7 +63,7 @@ fn configure(root: &Path, window: u32, remote_mic: bool) -> Result<(), String> {
             "session_listen_seconds = 15 ",
             &format!("session_listen_seconds = {window} "),
         )
-        .replace("remote_mic=true", &format!("remote_mic={remote_mic}"));
+        .replace("remote_mic=true", "remote_mic=false");
     std::fs::write(path, text).map_err(|_| "text loop: cannot configure session windows".into())
 }
 
@@ -91,14 +88,12 @@ async fn sequence(world: &mut World, deaf: bool) -> Result<(), String> {
     for tick in 1..=ticks {
         live_tick(world, tick + 1, tick, CLOCK_STEP_MS).await?;
         // The final tick retires the loop: it opens no capture.
-        // A deaf run's requests are counted at the end (`verify`): one sent
-        // here silences the next tick, as on the Echo.
-        let after = tick.min(ticks - 1);
-        let (opened, skipped) = if deaf { (0, after) } else { (after, 0) };
+        let asked = tick.min(ticks - 1);
+        let (opened, skipped) = if deaf { (0, asked) } else { (asked, 0) };
         heard_while(world, |world| {
             world.count("mic.opened") == opened
                 && world.count("mic.loop_skipped") == skipped
-                && (deaf || world.satellite.capture_requests() == after)
+                && world.satellite.capture_requests() == asked
         })
         .await?;
     }
@@ -143,27 +138,13 @@ fn verify(trace: &Trace, requests: usize, deaf: bool, artifacts: &mut Artifacts)
         .iter()
         .filter(|row| row["event"] == "mic.opened" && row["by"] == "loop")
         .count();
-    let skips = rows
-        .iter()
-        .filter(|row| row["event"] == "mic.loop_skipped" && row["reason"] == "no_device_run")
-        .count();
     let expected = Outcome::TextStart { deaf }.ticks();
-    let (opened, asked, skipped) = if deaf {
-        (0, 0, expected - 1)
-    } else {
-        (expected - 1, expected - 1, 0)
-    };
-    if (
-        ticks,
-        opens,
-        requests,
-        skips,
-        count("loop.stopped"),
-        count("reply.played"),
-    ) != (expected, opened, asked, skipped, 1, expected + 1)
+    let opened = if deaf { 0 } else { expected - 1 };
+    if (ticks, opens, requests, count("loop.stopped"), count("reply.played"))
+        != (expected, opened, expected - 1, 1, expected + 1)
     {
         return Err(format!(
-            "text loop: expected {expected} spoken ticks, after each but the last a capture or a skip, and one stop"
+            "text loop: expected {expected} spoken ticks, a loop capture after each but the last, and one stop"
         ));
     }
     let evidence = json!({"origin":"portos","deliveries":ticks,"mic_opened":opens,"capture_requests":requests,
