@@ -48,7 +48,11 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     let rule = &turn["params"]["additionalContext"]["spoken_answer"];
     assert_eq!(rule["kind"], "application");
     let rule = rule["value"].as_str().unwrap();
-    assert!(["spoken", "plain", "tables", "URLs", "screen"].iter().all(|word| rule.contains(word)));
+    assert!(
+        ["spoken", "plain", "tables", "URLs", "screen"]
+            .iter()
+            .all(|word| rule.contains(word))
+    );
     assert_eq!(start["method"], "thread/realtime/start");
     assert_eq!(
         start["params"]["initialItems"],
