@@ -131,7 +131,7 @@ fn preemption_notice(notice: &Notice) -> &'static str {
         Notice::Transcript { .. } => "transcript",
         Notice::Device(_) => "device",
         Notice::SessionTool(_) => "session_tool",
-        Notice::Mark(_) => "mark",
+        Notice::Mark(_) | Notice::LoopMicOpened => "mark",
         Notice::Thinking => "thinking",
     }
 }
@@ -289,7 +289,7 @@ async fn voice_muted_capture_reports_each_suppression_and_propagates_observer_fa
     let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
     wake(&observer, 320);
-    let mut mic = microphone(&mut events).await;
+    let mut mic = Some(microphone(&mut events).await);
     let (mut port, _tx) = port();
     let mut source = Source::new(200, true).unwrap();
     let speaker = Speaker::default();
@@ -382,7 +382,7 @@ async fn voice_backpressure_keeps_pending_pcm_and_continues_control() {
     let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
     wake(&observer, 0);
-    let mut mic = microphone(&mut events).await;
+    let mut mic = Some(microphone(&mut events).await);
     let (mut port, tx) = port();
     let mut source = Source::new(200, false).unwrap();
     source.controller.microphone_ended();

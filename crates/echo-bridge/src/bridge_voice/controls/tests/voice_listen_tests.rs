@@ -295,7 +295,7 @@ async fn voice_listen_acknowledges_clock_without_renewing_idle_and_expiry_wins()
     let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
     observer.wake("Computer", vec![]);
-    let Some(LinkEvent::Wake(mut microphone)) = events.recv().await.unwrap() else {
+    let Some(LinkEvent::Wake(microphone)) = events.recv().await.unwrap() else {
         unreachable!()
     };
     let (_tx, rx) = mpsc::channel(1);
@@ -307,6 +307,7 @@ async fn voice_listen_acknowledges_clock_without_renewing_idle_and_expiry_wins()
     let deadline = source.controller.idle_deadline().unwrap();
     let mut drain = Some(context.voice().unwrap());
     let mut observe = |_| Ok(());
+    let mut microphone = Some(microphone);
     let mut listening = Box::pin(listen(
         (&mut events, &mut microphone),
         &mut port,

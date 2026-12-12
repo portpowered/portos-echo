@@ -1,8 +1,14 @@
 //! Controlled duplex Wyoming peer using the existing M4 wire observer.
 use crate::lab_run::sim::m4::wire::{Timing, frame};
-use echo_contracts::wyoming::{Event, Header, encode};
+use echo_contracts::wyoming::{Event, Header, WyomingEvent, encode};
 use serde_json::{Value, json};
-use std::net::SocketAddr;
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -11,11 +17,12 @@ use tokio::{
     time::Instant,
 };
 
-type Input = ((bool, bool), oneshot::Sender<Result<(), String>>);
+type Input = ((bool, Option<Vec<u8>>), oneshot::Sender<Result<(), String>>);
 
 pub(in crate::lab_run::sim::session) struct Satellite {
     pub address: SocketAddr,
     pub observed: watch::Receiver<Timing>,
+    capture_requests: Arc<AtomicUsize>,
     inputs: mpsc::Sender<Input>,
     task: JoinHandle<Result<(), String>>,
 }
@@ -32,30 +39,41 @@ impl Satellite {
         let address = listener.local_addr().map_err(|_| "duplex: missing Wyoming address")?;
         let (observe, observed) = watch::channel(Timing::default());
         let (inputs, receive) = mpsc::channel(1);
+        let capture_requests = Arc::new(AtomicUsize::new(0));
+        let requests = capture_requests.clone();
         let task = tokio::spawn(async move {
             let (peer, _) = listener.accept().await.map_err(|_| "duplex: Wyoming accept failed")?;
-            serve(peer, receive, observe, audio).await
+            serve(peer, receive, observe, audio, requests).await
         });
         Ok(Self {
             address,
             observed,
+            capture_requests,
             inputs,
             task,
         })
     }
 
     pub async fn speak(&self, wake: bool) -> Result<(), String> {
-        self.input(wake, true).await
+        self.input(wake, Some(crate::lab_run::sim::m3::fixture())).await
+    }
+
+    pub async fn speak_in_capture(&self, pcm: &[u8]) -> Result<(), String> {
+        self.input(false, Some(pcm.to_vec())).await
     }
 
     pub async fn wake(&self) -> Result<(), String> {
-        self.input(true, false).await
+        self.input(true, None).await
     }
 
-    async fn input(&self, wake: bool, speak: bool) -> Result<(), String> {
+    pub fn capture_requests(&self) -> usize {
+        self.capture_requests.load(Ordering::Relaxed)
+    }
+
+    async fn input(&self, wake: bool, pcm: Option<Vec<u8>>) -> Result<(), String> {
         let (sent, received) = oneshot::channel();
         self.inputs
-            .send(((wake, speak), sent))
+            .send(((wake, pcm), sent))
             .await
             .map_err(|_| "duplex: Wyoming peer ended")?;
         received.await.map_err(|_| "duplex: missing capture receipt")?
@@ -82,6 +100,7 @@ async fn serve(
     mut inputs: mpsc::Receiver<Input>,
     observed: watch::Sender<Timing>,
     audio: bool,
+    requests: Arc<AtomicUsize>,
 ) -> Result<(), String> {
     let (mut read, mut write) = peer.into_split();
     let mut timing = Timing::default();
@@ -123,17 +142,54 @@ async fn serve(
             "hassmic-end" => {
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
             }
+            "hassmic-start-run" => {
+                open_remote(&mut write, &mut timing, started, &event).await?;
+                requests.fetch_add(1, Ordering::Relaxed);
+            }
             _ => {}
         }
         observed.send_replace(timing.clone());
     }
 }
 
+async fn open_remote(
+    write: &mut (impl AsyncWrite + Unpin),
+    timing: &mut Timing,
+    started: Instant,
+    event: &Event,
+) -> Result<(), String> {
+    let Ok(WyomingEvent::Other(_, data)) = event.typed() else {
+        return Err("duplex: malformed capture request".into());
+    };
+    let request = data["requestId"]
+        .as_str()
+        .ok_or("duplex: missing capture reservation")?;
+    let opened = send(
+        write,
+        "run-pipeline",
+        json!({
+            "start_stage":"asr","end_stage":"tts","restart_on_end":false,
+            "wake_word_name":"","requestId":request
+        }),
+        vec![],
+    )
+    .await?;
+    timing.capture(&opened, usize::MAX, started.elapsed())?;
+    send(
+        write,
+        "audio-start",
+        json!({"rate":16000,"width":2,"channels":1}),
+        vec![],
+    )
+    .await?;
+    Ok(())
+}
+
 async fn capture(
     write: &mut (impl AsyncWrite + Unpin),
     timing: &mut Timing,
     started: Instant,
-    (wake, speak): (bool, bool),
+    (wake, pcm): (bool, Option<Vec<u8>>),
 ) -> Result<(), String> {
     let format = json!({"rate":16000,"width":2,"channels":1});
     if wake {
@@ -149,8 +205,8 @@ async fn capture(
         timing.capture(&event, usize::MAX, started.elapsed())?;
         send(write, "audio-start", format.clone(), vec![]).await?;
     }
-    if speak {
-        for bytes in crate::lab_run::sim::m3::fixture().as_chunks::<640>().0 {
+    if let Some(pcm) = pcm {
+        for bytes in pcm.chunks(640) {
             let event = send(write, "audio-chunk", format.clone(), bytes.to_vec()).await?;
             timing.capture(&event, usize::MAX, started.elapsed())?;
         }

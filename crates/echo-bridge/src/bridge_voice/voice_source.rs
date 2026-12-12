@@ -1,8 +1,9 @@
 use super::{Error, VoicePort, session_controller::Controller};
 use crate::bridge_codex::{CaptureAudio, ReplyAudio};
+use crate::bridge_wake::LoopCapture;
 use echo_bridge_world::bridge_pacing::{Cut, Discard, QUIET, ReplyMeter, ReplyQuality};
 use echo_core_api::{CallCommand, CallCommands, SessionOutcome, SessionTurnEvent, UplinkEvent, UplinkReceipt};
-use echo_link::MicFrame;
+use echo_link::{MicFrame, MicrophoneRun};
 use echo_media::PcmFrame;
 use tokio::time::Instant;
 
@@ -44,6 +45,8 @@ pub(super) struct Source {
     pub failure: &'static str,
     pub meter: ReplyMeter,
     pub stats: Stats,
+    pub(super) loop_reply: Option<LoopCapture>,
+    pub(super) loop_capture: Option<(LoopCapture, Instant)>,
     /// The device was told a dispatch is running in silence.
     thinking: bool,
     /// When a text start's next silent uplink frame is due.
@@ -53,6 +56,7 @@ pub(super) struct Source {
 impl Source {
     pub fn resume_reply(&mut self, preserve_dispatch: bool) -> Result<(), Error> {
         self.controller.resume(preserve_dispatch)?;
+        self.loop_reply = None;
         self.fresh_reply(false)
     }
 
@@ -173,6 +177,8 @@ impl Source {
             silence: None,
             meter: ReplyMeter::default(),
             stats: Stats::default(),
+            loop_reply: None,
+            loop_capture: None,
         })
     }
 
@@ -210,12 +216,20 @@ impl Source {
     /// and the call's media fails. While no microphone feeds such a run, the
     /// call hears paced silence, as from an idle device microphone.
     pub(super) fn silence_due(&self) -> Option<Instant> {
-        self.silence.filter(|_| self.controller.microphone_finished())
+        self.loop_capture
+            .as_ref()
+            .map(|(_, due)| *due)
+            .or(self.silence.filter(|_| self.controller.microphone_finished()))
     }
 
     /// Send one silent frame and schedule the next; a stalled loop skips the
     /// frames it missed rather than bursting them.
-    pub(super) fn send_silence(&mut self, port: &impl VoicePort) -> Result<(), Error> {
+    pub(super) fn send_silence(
+        &mut self,
+        run: &mut Option<impl MicrophoneRun>,
+        port: &impl VoicePort,
+    ) -> Result<(), Error> {
+        self.retire_expired_loop_capture(run);
         let now = Instant::now();
         let next = self.silence.unwrap_or(now) + SILENCE_PERIOD;
         self.silence = Some(if next <= now { now + SILENCE_PERIOD } else { next });
@@ -236,6 +250,7 @@ impl Source {
             return Ok(false);
         }
         let Some(frame) = frame else {
+            self.loop_capture = None;
             self.controller.microphone_ended();
             if self.silence.is_none() && crate::bridge_endpoint::remote_start::text() {
                 self.silence = Some(Instant::now() + SILENCE_PERIOD);
@@ -268,7 +283,12 @@ impl Source {
     }
 
     /// Hand the oldest waiting speech to the sender until it is full again.
-    pub fn flush_uplink(&mut self, port: &impl VoicePort) -> Result<(), Error> {
+    pub(super) fn flush_uplink(
+        &mut self,
+        run: &mut Option<impl MicrophoneRun>,
+        port: &impl VoicePort,
+    ) -> Result<(), Error> {
+        self.retire_expired_loop_capture(run);
         flush_uplink(&self.controller, port)
     }
 
@@ -281,6 +301,39 @@ impl Source {
     pub fn mute_uplink(&mut self) {
         self.microphone = None;
         let _ = self.controller.uplink(UplinkEvent::DropBacklog);
+    }
+
+    pub(super) fn retire_expired_loop_capture(&mut self, run: &mut Option<impl MicrophoneRun>) -> bool {
+        if self.loop_capture.as_ref().is_some_and(|(owner, due)| {
+            Instant::now() >= *due
+                || !owner.active()
+                || self.muted
+                || self.controller.ending()
+                || crate::bridge_endpoint::voice::close_requested()
+        }) {
+            self.retire_loop_capture(run);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn retire_loop_capture(&mut self, run: &mut Option<impl MicrophoneRun>) {
+        if self.loop_capture.take().is_some() {
+            self.mute_uplink();
+            // Dropping the handle discards the Wyoming queue and releases ordered mute.
+            self.count_capture(run.take());
+            self.controller.microphone_ended();
+            self.silence = Some(Instant::now());
+            self.user_quiet();
+        }
+    }
+
+    pub(super) fn count_capture(&mut self, run: Option<impl MicrophoneRun>) {
+        if let Some(run) = run {
+            let stats = run.stats();
+            self.stats.received_chunks += stats.received;
+            self.stats.dropped_chunks += stats.dropped;
+        }
     }
 
     /// Continuous RTP received after a completed reply belongs to the retired

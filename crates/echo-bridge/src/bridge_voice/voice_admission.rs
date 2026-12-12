@@ -253,7 +253,7 @@ where
         (tools, super::voice_config::wake_time, trace),
     ));
     let result = match admission.remote {
-        Some(run) => run.scope(work).await,
+        Some(run) => run.with_loop_listen(listen).scope(work).await,
         None => work.await,
     };
     (options.session.listen_timeout, options.session.idle) = (listen, idle);

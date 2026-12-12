@@ -222,7 +222,7 @@ async fn voice_barge_before_play_lets_replacement_settle() {
     let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
     wake(&observer, 0);
-    let mut mic = microphone(&mut events).await;
+    let mut mic = Some(microphone(&mut events).await);
     let (mut port, tx) = port();
     let options = options();
     let mut source = Source::new(options.reply_lead_ms, false).unwrap();

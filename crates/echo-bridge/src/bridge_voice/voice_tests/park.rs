@@ -16,7 +16,9 @@ fn no_uplink_while_parked() {
         .unwrap();
     source.capture(Some(frame()), &port).unwrap();
     source.capture(None, &port).unwrap();
-    source.flush_uplink(&port).unwrap();
+    source
+        .flush_uplink(&mut None::<echo_link::fake::FakeRun>, &port)
+        .unwrap();
     assert_eq!(port.sent.lock().unwrap().len(), 1);
     assert!(source.controller.microphone_finished());
 }

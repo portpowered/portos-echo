@@ -134,7 +134,9 @@ fn tap_only_publishes_captured_pcm() {
 
     let mut source = Source::new(200, false).unwrap();
     let mut reader = source.mic_tap.subscribe();
-    source.send_silence(&port).unwrap();
+    source
+        .send_silence(&mut None::<echo_link::fake::FakeRun>, &port)
+        .unwrap();
     assert_eq!(port.0.into_inner(), [[0; 320]]);
     assert_eq!(reader.try_recv(), None);
     writeln!(

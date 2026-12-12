@@ -73,7 +73,7 @@ async fn goodbye_with_end(steps: &[Step], cuts: usize) -> usize {
     let mut client = FakeConnector::new(device.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
     device.wake("Computer", vec![]);
-    let Some(LinkEvent::Wake(mut microphone)) = events.recv().await.unwrap() else {
+    let Some(LinkEvent::Wake(microphone)) = events.recv().await.unwrap() else {
         unreachable!()
     };
     let (tx, rx) = mpsc::channel(64);
@@ -85,6 +85,7 @@ async fn goodbye_with_end(steps: &[Step], cuts: usize) -> usize {
         .configure_tools(options.listen_timeout, options.session_max)
         .unwrap();
     controller.admit_response(options.response_deadline).unwrap();
+    let mut microphone = Some(microphone);
     let (end, answer) = session_request(SessionCommand::End, controller.token(), "farewell");
     let played = tokio::sync::Notify::new();
     let stopped = tokio::sync::Notify::new();

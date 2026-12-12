@@ -5,7 +5,7 @@ use super::{
     timer_tool::{present, refusal, spoken_duration, valid_params},
 };
 use crate::bridge_endpoint::voice::{RemoteEnd, Voice};
-use crate::bridge_wake::{PendingWake, Wake, WakeMode, WakeOrigin};
+use crate::bridge_wake::{LoopCapture, PendingWake, Wake, WakeMode, WakeOrigin};
 use echo_agent_api::{ToolError, ToolResult};
 use echo_core_api::{SessionHandle, TimersCommand, TimersEvent};
 use echo_svc_cron::{CronError, Due, Entry, Kind, Scope, WakeId};
@@ -19,7 +19,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::Instant;
+use tokio::{sync::watch, time::Instant};
 
 pub(super) struct Loop {
     session: SessionHandle,
@@ -29,6 +29,7 @@ pub(super) struct Loop {
     remote_end: Option<RemoteEnd>,
     condition: Option<Condition>,
     final_tick: Option<FinalTick>,
+    capture: Option<watch::Sender<()>>,
 }
 
 struct FinalTick {
@@ -132,6 +133,7 @@ impl Timers {
                 remote_end,
                 condition,
                 final_tick: None,
+                capture: Some(watch::channel(()).0),
             };
             self.arm_loop(schedule, now, args, entry)
         }))
@@ -235,7 +237,16 @@ impl Timers {
                 world.timer_due.notify_one();
             }) as super::super::live::Receipt
         });
-        let pending = PendingWake::new(wake, Some(self.0.trace.clone()), receipt);
+        let mut pending = PendingWake::new(wake, Some(self.0.trace.clone()), receipt);
+        if entry.condition_fired() {
+            entry.capture = None;
+        }
+        if !last {
+            pending.capture = entry.capture.as_ref().map(|lifetime| LoopCapture {
+                cap: entry.cap,
+                lifetime: lifetime.subscribe(),
+            });
+        }
         if let Err(pending) = voice.inject_for(pending, Some(&entry.token)) {
             pending.settle(crate::bridge_wake::Settlement::SessionEnded);
         }
@@ -333,7 +344,10 @@ impl Timers {
     }
 
     pub(super) fn retire_loop(&self, schedule: &mut Schedule, id: &WakeId, by: StopReason) {
-        let Some(entry) = schedule.loops.remove(id) else { return };
+        let Some(mut entry) = schedule.loops.remove(id) else {
+            return;
+        };
+        entry.capture = None;
         if let Some(voice) = self.0.voice.get() {
             voice.live_wakes().discard_loop(&entry.token, id);
         }

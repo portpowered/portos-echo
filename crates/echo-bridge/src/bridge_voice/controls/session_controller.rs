@@ -1,20 +1,20 @@
 //! Run lifecycle I/O at the playback and capture acknowledgement fences.
 use super::{Error, Notice, Options, Source, Stats, VoicePort, voice_listen, voice_session::SessionOptions};
 pub(super) use crate::bridge_world::SessionPort as Controller;
-use echo_link::{EchoLink, LinkEvent, LinkEvents, MicrophoneRun};
+use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use std::future::Future;
 use tokio::time::Instant;
 
 pub(super) async fn run_opened<L: EchoLink>(
     client: &L,
     events: &mut L::Events,
-    mut microphone: <L::Events as LinkEvents>::Run,
+    microphone: <L::Events as LinkEvents>::Run,
     port: &mut impl VoicePort,
     (options, opened, admitted): (Options, Instant, Option<Controller>),
     cancelled: impl Future<Output = ()>,
     mut observe: impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<Stats, Error> {
-    let mut source = run_source(&options, opened, admitted)?;
+    let (mut source, mut microphone) = (run_source(&options, opened, admitted)?, Some(microphone));
     let controller = &source.controller;
     controller.configure_tools(options.listen_timeout, options.session_max)?;
     port.bind_session(Some(controller.token().clone()));
@@ -37,6 +37,7 @@ pub(super) async fn run_opened<L: EchoLink>(
         &mut observe,
     ))
     .await;
+    source.retire_loop_capture(&mut microphone);
     let cleanup = port.finish_muse_run().await;
     if source.controller.parking() {
         port.retire_audio();
@@ -60,8 +61,7 @@ pub(super) async fn run_opened<L: EchoLink>(
     if options.listen_timeout.is_none() {
         observe(Notice::ReplyPlayed)?;
     }
-    source.stats.received_chunks = microphone.stats().received;
-    source.stats.dropped_chunks = microphone.stats().dropped;
+    source.count_capture(microphone);
     source.stats.reply_dropped += source.reply.dropped_frames();
     *source.stats.quality = source.settle(port.rtp_lost());
     Ok(source.stats)
@@ -111,7 +111,7 @@ pub(super) fn validate(options: &SessionOptions) -> Result<(), Error> {
 /// Keep observing mute and draining accepted capture until explicit-end EOF.
 pub(super) async fn close<L: echo_link::EchoLink>(
     client: &L,
-    input: (&mut L::Events, &mut <L::Events as echo_link::LinkEvents>::Run),
+    input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &impl super::VoicePort,
     source: &mut super::Source,
     ceiling: std::time::Duration,
@@ -128,7 +128,7 @@ pub(super) async fn close<L: echo_link::EchoLink>(
                     Some(event) => super::device(&event, true, source, observe)?,
                     None => return Err(Error::Wyoming),
                 },
-                frame = super::earcon::microphone(microphone) => {
+                frame = voice_listen::capture::microphone(microphone) => {
                     if source.capture(frame?, port)? {
                         observe(super::Notice::Device(LinkEvent::MicrophoneDropped(1)))?;
                     }
@@ -210,7 +210,7 @@ mod tests {
         let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
         let mut events = client.events().unwrap();
         observer.wake("Computer", vec![]);
-        let Some(LinkEvent::Wake(mut microphone)) = events.recv().await.unwrap() else {
+        let Some(LinkEvent::Wake(microphone)) = events.recv().await.unwrap() else {
             unreachable!()
         };
         let mut source = Source::new(200, false).unwrap();
@@ -218,7 +218,7 @@ mod tests {
         source.controller.played(true).unwrap();
         let result = close(
             &client,
-            (&mut events, &mut microphone),
+            (&mut events, &mut Some(microphone)),
             &Port,
             &mut source,
             std::time::Duration::from_secs(1),
@@ -296,7 +296,7 @@ mod tests {
             let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
             let mut events = client.events().unwrap();
             observer.wake("Computer", vec![]);
-            let Some(LinkEvent::Wake(mut microphone)) = events.recv().await.unwrap() else {
+            let Some(LinkEvent::Wake(microphone)) = events.recv().await.unwrap() else {
                 unreachable!()
             };
             let mut source = Source::new(200, false).unwrap();
@@ -311,7 +311,7 @@ mod tests {
             }
             let result = close(
                 &client,
-                (&mut events, &mut microphone),
+                (&mut events, &mut Some(microphone)),
                 &Port,
                 &mut source,
                 std::time::Duration::from_secs(1),

@@ -72,6 +72,11 @@ impl ClientTool {
     pub(crate) async fn tool_output(&self, arguments: String) -> String {
         (self.run)(arguments, None).await
     }
+
+    #[cfg(test)]
+    pub(crate) async fn scoped_output(&self, arguments: String, token: Arc<()>) -> String {
+        (self.run)(arguments, Some(token)).await
+    }
 }
 
 /// What a realtime (v2) start offers beyond Codex's own tools.

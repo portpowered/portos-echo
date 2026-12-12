@@ -6,13 +6,11 @@ use echo_screen_contract::UiState;
 use serde_json::json;
 #[path = "view/voice_view_auto.rs"]
 mod auto;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Startup {
     Pending,
     Ready,
 }
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdleProbe {
     Healthy,
@@ -20,8 +18,7 @@ enum IdleProbe {
     RepeatedFailure,
 }
 
-/// What the reply-driven publications last showed. Within a run the face
-/// keeps its mouth: closed (Connected) whenever reply audio is not playing.
+/// The last reply-driven screen state. Within a run, a quiet reply shows Connected.
 /// Only the run's end, or a pause with no run, returns the screen to Ready.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MouthActivity {
@@ -254,6 +251,10 @@ impl<'a> View<'a> {
                 self.screen.publish(UiState::Speaking)
             }
             SessionNotice::Run(Notice::ReplyPaused) => self.reply_paused(),
+            SessionNotice::Run(Notice::LoopMicOpened) => {
+                self.trace
+                    .record("mic.opened", self.run.as_deref(), json!({"by":"loop"}))
+            }
             SessionNotice::Run(Notice::SessionTool(receipt)) => {
                 let mut fields = json!({"tool":receipt.tool,"outcome":receipt.outcome});
                 if let (Some(deadline), Some(capped)) = (receipt.deadline_ms, receipt.capped) {
@@ -271,7 +272,6 @@ impl<'a> View<'a> {
             SessionNotice::Completed(_) => self.completed(),
         }
     }
-
     fn device(&mut self, event: &echo_link::LinkEvent<()>) -> Result<(), Error> {
         if matches!(event, echo_link::LinkEvent::StaleRemoteCapture) {
             return self.trace.record("endpoint.mic_start_stale", None, json!({}));

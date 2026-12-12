@@ -44,6 +44,7 @@ mod voice_tools;
 mod voice_view;
 #[path = "recovery/voice_wait.rs"]
 mod voice_wait;
+pub use crate::bridge_wake::WakeReply;
 pub use voice_admission::{ServeNotice, ServeOptions, serve};
 pub use voice_config::Configured;
 pub use voice_entry::execute_process;
@@ -87,13 +88,13 @@ pub trait VoicePort {
     fn wake_ready(&self) -> impl Future<Output = ()> + use<Self> {
         std::future::pending()
     }
-    /// Deliver one wake at the boundary. A speaking wake opens a response.
+    /// Deliver one wake at the settled reply boundary.
     fn deliver_wake(
         &mut self,
         _deadline: Instant,
         _cancelled: impl Future<Output = ()>,
-    ) -> impl Future<Output = Result<bool, Error>> {
-        std::future::ready(Ok(false))
+    ) -> impl Future<Output = Result<WakeReply, Error>> {
+        std::future::ready(Ok(WakeReply::None))
     }
     /// Bind Muse admission to the owning Wyoming run and its deadline.
     ///
@@ -121,11 +122,11 @@ pub trait VoicePort {
         std::future::ready(())
     }
     /// # Errors
-    /// The call must be active and the bounded media sender available.
+    /// The bounded media sender must be available on an active call.
     fn send(&self, frame: PcmFrame) -> Result<(), Error>;
     /// Queue a frame; false retains it with the caller when the sender is full.
     /// # Errors
-    /// Same errors as `send`; unbounded ports always accept.
+    /// See `send`.
     fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
         self.send(frame).map(|()| true)
     }
@@ -155,13 +156,13 @@ pub enum Notice {
         text: String,
         done: bool,
     },
-    /// A delegated turn is active during a gap in audible reply audio.
     Thinking,
     /// Audible reply audio reached the Echo's speaker.
     ReplyStarted,
     /// The speaker went quiet: the mouth closes until audio resumes.
     ReplyPaused,
     ReplyPlayed,
+    LoopMicOpened,
     /// Per-reply counters while a persistent run retains capture.
     ReplySettled(Stats),
     SessionTool(session_tools::Receipt),
@@ -218,7 +219,7 @@ enum GenerationOutcome {
 
 async fn generation<L: EchoLink>(
     client: &L,
-    input: (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     context: (
         &mut Source,
@@ -291,7 +292,7 @@ async fn generation<L: EchoLink>(
 }
 
 async fn drive<L: EchoLink>(
-    link: (&L, &mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    link: (&L, &mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     (speaker, sink): (&Speaker, &mut Option<impl ReplySink>),
     (source, drain): (
@@ -307,6 +308,7 @@ async fn drive<L: EchoLink>(
     let mut played = None;
     let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
+        source.retire_expired_loop_capture(microphone);
         if source.controller.cutting() {
             return Err(Error::Control);
         }
@@ -352,7 +354,7 @@ async fn drive<L: EchoLink>(
 
 async fn step<E: LinkEvents>(
     events: &mut E,
-    microphone: &mut E::Run,
+    microphone: &mut Option<E::Run>,
     port: &mut impl VoicePort,
     (speaker, sink, bed_due): (&Speaker, Option<&impl ReplySink>, &mut Instant),
     source: &mut Source,
@@ -363,20 +365,17 @@ async fn step<E: LinkEvents>(
     let allow_fade = !source.controller.dispatch_held();
     tokio::select! {
         // Setup-time speech arrives as one burst; send what the peer refused.
-        () = uplink, if source.uplink_pending() => source.flush_uplink(port),
+        () = uplink, if source.uplink_pending() => source.flush_uplink(microphone, port),
         event = events.recv() => match event {
             Ok(Some(event)) => device(&event, sink.is_none(), source, observe),
             Ok(None) => { source.failure = "events_eof"; Err(Error::Wyoming) },
             Err(error) => { source.failure = "events_recv"; Err(error.into()) },
         },
-        frame = earcon::microphone(microphone), if !source.controller.microphone_finished() => {
+        frame = voice_listen::capture::microphone(microphone), if !source.controller.microphone_finished() => {
             let frame = frame.map_err(|error| { source.failure = "microphone_recv"; Error::from(error) })?;
-            if source.capture(frame, port)? {
-                observe(Notice::Device(LinkEvent::MicrophoneDropped(1)))?;
-            }
-            Ok(())
+            voice_listen::capture::forward_frame(source, microphone, frame, port, observe)
         },
-        () = voice_listen::until(source.silence_due()) => source.send_silence(port),
+        () = voice_listen::until(source.silence_due()) => source.send_silence(microphone, port),
         event = port.next() => media(event?, port, source, observe).await,
         frame = source.reply.stage(allow_fade), if pending.is_none() && source.playable() => {
             *pending = frame;

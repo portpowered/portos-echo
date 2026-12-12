@@ -14,7 +14,7 @@ use futures_util::FutureExt as _;
 use std::{cell::Cell, future::Future, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use tokio::task::coop::unconstrained;
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::{Instant, sleep_until};
 
 #[cfg(test)]
 #[path = "tests/remote_capture_cases.rs"]
@@ -115,7 +115,7 @@ pub(super) async fn prepare<L: EchoLink>(
         let followup = start.payload.listen && options.remote_mic;
         return Ok(Some(Admission {
             microphone: (options.silent)(),
-            remote: Some(start.admit(&id, followup)),
+            remote: Some(start.admit(&id, options.remote_mic)),
             followup,
         }));
     }
@@ -415,6 +415,7 @@ pub(super) async fn followup<L: EchoLink>(
         biased;
         () = cancelled => Err(Error::Control),
         () = crate::bridge_endpoint::voice::ending() => Ok(None),
-        result = timeout_at(deadline, work) => result.unwrap_or(Ok(None)),
+        () = sleep_until(deadline) => Ok(None),
+        result = work => result,
     }
 }

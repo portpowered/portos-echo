@@ -62,6 +62,10 @@ impl Timing {
     ) -> Result<(), String> {
         self.session.capture(event, now);
         match event.header.r#type.as_str() {
+            "run-pipeline" if matches!(event.typed(), Ok(WyomingEvent::RunPipeline(run)) if run.extra.contains_key("requestId")) =>
+            {
+                self.run = true;
+            }
             "run-pipeline" if self.run => return Err("wire: multiple runs in one world".into()),
             "run-pipeline" => {
                 self.run = true;
