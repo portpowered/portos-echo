@@ -8,17 +8,29 @@ mod probe_support;
 // existing nextest process-heavy concurrency group.
 mod lab_probe {
     mod probe_profiles {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_probe/probe_profiles.rs"));
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../echo-lab-device/src/lab_probe/probe_profiles.rs"
+        ));
     }
     pub(crate) mod probe_command {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_probe/probe_command.rs"));
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../echo-lab-device/src/lab_probe/probe_command.rs"
+        ));
     }
     pub(crate) mod probe_stream {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_probe/probe_stream.rs"));
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../echo-lab-device/src/lab_probe/probe_stream.rs"
+        ));
     }
     pub(crate) mod probe_parse {
         pub(crate) mod probe_inputs {
-            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_probe/probe_inputs.rs"));
+            include!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../echo-lab-device/src/lab_probe/probe_inputs.rs"
+            ));
         }
     }
 }
@@ -26,12 +38,15 @@ mod lab_gate {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../echo-lab-core/src/lab_gate.rs"));
 }
 mod lab_calibrate {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_calibrate/mod.rs"));
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../echo-lab-device/src/lab_calibrate/mod.rs"
+    ));
     #[cfg(test)]
     mod calibrate_tests {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/lab_calibrate/calibrate_tests.rs"
+            "/../echo-lab-device/src/lab_calibrate/calibrate_tests.rs"
         ));
     }
 }

@@ -96,6 +96,11 @@ path = "crates/echo-lab-sim-kit"
 kind = "lib"
 
 [[crate]]
+name = "echo-lab-device"
+path = "crates/echo-lab-device"
+kind = "lib"
+
+[[crate]]
 name = "echo-config"
 path = "crates/echo-config"
 kind = "lib"

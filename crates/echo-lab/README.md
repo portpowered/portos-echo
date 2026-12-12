@@ -26,11 +26,15 @@ The one `echo-lab` binary links library crates
 ([ADR 0057](../../docs/adr/0057-echo-lab-library-crates.md)): `echo-lab-mcp`, the
 Port OS authorization fake, `echo-lab-core`, the shared run layer (the step
 vocabulary and driver trait, run options, the report, child control, oracles,
-the scenario schema and the firmware gate), and `echo-lab-sim-kit`, the sim's
+the scenario schema and the firmware gate), `echo-lab-sim-kit`, the sim's
 building blocks (step parsing and the default sim driver, child processes, trace
 selectors and observers, the M1 production world, the shared Codex fixture and
-the Wyoming wire relay). The sim's Python host (`src/lab_run/sim/host.py`) and its
-tests stay in this crate; the kit names them there.
+the Wyoming wire relay), and `echo-lab-device`, the device layer (the configured
+device journey with its wake clip and on-device bridge, the Ring bench driver,
+`probe` and `calibrate`). The sim's Python host (`src/lab_run/sim/host.py`) and its
+tests stay in this crate; the kit names them there. The probe's schema and pinned
+digests stay in `data/`, and the calibration tests still run in `tests/probe_cli.rs`
+against this crate's fake adb.
 
 ## Sim test bridge
 

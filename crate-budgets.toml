@@ -16,7 +16,7 @@ src = 62448
 tests = 20192
 
 [ratchet.echo-lab]
-src = 33985
+src = 22474
 
 # Seconds of unit tests per crate in test-unit-rust, summed over its tests from nextest's JUnit report;
 # `cargo xtask test-budget` checks them after the run. Each cap is about twice the slowest of four main

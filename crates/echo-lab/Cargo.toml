@@ -14,7 +14,6 @@ axum = "0.8"
 base64 = "0.22"
 p256 = { version = "0.14", features = ["ecdsa"] }
 url = "2"
-serde = "1"
 serde_json = "1"
 serde_norway = "0.9.42"
 jsonschema = { version = "0.33", default-features = false }
@@ -27,6 +26,8 @@ echo-lab-mcp = { version = "0.1.0", path = "../echo-lab-mcp" }
 echo-lab-core = { version = "0.1.0", path = "../echo-lab-core" }
 # The sim's step parsing, default driver and shared building blocks (ADR 0057, layer 2).
 echo-lab-sim-kit = { version = "0.1.0", path = "../echo-lab-sim-kit" }
+# The device drivers, the firmware probe and touch calibration (ADR 0057, layer 3).
+echo-lab-device = { version = "0.1.0", path = "../echo-lab-device" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
 # M7 runs the loopback Muse fake in process; the bridge under test links the real link.
@@ -37,6 +38,8 @@ tempfile = "3"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+# tests/probe_cli.rs compiles echo-lab-device's probe and calibration sources, which derive serde traits.
+serde = { version = "1", features = ["derive"] }
 
 # Test-free fixture binaries: no test harness of their own.
 [[bin]]

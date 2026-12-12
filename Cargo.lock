@@ -5962,6 +5962,7 @@ dependencies = [
  "echo-config",
  "echo-contracts",
  "echo-lab-core",
+ "echo-lab-device",
  "echo-lab-mcp",
  "echo-lab-sim-kit",
  "echo-live",
@@ -5990,6 +5991,26 @@ dependencies = [
  "serde_json",
  "serde_norway",
  "tempfile",
+]
+
+[[package]]
+name = "echo-lab-device"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "echo-config",
+ "echo-contracts",
+ "echo-lab-core",
+ "echo-lab-mcp",
+ "echo-lab-sim-kit",
+ "echo-spoof-mcp",
+ "jsonschema",
+ "p256 0.14.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
 ]
 
 [[package]]

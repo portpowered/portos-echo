@@ -1,5 +1,5 @@
-mod device;
-mod run_device;
+#[cfg(test)]
+mod device_tests;
 mod sim;
 
 use std::io::Write;
@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 // The run vocabulary, options, report, child control and oracles are echo-lab-core's (ADR 0057);
 // these names keep the drivers' paths.
 pub use echo_lab_core::{Driver, EndpointAction, McpAction, Step, combine, dispatch};
-use echo_lab_core::{run_command, run_jpeg, run_lease, run_options, run_oracles, run_report};
+use echo_lab_core::{run_command, run_options, run_oracles, run_report};
+// The device drivers are echo-lab-device's (ADR 0057, layer 3); these names keep the dispatcher's paths.
+use echo_lab_device::{device, run_device};
 use run_options::Options;
 use run_report::{Artifacts, completed};
 
