@@ -175,7 +175,7 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
         while let Ok(event) = timeout_at(end, call.next()).await {
             assert!(event?.into_parts().1.is_none());
         }
-        Ok::<_, crate::Error>(())
+        Ok::<_, crate::Error>((call.take_unspoken(), call.take_unspoken()))
     };
     let remote = async {
         answer_then_start(&mut server).await;
@@ -184,8 +184,10 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
         timeout(Duration::from_secs(50), read(&mut server)).await.is_err()
     };
     let (result, quiet) = tokio::join!(client, remote);
-    assert_eq!(result, Ok(()));
-    assert!(quiet);
+    // The answer no voice spoke is handed to the screen, once and plain.
+    let (unspoken, again) = result.unwrap();
+    assert!(unspoken.is_some_and(|text| text.contains("Synthetic") && !text.contains("**")));
+    assert!(again.is_none() && quiet);
     assert_eq!(
         voice_rows(&path),
         [

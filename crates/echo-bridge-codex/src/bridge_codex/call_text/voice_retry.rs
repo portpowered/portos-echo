@@ -119,19 +119,27 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             .last
             .as_mut()
             .and_then(|params| params["initialItems"].as_array_mut());
-        if let (Some(items), Some(plain)) = (items, first.plain.take()) {
-            answer_only(items, &plain);
+        if let (Some(items), Some(plain)) = (items, first.plain.as_deref()) {
+            answer_only(items, plain);
         }
         self.start_voice(Some(offer), "voice_retry")
     }
 
+    /// No voice spoke the answer: it goes on the screen instead (`take_unspoken`).
     fn voice_silent(&mut self, after: &str) -> Result<(), Error> {
         self.agent_first.heard = true;
+        self.agent_first.unspoken = self.agent_first.plain.take();
         self.note("call.voice_silent", json!({"wait_ms": wait_ms(), "after": after}))
     }
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R, W, P> {
+    /// The agent-first answer, as plain sentences, once no voice spoke it: the
+    /// call's screen shows it so the user still gets it (`A2ui::show_answer`).
+    pub(in crate::bridge_codex) fn take_unspoken(&mut self) -> Option<String> {
+        self.call.agent_first.unspoken.take()
+    }
+
     /// Arm the wait once the voice's media connects; retry the voice, or give
     /// up after a retry, when it lapses without the voice taking its turn.
     pub(in crate::bridge_codex) fn voice_check(&mut self) -> Result<(), Error> {

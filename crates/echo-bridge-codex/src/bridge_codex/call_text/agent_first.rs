@@ -74,8 +74,10 @@ pub(in crate::bridge_codex) struct AgentFirst {
     offered: Option<Instant>,
     /// The voice start as sent, for a retry (`voice_retry`).
     last: Option<Value>,
-    /// The answer as plain sentences, which a retry speaks instead.
+    /// The answer as plain sentences, which a retry speaks instead, and the
+    /// same once no voice spoke it, for the screen (`take_unspoken`).
     plain: Option<String>,
+    unspoken: Option<String>,
     /// When a connected voice that has not spoken is retried or given up.
     due: Option<Instant>,
     heard: bool,
