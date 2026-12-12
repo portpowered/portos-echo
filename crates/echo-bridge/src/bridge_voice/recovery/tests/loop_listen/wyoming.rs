@@ -1,8 +1,8 @@
 //! T3: real Wyoming mute ordering with a loopback peer and a paused clock.
 use super::*;
-use crate::bridge_voice::retained_link::{Capture, Retained};
-use echo_contracts::wyoming::{Decoder, Event as Frame, Header, encode};
-use echo_wyoming::{ClientOptions, adapter::connector};
+use crate::bridge_voice::retained_link::{Capture, Handle, Retained};
+use echo_contracts::wyoming::{Decoder, Event as Frame, Header, WyomingEvent, encode};
+use echo_wyoming::{ClientOptions, WyomingClient, adapter::connector};
 use std::{collections::VecDeque, net::Ipv4Addr};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -16,6 +16,16 @@ enum Receipt {
     Mute(bool),
 }
 
+fn observe(notice: Notice, receipts: &mpsc::Sender<Receipt>) -> Result<(), Error> {
+    let receipt = match notice {
+        Notice::Device(LinkEvent::Played) => Receipt::Played,
+        Notice::LoopMicOpened => Receipt::Opened,
+        Notice::Device(LinkEvent::Mute(muted)) => Receipt::Mute(muted),
+        _ => return Ok(()),
+    };
+    receipts.try_send(receipt).map_err(|_| Error::Unavailable)
+}
+
 #[tokio::test(start_paused = true)]
 async fn t3_wake_loop_listen_releases_wyoming_run_before_later_capture() {
     crate::bridge_mcp::bridge_clock::drive(Box::pin(retired_wyoming_run())).await;
@@ -26,14 +36,7 @@ async fn retired_wyoming_run() {
         let token = session.token().clone();
         let first = arm(&timers, &token, 5).await;
         let second = arm(&timers, &token, 8).await;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let retained = Retained::new(connector(listener.local_addr().unwrap(), ClientOptions::default()));
-        let (link, accepted) = tokio::join!(retained.connect(), listener.accept());
-        let mut link = link.unwrap();
-        let mut peer = Peer(accepted.unwrap().0, Decoder::new(), VecDeque::new());
-        link.enable_capture(30).await.unwrap();
-        peer.expect("run-satellite").await;
-        peer.send("info", json!({}), vec![]).await;
+        let (mut link, mut peer) = Peer::connect().await;
         let mut events = link.events().unwrap();
         let seen = Seen::default();
         let (input, media) = mpsc::channel(4);
@@ -54,16 +57,7 @@ async fn retired_wyoming_run() {
             &mut port,
             (options(None), Instant::now(), Some(session)),
             pending(),
-            |notice| {
-                let receipt = match notice {
-                    Notice::Device(LinkEvent::Played) => Receipt::Played,
-                    Notice::LoopMicOpened => Receipt::Opened,
-                    Notice::Device(LinkEvent::Mute(muted)) => Receipt::Mute(muted),
-                    _ => return Ok(()),
-                };
-                receipts.try_send(receipt).unwrap();
-                Ok(())
-            },
+            |notice| observe(notice, &receipts),
         ));
         let alarm = Alarm {
             timers,
@@ -111,34 +105,26 @@ async fn exercise(
     peer.reply(input, observed).await;
     advance(Duration::from_secs(5)).await;
     cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
-    peer.reply(input, observed).await;
-    peer.open().await;
-    assert_eq!(observed.recv().await, Some(Receipt::Opened));
-    peer.pcm().await;
-    wait_for_uplink(seen, &seen.audible, 1).await;
+    peer.capture(input, observed, seen, 1).await;
+    mute_after_retirement(peer, observed, seen, alarm).await;
+    advance(WINDOW - Duration::from_millis(1)).await;
+    cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
+    peer.capture(input, observed, seen, 2).await;
+    retire(&alarm.timers, &alarm.token, &alarm.second).await;
+    peer.expect("hassmic-end").await;
+}
 
+async fn mute_after_retirement(peer: &mut Peer, observed: &mut mpsc::Receiver<Receipt>, seen: &Seen, alarm: &Alarm) {
     let silence = seen.silence.get();
     retire(&alarm.timers, &alarm.token, &alarm.first).await;
     // Paced silence proves the bridge has retired capture before mute can end the wire run.
     tokio::task::yield_now().await;
     advance(Duration::from_millis(1)).await;
     wait_for_uplink(seen, &seen.silence, silence + 1).await;
-    peer.send("hassmic-mute", json!({"muted":true}), vec![]).await;
-    assert_eq!(observed.recv().await, Some(Receipt::Mute(true)));
+    peer.mute(true, observed).await;
     peer.pcm().await;
-    peer.send("hassmic-mute", json!({"muted":false}), vec![]).await;
-    assert_eq!(observed.recv().await, Some(Receipt::Mute(false)));
+    peer.mute(false, observed).await;
     assert_eq!(seen.audible.get(), 1);
-
-    advance(WINDOW - Duration::from_millis(1)).await;
-    cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
-    peer.reply(input, observed).await;
-    peer.open().await;
-    assert_eq!(observed.recv().await, Some(Receipt::Opened));
-    peer.pcm().await;
-    wait_for_uplink(seen, &seen.audible, 2).await;
-    retire(&alarm.timers, &alarm.token, &alarm.second).await;
-    peer.expect("hassmic-end").await;
 }
 
 async fn wait_for_uplink(seen: &Seen, counter: &Cell<usize>, expected: usize) {
@@ -151,6 +137,18 @@ async fn wait_for_uplink(seen: &Seen, counter: &Cell<usize>, expected: usize) {
 struct Peer(TcpStream, Decoder, VecDeque<Frame>);
 
 impl Peer {
+    async fn connect() -> (Handle<WyomingClient>, Self) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let retained = Retained::new(connector(listener.local_addr().unwrap(), ClientOptions::default()));
+        let (link, accepted) = tokio::join!(retained.connect(), listener.accept());
+        let link = link.unwrap();
+        let mut peer = Self(accepted.unwrap().0, Decoder::new(), VecDeque::new());
+        link.enable_capture(30).await.unwrap();
+        peer.expect("run-satellite").await;
+        peer.send("info", json!({}), vec![]).await;
+        (link, peer)
+    }
+
     async fn reply(&mut self, input: &mpsc::Sender<MediaEvent>, observed: &mut mpsc::Receiver<Receipt>) {
         self.expect("audio-start").await;
         input
@@ -164,8 +162,29 @@ impl Peer {
         assert_eq!(observed.recv().await, Some(Receipt::Played));
     }
 
+    async fn capture(
+        &mut self,
+        input: &mpsc::Sender<MediaEvent>,
+        observed: &mut mpsc::Receiver<Receipt>,
+        seen: &Seen,
+        count: usize,
+    ) {
+        self.reply(input, observed).await;
+        self.open().await;
+        assert_eq!(observed.recv().await, Some(Receipt::Opened));
+        self.pcm().await;
+        wait_for_uplink(seen, &seen.audible, count).await;
+    }
+
+    async fn mute(&mut self, muted: bool, observed: &mut mpsc::Receiver<Receipt>) {
+        self.send("hassmic-mute", json!({"muted":muted}), vec![]).await;
+        assert_eq!(observed.recv().await, Some(Receipt::Mute(muted)));
+    }
+
     async fn open(&mut self) {
-        let data = self.expect("hassmic-start-run").await;
+        let WyomingEvent::Other(_, data) = self.expect("hassmic-start-run").await.typed().unwrap() else {
+            unreachable!()
+        };
         let id = data["requestId"].as_str().unwrap();
         self.send(
             "run-pipeline",
@@ -187,7 +206,7 @@ impl Peer {
         .await;
     }
 
-    async fn expect(&mut self, kind: &str) -> serde_json::Value {
+    async fn expect(&mut self, kind: &str) -> Frame {
         loop {
             if let Some(frame) = self.2.pop_front() {
                 match frame.header.r#type.as_str() {
@@ -198,7 +217,7 @@ impl Peer {
                     }
                     actual => assert_eq!(actual, kind),
                 }
-                return frame.data.unwrap_or_default();
+                return frame;
             }
             let mut bytes = [0; 4096];
             let n = self.0.read(&mut bytes).await.unwrap();
