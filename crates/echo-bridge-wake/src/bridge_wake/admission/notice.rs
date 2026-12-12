@@ -19,6 +19,8 @@ pub enum Notice {
     ReplyPaused,
     ReplyPlayed,
     LoopMicOpened,
+    /// A loop tick's reply settled and its capture did not open, and why.
+    LoopMicSkipped(&'static str),
     /// Per-reply counters while a persistent run retains capture.
     ReplySettled(Stats),
     SessionTool(Receipt),

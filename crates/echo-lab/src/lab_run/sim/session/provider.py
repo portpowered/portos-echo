@@ -20,7 +20,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
-from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
+from tools_provider import bridge_tools, native_tools, read_frame, session_tools
 from duplex.loop_ticks import accept_live_wake, live_tail, realtime_delegate, realtime_offer
 from photo_edit import provider as photo_edit
 
@@ -49,13 +49,6 @@ def frame(connection, value):
     header = bytes([129, len(data)]) if len(data) < 126 else bytes([129, 126]) + struct.pack('!H', len(data))
     connection.sendall(header + data)
 
-def session_tools(declared):
-    """The bridge's exact catalog. Only a world with a home (the seeded V1
-    settings) is offered the connection tools, so their presence picks which
-    exact catalog the declarations must equal."""
-    homed = any(tool.get('name') == 'list_connections' for tool in declared)
-    return homed_tools([]) if homed else function_tools([])
-
 class Script:
     """Turn i answers with turns[i]: [{'call': name, 'arguments': {...}}..., {'say': text}].
 
@@ -70,11 +63,17 @@ class Script:
         self.realtime = isinstance(turns, dict) and turns.get('realtime_loop', False)
         self.turns = turns.get('turns', []) if isinstance(turns, dict) else turns
         self.live_wake = bool(self.loop_marker or (self.wake and turns.get('live')))
+        # A Port OS text start whose agent turn runs turns[0] (it arms a loop):
+        # its answer reaches the voice in the call's history, as a plain start's.
+        self.text_loop = isinstance(turns, dict) and turns.get('text_loop', False)
+        self.opening = bool(self.wake and (not self.live_wake or self.text_loop))
         self.step = 0
         self.instructions = ''
         self.initial_history = ''
 
     def turn(self):
+        if self.text_loop and not observed['delegations']:
+            return 0
         return len(observed['delegations']) - 1
 
     def respond(self, body):
@@ -83,15 +82,20 @@ class Script:
             self.step += 1
             emit({'event': 'provider.model', 'turn': 0, 'outputs': []})
             return response_events(f'photo-response-{self.step}', item)
-        if self.wake:
+        if self.wake and not self.text_loop:
             return self.respond_wake(body)
         turn = self.turn()
         assert 0 <= turn < len(self.turns), 'model outside a delegated turn'
         steps = self.turns[turn]
         native = steps[0].get('model', 'gpt-5.4') != 'gpt-5.4'
         assert body['model'] == steps[0].get('model', 'gpt-5.4'), 'wrong delegated model'
-        tools = self.native_tools(body) if native else bridge_tools(body['tools'])
-        assert tools == session_tools(tools), 'session catalog mismatch'
+        tools = native_tools(body) if native else bridge_tools(body['tools'])
+        if self.text_loop:
+            # A paired world also declares the endpoint's MCP tools; wake
+            # tools are what this journey needs.
+            assert 'start_loop' in [tool.get('name') for tool in tools], 'missing start_loop'
+        else:
+            assert tools == session_tools(tools), 'session catalog mismatch'
         assert self.step < len(steps), 'unexpected model retry'
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         mine = [item for item in outputs if item['call_id'].startswith(f'session-{turn}-')]
@@ -145,7 +149,9 @@ class Script:
             assert heard.wait(20), 'sideband did not deliver the overlapping speech'
         # The snapshot tallies model receipts after each exact catalog check.
         observed['model_receipts'] += 1
-        emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
+        if not self.text_loop:
+            # A text start's agent turn runs before its call's SDP offer.
+            emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
         return response_events(f'response-{turn}-{self.step}', item)
 
     def wake_input(self):
@@ -168,37 +174,11 @@ class Script:
         assert input_texts(history, 'user') == [self.wake_input()], 'wrong Live wake input'
         answers = [text.split('The agent\'s answer: ', 1)[1] for text in input_texts(history, 'developer')
                    if 'The agent\'s answer: ' in text]
-        assert answers == [self.wake['text'] + ' received.'], 'wrong Live opening answer'
-        observed['wake_items'] = observed.get('wake_items', 0) + 1
+        expected = self.turns[0][-1]['say'] if self.text_loop else self.wake['text'] + ' received.'
+        assert answers == [expected], 'wrong Live opening answer'
+        if not self.text_loop:
+            observed['wake_items'] = observed.get('wake_items', 0) + 1
         return answers[0]
-
-    @staticmethod
-    def native_tools(body):
-        """The session catalog a code-mode-only model can call without `exec`.
-
-        The Echo has no code-mode host, so a tool that is only an `exec`
-        callable cannot be called there. Responses Lite carries declarations
-        as one input block of namespaces. With search on, the app server's
-        `web.run` is declared directly too: it is the only search path there.
-        The backend refuses one that declares `literature_search_query`
-        (HTTP 400), so the embedded source leaves that field out of it.
-
-        No release is pinned, so the app server's own tools are not compared:
-        the T3 native-extras witness shows they do nothing in a bridge thread.
-        Every tool the bridge declares must be a direct declaration, in order."""
-        assert 'tools' not in body, 'unexpected conventional tools field'
-        blocks = [item['tools'] for item in body['input'] if 'tools' in item]
-        assert len(blocks) == 1, 'missing or repeated native tool block'
-        names = [namespace['name'] + '.' + tool['name'] for namespace in blocks[0] for tool in namespace['tools']]
-        functions = [{'name': tool['name']} for namespace in blocks[0] if namespace['name'] == 'functions'
-                     for tool in namespace['tools']]
-        expected = session_tools(functions)
-        declared = [tool['name'] for tool in expected[:-1]]
-        direct = [tool for namespace in blocks[0] if namespace['name'] == 'functions'
-                  for tool in namespace['tools'] if tool['name'] in declared]
-        assert [tool['name'] for tool in direct] == declared and 'web.run' in names, \
-            'bridge tools are not direct declarations: ' + json.dumps(names)
-        return direct + expected[-1:]
 
     def begin(self, turn, request=None):
         assert turn == len(observed['delegations']), 'unexpected delegation identity'
@@ -368,7 +348,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         script.instructions = session.get('instructions', '')
         history = session.get('initial_items') or []
         script.initial_history = next(iter(input_texts(history, 'developer')), '')
-        if getattr(script, 'wake', None) and not script.live_wake:
+        if getattr(script, 'opening', False):
             try:
                 script.wake_answer = script.accept_wake_history(history)
             except AssertionError as error:
@@ -403,7 +383,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
-            if getattr(script, 'wake', None) and not script.live_wake:
+            if getattr(script, 'opening', False):
                 text = script.wake_answer
                 frame(self.connection, {'type': 'output_transcript.added', 'item': {'text': text}})
                 emit({'event': 'provider.wake_response', 'transcript': text})

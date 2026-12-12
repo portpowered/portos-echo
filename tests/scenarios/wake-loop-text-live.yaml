@@ -1,0 +1,15 @@
+id: wake-loop-text-live
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - press: wake
+  - expect_trace:
+      - "loop.started {id: w_1, every_s: 15}"
+      - "wake.delivered {id: w_1, origin: loop, via: inject, count: 3}"
+      - "loop.stopped {id: w_1, by: cap}"
+      - session.ended
+  - expect_trace:
+      - "mic.opened {by: loop, count: 2}"
+budgets: {}
+negative: []
