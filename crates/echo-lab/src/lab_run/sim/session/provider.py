@@ -97,7 +97,12 @@ class Script:
         native = steps[0].get('model', 'gpt-5.4') != 'gpt-5.4'
         assert body['model'] == steps[0].get('model', 'gpt-5.4'), 'wrong delegated model'
         tools = self.native_tools(body) if native else bridge_tools(body['tools'])
-        assert tools == session_tools(tools), 'session catalog mismatch'
+        if self.text_loop:
+            # A paired world also declares the endpoint's MCP tools; wake
+            # tools are what this journey needs.
+            assert 'start_loop' in [tool.get('name') for tool in tools], 'missing start_loop'
+        else:
+            assert tools == session_tools(tools), 'session catalog mismatch'
         assert self.step < len(steps), 'unexpected model retry'
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         mine = [item for item in outputs if item['call_id'].startswith(f'session-{turn}-')]
