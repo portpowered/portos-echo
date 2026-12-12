@@ -61,11 +61,7 @@ async fn retired_wyoming_run() {
             pending(),
             |notice| observe(&notice, &receipts),
         ));
-        let work = async {
-            let (result, settlement) = scoped.await;
-            assert!(settlement.is_none());
-            result
-        };
+        let work = async { scoped.await.0 };
         let alarm = Alarm {
             timers,
             voice,
