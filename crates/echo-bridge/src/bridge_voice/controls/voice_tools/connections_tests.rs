@@ -10,6 +10,7 @@ async fn runner_catalog_lists_six_connection_tools() {
     let text = include_str!("../../../../../../examples/bridge.example.toml");
     let mut config = BridgeConfig::from_toml_str(text).unwrap();
     config.mcp.server.clear();
+    config.audit.log_dir = root.path().join("audit");
     let mut trace = Trace::open(&root.path().join("trace"), "api_key").unwrap();
     let mut screen = Screen::bind(None).await.unwrap();
     for (home, offered) in [(None, false), (Some(root.path().join("home")), true)] {
