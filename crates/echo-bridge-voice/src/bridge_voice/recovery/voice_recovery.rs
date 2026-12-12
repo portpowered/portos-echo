@@ -5,7 +5,7 @@ use super::retained_link::Retained;
 use crate::Error;
 use echo_core_api::Backoff;
 use echo_link::{LinkConnector, LinkEvent, RunFailure};
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{future::Future, ops::ControlFlow, pin::Pin, time::Duration};
 use tokio::time::Instant;
 
 const FIRST_DELAY: Duration = Duration::from_secs(1);
@@ -48,13 +48,12 @@ pub(super) trait Stage<C: LinkConnector> {
     fn device(&mut self, event: LinkEvent<()>);
 }
 
-/// Exit is reserved for a stop (requested, or the kill switch) and for
+/// Short of a stop (requested, or the kill switch), exit is reserved for
 /// configuration or credentials that are unusable before first readiness.
 /// `control` alone is not a stop: a muted or cut run reports it too.
-pub(super) fn terminal(error: &Error, ever_ready: bool, stopped: bool) -> bool {
+pub(super) fn terminal(error: &Error, ever_ready: bool) -> bool {
     use echo_mcp_auth::AuthError;
-    stopped
-        || (*error == Error::Authorization && crate::bridge_settings::openai_account::owns_relink())
+    (*error == Error::Authorization && crate::bridge_settings::openai_account::owns_relink())
         || (!ever_ready
             && matches!(
                 error,
@@ -66,6 +65,22 @@ pub(super) fn terminal(error: &Error, ever_ready: bool, stopped: bool) -> bool {
                     | Error::Authorization
                     | Error::Mcp(AuthError::RelinkRequired | AuthError::AccessDenied | AuthError::Expired)
             ))
+}
+
+/// The round's failure to retry, or how the owner exits. A failure that would
+/// be retried, on the same poll as a requested stop, is that stop (#729).
+fn outcome(
+    result: Result<(), Error>,
+    ever_ready: bool,
+    requested: bool,
+    killed: bool,
+) -> ControlFlow<Result<(), Error>, Error> {
+    match result {
+        Err(error) if killed || terminal(&error, ever_ready) => ControlFlow::Break(Err(error)),
+        Err(_) if requested => ControlFlow::Break(Ok(())),
+        Err(error) => ControlFlow::Continue(error),
+        Ok(()) => ControlFlow::Break(Ok(())),
+    }
 }
 
 /// Run generations until one ends terminally. The device link is kept across
@@ -82,10 +97,9 @@ pub(super) async fn supervise<C: LinkConnector>(
     let result = loop {
         let round = stage.generation(link, cancelled.as_mut()).await;
         ever_ready |= round.ready.is_some();
-        let stopped = stage.requested() || round.killed;
-        let error = match round.result {
-            Err(error) if !terminal(&error, ever_ready, stopped) => error,
-            result => break result,
+        let error = match outcome(round.result, ever_ready, stage.requested(), round.killed) {
+            ControlFlow::Continue(error) => error,
+            ControlFlow::Break(result) => break result,
         };
         if round.served || round.ready.is_some_and(|at| at.elapsed() >= DELAY_CAP) {
             backoff.reset();
