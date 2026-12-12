@@ -510,6 +510,6 @@ async fn a_dropped_device_link_is_traced_by_name() {
     (drop.frame, drop.error, drop.played_lost) = ("run-pipeline", "protocol", true);
     view.observe(ServeNotice::Device(LinkEvent::Dropped(drop))).unwrap();
     let rows = rows(&path);
-    let row = rows.iter().find(|row| row["event"] == "wyoming.dropped").unwrap();
+    let row = rows.iter().find(|row| row["event"] == "link.dropped").unwrap();
     assert!(row["frame"] == "run-pipeline" && row["error"] == "protocol" && row["played_lost"] == true);
 }

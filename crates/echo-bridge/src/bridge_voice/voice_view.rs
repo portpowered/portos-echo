@@ -277,7 +277,7 @@ impl<'a> View<'a> {
         }
         if let echo_link::LinkEvent::Dropped(drop) = event {
             let fields = json!({"frame": drop.frame, "error": drop.error, "played_lost": drop.played_lost});
-            return self.trace.record("wyoming.dropped", self.run.as_deref(), fields);
+            return self.trace.record("link.dropped", self.run.as_deref(), fields);
         }
         if matches!(event, echo_link::LinkEvent::Mute(true)) {
             self.thinking_off()?;
