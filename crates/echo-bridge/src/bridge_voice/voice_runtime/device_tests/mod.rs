@@ -73,7 +73,7 @@ fn runtime_options<'a>(
                 effort: None,
                 speed: echo_config::DelegateSpeed::Standard,
                 time_zone: None,
-                wake_time: crate::bridge_time::wake_time,
+                wake_time: crate::bridge_time::now,
                 web_search: echo_config::WebSearch::default(),
                 exec_cwd: None,
                 connections: None,
