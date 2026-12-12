@@ -204,6 +204,12 @@ impl super::Timing {
         self.session.played()
     }
 
+    /// Explicit run ends (`hassmic-end`) the device has read.
+    #[must_use]
+    pub fn explicit_ends(&self) -> usize {
+        self.session.ended.len()
+    }
+
     /// Run failures the device has read. The bridge ends an expired run with
     /// hassmic-end frames and then this error, so it is the run's last frame.
     #[must_use]

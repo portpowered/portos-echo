@@ -88,6 +88,13 @@ impl Satellite {
         received.await.map_err(|_| "duplex: missing capture receipt")?
     }
 
+    /// Wait until this peer has read `ends` explicit run ends. The bridge
+    /// traces `wyoming.run_ended` once it writes the frame, but this peer reads
+    /// it on its own task: a trace row alone does not make the wire counts current.
+    pub async fn ended(&self, ends: usize) -> Result<(), String> {
+        wire_ended(self.observed.clone(), ends).await
+    }
+
     pub async fn close(&mut self) -> Result<(), String> {
         self.task.abort();
         match (&mut self.task).await {
@@ -102,6 +109,19 @@ impl Drop for Satellite {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// The wall-clock bound is only the stage liveness guard; the end is a
+/// condition on the observed wire, never a fixed wait.
+async fn wire_ended(mut observed: watch::Receiver<Timing>, ends: usize) -> Result<(), String> {
+    tokio::time::timeout(
+        crate::lab_run::sim::STAGE_LIVENESS,
+        observed.wait_for(|timing| timing.explicit_ends() >= ends),
+    )
+    .await
+    .map_err(|_| format!("duplex: Wyoming peer did not record {ends} run ends"))?
+    .map(|_| ())
+    .map_err(|_| "duplex: Wyoming peer ended before the run end".into())
 }
 
 async fn serve(
@@ -246,4 +266,45 @@ async fn send(
         .await
         .map_err(|_| "duplex: Wyoming write failed")?;
     Ok(event)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn end() -> Event {
+        Event {
+            header: Header {
+                r#type: "hassmic-end".into(),
+                data: Some(json!({})),
+                data_length: 0,
+                payload_length: 0,
+            },
+            data: None,
+            payload: vec![],
+        }
+    }
+
+    /// The bridge has traced `wyoming.run_ended`; the peer reads the frame later.
+    #[tokio::test(start_paused = true)]
+    async fn wire_end_waits_for_the_peer_to_record_the_frame() {
+        let (observe, observed) = watch::channel(Timing::default());
+        let waiter = tokio::spawn(wire_ended(observed, 1));
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        let mut timing = Timing::default();
+        timing.playback(&end(), Duration::from_millis(3)).unwrap();
+        observe.send_replace(timing);
+        assert_eq!(waiter.await.unwrap(), Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wire_end_names_a_missing_end_at_the_stage_bound() {
+        let (_observe, observed) = watch::channel(Timing::default());
+        assert_eq!(
+            wire_ended(observed, 1).await,
+            Err("duplex: Wyoming peer did not record 1 run ends".into())
+        );
+    }
 }

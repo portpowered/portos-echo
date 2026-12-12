@@ -239,8 +239,8 @@ impl World {
             self.step(20).await?;
             self.provider.control(Control::ReleaseGoodbye).await?;
         }
-        self.wait("explicit run close", |world| world.count("wyoming.run_ended") == 1, 20)
-            .await?;
+        let ends = if self.run_id == "run-2" { 2 } else { 1 };
+        self.run_closed("explicit run close", ends).await?;
         self.wait(
             "runner tool response",
             |world| {
@@ -289,10 +289,18 @@ impl World {
             return Ok(None);
         }
         self.step(3_000).await?;
-        self.wait("ordinary idle close", |world| world.count("wyoming.run_ended") == 1, 20)
-            .await?;
+        self.run_closed("ordinary idle close", 1).await?;
         self.ready().await?;
         super::goodbye_oracle::question(&self.trace.records, &self.satellite.observed.borrow(), &self.clock).map(Some)
+    }
+
+    /// The bridge traces `wyoming.run_ended` when it writes the end; the
+    /// device peer records that frame on its own task. The wire oracle reads
+    /// the peer's counts, so wait for both: the trace row, then the wire end.
+    async fn run_closed(&mut self, phase: &str, wire_ends: usize) -> Result<(), String> {
+        self.wait(phase, |world| world.count("wyoming.run_ended") == 1, 20)
+            .await?;
+        self.satellite.ended(wire_ends).await
     }
 
     async fn reply(&mut self, text: &'static str, index: usize, goodbye: Option<(usize, bool)>) -> Result<(), String> {
