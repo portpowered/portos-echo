@@ -437,10 +437,10 @@ pub(crate) async fn timer_generation_fixture<R: AsyncRead + Unpin, W: AsyncWrite
     io: &mut RpcIo<R, W>,
     peer: impl MediaPeer,
     timers: crate::bridge_wake::cron::Timers,
-    trace: crate::bridge_trace::Trace,
+    (trace, stopping, observer): (crate::bridge_trace::Trace, tokio::sync::watch::Receiver<bool>, Observer),
 ) -> Result<(), Error> {
     crate::bridge_endpoint::voice::local_scope(async {
-        let retained = super::super::retained_link::Retained::new(FakeConnector::new(Observer::default()));
+        let retained = super::super::retained_link::Retained::new(FakeConnector::new(observer));
         let mut link = retained.connect().await.unwrap();
         let voice = Voice::current().unwrap();
         let mut peer = Some(peer);
@@ -449,7 +449,7 @@ pub(crate) async fn timer_generation_fixture<R: AsyncRead + Unpin, W: AsyncWrite
             io,
             options(),
             async || Ok(peer.take().unwrap()),
-            std::future::pending(),
+            super::super::voice_recovery::stopped(stopping),
             |_| Ok(()),
             (
                 None,

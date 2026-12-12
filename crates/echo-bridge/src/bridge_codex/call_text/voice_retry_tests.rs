@@ -15,6 +15,7 @@ use crate::{
     bridge_wake::cron::{Timers, quiet_timer_fixture, scope, timer_fixture_at},
 };
 use echo_contracts::endpoint::AssistantState;
+use echo_link::fake::Observer;
 use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +28,8 @@ use tokio::{
     sync::{Notify, mpsc, watch},
     time::{Instant, timeout, timeout_at},
 };
+
+mod shutdown;
 
 /// A voice's media: connects on its answer and yields only queued frames;
 /// renews once into its spare, whose offer is `retry-offer`.
@@ -155,7 +158,13 @@ async fn timer_drops_once_after_four_failed_voice_generations() {
     }
     let (mut io, _server) = fixture();
     let (peer, _frames) = voice(None);
-    let work = timer_generation_fixture(&mut io, peer, timers, test.trace.clone());
+    let (_stop, stopping) = watch::channel(false);
+    let work = timer_generation_fixture(
+        &mut io,
+        peer,
+        timers,
+        (test.trace.clone(), stopping, Observer::default()),
+    );
     assert!(timeout(Duration::from_secs(120), Box::pin(work)).await.is_err());
     assert_eq!(timer_entries(&test.saved()), json!([]));
     let rows = test.rows();
@@ -230,7 +239,13 @@ impl TimerRetry {
         let applied = Arc::new(Notify::new());
         peer.held_answer = Some(applied.clone());
         let states = peer.states.clone();
-        let work = timer_generation_fixture(&mut io, peer, timers, self.trace.clone());
+        let (_stop, stopping) = watch::channel(false);
+        let work = timer_generation_fixture(
+            &mut io,
+            peer,
+            timers,
+            (self.trace.clone(), stopping, Observer::default()),
+        );
         let remote = async {
             quiet_start(&mut server, |start| {
                 assert_eq!(Instant::now(), due);
