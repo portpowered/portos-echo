@@ -9,14 +9,18 @@ const MAX_BYTES: usize = 1_048_576;
 const MAX_FRAMES: usize = 1024;
 
 #[derive(Default)]
-pub(in crate::bridge_voice) struct Capture {
+pub struct Capture {
     frames: VecDeque<MicFrame>,
     bytes: usize,
     ended: bool,
 }
 
 impl Capture {
-    pub(in crate::bridge_voice) fn push(&mut self, frame: Option<MicFrame>) -> Result<(), Error> {
+    /// Buffers a frame, or the end of capture for `None`.
+    ///
+    /// # Errors
+    /// The buffer is full.
+    pub fn push(&mut self, frame: Option<MicFrame>) -> Result<(), Error> {
         if let Some(frame) = frame {
             let bytes = self.bytes.checked_add(frame.payload.len()).ok_or(Error::Wyoming)?;
             if bytes > MAX_BYTES || self.frames.len() == MAX_FRAMES {
@@ -36,12 +40,15 @@ impl Capture {
         Some(frame)
     }
 
-    pub(in crate::bridge_voice) fn ended(&self) -> bool {
+    #[must_use]
+    pub fn ended(&self) -> bool {
         self.ended
     }
 }
 
-pub(in crate::bridge_voice) async fn during<T>(
+/// # Errors
+/// `work` failed, or the setup capture overflowed.
+pub async fn during<T>(
     microphone: &mut impl MicrophoneRun,
     work: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
@@ -59,9 +66,9 @@ pub(in crate::bridge_voice) async fn during<T>(
     }
 }
 
-pub(in crate::bridge_voice) async fn recv(
-    microphone: &mut impl MicrophoneRun,
-) -> Result<Option<MicFrame>, echo_link::Error> {
+/// # Errors
+/// The device's microphone failed.
+pub async fn recv(microphone: &mut impl MicrophoneRun) -> Result<Option<MicFrame>, echo_link::Error> {
     if let Some(context) = current() {
         let mut state = context.state();
         if let Some(frame) = state.capture.pop() {

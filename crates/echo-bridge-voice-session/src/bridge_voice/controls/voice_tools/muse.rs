@@ -22,12 +22,14 @@ impl Tools {
         ))
     }
 
-    pub(in crate::bridge_voice) fn with_muse_access(mut self, access: Option<Access>) -> Self {
+    #[must_use]
+    pub fn with_muse_access(mut self, access: Option<Access>) -> Self {
         self.muse_access = access;
         self
     }
 
-    pub(in crate::bridge_voice) fn with_muse(mut self, muse: Option<Arc<Muse>>) -> Self {
+    #[must_use]
+    pub fn with_muse(mut self, muse: Option<Arc<Muse>>) -> Self {
         self.muse = muse;
         self
     }

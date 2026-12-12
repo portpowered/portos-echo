@@ -33,7 +33,7 @@ fn observe(notice: &Notice, receipts: &mpsc::Sender<Receipt>) -> Result<(), Erro
 /// on dev.63 the run stayed open and hassmic refused every later request.
 #[tokio::test(start_paused = true)]
 async fn t3_wake_loop_listen_releases_wyoming_run_before_later_capture() {
-    crate::bridge_runtime::bridge_clock::drive(Box::pin(retired_wyoming_run())).await;
+    crate::clock_receipt::drive(Box::pin(retired_wyoming_run())).await;
 }
 
 async fn retired_wyoming_run() {

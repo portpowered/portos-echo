@@ -19,6 +19,7 @@ echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint" }
 echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
 echo-bridge-install = { version = "0.1.0", path = "../echo-bridge-install" }
 echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
+echo-bridge-voice-session = { version = "0.1.0", path = "../echo-bridge-voice-session" }
 echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake" }
 echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
 echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
@@ -83,6 +84,7 @@ echo-bridge-codex = { version = "0.1.0", path = "../echo-bridge-codex", features
 echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
 echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint", features = ["fake"] }
 echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }
+echo-bridge-voice-session = { version = "0.1.0", path = "../echo-bridge-voice-session", features = ["fake"] }
 echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake", features = ["fake"] }
 echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
 hmac = "0.13"

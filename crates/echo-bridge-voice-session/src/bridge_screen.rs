@@ -19,32 +19,37 @@ mod setup_actions;
 mod voice_screen;
 pub use voice_screen::VoiceScreen;
 
-pub(crate) struct Screen {
+pub struct Screen {
     mute: Arc<Mutex<mute::Mute>>,
     server: Option<Arc<ScreenServer>>,
     actions: Option<tokio::task::JoinHandle<()>>,
     pack_results: Option<tokio::task::JoinHandle<()>>,
     stage: Option<tokio::task::JoinHandle<()>>,
-    pub(crate) presentation: Presentation,
+    pub presentation: Presentation,
     pub(crate) approvals: approval::Approvals,
     a2ui: Option<A2ui>,
     a2ui_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Screen {
-    #[cfg(test)]
-    pub(crate) fn release_observer(&mut self) -> mpsc::Receiver<echo_screen_contract::UiAction> {
+    /// The page's actions, for a test that observes them instead of the supervisor.
+    ///
+    /// # Errors
+    /// The screen is headless, or its server is still shared.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn release_observer(&mut self) -> Result<mpsc::Receiver<echo_screen_contract::UiAction>, Error> {
         // Signin never consumes actions. The listener router owns every sender;
         // it is destroyed only after the listener and connection tasks end.
-        let server = Arc::get_mut(self.server.as_mut().unwrap()).unwrap();
-        std::mem::replace(&mut server.actions, mpsc::channel(1).1)
+        let server = self.server.as_mut().and_then(Arc::get_mut).ok_or(Error::Screen)?;
+        Ok(std::mem::replace(&mut server.actions, mpsc::channel(1).1))
     }
 
+    #[must_use]
     pub fn address(&self) -> Option<std::net::SocketAddr> {
         self.server.as_ref().map(|server| server.bound_addr)
     }
 
-    pub(crate) fn set_media(
+    pub fn set_media(
         &self,
         home: Option<&echo_config::BridgeConfig>,
         camera: Option<crate::bridge_endpoint::OwnCamera>,
@@ -64,7 +69,8 @@ impl Screen {
     }
 
     /// The faces this screen's pack draws; a headless bridge is offered none.
-    pub(crate) fn faces(&self, trace: &Trace) -> Option<echo_bridge_world::faces::Faces> {
+    #[must_use]
+    pub fn faces(&self, trace: &Trace) -> Option<echo_bridge_world::faces::Faces> {
         let art = echo_bridge_world::faces::Art::Pack(self.emote_art()?);
         Some(echo_bridge_world::faces::Faces::new(
             self.presentation.clone(),
@@ -74,19 +80,23 @@ impl Screen {
     }
 
     /// Captions of her speech on this screen; none with no screen or with captions off.
-    pub(crate) fn captions(&self, config: Option<&ScreenConfig>, trace: &Trace) -> Option<captions::CaptionTask> {
+    #[must_use]
+    pub fn captions(&self, config: Option<&ScreenConfig>, trace: &Trace) -> Option<captions::CaptionTask> {
         let config = config.filter(|config| config.captions)?;
         let sink = self.server.as_ref()?.captions();
         Some(captions::for_screen(sink, config, self.presentation.faces(), trace))
     }
 
     /// Lips that follow reply audio onto this screen; none without a screen.
-    pub(crate) fn lips(&self, config: Option<&ScreenConfig>) -> Option<Lips> {
+    #[must_use]
+    pub fn lips(&self, config: Option<&ScreenConfig>) -> Option<Lips> {
         let delay = std::time::Duration::from_millis(config?.mouth_delay_ms.into());
         let spoken = Spoken::new(self.server.as_ref()?.mouth(), self.presentation.clone());
         Some(Lips::new(Box::new(spoken), delay))
     }
 
+    /// # Errors
+    /// The screen server cannot bind its address.
     pub async fn bind(config: Option<&ScreenConfig>) -> Result<Self, Error> {
         Self::bind_with_settings(config, None).await
     }
@@ -98,7 +108,9 @@ impl Screen {
         Self::bind_for_runtime(config, settings, false, false).await
     }
 
-    pub(crate) async fn bind_for_runtime(
+    /// # Errors
+    /// The screen server cannot bind its address.
+    pub async fn bind_for_runtime(
         config: Option<&ScreenConfig>,
         settings: Option<mpsc::Sender<echo_screen_server::SettingsRequest>>,
         camera: bool,
@@ -169,16 +181,18 @@ impl Screen {
     }
 
     /// The agent surface (design 4.4); none without a screen.
-    pub(crate) fn a2ui(&self) -> Option<A2ui> {
+    #[must_use]
+    pub fn a2ui(&self) -> Option<A2ui> {
         self.a2ui.clone()
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn camera(&self) -> Option<echo_screen_server::Camera> {
+    #[must_use]
+    pub fn camera(&self) -> Option<echo_screen_server::Camera> {
         self.server.as_ref()?.camera()
     }
 
-    pub(crate) fn download_packs(&mut self, config: Option<&echo_config::BridgeConfig>, trace: &Trace) {
+    pub fn download_packs(&mut self, config: Option<&echo_config::BridgeConfig>, trace: &Trace) {
         let Some(config) = config else {
             return;
         };
@@ -215,7 +229,7 @@ impl Screen {
 
     /// Trace what the page says its pack stage did as `screen.stage` rows. The
     /// report's own `event` is the row's `stage`, so it cannot rename the row.
-    pub(crate) fn trace_stage(&mut self, trace: &Trace) {
+    pub fn trace_stage(&mut self, trace: &Trace) {
         let Some(server) = self.server.as_mut().and_then(Arc::get_mut) else {
             return;
         };
@@ -236,6 +250,8 @@ impl Screen {
         }));
     }
 
+    /// # Errors
+    /// The presentation is closed.
     pub fn publish(&self, state: UiState) -> Result<(), Error> {
         if self.muted()? && state != UiState::Muted {
             return Ok(());
@@ -245,6 +261,9 @@ impl Screen {
     }
 
     /// A fresh user wake listens at once and ends a face still showing.
+    ///
+    /// # Errors
+    /// The presentation is closed.
     pub fn wake(&self) -> Result<(), Error> {
         if self.muted()? {
             return Ok(());
@@ -252,6 +271,8 @@ impl Screen {
         self.presentation.wake()
     }
 
+    /// # Errors
+    /// The presentation is closed or the page did not confirm.
     pub async fn publish_confirmed(&self, state: UiState) -> Result<(), Error> {
         self.publish(state)?;
         self.flush().await
@@ -265,10 +286,14 @@ impl Screen {
         Ok(())
     }
 
+    /// # Errors
+    /// The mute state's lock is poisoned.
     pub fn muted(&self) -> Result<bool, Error> {
         Ok(self.mute.lock().map_err(|_| Error::Screen)?.muted)
     }
 
+    /// # Errors
+    /// The mute state's lock is poisoned, or the trace refused the row.
     pub fn observe<R>(
         &self,
         event: &echo_link::LinkEvent<R>,
@@ -281,11 +306,9 @@ impl Screen {
         self.muted()
     }
 
-    pub(crate) fn settings_warning(
-        &self,
-        warning: Option<&str>,
-        trace: &mut crate::bridge_trace::Trace,
-    ) -> Result<(), Error> {
+    /// # Errors
+    /// The presentation is closed, or the trace refused the row.
+    pub fn settings_warning(&self, warning: Option<&str>, trace: &mut crate::bridge_trace::Trace) -> Result<(), Error> {
         self.presentation.settings_warning(warning)?;
         if warning.is_some() {
             let event = if warning == Some(crate::bridge_settings::RESTART_FAILED) {
@@ -303,6 +326,8 @@ impl Screen {
         Ok(())
     }
 
+    /// # Errors
+    /// The presentation is closed.
     pub fn ready(&self) -> Result<(), Error> {
         if self.muted()? {
             return Ok(());
@@ -368,11 +393,15 @@ impl Screen {
         }));
     }
 
+    /// # Errors
+    /// The screen server did not close cleanly.
     pub async fn close(&mut self) -> Result<(), Error> {
         self.close_with_mode(false).await.map(|_| ())
     }
 
-    pub(crate) async fn close_gracefully(&mut self) -> Result<usize, Error> {
+    /// # Errors
+    /// The screen server did not close cleanly.
+    pub async fn close_gracefully(&mut self) -> Result<usize, Error> {
         self.close_with_mode(true).await
     }
 

@@ -19,8 +19,7 @@
 //! on this control, and emits `bridge.muse_clock {unix_seconds, previous}`.
 mod proxy;
 pub(crate) use echo_bridge_world::clock_receipt as receipt;
-// The paused-clock driver; the voice's loop tests still reach it here.
-pub(crate) use receipt::drive;
+use receipt::drive;
 #[cfg(test)]
 #[path = "bridge_clock/tests.rs"]
 mod receipt_tests;

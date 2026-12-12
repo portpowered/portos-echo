@@ -127,12 +127,12 @@ be classified as a runtime finding.
 
 | Model | Rust path under `crates/` | Role |
 | --- | --- | --- |
-| `ReplyStart`, `ReplyEnd`, `SpeechSign`, `SpeechEnd` | `echo-bridge/src/bridge_voice/bridge_voice.rs`, `portos-rs:portos-session/src/reducer/turn.rs` | Apply ordered Realtime notices and hand off speech to the floor |
-| `Cut`, `CutSettled`, `DeliverPlayed` | `portos-rs:portos-session/src/reducer/{barge,run}.rs`, `echo-bridge/src/bridge_voice/{bridge_voice.rs,voice_source.rs,controls/voice_listen.rs}` | Spend one turn's cut, report whether reply playback started, and consume delayed receipt debt |
-| `CallAudio`, `QueueFrame`, `StageFrame`, `SendFrame`, `StopOutput` | `echo-bridge-codex/src/bridge_codex/call_audio.rs`, `echo-bridge/src/bridge_voice/voice_source.rs`, `echo-sub-pacer/src/{lib,ring}.rs` | Fence receive generations, observe audibility before queue push, evict the oldest frame at capacity, stage PCM, and drain the admitted tail |
-| `EarconStart`, `PlayStart`, `DevicePlayed`, `PlayFailed` | `echo-bridge/src/bridge_voice/{earcon/earcon.rs,bridge_voice.rs}`, `echo-wyoming/src/wyoming_session.rs` | Serialize speaker operations and deliver a single terminal outcome |
+| `ReplyStart`, `ReplyEnd`, `SpeechSign`, `SpeechEnd` | `echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs`, `portos-rs:portos-session/src/reducer/turn.rs` | Apply ordered Realtime notices and hand off speech to the floor |
+| `Cut`, `CutSettled`, `DeliverPlayed` | `portos-rs:portos-session/src/reducer/{barge,run}.rs`, `echo-bridge-voice-session/src/bridge_voice/{bridge_voice.rs,voice_source.rs,controls/voice_listen.rs}` | Spend one turn's cut, report whether reply playback started, and consume delayed receipt debt |
+| `CallAudio`, `QueueFrame`, `StageFrame`, `SendFrame`, `StopOutput` | `echo-bridge-codex/src/bridge_codex/call_audio.rs`, `echo-bridge-voice-session/src/bridge_voice/voice_source.rs`, `echo-sub-pacer/src/{lib,ring}.rs` | Fence receive generations, observe audibility before queue push, evict the oldest frame at capacity, stage PCM, and drain the admitted tail |
+| `EarconStart`, `PlayStart`, `DevicePlayed`, `PlayFailed` | `echo-bridge-voice-session/src/bridge_voice/{earcon/earcon.rs,bridge_voice.rs}`, `echo-wyoming/src/wyoming_session.rs` | Serialize speaker operations and deliver a single terminal outcome |
 | `BargeTick`, `BargeExpires`, `HandBack`, `WaitTick` | `portos-rs:portos-session/src/reducer/{barge,wait}.rs` | Apply logical quiet, barge, idle, and hand-back waits |
-| `BeginClose`, `CaptureEnded`, `FinishClose` | `portos-rs:portos-session/src/reducer/run.rs`, `echo-bridge/src/bridge_voice/voice_session.rs` | End the device run, drain capture, and record closure |
+| `BeginClose`, `CaptureEnded`, `FinishClose` | `portos-rs:portos-session/src/reducer/run.rs`, `echo-bridge-voice-session/src/bridge_voice/voice_session.rs` | End the device run, drain capture, and record closure |
 
 The [two-turn simulation](../../tests/scenarios/session-two-turns.yaml) exercises
 one admitted run through the regular reply, pacer, and Wyoming paths. It checks
@@ -192,7 +192,7 @@ exercises a three-second setup. This scenario exercises mic admission.
 | Start and end jobs, reply deadlines and outcomes | `crates/echo-bridge-endpoint/src/bridge_endpoint/voice.rs`, `remote_start.rs` |
 | Capture reservation, deadline and refusal cleanup | `crates/echo-bridge/src/bridge_voice/recovery/remote_admission.rs` |
 | Correlated pipeline admission | `crates/echo-wyoming/src/wyoming_route.rs` |
-| Lifecycle and command audit | `crates/echo-bridge/src/bridge_voice/voice_view.rs`, `crates/echo-bridge-endpoint/src/bridge_endpoint/commands.rs` |
+| Lifecycle and command audit | `crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs`, `crates/echo-bridge-endpoint/src/bridge_endpoint/commands.rs` |
 
 ### Admission trace replay
 

@@ -35,7 +35,9 @@ pub(super) fn local_catalog(
 }
 
 impl super::Tools {
-    pub(in crate::bridge_voice) async fn catalog(&mut self) -> Result<super::Catalog, crate::Error> {
+    /// # Errors
+    /// The tools are not open, or Port OS's catalog does not form one.
+    pub async fn catalog(&mut self) -> Result<super::Catalog, crate::Error> {
         if self.specs.is_none() {
             let host = self.host.as_ref().ok_or(crate::Error::Unavailable)?;
             self.specs = match self.grant() {

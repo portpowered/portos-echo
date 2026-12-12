@@ -34,8 +34,8 @@ enum MouthActivity {
     ThinkingAfterEarcon,
 }
 
-pub(super) struct View<'a> {
-    pub(super) screen: &'a Screen,
+pub struct View<'a> {
+    pub screen: &'a Screen,
     health: &'a Health,
     trace: &'a mut Trace,
     sequence: u64,
@@ -51,11 +51,14 @@ pub(super) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    pub(super) fn setup_trace(&self) -> Trace {
+    #[must_use]
+    pub fn setup_trace(&self) -> Trace {
         self.trace.clone()
     }
 
-    pub(super) async fn open_tools(
+    /// # Errors
+    /// The tools could not open.
+    pub async fn open_tools(
         &mut self,
         tools: &mut super::voice_tools::Tools,
         config: &echo_config::BridgeConfig,
@@ -64,7 +67,9 @@ impl<'a> View<'a> {
         tools.open(config, self.screen, self.trace, epoch).await
     }
 
-    pub(super) async fn open_portos(
+    /// # Errors
+    /// Port OS's MCP runtime could not open.
+    pub async fn open_portos(
         &mut self,
         config: &echo_config::BridgeConfig,
         epoch: Option<u64>,
@@ -73,6 +78,8 @@ impl<'a> View<'a> {
         super::voice_tools::open_portos(config, self.screen, self.trace, epoch, account).await
     }
 
+    /// # Errors
+    /// The trace refused the row.
     pub fn startup(&mut self) -> Result<(), Error> {
         self.trace.record(
             "bridge.started",
@@ -86,6 +93,7 @@ impl<'a> View<'a> {
         Ok(())
     }
 
+    #[must_use]
     pub fn new(screen: &'a Screen, health: &'a Health, trace: &'a mut Trace) -> Self {
         Self {
             screen,
@@ -103,7 +111,7 @@ impl<'a> View<'a> {
         }
     }
 
-    pub(super) fn start_generation(&mut self) {
+    pub fn start_generation(&mut self) {
         // A repeat classifies only the departing borrower. The outage stays
         // open until an idle probe succeeds in any subsequent borrower.
         if self.idle_probe == IdleProbe::RepeatedFailure {
@@ -111,7 +119,8 @@ impl<'a> View<'a> {
         }
     }
 
-    pub(super) fn with_screen_account(mut self, account: Option<Account>) -> Self {
+    #[must_use]
+    pub fn with_screen_account(mut self, account: Option<Account>) -> Self {
         self.account = account;
         self
     }
@@ -126,6 +135,8 @@ impl<'a> View<'a> {
         }
     }
 
+    /// # Errors
+    /// The trace, health or screen refused the notice.
     pub fn observe(&mut self, notice: ServeNotice) -> Result<(), Error> {
         match notice {
             ServeNotice::Kill(enabled) => self.kill(enabled),
@@ -381,6 +392,8 @@ impl<'a> View<'a> {
         )
     }
 
+    /// # Errors
+    /// The trace, health or screen refused the close.
     pub fn closed(&mut self, reason: &'static str) -> Result<(), Error> {
         self.pending_connected = false;
         self.thinking_off()?;
@@ -411,6 +424,9 @@ impl<'a> View<'a> {
 
     /// A failure that will be retried. Health and screen show what a terminal
     /// failure shows; the trace names the retry instead of `bridge.error`.
+    ///
+    /// # Errors
+    /// The trace, health or screen refused the failure.
     pub fn recovering(&mut self, error: &Error, retry: (u32, std::time::Duration), linked: bool) -> Result<(), Error> {
         let run = self.run.take();
         self.closed("failed")?;
@@ -444,6 +460,8 @@ impl<'a> View<'a> {
         Ok(())
     }
 
+    /// # Errors
+    /// The trace, health or screen refused the failure.
     pub async fn failed(&mut self, error: &Error) -> Result<(), Error> {
         self.closed("failed")?;
         let relink = *error == Error::Authorization;

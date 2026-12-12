@@ -3,7 +3,9 @@ use crate::Error;
 use serde_json::json;
 use std::io::Write;
 
-pub(super) fn publish(event: &str, run: Option<&str>) -> Result<(), Error> {
+/// # Errors
+/// Stdout is closed.
+pub fn publish(event: &str, run: Option<&str>) -> Result<(), Error> {
     let mut value = json!({"event":event});
     if let Some(id) = run {
         value["run_id"] = id.into();

@@ -1,14 +1,12 @@
 //! A scoped, bounded speaker owner, independent of reply audio and mouth state.
 mod capture;
 #[path = "connect/connection.rs"]
-pub(crate) mod connection;
-pub(super) use capture::Capture as BufferedCapture;
-#[cfg(test)]
-mod discovery_tests;
+pub mod connection;
+pub use capture::Capture as BufferedCapture;
 #[cfg(test)]
 mod tests;
 mod waveform;
-pub(super) use capture::{during as capture_during, recv as microphone};
+pub use capture::{during as capture_during, recv as microphone};
 
 use crate::Error;
 use crate::bridge_speaker::{self, Speaker};
@@ -108,18 +106,22 @@ pub(super) fn reset_capture() {
     }
 }
 
-pub(super) fn start() -> Result<(), Error> {
+/// # Errors
+/// The scoped speaker refused the earcon.
+pub fn start() -> Result<(), Error> {
     current().map_or(Ok(()), |context| context.start())
 }
 
-pub(super) fn preempt() {
+pub fn preempt() {
     if let Some(context) = current() {
         context.state().stop = true;
         context.changed.notify_waiters();
     }
 }
 
-pub(super) async fn idle() -> Result<(), Error> {
+/// # Errors
+/// The earcon failed.
+pub async fn idle() -> Result<(), Error> {
     if let Some(context) = current() {
         context.until(|state| state.phase != Phase::Active).await;
         if context.state().phase == Phase::Failed {
@@ -130,7 +132,7 @@ pub(super) async fn idle() -> Result<(), Error> {
 }
 
 /// Bind the failure signal to the enclosing owner before nesting an idle speaker scope.
-pub(super) fn failed() -> impl Future<Output = ()> {
+pub fn failed() -> impl Future<Output = ()> {
     let context = current();
     async move {
         if let Some(context) = context {
@@ -143,7 +145,8 @@ pub(super) fn failed() -> impl Future<Output = ()> {
 
 /// Only the existing event consumer calls this, including during negotiation.
 /// The first Played belongs to this operation until both receipts settle.
-pub(super) fn receipt<R>(event: &LinkEvent<R>) -> bool {
+#[must_use]
+pub fn receipt<R>(event: &LinkEvent<R>) -> bool {
     if matches!(event, LinkEvent::Played) && Speaker::idle_played() {
         return true;
     }
@@ -176,7 +179,10 @@ pub(super) async fn completed() -> Duration {
 
 /// Poll the one event reader while setup owns the media port. No microphone
 /// payload is taken by this event reader; `capture_during` retains setup PCM.
-pub(super) async fn negotiating<E: LinkEvents, T>(
+///
+/// # Errors
+/// `work` failed, the device sent a wake, Played or EOF, or it muted.
+pub async fn negotiating<E: LinkEvents, T>(
     events: &mut E,
     work: impl Future<Output = Result<T, Error>>,
     observe: &mut impl FnMut(super::SessionNotice) -> Result<(), Error>,
@@ -207,7 +213,7 @@ pub(super) async fn negotiating<E: LinkEvents, T>(
     }
 }
 
-pub(super) fn scope<L: EchoLink>(
+pub fn scope<L: EchoLink>(
     client: &L,
     enabled: bool,
     work: impl Future<Output = Result<(), Error>>,

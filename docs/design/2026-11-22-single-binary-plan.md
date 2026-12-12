@@ -57,7 +57,7 @@ hassmic come from the fork's `scripts/setup.sh` and `install-system.sh`
 | Concern | Owner today | Where |
 | --- | --- | --- |
 | Capture, AEC, call mode, source 7, ASP index | hassmic | fork `capsrc.c`, `audio_android.c`; [decision 2026-11-20](../program/decisions.md) |
-| Playback, reply pacing | hassmic plays; the bridge paces and waits for `played` | [bridge_voice.rs](../../crates/echo-bridge/src/bridge_voice/bridge_voice.rs) |
+| Playback, reply pacing | hassmic plays; the bridge paces and waits for `played` | [bridge_voice.rs](../../crates/echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs) |
 | Wake word "Computer" | hassmic (Pryon) | [plan 5](../program/plan.md#5-wake-word) |
 | Mute, volume, light band | hassmic; speaker state over Wyoming | [decision 2026-11-22](../program/decisions.md) |
 | Supervisor, OTA, boot persistence | fork `boot.sh`, `main.sh`, `bridge.sh` | 1.1 rows 1, 2, 6 |
@@ -766,7 +766,7 @@ Ratings: **good**, **fair**, **weak**.
 | Audio capture and AEC | hassmic, source 7 call pipeline, ASP index — **good** | Device-side AEC and beamforming — **good** | Same pipeline inside the device role — **good** |
 | Playback and barge-in | Bridge paces, hassmic plays; one cut per user turn; backchannels pass — **good** | Clear speaker queue, mic stays on; backchannel as a session state — **good** | Unchanged; adopt the draft's names in traces — **good** |
 | Wake | Pryon "Computer" in hassmic — **good** | Wake pipeline in the device layer; gaze wake later — **good** | Pryon in the device role; gaze as a second event source later — **good** |
-| Core loop model | Tokio tasks with bounded queues; one voice owner polls capture, control and PCM ([bridge_voice.rs](../../crates/echo-bridge/src/bridge_voice/bridge_voice.rs)) — **good**; described in 1.4 | One loop, event plus tick, buffers, subsystems — **good** once the owner's answers are in (10.3) | Event-first loop that owns every buffer, plus a low-rate tick that flushes buffers and fires timers with no event of their own; the renderer ticks at display rate — **good** |
+| Core loop model | Tokio tasks with bounded queues; one voice owner polls capture, control and PCM ([bridge_voice.rs](../../crates/echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs)) — **good**; described in 1.4 | One loop, event plus tick, buffers, subsystems — **good** once the owner's answers are in (10.3) | Event-first loop that owns every buffer, plus a low-rate tick that flushes buffers and fires timers with no event of their own; the renderer ticks at display rate — **good** |
 | State ownership | Spread over the voice owner's futures, twelve task-locals and a few statics; tests read traces (1.4.8) — **fair** | One world blob owned by the loop — **good** | One `World` with a field per subsystem; credentials, webrtc-rs and the app server's internals stay outside (2.4) — **good** |
 | Subsystem structure | One composed voice-owner future whose branches await IO mid-step (1.4.2) — **fair** | Subsystems composed as plugins — **good** | A plain `Subsystem` trait, static dispatch, fixed step order, async IO shells; no ECS or plugin loader (2.4) — **good** |
 | Test clock and determinism | Paused Tokio clock and `--sim-clock`; direct `SystemTime::now()` reads, OS randomness, 2 workers (1.4.8) — **fair** | Synthetic clocks for tests — **good** | One injected `Clock` and seeded `Rng`, a simulated playback clock, record and replay with fenced shells (2.4) — **good** |

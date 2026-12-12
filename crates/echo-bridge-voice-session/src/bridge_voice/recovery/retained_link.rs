@@ -35,12 +35,13 @@ struct Kept<L: EchoLink> {
 /// same connection to every later generation. A generation's close is a no-op:
 /// the device keeps its registration, so a wake between generations is held
 /// and answered instead of finding no link.
-pub(in crate::bridge_voice) struct Retained<C: LinkConnector> {
+pub struct Retained<C: LinkConnector> {
     connector: C,
     kept: Mutex<Option<Arc<Kept<C::Link>>>>,
 }
 
 impl<C: LinkConnector> Retained<C> {
+    #[must_use]
     pub fn new(connector: C) -> Self {
         Self {
             connector,
@@ -53,6 +54,7 @@ impl<C: LinkConnector> Retained<C> {
     }
 
     /// Device mute known to the kept connection; None before any connection.
+    #[must_use]
     pub fn muted(&self) -> Option<bool> {
         self.current().map(|kept| kept.muted.load(Ordering::SeqCst))
     }
@@ -144,7 +146,7 @@ impl<C: LinkConnector> LinkConnector for Retained<C> {
 }
 
 /// One generation's borrow of the kept connection.
-pub(in crate::bridge_voice) struct Handle<L: EchoLink>(Arc<Kept<L>>);
+pub struct Handle<L: EchoLink>(Arc<Kept<L>>);
 
 impl<L: EchoLink> EchoLink for Handle<L> {
     type Events = Shared<L>;
@@ -215,7 +217,7 @@ impl<L: EchoLink> EchoLink for Handle<L> {
 }
 
 /// The kept event stream; dropping it returns the stream for the next borrower.
-pub(in crate::bridge_voice) struct Shared<L: EchoLink> {
+pub struct Shared<L: EchoLink> {
     inner: Option<L::Events>,
     kept: Arc<Kept<L>>,
 }
@@ -269,14 +271,15 @@ impl<L: EchoLink> LinkEvents for Shared<L> {
     }
 }
 
-pub(in crate::bridge_voice) enum Capture<R> {
+pub enum Capture<R> {
     Device(R),
     Buffered(Box<(R, super::earcon::BufferedCapture)>),
     Silent,
 }
 
 impl<R> Capture<R> {
-    pub(super) fn buffered(self, frames: super::earcon::BufferedCapture) -> Self {
+    #[must_use]
+    pub fn buffered(self, frames: super::earcon::BufferedCapture) -> Self {
         match self {
             Self::Device(run) => Self::Buffered(Box::new((run, frames))),
             other => other,

@@ -1,47 +1,31 @@
 //! One run joins Codex control/media, device capture, paced reply and played receipt.
 #[path = "view/bridge_events.rs"]
-mod bridge_events;
-#[path = "device/call_audio.rs"]
-mod call_audio;
+pub mod bridge_events;
 #[path = "earcon/earcon.rs"]
-mod earcon;
-pub(crate) use earcon::connection;
+pub mod earcon;
+pub use earcon::connection;
 pub(crate) use echo_bridge_host::prompts;
-#[path = "recovery/remote_admission.rs"]
-mod remote_admission;
+#[cfg(any(test, feature = "fake"))]
+#[path = "recovery/loop_fixture.rs"]
+pub mod fixture;
 #[path = "recovery/retained_link.rs"]
-mod retained_link;
+pub mod retained_link;
 #[path = "controls/session_controller.rs"]
 mod session_controller;
-use session_controller::run_opened;
+pub use session_controller::run_opened;
 #[path = "controls/session_tools.rs"]
 mod session_tools;
 #[path = "controls/tool_ledger.rs"]
 mod tool_ledger;
 #[path = "controls/tool_policy.rs"]
 mod tool_policy;
-mod voice_admission;
-#[cfg(test)]
-pub(crate) use voice_admission::{endpoint_fixture, timer_generation_fixture};
-#[path = "controls/voice_config.rs"]
-mod voice_config;
-#[cfg(test)]
-pub(crate) use voice_config::call_instructions;
-#[path = "controls/voice_entry.rs"]
-pub(crate) mod voice_entry;
-mod voice_host;
-#[path = "controls/voice_kill.rs"]
-mod voice_kill;
 #[path = "controls/voice_listen.rs"]
 mod voice_listen;
-#[path = "recovery/voice_recovery.rs"]
-mod voice_recovery;
-mod voice_runtime;
-mod voice_session;
+pub mod voice_session;
 pub(crate) mod voice_source;
 #[path = "controls/voice_tools.rs"]
-mod voice_tools;
-mod voice_view;
+pub mod voice_tools;
+pub mod voice_view;
 #[path = "recovery/voice_wait.rs"]
 mod voice_wait;
 pub use crate::bridge_codex::VoicePort;
@@ -49,24 +33,15 @@ pub use crate::bridge_endpoint::{SettingsCompletion, SettingsService};
 pub use crate::bridge_wake::WakeReply;
 pub use crate::bridge_wake::admission::{Notice, ServeNotice, SessionNotice, Stats};
 pub use session_controller::ServeOptions;
-pub use voice_admission::serve;
-pub use voice_config::Configured;
-pub use voice_entry::execute_process;
-pub use voice_host::{HostOptions, with_device};
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use voice_host::{TEST_LAUNCHER, fixture_launch};
-pub use voice_runtime::{RuntimeCompletion, RuntimeOptions, execute, execute_with_settings};
 pub use voice_session::{ConversationOptions, SessionOptions, conversation, open_conversation, tool_conversation};
 pub use voice_tools::RunnerSkills;
-pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatch::Catalog, crate::Error> {
+/// The operator CLI's session catalog: the authored local tools, no Port OS server tools.
+///
+/// # Errors
+/// A local tool spec does not form a catalog.
+pub fn default_session_catalog() -> Result<echo_delegation::codex_dispatch::Catalog, crate::Error> {
     voice_tools::session_catalog(Vec::new(), &[])
 }
-#[cfg(test)]
-#[path = "codex_tests/codex_tests.rs"]
-mod codex_tests;
-#[cfg(test)]
-#[path = "endpoint_tests/endpoint_tests.rs"]
-mod endpoint_tests;
 #[cfg(test)]
 #[path = "recovery/tests/quiescence.rs"]
 pub(crate) mod quiescence;

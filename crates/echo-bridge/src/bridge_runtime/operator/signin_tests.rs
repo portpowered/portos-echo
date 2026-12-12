@@ -50,7 +50,7 @@ type ScreenObserver = tokio::sync::oneshot::Sender<(
 fn observer(observe: ScreenObserver) -> Bound {
     Box::new(move |screen: &mut Screen| {
         let address = screen.address().ok_or(Error::Screen)?;
-        let _ = observe.send((address, screen.release_observer()));
+        let _ = observe.send((address, screen.release_observer()?));
         Ok(())
     })
 }

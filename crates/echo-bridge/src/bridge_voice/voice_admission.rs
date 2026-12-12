@@ -422,7 +422,7 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                                 client.fail_run(echo_link::RunFailure::KillSwitch).await?;
                             } else if !*muted { return Ok(Some(run)); }
                         },
-                        LinkEvent::Played => { super::earcon::receipt(&LinkEvent::<()>::Played); },
+                        LinkEvent::Played => { let _ = super::earcon::receipt(&LinkEvent::<()>::Played); },
                         LinkEvent::Other => (),
                         LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => {
                             observe(ServeNotice::Device(LinkEvent::StaleRemoteCapture))?;
@@ -473,3 +473,7 @@ pub(crate) use tests::{endpoint_fixture, timer_generation_fixture};
 #[cfg(test)]
 #[path = "controls/prompts/admission_tests.rs"]
 mod prompt_tests;
+
+#[cfg(test)]
+#[path = "earcon/discovery_tests.rs"]
+mod discovery_tests;

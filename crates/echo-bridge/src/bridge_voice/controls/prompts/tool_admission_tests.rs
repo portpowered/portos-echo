@@ -1,7 +1,6 @@
 //! T3 production admission, catalog, dispatcher, shared writer and next-call RPC.
 use super::*;
 use crate::{bridge_screen::Screen, bridge_voice::voice_tools::Tools};
-use echo_agent_api::ToolHost;
 use echo_config::{AgentTools, BridgeConfig, HomeConfig};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
@@ -392,10 +391,7 @@ async fn t3_agent_tools_independent_groups_catalog_and_disabled_calls_are_inert(
         for name in crate::bridge_notes::NAMES {
             if !names.contains(&name) {
                 let result = tools
-                    .host
-                    .as_ref()
-                    .unwrap()
-                    .call_tool(name, json!({"which":"voice","path":"x.md","content":"x"}), "1:t1:u1:c")
+                    .call_local(name, json!({"which":"voice","path":"x.md","content":"x"}), "1:t1:u1:c")
                     .await
                     .unwrap();
                 assert_eq!(

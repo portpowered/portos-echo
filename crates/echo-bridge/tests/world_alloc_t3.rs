@@ -9,7 +9,7 @@ mod core;
 mod device;
 #[path = "world_alloc_t3/media.rs"]
 mod media;
-#[path = "../src/bridge_voice/mic/mod.rs"]
+#[path = "../../echo-bridge-voice-session/src/bridge_voice/mic/mod.rs"]
 mod mic;
 #[path = "../../echo-bridge-world/src/bridge_pacing/reply_lips.rs"]
 mod reply_lips;

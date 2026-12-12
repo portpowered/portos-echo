@@ -16,7 +16,9 @@ pub struct ServeOptions<'a> {
     pub connect_timeout: std::time::Duration,
 }
 
-pub(super) async fn run_opened<L: EchoLink>(
+/// # Errors
+/// As [`super::run`].
+pub async fn run_opened<L: EchoLink>(
     client: &L,
     events: &mut L::Events,
     microphone: <L::Events as LinkEvents>::Run,
@@ -118,7 +120,9 @@ pub(super) fn run_options(options: &SessionOptions, response_deadline: Instant) 
     }
 }
 
-pub(super) fn validate(options: &SessionOptions) -> Result<(), Error> {
+/// # Errors
+/// A timeout is zero or the listen window exceeds the session.
+pub fn validate(options: &SessionOptions) -> Result<(), Error> {
     if options.response_timeout.is_zero()
         || options.played_timeout.is_zero()
         || options

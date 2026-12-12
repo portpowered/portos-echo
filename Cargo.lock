@@ -5603,6 +5603,7 @@ dependencies = [
  "echo-bridge-host",
  "echo-bridge-install",
  "echo-bridge-state",
+ "echo-bridge-voice-session",
  "echo-bridge-wake",
  "echo-bridge-world",
  "echo-camera",
@@ -5826,6 +5827,47 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "x509-parser 0.18.1",
+]
+
+[[package]]
+name = "echo-bridge-voice-session"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.0",
+ "echo-agent-api",
+ "echo-bridge-codex",
+ "echo-bridge-core",
+ "echo-bridge-endpoint",
+ "echo-bridge-host",
+ "echo-bridge-state",
+ "echo-bridge-wake",
+ "echo-bridge-world",
+ "echo-codex",
+ "echo-config",
+ "echo-contracts",
+ "echo-core-api",
+ "echo-delegation",
+ "echo-link",
+ "echo-mcp-auth",
+ "echo-mcp-client",
+ "echo-media",
+ "echo-screen-contract",
+ "echo-screen-server",
+ "echo-spoof-mcp",
+ "echo-sub-session",
+ "echo-svc-muse",
+ "futures-util",
+ "hex",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "reqwest 0.12.28",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

@@ -12,7 +12,7 @@ tests = 20000
 # once the crate is within the cap. A feature or fix may raise an entry by its own net lines, with the
 # delta and the reason in its PR body (ADR 0055).
 [ratchet.echo-bridge]
-src = 39802
+src = 22468
 
 # Seconds of unit tests per crate in test-unit-rust, summed over its tests from nextest's JUnit report;
 # `cargo xtask test-budget` checks them after the run. Each cap is about twice the slowest of four main
@@ -20,7 +20,10 @@ src = 39802
 # A crate not listed gets `default`, twice the largest unlisted crate (echo-screen-server, 13 s).
 [test_seconds]
 default = 30
-echo-bridge = 720
+# The voice session split (2026-12-12, run 49021990901): echo-bridge's tests took 142.8 s and
+# echo-bridge-voice-session's 29.2 s; each cap is about twice that.
+echo-bridge = 300
+echo-bridge-voice-session = 60
 # Its tests ran 45 to 78 s as echo-bridge's bin target in the same four runs.
 echo-bridge-install = 160
 echo-lab = 650
