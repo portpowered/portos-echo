@@ -157,25 +157,18 @@ async fn play_before_wake(world: &mut World, gateway: &mut Process) -> Result<()
 /// The first reply settles while about 600 ms of its audio still streams
 /// after `turn.done`; the provider takes no speech request until that tail
 /// ends. A wake delivered at the local boundary goes unanswered (bug 1).
+/// The reply's audio has reached the bridge; the provider's tail is its
+/// refusal, held open past the boundary on the fake clock alone.
 async fn played_with_tail(world: &mut World) -> Result<(), String> {
     world.provider.control(Control::Tail(true)).await?;
     world
         .wait("tail open", |world| world.provider.count("tails") == 1, 0)
         .await?;
     world.transcript("reply-done", "assistant", FIRST_REPLY, true).await?;
-    // 30 frames of 20 ms, from the fixture's 11 tone payloads.
-    for frames in [0..11, 0..11, 0..8] {
-        world.provider.control(Control::Audio(frames)).await?;
-    }
-    // Fake time only, so a slow host changes nothing: step to the bridge's
-    // local boundary (the tail's late frames then play as a reply of their
-    // own), take the device's Played with the clock held, then step to the
-    // tail's end. The provider must have been asked nothing meanwhile: the
-    // bug sent the wake into the tail.
     let sent = world.epoch();
     while world.count("reply.played") == 0 {
-        if world.epoch() >= sent + 5_000 {
-            return Err("live wake: no reply boundary after the tail".into());
+        if world.epoch() >= sent + TAIL_MS {
+            return Err("live wake: no reply boundary inside the tail".into());
         }
         world.provider.tick().await?;
         world.step(20).await?;
@@ -183,7 +176,7 @@ async fn played_with_tail(world: &mut World) -> Result<(), String> {
     world
         .wait(
             "device Played",
-            |world| world.satellite.observed.borrow().replies_played() != 0,
+            |world| world.satellite.observed.borrow().replies_played() == 1,
             0,
         )
         .await?;
