@@ -254,7 +254,7 @@ fn wake_wav(rate: u32, samples: usize) -> Vec<u8> {
 
 #[test]
 fn wake_clip_admission_rejects_invalid_wav_before_bench_effects() {
-    // Detailed format and duration branches use direct calls in device/clip_tests.
+    // Detailed format and duration branches use direct calls in echo-lab-core run_options/clip_tests.
     let session = Session::new(&json!({"real_config":true}));
     std::fs::write(session.0.join("wake.wav"), b"not WAV").unwrap();
     let result = session.run(&["--wake-clip", "wake.wav"]);

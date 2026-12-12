@@ -20,7 +20,7 @@ use std::{
 };
 use tokio::time::Instant;
 
-pub(in crate::lab_run) const ID: &str = "photo-edit-screen";
+pub(in crate::lab_run) const ID: &str = echo_lab_core::scenario_ids::PHOTO_EDIT_SCREEN;
 const QUESTION: &str = "Make the latest photo a watercolor and show it.";
 const URL: &str = "/media/images/photo-edit-fixture.png";
 const JPEG: &[u8] = include_bytes!("../../../../../../../tests/goldens/lab-frame.jpg");

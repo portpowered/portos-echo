@@ -9,7 +9,7 @@ use crate::lab_run::{
 use serde_json::{Value, json};
 use std::{fs::OpenOptions, io::Write as _, path::Path};
 
-pub const ID: &str = "wake-timer-durable";
+pub const ID: &str = echo_lab_core::scenario_ids::WAKE_TIMER_DURABLE;
 const EPOCH: u64 = 1_796_626_200; // 2026-12-07 06:50 UTC
 pub(super) const DELAY_SECONDS: u64 = 600;
 pub(super) const LABEL: &str = "Synthetic restart timer";

@@ -10,7 +10,7 @@ use crate::lab_run::{
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-pub const ID: &str = "wake-remote-live";
+pub const ID: &str = echo_lab_core::scenario_ids::WAKE_REMOTE_LIVE;
 pub const QUESTION: &str = "What time is it?";
 const FIRST_REPLY: &str = "It is noon.";
 

@@ -137,7 +137,7 @@ fn mcp_controls_round_trip_and_reject_unknown_or_ambiguous_operations() {
 
 #[test]
 fn all_step_forms_and_negative_assertions_validate() {
-    let example: Value = serde_norway::from_str(include_str!("../tests/lab_m4.yaml")).unwrap();
+    let example: Value = serde_norway::from_str(include_str!("../../echo-lab/tests/lab_m4.yaml")).unwrap();
     assert!(schema().unwrap().is_valid(&example));
     let mut value = scenario();
     value["steps"] = json!([

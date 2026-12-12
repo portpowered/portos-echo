@@ -5,7 +5,7 @@ use super::{
     configure, json, play_realtime_reply, settle, stop_from_voice, voice_completed, wake,
 };
 
-pub const VOICE_STOP_ID: &str = "wake-loop-voice-stop";
+pub const VOICE_STOP_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_VOICE_STOP;
 const ANSWER: &str = "I'm up";
 // eSpeak NG en-us at 170 words/minute, resampled to mono 16 kHz PCM16 LE.
 const SPOKEN_ANSWER: &[u8] = include_bytes!(concat!(

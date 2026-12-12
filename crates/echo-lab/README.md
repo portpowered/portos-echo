@@ -22,6 +22,12 @@ root, read and parse errors use the empty pointer. It continues after failures a
 returns 1 for any failure or empty discovery. Schemas are embedded; validation
 uses no network. `--help` prints the command grammar.
 
+The one `echo-lab` binary links library crates
+([ADR 0057](../../docs/adr/0057-echo-lab-library-crates.md)): `echo-lab-mcp`, the
+Port OS authorization fake, and `echo-lab-core`, the shared run layer (the step
+vocabulary and driver trait, run options, the report, child control, oracles,
+the scenario schema and the firmware gate).
+
 ## Sim test bridge
 
 The M4 component witnesses use the prebuilt configured `echo-bridge` binary,
@@ -249,7 +255,7 @@ ignored so existing scripts keep working.
 work. Production time has no environment override.
 
 One hold serves a batch; no alignment audio is played or saved. Commands are
-pinned in `src/lab_run/run_command.rs` to the coordinator-approved CLI source.
+pinned in `echo-lab-core`'s `src/run_command.rs` to the coordinator-approved CLI source.
 Reply WAVs contain only post-playback samples using returned timestamps. Child
 output is bounded and discarded on failure; commands have 30-second ceilings
 shortened by the remaining monotonic lease budget. A hold lasts at most 11

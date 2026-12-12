@@ -4,11 +4,12 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use echo_screen_contract::{ScreenFrame, UiState};
 use serde_json::{Value, json};
 
-pub use echo_lab::lab_mcp::LinkCounts;
+pub use echo_lab_mcp::LinkCounts;
 
-pub(super) mod talkback;
+pub mod talkback;
 
 pub struct Artifacts {
     pub step_attempts: Vec<talkback::Attempt>,
@@ -29,6 +30,8 @@ pub struct Artifacts {
 }
 
 impl Artifacts {
+    /// # Errors
+    /// The directory exists or cannot be created.
     #[allow(clippy::disallowed_methods, reason = "Existing host time")]
     pub fn create(root: PathBuf) -> Result<Self, String> {
         fs::create_dir(&root).map_err(|_| "run output: cannot create fresh directory")?;
@@ -52,12 +55,16 @@ impl Artifacts {
         })
     }
 
+    /// # Errors
+    /// The event cannot be appended.
     pub fn event(&mut self, event: &str, step: Option<usize>, message: Option<&str>) -> Result<(), String> {
         let value = json!({"event":event, "scenario":"batch", "step":step,
             "elapsed_ms":self.started.elapsed().as_millis(), "message":message});
         writeln!(self.events, "{value}").map_err(|_| "run output: cannot append event".into())
     }
 
+    /// # Errors
+    /// The observation cannot be appended.
     pub fn observation(&mut self, record: &Value) -> Result<(), String> {
         if !matches!(
             record["event"].as_str(),
@@ -74,17 +81,23 @@ impl Artifacts {
         writeln!(self.events, "{safe}").map_err(|_| "run output: cannot append observation".into())
     }
 
+    /// # Errors
+    /// The measurement cannot be appended.
     pub fn measurement(&mut self, value: Value) -> Result<(), String> {
         writeln!(self.events, "{value}").map_err(|_| "run output: cannot append measurement")?;
         self.observations.push(value);
         Ok(())
     }
 
+    /// # Errors
+    /// The endpoint cannot be appended.
     pub fn endpoint(&mut self, address: std::net::SocketAddr) -> Result<(), String> {
         let safe = json!({"event":"sim.endpoint","address":address.to_string()});
         writeln!(self.events, "{safe}").map_err(|_| "run output: cannot append endpoint".into())
     }
 
+    /// # Errors
+    /// The measured counts are missing or differ.
     pub fn expect_link_counts(&mut self, step: usize, expected: &LinkCounts) -> Result<(), String> {
         self.compare_link_counts(expected)?;
         self.link_expectations.push((step, *expected));
@@ -101,6 +114,9 @@ impl Artifacts {
         Ok(())
     }
 
+    /// Rechecks every expectation against the final counts.
+    /// # Errors
+    /// A count differs from its expectation.
     pub fn finalize_link_counts(&mut self) -> Result<(), String> {
         let mut failures = Vec::new();
         for (step, expected) in &self.link_expectations {
@@ -116,6 +132,8 @@ impl Artifacts {
         }
     }
 
+    /// # Errors
+    /// Cleanup fails, the report fails its schema or checks, or it cannot be written.
     pub fn publish(
         &mut self,
         milestone: &str,
@@ -158,6 +176,7 @@ impl Artifacts {
             .map_err(|_| "run output: cannot publish report".into())
     }
 
+    #[must_use]
     pub fn outcome(&self, error: Option<&str>) -> &'static str {
         if error.is_some() {
             "fail"
@@ -192,7 +211,22 @@ fn validate(report: &Value) -> Result<(), String> {
     }
     talkback::validate(report)?;
     if let Some(m6) = report.get("m6") {
-        super::sim::m4::emotion::validate_measurement(m6)?;
+        validate_measurement(m6)?;
+    }
+    Ok(())
+}
+
+/// The M6 measurement's shape: every screen frame and the return state are native screen types.
+/// # Errors
+/// A measured frame or the return state is malformed.
+pub fn validate_measurement(value: &Value) -> Result<(), String> {
+    for frame in value["ui_states"].as_array().ok_or("m6: missing measured states")? {
+        serde_json::from_value::<ScreenFrame>(frame.clone()).map_err(|_| "m6: malformed measured screen frame")?;
+    }
+    // An empty object means no return was observed before failure/cancellation.
+    if value["return_state"] != json!({}) {
+        serde_json::from_value::<UiState>(value["return_state"].clone())
+            .map_err(|_| "m6: malformed measured return state")?;
     }
     Ok(())
 }
@@ -200,7 +234,7 @@ fn validate(report: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lab_run::{Driver, Step, dispatch, run_oracles};
+    use crate::{Driver, Step, dispatch, run_oracles};
 
     #[test]
     fn m6_report_publication_rejects_malformed_native_states_before_writing() {

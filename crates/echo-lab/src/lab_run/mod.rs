@@ -1,90 +1,16 @@
 mod device;
-mod run_command;
 mod run_device;
-mod run_jpeg;
-mod run_lease;
-mod run_options;
-mod run_oracles;
-mod run_report;
 mod sim;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+// The run vocabulary, options, report, child control and oracles are echo-lab-core's (ADR 0057);
+// these names keep the drivers' paths.
+pub use echo_lab_core::{Driver, EndpointAction, McpAction, Step, combine, dispatch};
+use echo_lab_core::{run_command, run_jpeg, run_lease, run_options, run_oracles, run_report};
 use run_options::Options;
 use run_report::Artifacts;
-pub use run_report::LinkCounts;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum McpAction {
-    Link,
-    Approve,
-    Refresh,
-    Restart,
-    Call,
-    Replay,
-    Probe,
-    Unlink,
-}
-
-impl McpAction {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Link => "link",
-            Self::Approve => "approve",
-            Self::Refresh => "refresh",
-            Self::Restart => "restart",
-            Self::Call => "call",
-            Self::Replay => "replay",
-            Self::Probe => "probe",
-            Self::Unlink => "unlink",
-        }
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct McpControl {
-    action: McpAction,
-}
-
-#[derive(Clone, Copy)]
-pub enum EndpointAction {
-    Start,
-    End,
-}
-
-/// One step representation and dispatcher, shared by future drivers.
-pub enum Step {
-    SayFile(PathBuf),
-    SayText(String),
-    Speech(Vec<String>),
-    Screen(PathBuf),
-    Frame(String),
-    Trace(Vec<serde_json::Value>),
-    Ui(serde_json::Value),
-    Press(String),
-    Budget(String, f64),
-    Restart { process: String, count: u64, say: PathBuf },
-    LinkCounts(LinkCounts),
-    Mcp(McpAction),
-    Endpoint(EndpointAction),
-    Inject,
-    TraceAbsent(Vec<serde_json::Value>),
-    Unsupported,
-}
-
-pub trait Driver {
-    fn execute(
-        &mut self,
-        step: &Step,
-        index: usize,
-        next: Option<&Step>,
-        artifacts: &mut Artifacts,
-    ) -> Result<(), String>;
-    fn close(&mut self, artifacts: &mut Artifacts) -> Result<(), String>;
-}
 
 fn say(value: &str, scenario: &str, options: &Options) -> Result<Step, String> {
     device::pcm::persistent_input(value, scenario, options)?.map_or_else(|| ordinary_say(value, scenario, options), Ok)
@@ -236,47 +162,6 @@ fn sim_setup(scenario: &serde_json::Value) -> Result<(), String> {
     }
     if scenario["negative"].as_array().is_none_or(|v| !v.is_empty()) {
         return Err("sim: unsupported negative injection".into());
-    }
-    Ok(())
-}
-
-fn combine(primary: Result<(), String>, cleanup: Result<(), String>) -> Result<(), String> {
-    match (primary, cleanup) {
-        (Err(primary), Err(cleanup)) => Err(format!("{primary}; {cleanup}")),
-        (primary, cleanup) => primary.and(cleanup),
-    }
-}
-
-fn dispatch(driver: &mut dyn Driver, steps: &[Step], artifacts: &mut Artifacts) -> Result<(), String> {
-    artifacts.event("run_started", None, None)?;
-    for (index, step) in steps.iter().enumerate() {
-        artifacts.event("step_started", Some(index), None)?;
-        let result = match step {
-            Step::LinkCounts(expected) => artifacts.expect_link_counts(index, expected),
-            _ => driver.execute(step, index, steps.get(index + 1), artifacts),
-        };
-        let key = format!("step_{index}");
-        artifacts
-            .checks
-            .insert(key.clone(), result.is_ok() && !artifacts.blocked.contains_key(&key));
-        if let Err(message) = result {
-            artifacts.event("step_failed", Some(index), Some(&message))?;
-            return Err(if artifacts.sim {
-                format!("step {index}: {message}")
-            } else {
-                message
-            });
-        }
-        let blocked = artifacts.blocked.get(&key).cloned();
-        artifacts.event(
-            if blocked.is_some() {
-                "step_blocked"
-            } else {
-                "step_completed"
-            },
-            Some(index),
-            blocked.as_deref(),
-        )?;
     }
     Ok(())
 }

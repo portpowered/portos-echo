@@ -1,0 +1,22 @@
+[package]
+name = "echo-lab-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_norway = "0.9.42"
+jsonschema = { version = "0.33", default-features = false }
+# The run report carries the M5 link counts (ADR 0057, layer 0).
+echo-lab-mcp = { version = "0.1.0", path = "../echo-lab-mcp" }
+# The report checks the M6 measurement's screen frames.
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+
+[dev-dependencies]
+tempfile = "3"

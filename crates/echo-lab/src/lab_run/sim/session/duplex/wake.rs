@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, time::Duration};
 use tokio::time::{Instant, timeout};
 
-pub const ID: &str = "wake-remote-idle";
+pub const ID: &str = echo_lab_core::scenario_ids::WAKE_REMOTE_IDLE;
 pub(super) const TEXT: &str = "Wake marker";
 pub(super) const CONTEXT: &str = "context-only-fixture";
 const REPLY: &str = "Wake marker received.";

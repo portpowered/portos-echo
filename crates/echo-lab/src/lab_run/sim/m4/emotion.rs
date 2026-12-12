@@ -83,17 +83,5 @@ pub fn measurement(world: &super::world::World) -> Value {
         "host_nonzero_bytes":playback.and_then(|p| p["nonzero_bytes"].as_u64()).unwrap_or(0)})
 }
 
-pub fn validate_measurement(value: &Value) -> Result<(), String> {
-    for frame in value["ui_states"].as_array().ok_or("m6: missing measured states")? {
-        serde_json::from_value::<ScreenFrame>(frame.clone()).map_err(|_| "m6: malformed measured screen frame")?;
-    }
-    // An empty object means no return was observed before failure/cancellation.
-    if value["return_state"] != json!({}) {
-        serde_json::from_value::<UiState>(value["return_state"].clone())
-            .map_err(|_| "m6: malformed measured return state")?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests;

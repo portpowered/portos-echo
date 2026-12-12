@@ -349,7 +349,7 @@ mod tests {
     fn local_real_host_helper_trims_exact_post_playback_samples_and_hashes_input() {
         let session = Session::new(&json!({}));
         assert_eq!(session.run(&["--keep-audio"]).status.code(), Some(0));
-        let helper = include_str!("../src/lab_run/run_host.py");
+        let helper = include_str!("../../echo-lab-core/src/run_command/run_host.py");
         let wav = session.0.join("artifacts").join("reply-0.wav");
         let output = Command::new("python")
             .args(["-c", helper, "reply"])
@@ -409,7 +409,7 @@ mod tests {
     }
     #[test]
     fn local_real_host_helper_waits_on_instants_with_a_controlled_wall_clock() {
-        let helper = include_str!("../src/lab_run/run_host.py");
+        let helper = include_str!("../../echo-lab-core/src/run_command/run_host.py");
         let target = "2026-11-15T10:00:00.250+01:00"; // lint-rules: allow-literal offset timestamp parsing fixture
         let script = format!(
             r#"

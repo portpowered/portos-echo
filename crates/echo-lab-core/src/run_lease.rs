@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 const LIFETIME_MS: u64 = 660_000;
 const COMMAND: Duration = Duration::from_secs(30);
 
+/// The hold's lease budget, read from observed monotonic host time.
+#[derive(Default)]
 pub struct LeaseClock {
     opened_ms: u64,
     observed_ms: u64,
@@ -11,6 +13,7 @@ pub struct LeaseClock {
 }
 
 impl LeaseClock {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             opened_ms: 0,
@@ -19,6 +22,11 @@ impl LeaseClock {
         }
     }
 
+    /// Records a monotonic host reading and shortens the deadline to the lease's remaining lifetime.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the reading is earlier than the last one.
     #[allow(clippy::disallowed_methods, reason = "Existing host time")]
     pub fn observe(&mut self, now: u64) -> Result<(), String> {
         if now < self.observed_ms {
@@ -42,6 +50,7 @@ impl LeaseClock {
         self.deadline = None;
     }
 
+    #[must_use]
     #[allow(clippy::disallowed_methods, reason = "Existing host time")]
     pub fn renew(&self) -> bool {
         // A playback plus WAV processing can consume two 30s slots; leave
@@ -50,6 +59,7 @@ impl LeaseClock {
             .is_some_and(|end| end.saturating_duration_since(Instant::now()) <= COMMAND * 3)
     }
 
+    #[must_use]
     #[allow(clippy::disallowed_methods, reason = "Existing host time")]
     pub fn deadline(&self, cleanup: bool) -> Instant {
         let limit = Instant::now() + COMMAND;
@@ -71,6 +81,11 @@ pub struct PlaybackGate {
 }
 
 impl PlaybackGate {
+    /// Clears the pending clip once the host confirms it played.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when completion was not reached.
     pub fn acknowledge(&mut self, reached: bool) -> Result<(), String> {
         if !reached {
             return Err("playback wait: completion not reached".into());

@@ -1,6 +1,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+// Choosing a scenario's prebuilt bridge lives in echo-lab-core's options (ADR 0057).
+use echo_lab_core::run_options::{bundled_bridge, default_bridge};
+
 pub fn execute(args: &[String], output: &mut impl Write) -> Result<(), String> {
     let (extras, root, partition) = options(args)?;
     let (bridge, paths) = discover()?;
@@ -33,70 +36,6 @@ fn discover() -> Result<(PathBuf, Vec<PathBuf>), String> {
     paths.retain(|path| path.extension().is_some_and(|e| e == "yaml"));
     paths.sort();
     Ok((bridge, paths))
-}
-
-pub fn bundled_bridge() -> Result<PathBuf, String> {
-    prebuilt("echo-lab-sim-bridge")
-}
-
-pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
-    if scenario["milestone"] == "M5" || scenario["id"] == super::admission::ID {
-        return production_bridge();
-    }
-    prebuilt(
-        if matches!(scenario["milestone"].as_str(), Some("M1" | "M2"))
-            || matches!(
-                scenario["id"].as_str(),
-                Some(
-                    "m3-full-duplex"
-                        | "m4-spoof-tool"
-                        | "m6-emotion"
-                        | "m7-muse"
-                        | super::session::audio::ID
-                        | super::session::photo_edit::ID
-                        | super::session::wake::ID
-                        | super::session::wake_live::ID
-                        | super::session::timer::ID
-                        | super::session::in_session::ID
-                        | super::session::in_session::ALARM_ID
-                        | super::session::in_session::VOICE_STOP_ID
-                        | super::session::watch_file::ID
-                        | super::session::watch_file::PARK_ID
-                        | super::session::presence::ID
-                        | super::production::wifi::ID
-                )
-            )
-            || scenario["id"].as_str().is_some_and(|id| id.starts_with("session-"))
-        {
-            "echo-bridge"
-        } else {
-            "echo-lab-sim-bridge"
-        },
-    )
-}
-
-fn prebuilt(name: &str) -> Result<PathBuf, String> {
-    let bridge = std::env::current_exe()
-        .map_err(|_| "sim: cannot locate prebuilt bridge")?
-        .with_file_name(name);
-    // echo-bridge owns both the production bridge and the sim fixture bridge.
-    if !bridge.is_file() {
-        return Err(format!(
-            "sim: prebuilt bridge missing at {}; run cargo build -p echo-lab -p echo-bridge --bins --locked",
-            bridge.display()
-        ));
-    }
-    Ok(bridge)
-}
-
-pub fn production_bridge() -> Result<PathBuf, String> {
-    let bridge = std::env::current_exe()
-        .map_err(|_| "M5: cannot locate production bridge")?
-        .with_file_name("echo-bridge");
-    if !bridge.is_file() {
-        return Err("M5: prebuilt echo-bridge missing; run cargo build --locked -p echo-bridge --bins".into());
-    }
-    Ok(bridge)
 }
 
 fn run_suite(
@@ -258,20 +197,6 @@ pub fn destination(root: &Path, milestone: &str) -> Result<PathBuf, String> {
     let parent = root.join("artifacts").join(milestone);
     std::fs::create_dir_all(&parent).map_err(|_| "sim suite: cannot create artifact tree")?;
     Ok(parent)
-}
-
-/// M4 consumes the delivered bridge; earlier scenarios retain their helper.
-pub fn scenario_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
-    if !matches!(scenario["id"].as_str(), Some("m4-spoof-tool" | "m6-emotion")) {
-        return default_bridge(scenario);
-    }
-    let bridge = std::env::current_exe()
-        .map_err(|_| "m4: cannot locate prebuilt bridge")?
-        .with_file_name("echo-bridge");
-    if !bridge.is_file() {
-        return Err("m4: missing prebuilt echo-bridge; run cargo build -p echo-bridge --bins --locked".into());
-    }
-    Ok(bridge)
 }
 
 #[cfg(test)]

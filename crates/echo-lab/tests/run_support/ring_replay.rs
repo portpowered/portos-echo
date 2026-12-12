@@ -326,7 +326,7 @@ fn ring_replay_preflight_refusal_does_not_fabricate_an_attempt() {
 
 #[test]
 fn ring_replay_host_deadline_uses_play_end_and_only_the_remaining_window() {
-    let helper = include_str!("../../src/lab_run/run_host.py");
+    let helper = include_str!("../../../echo-lab-core/src/run_command/run_host.py");
     let script = format!(
         r#"
 import datetime,sys

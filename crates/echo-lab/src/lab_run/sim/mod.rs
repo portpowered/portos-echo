@@ -438,6 +438,53 @@ pub fn fixture(value: &str, scenario: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+// The shared oracle parser is echo-lab-core's (ADR 0057); this test also parses through the sim's
+// parser, so it moves with it.
+#[cfg(test)]
+mod parse_tests {
+    use super::super::{McpAction, run_oracles::parse};
+    use super::Step;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn mcp_control_parser_preserves_actions_and_refuses_malformed_controls() {
+        for (name, expected) in [
+            ("link", McpAction::Link),
+            ("approve", McpAction::Approve),
+            ("refresh", McpAction::Refresh),
+            ("restart", McpAction::Restart),
+            ("call", McpAction::Call),
+            ("replay", McpAction::Replay),
+            ("probe", McpAction::Probe),
+            ("unlink", McpAction::Unlink),
+        ] {
+            for parsed in [
+                parse(&json!({"mcp":{"action":name}})),
+                super::parse(&json!({"mcp":{"action":name}})),
+            ] {
+                assert!(matches!(parsed.unwrap(), Step::Mcp(actual) if actual == expected));
+            }
+            assert_eq!(expected.name(), name);
+        }
+        for invalid in [
+            Value::Null,
+            json!([]),
+            json!("link"),
+            json!({}),
+            json!({"action":null}),
+            json!({"action":1}),
+            json!({"action":"unknown"}),
+            json!({"action":"Link"}),
+            json!({"action":"link","extra":true}),
+        ] {
+            assert_eq!(
+                parse(&json!({"mcp":invalid})).err().unwrap(),
+                "mcp: expected one supported action without extra fields"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
