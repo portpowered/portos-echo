@@ -8,6 +8,12 @@ use tokio::{
     time::Instant,
 };
 
+/// Silent frames the world clock owes the bridge: a WebRTC voice keeps
+/// sending RTP between replies (GPT-Live on the Echo), one frame per 20 ms.
+/// A journey turns it on only between a played reply and the provider's next
+/// response, where nothing else is in flight on the stepped clock.
+type Silence = std::sync::Arc<std::sync::atomic::AtomicU32>;
+
 pub(super) enum Control {
     Delegate(usize),
     /// Tone payload indices of the current reply; transport identities continue.
@@ -31,6 +37,7 @@ pub(super) struct Provider {
     pub observed: watch::Receiver<Value>,
     commands: mpsc::Sender<Control>,
     ticks: mpsc::Receiver<()>,
+    silence: (Silence, u64, bool),
     task: Option<JoinHandle<Result<Value, String>>>,
 }
 
@@ -52,14 +59,42 @@ impl Provider {
         let (observe, observed) = watch::channel(
             json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"tails":[],"wakes_ignored":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
         );
-        let task = tokio::spawn(owned(process, receiver, ticks, observe));
+        let silence = Silence::default();
+        let task = tokio::spawn(owned(process, receiver, (ticks, silence.clone()), observe));
         Ok(Self {
             origin,
             observed,
             commands,
             ticks: clock,
+            silence: (silence, 0, false),
             task: Some(task),
         })
+    }
+
+    /// Send silent RTP from now on, or stop; stopping drops what is owed.
+    pub fn silent_rtp(&mut self, on: bool) {
+        let (silence, rest, sending) = &mut self.silence;
+        (*rest, *sending) = (0, on);
+        if !on {
+            silence.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// The bridge's clock moved on by at least one 20 ms frame: the voice
+    /// owes it one silent frame. A long world step owes one, not a burst: a
+    /// frame per step (at most 500 ms) keeps the voice's output from ever
+    /// going quiet for the bridge's second, and a burst of hundreds would
+    /// queue the tick's reply behind it on a slow runner.
+    pub fn advance(&mut self, milliseconds: u64) {
+        let (silence, rest, sending) = &mut self.silence;
+        if !*sending {
+            return;
+        }
+        *rest += milliseconds;
+        if *rest >= 20 {
+            *rest = 0;
+            silence.store(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub async fn control(&self, control: Control) -> Result<(), String> {
@@ -128,7 +163,7 @@ impl Drop for Provider {
 async fn owned(
     mut process: Process,
     mut commands: mpsc::Receiver<Control>,
-    ticks: mpsc::Sender<()>,
+    ticks: (mpsc::Sender<()>, Silence),
     observed: watch::Sender<Value>,
 ) -> Result<Value, String> {
     let mut peer = None;
@@ -146,7 +181,7 @@ async fn owned(
 async fn drive(
     process: &mut Process,
     commands: &mut mpsc::Receiver<Control>,
-    ticks: &mpsc::Sender<()>,
+    ticks: &(mpsc::Sender<()>, Silence),
     observed: &watch::Sender<Value>,
     peer: &mut Option<LivePeer>,
 ) -> Result<Value, String> {
@@ -198,7 +233,7 @@ async fn answer_offer(process: &mut Process, offer: &Value) -> Result<LivePeer, 
 async fn conversation(
     process: &mut Process,
     commands: &mut mpsc::Receiver<Control>,
-    ticks: &mpsc::Sender<()>,
+    (ticks, silence): &(mpsc::Sender<()>, Silence),
     observed: &watch::Sender<Value>,
     peer: &mut LivePeer,
 ) -> Result<(), String> {
@@ -216,7 +251,7 @@ async fn conversation(
             loop {
                 tokio::select! {
                     value = &mut line => break Some(value?),
-                    result = media_step(peer, &mut question, observed), if !quiesced => {
+                    result = media_step(peer, &mut question, observed, (&mut sequence, silence)), if !quiesced => {
                         if peer.ready() {
                             observed.send_if_modified(|state| {
                                 let ready = state["media_ready"] == true;
@@ -295,7 +330,14 @@ async fn media_step(
     peer: &mut LivePeer,
     question: &mut Option<&'static str>,
     observed: &watch::Sender<Value>,
+    (sequence, silence): (&mut Sequence, &std::sync::atomic::AtomicU32),
 ) -> Result<Option<&'static str>, String> {
+    let owed = silence.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if peer.ready() {
+        for _ in 0..owed {
+            sequence.silent(peer).await?;
+        }
+    }
     let (packets, speech_packets) = step(peer).await?;
     if packets > 0 {
         observed.send_modify(|state| {
@@ -394,6 +436,19 @@ impl Sequence {
                 .map_err(|_| "session: reply media")?;
         }
         Ok(())
+    }
+
+    /// One 20 ms Opus frame of digital silence (CELT, 48 kHz mono).
+    async fn silent(&mut self, peer: &mut LivePeer) -> Result<(), String> {
+        let frame = echo_live::AudioFrame {
+            sequence: self.next,
+            timestamp: u32::from(self.next) * 960,
+            payload: vec![0xf8, 0xff, 0xfe],
+        };
+        self.next = self.next.wrapping_add(1);
+        peer.send_audio(frame, Instant::now().into_std())
+            .await
+            .map_err(|_| "session: silent media".into())
     }
 }
 

@@ -193,14 +193,18 @@ async fn alarm_turns(world: &mut World) -> Result<(), String> {
 }
 
 async fn live_tick(world: &mut World, index: usize) -> Result<(), String> {
-    // Service both RTC peers between fake clock steps.
-    world
+    // Service both RTC peers between fake clock steps. GPT-Live sends silent
+    // RTP while it waits (dev.56); only the tick's response ends it.
+    world.provider.silent_rtp(true);
+    let replied = world
         .wait(
             "loop reply",
             |world| world.provider.count("wake_responses") == index,
             CLOCK_STEP_MS,
         )
-        .await?;
+        .await;
+    world.provider.silent_rtp(false);
+    replied?;
     let reply = format!("Loop check {index} completed.");
     if world.provider.observed.borrow()["wake_responses"][index - 1] != reply {
         return Err("capped loop: wrong provider tick response".into());

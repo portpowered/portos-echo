@@ -8,14 +8,15 @@ use crate::bridge_codex::call_text::live_wake::{OUTPUT_QUIET, WAKE_REPLY_WAIT};
 /// the measured 600 ms tail still holds it, the quiet second releases it.
 /// A wake whose reply starts within 2.2 s is not asked for again; a wake
 /// the voice leaves silent gets exactly one more speech request after
-/// [`WAKE_REPLY_WAIT`], with its trace row.
+/// [`WAKE_REPLY_WAIT`], with its trace row. WebRTC's silent frames between
+/// replies neither hold a wake nor answer one (dev.56: they held every tick).
 #[tokio::test(start_paused = true)]
 async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
     let (mut io, mut server) = fixture();
     let (peer, frames) = voice(None);
-    frames.try_send([7; 320]).unwrap();
+    frames.try_send([7_000; 320]).unwrap();
     let client = async {
         let mut call = MediaCall::new(&mut io, peer);
         call.call.setup_trace = Some(Trace::open(&path, "api_key").unwrap());
@@ -37,14 +38,18 @@ async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
         call.call.wake_spoken("Wake marker");
         let end = Instant::now() + WAKE_REPLY_WAIT * 2;
         while let Ok(event) = timeout_at(end, call.next()).await {
-            assert!(event?.into_parts().1.is_none());
+            if let Some(frame) = event?.into_parts().1 {
+                assert_eq!((frame, call.wake_quiet()), ([0; 320], None));
+            }
         }
         Ok::<_, crate::Error>(())
     };
     let remote = async {
         answer_then_start(&mut server).await;
         tokio::time::sleep(Duration::from_millis(1_000 + 2_200)).await;
-        frames.try_send([8; 320]).unwrap();
+        frames.try_send([8_000; 320]).unwrap();
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        frames.try_send([0; 320]).unwrap();
         let retry = read(&mut server).await;
         let asked = Instant::now();
         write(&mut server, json!({"id":retry["id"],"result":{}})).await;

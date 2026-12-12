@@ -194,13 +194,17 @@ async fn played_with_tail(world: &mut World) -> Result<(), String> {
 }
 
 async fn play_wake_reply(world: &mut World) -> Result<String, String> {
-    world
+    // GPT-Live sends silent RTP after its reply until it answers the wake.
+    world.provider.silent_rtp(true);
+    let answered = world
         .wait(
             "one speakable wake response",
             |world| world.provider.count("wake_responses") == 1,
             20,
         )
-        .await?;
+        .await;
+    world.provider.silent_rtp(false);
+    answered?;
     let transcript = world.provider.observed.borrow()["wake_responses"][0]
         .as_str()
         .ok_or("live wake: missing provider transcript")?

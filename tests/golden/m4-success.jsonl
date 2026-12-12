@@ -26,6 +26,7 @@
 {"elapsed_ms":0,"event":"wyoming.run_ended","provider_auth_mode":"api_key","run_id":"run_id-1"}
 {"elapsed_ms":0,"event":"session.ended","provider_auth_mode":"api_key","run_id":"run_id-1"}
 {"elapsed_ms":0,"event":"bridge.run_completed","provider_auth_mode":"api_key","run_id":"run_id-1"}
+{"elapsed_ms":0,"event":"call.rx_levels","frames":[0,0,0,0,0,10],"peak_upto":[0,64,256,1024,4096,65535],"provider_auth_mode":"api_key"}
 {"elapsed_ms":0,"event":"live.closed","provider_auth_mode":"api_key","reason":"shutdown"}
 {"elapsed_ms":0,"event":"health.released","provider_auth_mode":"api_key"}
 {"dropped_clients":0,"elapsed_ms":0,"event":"screen.released","provider_auth_mode":"api_key"}
