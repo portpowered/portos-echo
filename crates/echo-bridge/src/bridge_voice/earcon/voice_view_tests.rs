@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge_mcp::bridge_presentation::Presentation;
+use crate::bridge_presentation::Presentation;
 use echo_link::LinkEvent;
 use echo_link::{
     EchoLink, LinkConnector, LinkEvents,

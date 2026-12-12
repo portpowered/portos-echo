@@ -1,7 +1,8 @@
 //! The app server's MCP OAuth credential file, `<codex_home>/.credentials.json`.
 //! Codex resolves `<codex_home>` from `CODEX_HOME` (else `~/.codex`), which the
-//! bridge sets to the configured `codex.home` before Codex starts
-//! (`codex_host::prepare_codex_env`); every caller here is given that home.
+//! bridge sets to the configured `codex.home` before Codex starts (`codex_env`,
+//! installed by `codex_host::prepare_codex_env`); every caller here is given
+//! that home.
 //! Codex keys each entry `"{server_name}|{16 hex}"` in a sorted map and writes
 //! it as compact JSON. The bridge only ever removes a server's entries: on
 //! disconnect, and before a sign-in so the client registers again with the
@@ -18,7 +19,8 @@ const FILE: &str = ".credentials.json";
 const FILE_MAX: u64 = 1024 * 1024;
 
 /// The token file inside a Codex home.
-pub(crate) fn file(codex_home: &Path) -> PathBuf {
+#[must_use]
+pub fn file(codex_home: &Path) -> PathBuf {
     codex_home.join(FILE)
 }
 
@@ -30,7 +32,7 @@ pub(crate) fn file(codex_home: &Path) -> PathBuf {
 ///
 /// # Errors
 /// An unreadable or malformed old file, or a failed write or removal.
-pub(crate) fn adopt_legacy(legacy_home: &Path, codex_home: &Path) -> Result<bool, Error> {
+pub fn adopt_legacy(legacy_home: &Path, codex_home: &Path) -> Result<bool, Error> {
     let target = file(codex_home);
     let home_ready = std::fs::symlink_metadata(codex_home).is_ok_and(|meta| meta.is_dir());
     if !home_ready || std::fs::symlink_metadata(&target).is_ok() {
@@ -56,7 +58,7 @@ pub(crate) fn adopt_legacy(legacy_home: &Path, codex_home: &Path) -> Result<bool
 ///
 /// # Errors
 /// An unreadable, oversized or malformed file, or a failed write.
-pub(crate) fn remove_server_tokens(codex_home: &Path, name: &str) -> Result<u32, Error> {
+pub fn remove_server_tokens(codex_home: &Path, name: &str) -> Result<u32, Error> {
     let path = file(codex_home);
     let Some(bytes) = read(&path)? else {
         return Ok(0);
@@ -74,7 +76,8 @@ pub(crate) fn remove_server_tokens(codex_home: &Path, name: &str) -> Result<u32,
 }
 
 /// Whether `name` has any stored entry.
-pub(crate) fn has_server_tokens(codex_home: &Path, name: &str) -> bool {
+#[must_use]
+pub fn has_server_tokens(codex_home: &Path, name: &str) -> bool {
     let Ok(Some(bytes)) = read(&file(codex_home)) else {
         return false;
     };

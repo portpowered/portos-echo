@@ -12,7 +12,7 @@ use crate::{
         commands::{self, Prepared},
         snapshot::Camera,
     },
-    bridge_mcp::bridge_presentation::Presentation,
+    bridge_presentation::Presentation,
     bridge_trace::Trace,
     bridge_voice::Art,
 };

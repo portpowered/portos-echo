@@ -152,7 +152,7 @@ async fn voice_barge_retires_old_done_and_pcm_then_plays_the_same_text_answer() 
 #[tokio::test(start_paused = true)]
 async fn voice_barge_cut_withdraws_discarded_reply_frames_from_the_paused_clock() {
     use echo_contracts::secret::Secret;
-    let clock = crate::bridge_mcp::bridge_clock::receipt::Context::for_voice_test();
+    let clock = crate::clock_receipt::Context::for_voice_test();
     let (_states, input) = tokio::sync::mpsc::channel(4);
     let address = ([127, 0, 0, 1], 0).into();
     let server = echo_screen_server::serve(address, Secret::new("synthetic-clock-pair".into()), input);

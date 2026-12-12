@@ -25,7 +25,10 @@ pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// The bytes of a regular file, `None` when nothing is there.
-pub(crate) fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
+///
+/// # Errors
+/// The path is not a regular file or cannot be read.
+pub fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -183,7 +186,7 @@ pub(crate) fn directory(path: &Path) -> io::Result<()> {
 /// A step of [`write_atomic_staged`]. A caller that also syncs the directory
 /// reports [`Stage::DirectorySync`] itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stage {
+pub enum Stage {
     Create,
     Write,
     FileSync,
@@ -194,7 +197,10 @@ pub(crate) enum Stage {
 /// Write a temp file beside `path` with `mode`, flush it, then rename it into place.
 /// This is echo-bridge's one path-based atomic write; `bridge_notes::notes_files::replace`
 /// is the one for a directory held open by descriptor.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+///
+/// # Errors
+/// The temp file cannot be written, synced or renamed.
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     write_atomic_staged(path, bytes, mode, |_| Ok(())).map(drop)
 }
 
@@ -202,7 +208,10 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> io::Result<(
 /// one of them. Returns the renamed file, still open, for a caller that syncs
 /// the directory next. A failure removes the temp file; a temp name that
 /// already exists fails with `AlreadyExists` and is removed too.
-pub(crate) fn write_atomic_staged(
+///
+/// # Errors
+/// `check` fails a step, or the temp file cannot be written, synced or renamed.
+pub fn write_atomic_staged(
     path: &Path,
     bytes: &[u8],
     mode: u32,

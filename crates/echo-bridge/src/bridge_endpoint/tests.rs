@@ -94,7 +94,7 @@ async fn grant_owner(mock: &Mock, home: &Path, epoch: u64) -> bridge_mcp::Runtim
         listen: ([127, 0, 0, 1], 0).into(),
         pairing_file: pairing,
     };
-    let presentation = bridge_mcp::bridge_presentation::Presentation::new(None);
+    let presentation = crate::bridge_presentation::Presentation::new(None);
     let trace = Trace::open(&home.join("trace"), "api_key").unwrap();
     bridge_mcp::Runtime::open(settings, presentation, trace, Some(epoch))
         .await
@@ -290,7 +290,7 @@ fn settings_owner(home: &Path, mock: &Mock, base_enabled: bool) -> (SettingsHost
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_pair_settings_to_gateway_and_report() {
-    Box::pin(bridge_mcp::bridge_component::drive(async {
+    Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let started = Instant::now();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();

@@ -11,7 +11,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 /// A restored live file, with the bytes it held before.
-pub(crate) struct Attempt {
+pub struct Attempt {
     item: Item,
     live: PathBuf,
     original: Vec<u8>,
@@ -20,7 +20,7 @@ pub(crate) struct Attempt {
 /// Restore the `ChatGPT` `auth.json` after admission failed with authorization.
 /// `ChatGPT` mode only, only over an existing live file that differs from the
 /// last-good copy, and only from a copy that does not name an API key.
-pub(crate) fn chatgpt_auth() -> Option<Attempt> {
+pub fn chatgpt_auth() -> Option<Attempt> {
     let store = STORE.get()?;
     if store.layout.mode != LiveMode::Chatgpt {
         return None;
@@ -54,7 +54,7 @@ fn begin(store: &Store) -> Option<Attempt> {
 
 impl Attempt {
     /// Report the retried admission and put the original back when it failed.
-    pub(crate) fn settle(self, admitted: bool, trace: Option<&mut Trace>) {
+    pub fn settle(self, admitted: bool, trace: Option<&mut Trace>) {
         let Some(store) = STORE.get() else { return };
         if admitted {
             emit(store, trace, "state.restored", json!({"item": self.item.name()}));

@@ -7,7 +7,8 @@
 //! the Echo's Wi-Fi address on the connect callback port (8765). The callback
 //! front (Task 5) ends TLS there with the Echo's own self-signed pair and hands
 //! the callback to Codex's plain loopback listener; the owner opens and closes
-//! it around each login. `credentials` removes a server's stored tokens.
+//! it around each login. `bridge_state::credentials` removes a server's stored
+//! tokens. `config_edits` renders the saved list into the app server's config.
 //!
 //! `witness` hands the owner to the T3 sign-in journey (Task 9).
 //!
@@ -19,8 +20,8 @@
 //! shows when the runner renders a connector result.
 mod callback_front;
 mod chatgpt;
+mod config_edits;
 mod connect_tls;
-pub(crate) mod credentials;
 mod driver;
 mod login;
 mod owner;
@@ -31,10 +32,12 @@ mod owner;
 mod plain_text;
 #[cfg(test)]
 mod tests;
-pub(crate) mod tools;
+pub mod tools;
 #[doc(hidden)]
 pub mod witness;
 
-pub(crate) use driver::{ConnectionDriver, ConnectionWiring, Outgoing};
-pub(crate) use owner::{Connections, ConnectionsOptions};
-pub(crate) use tools::{ConnectionRequest, ConnectionTool};
+use crate::bridge_state::credentials;
+pub use config_edits::{CURATED_APPS, config_edits};
+pub use driver::{ConnectionDriver, ConnectionWiring, Outgoing};
+pub use owner::{Connections, ConnectionsOptions};
+pub use tools::{ConnectionRequest, ConnectionTool};

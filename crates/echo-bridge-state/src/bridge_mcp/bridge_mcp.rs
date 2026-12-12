@@ -1,22 +1,22 @@
 //! One runtime grant owner; operator processes never open the durable store.
-pub mod bridge_clock;
 #[cfg(test)]
 pub(crate) mod bridge_component;
 mod bridge_control;
 mod bridge_events;
 mod bridge_http;
-pub(crate) mod bridge_operations;
+pub mod bridge_operations;
 pub(crate) use echo_bridge_world::bridge_presentation;
 mod bridge_settings;
 mod bridge_token;
 
 use crate::Error;
-use crate::bridge_settings::openai_account::Account;
 use crate::bridge_world::GrantPort;
 pub use bridge_control::{Command, Prepared, parse};
+pub use bridge_http::AccountRoutes;
 use bridge_presentation::Presentation;
 pub use bridge_settings::Settings;
-pub(crate) use bridge_token::Token;
+pub use bridge_token::Token;
+use echo_bridge_core::bridge_health::McpGrant;
 use echo_core_api::{GrantFailure, PortosCommand, PortosEvent};
 use echo_mcp_auth::{AuthClient, AuthError, GrantStatus};
 use std::{
@@ -30,7 +30,7 @@ use tokio::{sync::mpsc, task::JoinHandle};
 
 /// The grant service. Its access fence (blocked, scope generation and denials,
 /// failure latches) lives in World behind `port`.
-pub(crate) struct Grant {
+pub struct Grant {
     client: AuthClient,
     port: GrantPort,
     presentation: Presentation,
@@ -44,23 +44,35 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
-    pub(crate) fn save_at_ready(&self) {
+    /// The grant's auth client, so a test can approve a device link against a mock
+    /// authorization server.
+    #[cfg(any(test, feature = "fake"))]
+    #[must_use]
+    pub fn auth_client(&self) -> &AuthClient {
+        &self.client
+    }
+
+    pub fn save_at_ready(&self) {
         self.client.save_grant_at_ready();
     }
 
-    pub(crate) fn endpoint_grant(&self, api_base: &str) -> Result<echo_mcp_auth::EndpointGrant<'_>, AuthError> {
+    /// The endpoint grant for `api_base`.
+    ///
+    /// # Errors
+    /// The grant is not linked or not usable for that base.
+    pub fn endpoint_grant(&self, api_base: &str) -> Result<echo_mcp_auth::EndpointGrant<'_>, AuthError> {
         self.client.endpoint_grant(api_base)
     }
 
     /// Why this grant's sign-in does not cover the endpoint audience and
     /// scopes, as a fixed reason; `None` when it does.
-    pub(crate) async fn endpoint_unready(&self, api_base: &str) -> Option<&'static str> {
+    pub async fn endpoint_unready(&self, api_base: &str) -> Option<&'static str> {
         self.client.endpoint_unready(api_base).await
     }
 
     /// The sign-in the committed grant came from, linked or still being
     /// replaced; `None` without a grant. A new sign-in always changes it.
-    pub(crate) async fn pairing(&self) -> Option<String> {
+    pub async fn pairing(&self) -> Option<String> {
         self.client.pairing().await
     }
 
@@ -104,7 +116,7 @@ impl Grant {
     }
 
     /// Project only the usable grant scopes from the existing owner.
-    pub(crate) async fn granted_scopes(&self) -> Option<Vec<String>> {
+    pub async fn granted_scopes(&self) -> Option<Vec<String>> {
         if self.blocked() {
             return None;
         }
@@ -112,7 +124,7 @@ impl Grant {
     }
 
     /// Read the usable committed grant for Settings without exposing its identity.
-    pub(crate) async fn grant_status(&self) -> GrantStatus {
+    pub async fn grant_status(&self) -> GrantStatus {
         let mut status = self.client.grant_status().await;
         // Linking blocks access while the previous grant is still committed.
         if self.blocked() {
@@ -131,6 +143,9 @@ impl Grant {
 
     /// Record a tool scope Port OS denied, once per tool and scope in the
     /// generation the call started in, while the grant is not blocked.
+    ///
+    /// # Errors
+    /// The grant's state owner is gone or its trace failed.
     pub fn scope_denied(&self, generation: u64, tool: &str, scope: &'static str) -> Result<(), Error> {
         let command = self.port.send(|grant| PortosEvent::ScopeDenied {
             grant,
@@ -159,6 +174,10 @@ impl Grant {
         }
     }
 
+    /// Whether the grant can still serve.
+    ///
+    /// # Errors
+    /// The grant trace failed or the grant is blocked.
     pub fn check(&self) -> Result<(), Error> {
         let view = self.port.view();
         if view.trace_failed {
@@ -171,7 +190,29 @@ impl Grant {
     }
 }
 
-pub(crate) struct Runtime {
+impl McpGrant for Grant {
+    fn health_status(&self) -> &'static str {
+        Grant::health_status(self)
+    }
+}
+
+/// Poll a test future on the paused clock until it is ready, waking it at once
+/// whenever it is pending, so timers it waits on fire without real time.
+#[cfg(any(test, feature = "fake"))]
+pub async fn drive<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::Poll;
+    tokio::pin!(future);
+    std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
+        Poll::Ready(value) => Poll::Ready(value),
+        Poll::Pending => {
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+pub struct Runtime {
     pub grant: Arc<Grant>,
     pub address: SocketAddr,
     pub operator: bridge_operations::Operator,
@@ -179,7 +220,11 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    #[cfg(test)]
+    /// A grant owner without the operator's `ChatGPT` account routes.
+    ///
+    /// # Errors
+    /// The grant store, pairing or operator listener cannot be opened.
+    #[cfg(any(test, feature = "fake"))]
     pub async fn open(
         settings: Settings,
         presentation: Presentation,
@@ -189,12 +234,17 @@ impl Runtime {
         Self::open_with_account(settings, presentation, trace, epoch, None).await
     }
 
+    /// Open the grant owner and its operator listener, serving the operator's
+    /// `ChatGPT` account routes through `account` when given.
+    ///
+    /// # Errors
+    /// The grant store, pairing or operator listener cannot be opened.
     pub async fn open_with_account(
         settings: Settings,
         presentation: Presentation,
         trace: crate::bridge_trace::Trace,
         epoch: Option<u64>,
-        account: Option<Account>,
+        account: Option<std::sync::Arc<dyn AccountRoutes>>,
     ) -> Result<Self, Error> {
         let mut trace = trace;
         let client = open_client(&settings, epoch, &mut trace).await?;
@@ -302,7 +352,8 @@ fn record_restore(trace: &mut crate::bridge_trace::Trace, admitted: bool) {
     let _ = trace.record(event, None, fields);
 }
 
-pub(crate) fn category(error: &AuthError) -> &'static str {
+#[must_use]
+pub fn category(error: &AuthError) -> &'static str {
     match error {
         AuthError::Discovery => "discovery",
         AuthError::RegistrationUnavailable => "registration_unavailable",

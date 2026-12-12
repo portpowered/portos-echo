@@ -1,5 +1,5 @@
 //! Consent belongs to a currently presented request, never to model arguments.
-use crate::{Error, bridge_mcp::bridge_presentation::Presentation};
+use crate::{Error, bridge_presentation::Presentation};
 use echo_screen_contract::{UiAction, UiState};
 use std::sync::{
     Arc, Mutex,

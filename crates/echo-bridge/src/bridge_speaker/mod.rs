@@ -210,7 +210,7 @@ pub(crate) async fn reply_bed(
 }
 
 pub(crate) fn submitted(source: &'static str) -> Result<(), Error> {
-    if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
+    if let Some(clock) = crate::clock_receipt::Context::current() {
         clock.submitted(source)?;
     }
     Ok(())

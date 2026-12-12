@@ -136,7 +136,7 @@ fn sign(direction: &str, fields: &[&str]) -> String {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_snapshot_native_peer_proof_cancellation_and_recovery() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();

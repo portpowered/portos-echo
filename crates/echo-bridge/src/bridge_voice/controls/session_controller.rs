@@ -21,7 +21,7 @@ pub(super) async fn run_opened<L: EchoLink>(
     port.start_muse_run(controller.run_ceiling().ok_or(Error::Deadline)?)?;
     controller.admit_response(options.response_deadline)?;
     // A cut replaces playback, while the run still owns pending clock receipts.
-    let mut drain = crate::bridge_mcp::bridge_clock::receipt::Context::current()
+    let mut drain = crate::clock_receipt::Context::current()
         .map(|clock| clock.voice())
         .transpose()?;
     tokio::pin!(cancelled);

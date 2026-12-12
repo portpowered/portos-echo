@@ -7,11 +7,12 @@
 //! keyed by app id. Install links go to the screen only: tool text and trace
 //! rows carry ids, names and states.
 use super::{
+    CURATED_APPS,
     login::{announce, token},
     owner::{AppServer, Attempt, Connections, Waiting, list_row, normal},
     tools::{refused, said},
 };
-use crate::{Error, bridge_codex::CURATED_APPS};
+use crate::Error;
 use echo_agent_api::ToolResult;
 use echo_codex::codex_connections::app_namespace;
 use echo_config::{ChatGptApp, EntrySource, LiveMode, SettingsConnection};

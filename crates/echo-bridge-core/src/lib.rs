@@ -1,6 +1,7 @@
-//! The bottom layer of the echo-bridge binary: its error type, the clock it tells the model, the
-//! health endpoint, owner-only state files, the kill marker, Wi-Fi setup and local media
-//! (ADR 0056). It never depends on `echo-bridge`.
+//! The bottom layer of the echo-bridge binary: its error type, loopback addresses, the clock it
+//! tells the model, the health endpoint, owner-only state files, the kill marker, Wi-Fi setup and
+//! local media (ADR 0056). It never depends on `echo-bridge`.
+pub mod address;
 pub mod bridge_audio;
 pub mod bridge_health;
 pub mod bridge_kill;

@@ -5,10 +5,10 @@
 //! Tool text and traces carry names and states only, never a URL or `state`.
 use super::{
     callback_front::{CallbackFront, FrontWatch},
-    credentials,
+    config_edits, credentials,
     tools::{ConnectionRequest, ConnectionSource, ConnectionTool, refused, said},
 };
-use crate::{Error, bridge_codex::config_edits, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
+use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
 use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, SettingsOverlay, connection_catalog};
 use echo_contracts::secret::Secret;
@@ -28,13 +28,13 @@ pub(crate) trait AppServer {
 
 /// Where the phone comes back and how long it may take.
 #[derive(Clone)]
-pub(crate) struct ConnectionsOptions {
-    pub(crate) phone_port: u16,
-    pub(crate) codex_port: u16,
-    pub(crate) timeout: Duration,
+pub struct ConnectionsOptions {
+    pub phone_port: u16,
+    pub codex_port: u16,
+    pub timeout: Duration,
     /// How often a `ChatGPT` link is checked while it waits.
-    pub(crate) poll: Duration,
-    pub(crate) address: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
+    pub poll: Duration,
+    pub address: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
     /// Each callback front the owner opens is reported here. The bridge
     /// leaves it unset; T3 tests and the witness watch whether a front listens.
     pub(crate) fronts: Option<mpsc::UnboundedSender<FrontWatch>>,
@@ -42,7 +42,8 @@ pub(crate) struct ConnectionsOptions {
 
 impl ConnectionsOptions {
     /// The firewall's phone port, the configured Codex port and timeout, and the Wi-Fi address.
-    pub(crate) fn production(config: &echo_config::ConnectionsConfig) -> Self {
+    #[must_use]
+    pub fn production(config: &echo_config::ConnectionsConfig) -> Self {
         Self {
             phone_port: echo_boot::firewall::CONNECT_CALLBACK_PORT,
             codex_port: config.codex_callback_port,
@@ -55,7 +56,7 @@ impl ConnectionsOptions {
 }
 
 /// Copies the boot state to last-good after a connection changes.
-pub(crate) type SaveHook = Arc<dyn Fn(Option<&mut Trace>) + Send + Sync>;
+pub type SaveHook = Arc<dyn Fn(Option<&mut Trace>) + Send + Sync>;
 
 /// One sign-in waiting for the phone.
 pub(super) struct Attempt {
@@ -91,7 +92,7 @@ impl Attempt {
     }
 }
 
-pub(crate) struct Connections {
+pub struct Connections {
     pub(super) base: BridgeConfig,
     pub(super) options: ConnectionsOptions,
     /// Where the callback front's TLS pair is kept.
@@ -106,7 +107,7 @@ pub(crate) struct Connections {
 }
 
 impl Connections {
-    pub(crate) fn new(base: BridgeConfig, options: ConnectionsOptions, private: PathBuf, save: SaveHook) -> Self {
+    pub fn new(base: BridgeConfig, options: ConnectionsOptions, private: PathBuf, save: SaveHook) -> Self {
         Self {
             base,
             options,
@@ -121,25 +122,26 @@ impl Connections {
     }
 
     #[must_use]
-    pub(crate) fn with_screen(mut self, presentation: Option<Presentation>, trace: Option<Trace>) -> Self {
+    pub fn with_screen(mut self, presentation: Option<Presentation>, trace: Option<Trace>) -> Self {
         self.presentation = presentation;
         self.trace = trace;
         self
     }
 
     #[must_use]
-    pub(crate) fn with_portos(mut self, grant: Option<Arc<crate::bridge_mcp::Grant>>) -> Self {
+    pub fn with_portos(mut self, grant: Option<Arc<crate::bridge_mcp::Grant>>) -> Self {
         self.portos = grant;
         self
     }
 
     /// A sign-in is waiting for the phone; an idle session stays open for it.
-    pub(crate) fn waiting(&self) -> bool {
+    #[must_use]
+    pub fn waiting(&self) -> bool {
         self.pending.is_some()
     }
 
     /// When the waiting sign-in times out or is next checked.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
+    pub fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(Attempt::due)
     }
 

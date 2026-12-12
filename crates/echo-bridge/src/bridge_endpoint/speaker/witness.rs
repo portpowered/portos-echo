@@ -16,7 +16,7 @@ use echo_link::{
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_speaker_acks_refuse_without_device_state() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();
@@ -80,7 +80,7 @@ async fn t3_endpoint_speaker_acks_refuse_without_device_state() {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_speaker_acks_apply_with_a_reporting_wyoming_device() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();
@@ -198,7 +198,7 @@ pub(super) async fn traced_acks(home: &Path, count: usize) -> Vec<Value> {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_speaker_uses_reported_volume_and_independent_mic_privacy() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();

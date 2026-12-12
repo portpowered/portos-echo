@@ -20,7 +20,7 @@ const FINISH: Duration = Duration::from_secs(3);
 type Work = Pin<Box<dyn Future<Output = Connections>>>;
 
 /// What the call's tool session does for the owner.
-pub(crate) enum Outgoing {
+pub enum Outgoing {
     /// Start this request on the call; its reply goes to [`ConnectionDriver::reply`].
     Request { method: String, params: Value },
     /// Route this server's login completion to the call; `None` stops.
@@ -37,14 +37,14 @@ enum Sent {
 }
 
 /// The owner and its inputs, handed to one call's tool session.
-pub(crate) struct ConnectionWiring {
-    pub(crate) owner: Connections,
-    pub(crate) requests: mpsc::Receiver<ConnectionRequest>,
+pub struct ConnectionWiring {
+    pub owner: Connections,
+    pub requests: mpsc::Receiver<ConnectionRequest>,
     /// Attempt ids the screen asked to cancel.
-    pub(crate) cancels: Option<watch::Receiver<Option<String>>>,
+    pub cancels: Option<watch::Receiver<Option<String>>>,
 }
 
-pub(crate) struct ConnectionDriver {
+pub struct ConnectionDriver {
     owner: Option<Connections>,
     work: Option<Work>,
     requests: Option<mpsc::Receiver<ConnectionRequest>>,
@@ -87,7 +87,8 @@ impl AppServer for Relay {
 }
 
 impl ConnectionDriver {
-    pub(crate) fn new(wiring: ConnectionWiring, thread: String) -> Self {
+    #[must_use]
+    pub fn new(wiring: ConnectionWiring, thread: String) -> Self {
         let (sent, outgoing) = mpsc::unbounded_channel();
         Self {
             waiting: wiring.owner.waiting(),
@@ -104,19 +105,19 @@ impl ConnectionDriver {
     }
 
     /// A sign-in waits for the phone, so an idle session stays open.
-    pub(crate) fn waiting(&self) -> bool {
+    pub fn waiting(&self) -> bool {
         self.owner.as_ref().map_or(self.waiting, Connections::waiting)
     }
 
     /// The call's reply to the request last handed out.
-    pub(crate) fn reply(&mut self, result: Result<Value, Error>) {
+    pub fn reply(&mut self, result: Result<Value, Error>) {
         if let Some(reply) = self.in_flight.take() {
             let _ = reply.send(result);
         }
     }
 
     /// Codex finished a login the call was routing here.
-    pub(crate) fn login_completed(&mut self, name: String, success: bool) {
+    pub fn login_completed(&mut self, name: String, success: bool) {
         if self.completed.len() < 8 {
             self.completed.push_back((name, success));
         }
@@ -138,7 +139,7 @@ impl ConnectionDriver {
 
     /// Start whatever is due, then wait for the next thing the call must do.
     /// Cancellation safe: the work is retained across dropped polls.
-    pub(crate) async fn next(&mut self) -> Outgoing {
+    pub async fn next(&mut self) -> Outgoing {
         loop {
             if let Some(outgoing) = self.step().await {
                 return outgoing;
@@ -198,7 +199,7 @@ impl ConnectionDriver {
 
     /// The call is ending: finish the running work without its IO, then end
     /// any sign-in so nothing waits for a phone after the call.
-    pub(crate) async fn finish(&mut self) {
+    pub async fn finish(&mut self) {
         let _ = tokio::time::timeout(FINISH, async {
             self.reply(Err(Error::Unavailable));
             while let Some(work) = &mut self.work {

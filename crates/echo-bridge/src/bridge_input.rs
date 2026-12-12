@@ -20,15 +20,7 @@ pub struct Settings {
     pub health: SocketAddr,
 }
 
-/// # Errors
-/// Rejects hostnames/nonloopback inputs before any dial.
-pub fn loopback(text: &str, ephemeral: bool) -> Result<SocketAddr, Error> {
-    let address: SocketAddr = text.parse().map_err(|_| Error::Input)?;
-    if address.ip() != Ipv4Addr::LOCALHOST || (!ephemeral && address.port() == 0) {
-        return Err(Error::Input);
-    }
-    Ok(address)
-}
+pub use echo_bridge_core::address::loopback;
 
 /// No URL parser dependency: factory validates the origin again before use.
 /// # Errors

@@ -1,5 +1,5 @@
 //! The bridge owns screen lifetime and publishes bounded activity updates.
-use crate::bridge_mcp::bridge_presentation::Presentation;
+use crate::bridge_presentation::Presentation;
 use crate::bridge_settings::openai_account::Account;
 use crate::{Error, bridge_a2ui::A2ui, bridge_input::loopback, bridge_trace::Trace};
 use echo_bridge_world::bridge_pacing::reply_lips::Lips;
@@ -418,10 +418,8 @@ impl Drop for Screen {
     }
 }
 
-fn publisher(
-    server: &Arc<ScreenServer>,
-) -> Result<Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>, Error> {
-    let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() else {
+fn publisher(server: &Arc<ScreenServer>) -> Result<Option<crate::clock_receipt::VoiceDrain>, Error> {
+    let Some(clock) = crate::clock_receipt::Context::current() else {
         return Ok(None);
     };
     clock.screen(server)?;

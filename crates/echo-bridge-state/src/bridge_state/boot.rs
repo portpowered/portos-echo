@@ -1,12 +1,14 @@
 //! Start from last-good copies when the live config or settings overlay is broken.
 //!
 //! Runs once per bridge process, before the config is parsed. It takes the run
-//! lock, repairs `bridge.toml` and then the settings overlay from last-good when
-//! they fail to load or validate and the copy passes, keeps each broken file as
-//! `<name>.rejected-<stamp>`, and installs the store the runtime hooks use.
+//! lock ([`lock`]), then repairs `bridge.toml` and then the settings overlay from
+//! last-good when they fail to load or validate and the copy passes, keeps each
+//! broken file as `<name>.rejected-<stamp>`, and installs the store the runtime
+//! hooks use ([`Locked::reconcile`]). Between the two the binary prepares
+//! embedded Codex's environment from [`Locked::codex`].
 use super::{STORE, Store, layout, store_io};
-use crate::{Error, bridge_operator::codex_host::prepare_codex_env, bridge_trace::Trace};
-use echo_config::BridgeConfig;
+use crate::bridge_trace::Trace;
+use echo_config::{BridgeConfig, CodexConfig};
 use serde_json::json;
 use std::{
     fs::{File, OpenOptions, TryLockError},
@@ -22,38 +24,58 @@ struct Restored {
     file: &'static str,
 }
 
-/// Prepare this bridge run. Without a `--config` file that loads or has a last-good
-/// copy, or while another bridge holds the run lock, nothing is written and the hooks
-/// stay inactive.
-///
-/// # Errors
-/// Returns a fixed error if embedded Codex's environment cannot be prepared.
-pub fn boot(args: &[String]) -> Result<(), Error> {
-    let Some(config_path) = flag(args, "--config").map(PathBuf::from) else {
-        return Ok(());
-    };
+/// A bridge run that holds the run lock and has not repaired anything yet.
+pub struct Locked {
+    config_path: PathBuf,
+    private: PathBuf,
+    lock: File,
+    codex: Option<CodexConfig>,
+}
+
+/// Take this bridge run's lock. Without a `--config` file that loads or has a
+/// last-good copy, or while another bridge holds the run lock, it returns `None`:
+/// nothing is written and the hooks stay inactive.
+#[must_use]
+pub fn lock(args: &[String]) -> Option<Locked> {
+    let config_path = flag(args, "--config").map(PathBuf::from)?;
     let private = layout::private_dir(&config_path);
     // A missing or broken config without a copy is the caller's start-up error:
     // nothing, not even the run lock, is created beside it.
     if !config_path.is_file() {
-        return Ok(());
+        return None;
     }
     let base = BridgeConfig::load(&config_path);
     let last_good = private.join(LAST_GOOD_CONFIG);
     if base.is_err() && !last_good.is_file() {
-        return Ok(());
+        return None;
     }
-    let Some(lock) = run_lock(&private) else {
-        return Ok(());
-    };
-    // Choose trust and CODEX_HOME before repair writes or diagnostics. A
-    // successful exec releases this image's lock and the final image performs
-    // the repair.
-    if let Ok(base) = base.or_else(|_| BridgeConfig::load(last_good)) {
-        prepare_codex_env(&base.codex)?;
+    let lock = run_lock(&private)?;
+    let codex = base
+        .or_else(|_| BridgeConfig::load(last_good))
+        .ok()
+        .map(|base| base.codex);
+    Some(Locked {
+        config_path,
+        private,
+        lock,
+        codex,
+    })
+}
+
+impl Locked {
+    /// The Codex settings of the config or its last-good copy. The binary chooses
+    /// embedded Codex's trust and `CODEX_HOME` from them before any repair write or
+    /// diagnostic: a successful exec releases this image's lock and the final image
+    /// performs the repair.
+    #[must_use]
+    pub fn codex(&self) -> Option<&CodexConfig> {
+        self.codex.as_ref()
     }
-    reconcile(args, &config_path, &private, lock);
-    Ok(())
+
+    /// Repair the config and settings overlay from last-good and install the store.
+    pub fn reconcile(self, args: &[String]) {
+        reconcile(args, &self.config_path, &self.private, self.lock);
+    }
 }
 
 fn reconcile(args: &[String], config_path: &Path, private: &Path, lock: File) {
@@ -116,7 +138,7 @@ fn adopt_legacy_tokens(base: &BridgeConfig) {
         .map(|home| PathBuf::from(home).join(".codex"));
     let home = base.codex.home.as_deref();
     if let (Some(legacy), Some(home)) = (legacy, home)
-        && let Ok(true) = crate::bridge_connections::credentials::adopt_legacy(&legacy, home)
+        && let Ok(true) = crate::bridge_state::credentials::adopt_legacy(&legacy, home)
     {
         let _ = writeln!(
             std::io::stderr(),

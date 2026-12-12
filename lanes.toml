@@ -25,6 +25,11 @@ path = "crates/echo-bridge-world"
 kind = "lib"
 
 [[crate]]
+name = "echo-bridge-state"
+path = "crates/echo-bridge-state"
+kind = "lib"
+
+[[crate]]
 name = "echo-mcp-auth"
 path = "crates/echo-mcp-auth"
 kind = "lib"

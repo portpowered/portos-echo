@@ -70,9 +70,9 @@ impl Install {
     /// bridge sets for this config.
     fn codex_tokens(&self) -> PathBuf {
         let config = BridgeConfig::load(self.config()).unwrap();
-        let vars = crate::bridge_operator::codex_host::codex_env(&config.codex).unwrap();
+        let vars = crate::codex_env::codex_env(&config.codex).unwrap();
         let (_, home) = vars.into_iter().find(|(key, _)| *key == "CODEX_HOME").unwrap();
-        crate::bridge_connections::credentials::file(Path::new(&home))
+        crate::bridge_state::credentials::file(Path::new(&home))
     }
 
     /// The token store and the TLS pair as a first connect leaves them, owner-only.

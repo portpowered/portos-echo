@@ -46,7 +46,7 @@ async fn pending<F: Future>(mut future: std::pin::Pin<&mut F>) -> bool {
 
 #[tokio::test(start_paused = true)]
 async fn terminal_control_reaps_a_pending_face_instead_of_expiring_it_in_cleanup() {
-    use crate::bridge_mcp::bridge_presentation::Presentation;
+    use crate::bridge_presentation::Presentation;
     use echo_screen_contract::UiState;
     let context = Context::for_voice_test();
     let (send, mut shown) = tokio::sync::mpsc::channel(4);

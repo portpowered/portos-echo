@@ -17,6 +17,18 @@ mod settings_service;
 pub use settings_host::SettingsHost;
 pub use settings_service::{SettingsCompletion, SettingsService};
 
+/// The Port OS grant's operator listener serves the account's sign-in status
+/// and relink through this port, which the grant owns (ADR 0056).
+impl echo_bridge_state::bridge_mcp::AccountRoutes for openai_account::Account {
+    fn recovery_status(&self) -> serde_json::Value {
+        openai_account::Account::recovery_status(self)
+    }
+
+    fn relink_start(&self) -> bool {
+        openai_account::Account::relink_start(self)
+    }
+}
+
 pub(crate) const RESTART_FAILED: &str = "Could not restart bridge; saved settings remain pending";
 
 /// Safe diagnostics: no submitted prompt, setting value or filesystem path.

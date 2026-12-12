@@ -1,6 +1,6 @@
 //! One pending account operation for the lifetime of paired Settings.
 use crate::{
-    Error, bridge_codex::HostOptions, bridge_mcp::bridge_presentation::Presentation, bridge_operator::screen_account,
+    Error, bridge_codex::HostOptions, bridge_operator::screen_account, bridge_presentation::Presentation,
     bridge_trace::Trace,
 };
 use echo_config::LiveMode;

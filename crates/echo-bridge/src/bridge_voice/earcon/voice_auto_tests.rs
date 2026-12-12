@@ -1,6 +1,6 @@
 //! T3 (owner, 2026-12-04): the runner's work shows the pack's thinking face.
 use super::*;
-use crate::bridge_mcp::bridge_presentation::Presentation;
+use crate::bridge_presentation::Presentation;
 use echo_contracts::secret::Secret;
 use echo_screen_contract::UiState;
 use serde_json::Value;

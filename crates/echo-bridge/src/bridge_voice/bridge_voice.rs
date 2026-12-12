@@ -221,10 +221,7 @@ async fn generation<L: EchoLink>(
     client: &L,
     input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
-    context: (
-        &mut Source,
-        &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
-    ),
+    context: (&mut Source, &mut Option<crate::clock_receipt::VoiceDrain>),
     options: &Options,
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
@@ -295,10 +292,7 @@ async fn drive<L: EchoLink>(
     link: (&L, &mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     (speaker, sink): (&Speaker, &mut Option<impl ReplySink>),
-    (source, drain): (
-        &mut Source,
-        &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
-    ),
+    (source, drain): (&mut Source, &mut Option<crate::clock_receipt::VoiceDrain>),
     options: &Options,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<(), Error> {

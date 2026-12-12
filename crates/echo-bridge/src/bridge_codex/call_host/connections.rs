@@ -3,12 +3,9 @@
 //! sign-in the Echo's `ChatGPT` connector settings go with them (Task 11) and
 //! the thread declares the connectors' namespaces direct too.
 use crate::{Error, bridge_trace::ToolTrace};
-use echo_codex::{
-    DynamicTool, ThreadSettings,
-    codex_connections::{AppEntry, McpServerEntry, batch_write_params},
-    codex_io::RpcIo,
-};
-use echo_config::{BridgeConfig, ChatGptApp, Connection, LiveMode, connection_catalog};
+use echo_bridge_state::bridge_connections::{CURATED_APPS, config_edits};
+use echo_codex::{DynamicTool, ThreadSettings, codex_io::RpcIo};
+use echo_config::{ChatGptApp, LiveMode, connection_catalog};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -56,10 +53,6 @@ pub(in crate::bridge_codex) async fn thread_settings<R: AsyncRead + Unpin, W: As
         .with_apps(&apps))
 }
 
-/// `ChatGPT` connectors whose namespaces a call declares even before they are
-/// linked, so linking one during the call needs only a refresh.
-pub(crate) const CURATED_APPS: [&str; 4] = ["Gmail", "Google Calendar", "Google Drive", "Notion"];
-
 /// The connector names a call declares: the curated ones, the Echo's saved
 /// ones and every one `app/installed` reports, less those turned off here.
 fn declared_apps(saved: &[ChatGptApp], installed: &Value) -> Vec<String> {
@@ -101,31 +94,6 @@ fn apps_row(apps: &[String]) -> Value {
     json!({"apps": namespaces, "count": count})
 }
 
-/// The `config/batchWrite` params for the saved connections and, with
-/// `ChatGPT` sign-in, the Echo's `ChatGPT` connector settings. A refused list
-/// renders as none.
-pub(crate) fn config_edits(config: &BridgeConfig, callback_url: Option<&str>, port: u16) -> Value {
-    let servers: Vec<McpServerEntry> = config
-        .saved_connections()
-        .unwrap_or_default()
-        .iter()
-        .map(server_entry)
-        .collect();
-    let apps: Option<Vec<AppEntry>> = (config.live.mode == LiveMode::Chatgpt).then(|| {
-        config
-            .saved_chatgpt_apps()
-            .unwrap_or_default()
-            .iter()
-            .map(|app| AppEntry {
-                id: app.id.clone(),
-                enabled: app.enabled,
-                approval_mode: app.approval.codex_mode(),
-            })
-            .collect()
-    });
-    batch_write_params(&servers, apps.as_deref(), callback_url, port)
-}
-
 /// Write the edits into the app server's config, then reload so loaded
 /// threads see the change.
 ///
@@ -149,15 +117,4 @@ async fn request<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         .begin_request(method, &params)
         .map_err(crate::bridge_codex::rpc_error)?;
     io.wait_reply(&request).await.map_err(crate::bridge_codex::rpc_error)
-}
-
-fn server_entry(connection: &Connection) -> McpServerEntry {
-    McpServerEntry {
-        name: connection.name.clone(),
-        url: connection.url.clone(),
-        client_id: connection.client_id.clone(),
-        scopes: connection.scopes.clone(),
-        enabled_tools: connection.enabled_tools.clone(),
-        approval_mode: connection.approval.codex_mode(),
-    }
 }

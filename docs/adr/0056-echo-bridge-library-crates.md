@@ -56,6 +56,15 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   the camera, which sit above this layer. It builds the catalog (`Screen::faces`) and the caption task
   (`Screen::captions`) from the parts that moved. The Codex Cloud tools stay too: they need the embedded Codex
   (`echo-codex-embed`), which belongs in layer 3.
+- **Layer 2's state half, `echo-bridge-state`.** The last-good boot state (`bridge_state`), the device-side
+  connections (`bridge_connections`), the Port OS endpoint grant (`bridge_mcp`) and the in-process Muse link
+  (`bridge_muse`) move to `echo-bridge-state`. The Codex credential file layout (`credentials`) moves into the
+  state, and the Codex environment the state's token layout reads (`codex_env`) moves with it; installing that
+  environment in the process (`codex_host::prepare_codex_env`) stays in the host. Boot is split in two: the state
+  takes the run lock (`bridge_state::lock`) and repairs from last-good (`Locked::reconcile`), and the binary
+  prepares embedded Codex's environment between them. The simulated-clock driver (`bridge_clock`) moves to the
+  binary's `bridge_runtime`. The local HTTPS peer the bridge's MCP trust tests use moves to an `echo-bridge` test
+  module (`bridge_tls_peer`).
 
 ## Target layers
 
@@ -69,7 +78,7 @@ first; each crate stays within ADR 0055's 20,000-line cap:
 | --- | --- | --- | --- |
 | 0 | `echo-bridge-core` | `Error`, time and UTC format, owner-only files, audio, Wi-Fi, media files, health, kill marker | 2k |
 | 1 | `echo-bridge-world` | session World, trace, screen model (presentation, captions, reply pacing and lips), face catalog, simulated-clock receipt | 11k |
-| 2 | `echo-bridge-state` | state, connections, Port OS endpoint grant (`bridge_mcp`), Muse | 11k |
+| 2 | `echo-bridge-state` | state, connections, Port OS endpoint grant (`bridge_mcp`), Muse, Codex credential layout | 9k |
 | 2 | `echo-bridge-host` | settings, operator, command-line input, Codex host configuration, runner skills, prompts | 11k |
 | 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 13k |
 | 4 | `echo-bridge-endpoint` | Port OS endpoint, A2UI, vision | 19k |
@@ -96,12 +105,16 @@ How each upward reference is broken:
 | muse → runtime: `bridge_muse_work::UNAVAILABLE` | Move to Muse |
 | codex → voice: `VoicePort` | Move: the port goes to Codex, which calls it; voice implements it |
 | codex, input, operator, notes → voice: `normalize_skill_arguments`, `RunnerSkills`, `default_session_catalog`, `prompts` | Move to layer 2 (host) |
-| connections, settings, operator → codex: `CURATED_APPS`, `config_edits`, `HostOptions`; operator → settings: `prepare_codex_env` | Move: the Codex host configuration joins `bridge_operator::codex_host` in layer 2 |
+| connections → codex: `CURATED_APPS`, `config_edits` | Move: the connections' Codex config edits move to `bridge_connections::config_edits`, which the call host reads |
+| settings, operator → codex: `HostOptions`; operator → settings: `prepare_codex_env` | Move: the Codex host configuration joins `bridge_operator::codex_host` in layer 2 |
 | endpoint, vision, wake → codex: `MediaCall`, `Options`, `HeldReply`, `ClientTool` | Invert: a feature asks for a call through the World's `CallPort`; Codex implements it |
 | state → connections: `credentials::{adopt_legacy, file}` | Move: the credential file layout goes to state |
 | trace → wake, A2UI, endpoint: `cron::NAMES`, `upload::NAME`, `Seen`, `remote_start::remote` | Move to the trace: tool names, the seen-render hashes and the remote-start marker are what it records |
-| mcp → voice, runtime, Muse: `voice_entry::execute`, `Control`, `SIM_CLOCK` | Move: the simulated-clock driver (`bridge_mcp::bridge_clock`) is an entry point and goes to the binary |
-| mcp → settings: `openai_account::Account` | Invert: the endpoint grant's HTTP client reads the account token through a trait it owns |
+| mcp → voice, runtime, Muse: `voice_entry::execute`, `Control`, `SIM_CLOCK` | Move: the simulated-clock driver (`bridge_mcp::bridge_clock`) is an entry point and goes to the binary (`bridge_runtime::bridge_clock`) |
+| mcp → settings: `openai_account::Account` | Invert: the grant's operator listener serves the account's sign-in status and relink through `AccountRoutes`, a trait it owns; settings implements it |
+| state → operator: `codex_host::prepare_codex_env` | Split: the state locks (`lock`) and repairs (`Locked::reconcile`); the binary prepares Codex's environment between them. The pure environment (`codex_env`, `certificates`, `CODEX_HOME`) moves to the state, whose token layout and tests read it |
+| mcp → input: `loopback` | Move to core (`address::loopback`) |
+| health → mcp: `impl McpGrant for Grant` | Move: the impl goes with the grant |
 | input → mcp, operator, voice: `Settings::configured`, `validate_configured_origin`, `RunnerSkills` | Split: input only parses; the checks that need services move to the binary's wiring |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
@@ -109,8 +122,8 @@ A pull request that finds an edge this table misses follows the same order of pr
 ## Consequences
 
 - A change in a moved crate rebuilds that crate's tests and `echo-bridge`, not the other way round.
-- `echo-bridge-install`'s one dev-dependency on `echo-bridge` (a migration test that reads the boot repair) means
-  a bridge change still rebuilds install's test target. Moving `bridge_state` below it removes that.
+- `echo-bridge-install`'s migration test, which reads the boot repair, depends on `echo-bridge-state`, not on
+  `echo-bridge`: a bridge change no longer rebuilds install's test target.
 - `targeted.yml` runs the native install transaction tests from `echo-bridge-install`'s lib test target.
 - No module of `echo-bridge` may gain a new upward reference: a new feature that needs one moves the item first.
   `cargo xtask lint-shape` enforces it from `module-layers.toml`: the layer order of the crate's top-level modules,
@@ -124,10 +137,14 @@ A pull request that finds an edge this table misses follows the same order of pr
   the clock receipt's voice-test seam and drawn emote art. Tests that need a layer above stay in `echo-bridge`:
   the reply playout and lip sync tests (they use the call's `ReplyAudio`) and the face tests that go through
   the voice tools or a served screen.
+- `echo-bridge-state`'s `fake` feature gives `echo-bridge`'s tests the grant owner's test constructor
+  (`Runtime::open`), its auth client for approving a mock link and the paused-clock driver (`bridge_mcp::drive`).
+  The bridge's MCP trust tests and their local HTTPS peer stay in `echo-bridge`: they go through the voice tools.
 
 ## Packages covered
 
 - `echo-bridge`
 - `echo-bridge-core`
 - `echo-bridge-install`
+- `echo-bridge-state`
 - `echo-bridge-world`

@@ -1,12 +1,10 @@
 //! Runtime admission is separate from offline configuration parsing.
 use crate::Error;
+use echo_bridge_state::codex_env::{certificates, codex_env};
 use echo_codex::codex_supervisor::{ExecEnvironment, HomeMode, ProcessError, Supervisor, SupervisorConfig};
 use echo_config::{CodexConfig, CodexExec, LiveMode};
 use echo_contracts::secret::Secret;
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use tokio::time::{Instant, timeout_at};
 #[cfg(all(test, target_os = "linux"))]
 tokio::task_local! {
@@ -47,11 +45,6 @@ pub(crate) fn process_error(error: ProcessError) -> Error {
     }
 }
 
-/// The variable embedded Codex resolves its MCP OAuth token store
-/// (`.credentials.json`) and the store's locks from. Codex reads it from the
-/// process environment, never from the home it is configured with.
-pub(crate) const CODEX_HOME: &str = "CODEX_HOME";
-
 /// Prepare Codex's process environment (configured trust and `CODEX_HOME`)
 /// before starting the operator or voice runtime. A process whose environment
 /// differs re-executes its own image once with the values set.
@@ -64,34 +57,6 @@ pub fn prepare_codex_env(config: &CodexConfig) -> Result<(), Error> {
         return Ok(());
     }
     crate::bridge_settings::settings_process::ProcessImage::prepare_codex_env(&vars)
-}
-
-/// What embedded Codex must find in the environment for this config.
-/// `CODEX_HOME` is the configured `codex.home` in both live modes: API-key
-/// mode configures the app server with the `<home>-api-key` sibling, but its
-/// MCP tokens still follow `CODEX_HOME`, so connection tokens, disconnect and
-/// last-good all use one directory. A home whose parent is missing cannot be
-/// reserved (the supervisor refuses it), so there is nothing to point Codex at.
-pub(crate) fn codex_env(config: &CodexConfig) -> Result<Vec<(&'static str, OsString)>, Error> {
-    let Some(home) = &config.home else {
-        return Ok(Vec::new());
-    };
-    let mut vars = Vec::new();
-    if let Some(path) = &config.ca_file {
-        let bundle = certificates(path)?;
-        let pem = std::fs::read(path).map_err(|_| Error::CodexCaFile)?;
-        if reqwest::Certificate::from_pem_bundle(&pem)
-            .map_err(|_| Error::CodexCaFile)?
-            .is_empty()
-        {
-            return Err(Error::CodexCaFile);
-        }
-        vars.push(("CODEX_CA_CERTIFICATE", bundle.into()));
-    }
-    if home.parent().is_some_and(Path::is_dir) {
-        vars.push((CODEX_HOME, home.clone().into_os_string()));
-    }
-    Ok(vars)
 }
 
 pub(crate) fn routed_supervisor(
@@ -194,18 +159,10 @@ fn supervisor_config(home: PathBuf, mode: LiveMode, credential_source: Option<&P
     config
 }
 
-/// Runtime admission of `codex.ca_file`: an absolute, existing regular file.
-fn certificates(path: &Path) -> Result<String, Error> {
-    let metadata = path.metadata().map_err(|_| Error::CodexCaFile)?;
-    if !path.is_absolute() || !metadata.is_file() {
-        return Err(Error::CodexCaFile);
-    }
-    path.to_str().map(str::to_owned).ok_or(Error::CodexCaFile)
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use echo_bridge_state::codex_env::CODEX_HOME;
 
     #[test]
     fn embedded_ca_bundle_requires_the_same_path_at_process_launch() {
@@ -227,23 +184,6 @@ mod tests {
         }
         assert_eq!(Error::CodexCaFile.to_string(), "codex.ca_file: unavailable");
         assert!(!home.exists());
-    }
-
-    /// T1: `CODEX_HOME` is the configured home itself, never the API-key
-    /// sibling, and is where connection tokens are looked for.
-    #[test]
-    fn codex_env_points_codex_home_at_the_configured_home() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("codex-home");
-        let mut config = CodexConfig::default();
-        assert_eq!(codex_env(&config), Ok(Vec::new()));
-        config.home = Some(home.clone());
-        assert_eq!(
-            codex_env(&config),
-            Ok(vec![(CODEX_HOME, home.clone().into_os_string())])
-        );
-        config.home = Some(root.path().join("absent/codex-home"));
-        assert_eq!(codex_env(&config), Ok(Vec::new()));
     }
 
     /// T3: after the bridge prepares its environment, Codex's own resolver

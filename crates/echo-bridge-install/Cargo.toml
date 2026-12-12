@@ -31,4 +31,4 @@ sha2 = "0.11"
 
 [dev-dependencies]
 # One migration test checks that the bridge's boot repair reads what install leaves.
-echo-bridge = { version = "0.1.0", path = "../echo-bridge" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
