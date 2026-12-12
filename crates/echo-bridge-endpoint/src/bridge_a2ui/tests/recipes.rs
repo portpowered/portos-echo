@@ -53,3 +53,33 @@ async fn the_top_items_recipe_asks_for_the_side_and_the_others_for_the_whole_scr
         ]
     );
 }
+
+/// An answer no voice spoke is shown as a page of its paragraphs, on the whole
+/// screen, and the trace keeps only its structure.
+#[tokio::test]
+async fn an_unspoken_answer_is_shown_as_a_page_of_its_paragraphs() {
+    let world = world(300).await;
+    assert!(
+        world
+            .a2ui
+            .show_answer("First synthetic paragraph.\n\n  Second one.  \n")
+            .await
+    );
+    let shown = world.a2ui.shown().await.unwrap();
+    let texts: Vec<&str> = shown
+        .components
+        .iter()
+        .filter_map(|component| component["text"].as_str())
+        .collect();
+    assert_eq!(
+        (shown.id.as_str(), texts),
+        ("answer", vec!["First synthetic paragraph.", "Second one."])
+    );
+    let created = world
+        .rows("a2ui.surface")
+        .into_iter()
+        .rfind(|row| row["op"] == "created")
+        .unwrap();
+    assert_eq!(created["placement"], "full");
+    assert!(!std::fs::read_to_string(&world.trace).unwrap().contains("synthetic"));
+}

@@ -5,7 +5,7 @@
 use super::{A2ui, Reason, Seen, store::Store};
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_contract::a2ui::{
-    CallRendererFunction, ECHO_CATALOG_ID, ServerMessage,
+    BASIC_CATALOG_ID, CallRendererFunction, ECHO_CATALOG_ID, ServerMessage,
     page::{MediaReason, MediaState},
     validate::{self, Offer},
     values::FunctionCall,
@@ -310,4 +310,40 @@ fn check(store: &Store, messages: &[ServerMessage], offer: Offer, seen: &Seen) -
         }
     }
     Ok(())
+}
+
+/// The agent's answer as a page, when no voice spoke it: after a long agent
+/// turn the Live voice can stay silent through its retry (dev.71 to dev.73),
+/// and the user still gets the answer this way. A `Text` per paragraph, on
+/// the whole screen, through `screen_render` and its checks; at most as many
+/// paragraphs as the `echo-screen` skill's page recipe shows blocks.
+const PARAGRAPHS_MAX: usize = 40;
+
+impl A2ui {
+    /// Show `answer`, plain sentences, on the whole screen; true once shown.
+    pub async fn show_answer(&self, answer: &str) -> bool {
+        let messages = page(answer);
+        self.call_tool(RENDER, &json!({ "messages": messages }))
+            .await
+            .is_some_and(|result| !result.is_error)
+    }
+}
+
+fn page(answer: &str) -> Value {
+    let paragraphs: Vec<&str> = answer
+        .lines()
+        .map(str::trim)
+        .filter(|paragraph| !paragraph.is_empty())
+        .take(PARAGRAPHS_MAX)
+        .collect();
+    let ids: Vec<String> = (0..paragraphs.len()).map(|index| format!("p{index}")).collect();
+    let mut components = vec![json!({"id": "root", "component": "Column", "children": ids})];
+    components.extend(
+        paragraphs
+            .iter()
+            .zip(&ids)
+            .map(|(text, id)| json!({"id": id, "component": "Text", "text": text})),
+    );
+    json!([{"version": "1.0", "createSurface": {"surfaceId": "answer", "catalogId": BASIC_CATALOG_ID,
+        "metadata": {"extensions": {"echo_placement": "full"}}, "components": components}}])
 }

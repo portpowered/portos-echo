@@ -129,6 +129,11 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     /// Bounded-queue overflow, invalid turn lifecycle, transport/media failure
     /// or refused output admission. The caller must await media/call cleanup.
     pub async fn next(&mut self) -> Result<MediaEvent, Error> {
+        if let Some(answer) = self.port.take_unspoken()
+            && let Some(screen) = &self.screen
+        {
+            screen.show_answer(&answer).await;
+        }
         if self.work.is_none()
             && let Some(event) = self.deferred.pop_front()
         {
