@@ -13,8 +13,8 @@ layout: pinyin with tone marks over hanzi, hiragana over kanji, romanization ove
 
 No new speech recognition is needed. The Live session already sends the assistant's own transcript
 (`thread/realtime/transcript/delta` and `.../done`, role `assistant`) and the bridge already parses it
-into `Notice::Transcript` ([`bridge_voice.rs`](../../crates/echo-bridge/src/bridge_voice/bridge_voice.rs)).
-Today [`voice_view.rs`](../../crates/echo-bridge/src/bridge_voice/voice_view.rs) drops it, by design:
+into `Notice::Transcript` ([`bridge_voice.rs`](../../crates/echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs)).
+Today [`voice_view.rs`](../../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs) drops it, by design:
 transcript bodies never go to the trace. That rule stays. Captions take a separate path that reaches
 only the loopback screen.
 
@@ -223,7 +223,7 @@ in place, so a lookup touches a few pages of read-only data and nothing is copie
   buffer, the pending anchors, the annotator and a `CaptionSender`. Its sink waits for the server's
   lock, never for a stream, and reports how many screens took the event and whether any asked for
   it; a screen that asked and did not take it counts as dropped.
-- **Voice loop** ([`bridge_voice.rs`](../../crates/echo-bridge/src/bridge_voice/bridge_voice.rs)): in
+- **Voice loop** ([`bridge_voice.rs`](../../crates/echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs)): in
   the `Event::Transcript` arm, for role `assistant`, read the pacer's received position and
   `try_send`. The `Notice::Transcript` arm in `voice_view.rs` stays a no-op.
 - **Pacer** (`echo-sub-pacer`): expose the received-frame count and the last handed position and
@@ -232,7 +232,7 @@ in place, so a lookup touches a few pages of read-only data and nothing is copie
   `Cut` for a barge-in, `End` for the remote end, a new run or the port closing); only `End` clears
   the strip. Any new pacer input variant goes through the same
   review as the A2 pacer variants (ADR 0036).
-- **Screen** ([`bridge_screen.rs`](../../crates/echo-bridge/src/bridge_screen.rs)):
+- **Screen** ([`bridge_screen.rs`](../../crates/echo-bridge-voice-session/src/bridge_screen.rs)):
   `captions(config)` next to `lips(config)`, returning `None` with no screen or with captions off.
   Mute, the call's end and face-hiding states send `Clear`.
 - **Config** (`[screen]`, documented in `docs/configuration.md` and `examples/bridge.example.toml`):

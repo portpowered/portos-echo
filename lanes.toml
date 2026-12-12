@@ -50,6 +50,11 @@ path = "crates/echo-bridge-codex"
 kind = "lib"
 
 [[crate]]
+name = "echo-bridge-voice-session"
+path = "crates/echo-bridge-voice-session"
+kind = "lib"
+
+[[crate]]
 name = "echo-mcp-auth"
 path = "crates/echo-mcp-auth"
 kind = "lib"

@@ -136,8 +136,8 @@ impl ToolHost for Mcp {
     }
 }
 
-pub(super) struct Tools {
-    pub host: Option<Local<Policy<Mcp>>>,
+pub struct Tools {
+    pub(super) host: Option<Local<Policy<Mcp>>>,
     pub budget: ToolBudget,
     pub(super) skills: RunnerSkills,
     muse: Option<Arc<crate::bridge_muse::Muse>>,
@@ -157,11 +157,12 @@ pub(super) struct Tools {
     connections: Option<Box<connections::Offer>>,
     cloud: Option<crate::bridge_cloud::Cloud>,
     screen_offered: bool,
-    pub(super) timers: Option<cron::Timers>,
+    pub timers: Option<cron::Timers>,
     realtime: bool,
 }
 
 impl Tools {
+    #[must_use]
     pub fn new(config: &BridgeConfig, utc_day: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
         Self {
             host: None,
@@ -192,14 +193,15 @@ impl Tools {
         }
     }
 
-    pub(super) fn with_own_camera(mut self, camera: Option<crate::bridge_endpoint::OwnCamera>) -> Self {
+    #[must_use]
+    pub fn with_own_camera(mut self, camera: Option<crate::bridge_endpoint::OwnCamera>) -> Self {
         self.own_camera = camera;
         self
     }
 
     /// The call-local guidance for the bridge's own capabilities: owner skills,
     /// faces, Muse, the screen, and this device's own Port OS endpoint and camera while paired.
-    pub(in crate::bridge_voice) fn append_guidance(&self, runner: &mut String, voice: &mut String) {
+    pub fn append_guidance(&self, runner: &mut String, voice: &mut String) {
         self.skills.append_instructions(runner);
         self.skills.append_voice(voice);
         self.append_faces(runner, voice);
@@ -220,16 +222,20 @@ impl Tools {
         }
     }
 
-    pub(super) fn with_portos_permissions(mut self, permissions: Option<PortosPermissions>) -> Self {
+    #[must_use]
+    pub fn with_portos_permissions(mut self, permissions: Option<PortosPermissions>) -> Self {
         self.portos_permissions = permissions;
         self
     }
 
-    pub(super) fn with_runner_skills(mut self, skills: Option<&RunnerSkills>) -> Self {
+    #[must_use]
+    pub fn with_runner_skills(mut self, skills: Option<&RunnerSkills>) -> Self {
         self.skills = skills.cloned().unwrap_or_default();
         self
     }
 
+    /// # Errors
+    /// Port OS's MCP runtime or the session's local tools could not open.
     pub async fn open(
         &mut self,
         config: &BridgeConfig,
@@ -304,7 +310,7 @@ impl Tools {
 
     /// Offer this call the screen tools and the built-in echo-screen skill only while a page that draws A2UI is
     /// attached; a headless screen cannot honour them (4.4). Once per call, before its instructions and catalog.
-    pub(in crate::bridge_voice) async fn offer_screen(&mut self) {
+    pub async fn offer_screen(&mut self) {
         self.screen_offered = match &self.a2ui {
             Some(a2ui) => a2ui.attached().await,
             None => false,
@@ -320,13 +326,14 @@ impl Tools {
         self.skills.with_screen(skill);
     }
 
+    #[must_use]
     pub fn grant(&self) -> Option<Arc<bridge_mcp::Grant>> {
         self.shared_grant
             .clone()
             .or_else(|| self.runtime.as_ref().map(|runtime| runtime.grant.clone()))
     }
 
-    pub(super) fn share_grant(&mut self, grant: Arc<bridge_mcp::Grant>) {
+    pub fn share_grant(&mut self, grant: Arc<bridge_mcp::Grant>) {
         self.shared_grant = Some(grant);
     }
 
@@ -399,7 +406,9 @@ pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Resul
     local_catalog(specs, allowed, local.collect())
 }
 
-pub(super) async fn conversation<L, R, W, P>(
+/// # Errors
+/// As [`super::conversation`].
+pub async fn conversation<L, R, W, P>(
     mut device: (&L, &mut L::Events, <L::Events as echo_link::LinkEvents>::Run),
     io: &mut echo_codex::codex_io::RpcIo<R, W>,
     peer: P,

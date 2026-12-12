@@ -20,7 +20,7 @@ tokio::task_local! { static RUNTIME: Runtime; }
 /// The Settings sign-ins completed inside `work` (`echo_bridge_host::bridge_settings::signin_scope`)
 /// and the endpoint's first pairings (`bridge_endpoint::paired_scope`) are the ones this runtime's
 /// connect earcon takes.
-pub(crate) async fn runtime<T>(trace: Trace, work: impl Future<Output = T>) -> T {
+pub async fn runtime<T>(trace: Trace, work: impl Future<Output = T>) -> T {
     RUNTIME
         .scope(
             Runtime {
@@ -41,7 +41,7 @@ impl PairedListener for Chime {
     }
 }
 
-pub(crate) fn discard_signin() {
+pub fn discard_signin() {
     let _ = RUNTIME.try_with(|_| {
         if take_signin() {
             skipped("admission_failed");
@@ -81,10 +81,9 @@ pub(super) fn skipped(reason: &'static str) {
     });
 }
 
-pub(in crate::bridge_voice) async fn idle_scope<T>(
-    client: &impl EchoLink,
-    work: impl Future<Output = Result<T, Error>>,
-) -> Result<T, Error> {
+/// # Errors
+/// `work` failed, or the connect earcon failed.
+pub async fn idle_scope<T>(client: &impl EchoLink, work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
     if RUNTIME.try_with(|_| ()).is_err() {
         return work.await;
     }
@@ -98,16 +97,17 @@ pub(in crate::bridge_voice) async fn idle_scope<T>(
     .await
 }
 
-pub(in crate::bridge_voice) struct Idle(Option<Context>);
+pub struct Idle(Option<Context>);
 
 impl Idle {
-    pub(in crate::bridge_voice) fn available(blocked: bool) -> Self {
+    #[must_use]
+    pub fn available(blocked: bool) -> Self {
         let idle = Self(super::current());
         idle.update(blocked);
         idle
     }
 
-    pub(in crate::bridge_voice) fn update(&self, blocked: bool) {
+    pub fn update(&self, blocked: bool) {
         let _ = RUNTIME.try_with(|r| {
             r.idle.borrow_mut().clone_from(if blocked { &None } else { &self.0 });
             if blocked {
@@ -127,7 +127,10 @@ impl Drop for Idle {
 }
 
 /// Cut an in-flight jingle and consume its own Played before admitting a wake.
-pub(in crate::bridge_voice) async fn settle(
+///
+/// # Errors
+/// The device failed or muted, or `observe` failed.
+pub async fn settle(
     events: &mut impl LinkEvents,
     muted: &mut bool,
     observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,

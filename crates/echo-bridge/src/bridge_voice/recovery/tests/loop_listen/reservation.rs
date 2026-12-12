@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge_voice::{Source, voice_listen::capture};
+use crate::bridge_voice::fixture::LoopSource as Source;
 use crate::bridge_wake::LoopCapture;
 
 #[tokio::test(start_paused = true)]
@@ -12,15 +12,15 @@ async fn wake_loop_listen_window_and_stale_response() {
                 let world = crate::bridge_world::Controller::new();
                 let mut source =
                     crate::bridge_world::scope(world.clone(), None, async { Source::new(200, false).unwrap() }).await;
-                let session = world.loop_session(source.controller.token()).unwrap();
+                let session = world.loop_session(source.token()).unwrap();
                 assert!(world.set_loop_hold(session, Some(Instant::now() + Duration::from_secs(30))));
-                source.controller.microphone_ended();
+                source.microphone_ended();
                 let (lifetime, watch) = watch::channel(());
                 let owner = LoopCapture {
                     cap: Instant::now() + Duration::from_secs(30),
                     lifetime: watch,
                 };
-                source.loop_reply = Some(owner.clone());
+                source.set_loop_reply(Some(owner.clone()));
                 let link = Link::default();
                 let (tx, rx) = mpsc::channel(2);
                 let (mut events, mut mic) = (Events(rx), Some(Mic::idle("quiet text start")));
@@ -46,10 +46,10 @@ async fn wake_loop_listen_window_and_stale_response() {
                     advance(Duration::from_millis(1)).await;
                     assert!(!work.await);
                 }
-                assert!(source.controller.microphone_finished());
+                assert!(source.microphone_finished());
                 assert_eq!(counts.0.get(), 0);
                 if base.is_none() {
-                    source.loop_reply = Some(owner);
+                    source.set_loop_reply(Some(owner));
                     {
                         let mut work = pin!(acquire(&link, (&mut events, &mut mic), &mut source, base, counts));
                         assert_pending(work.as_mut());
@@ -77,16 +77,16 @@ async fn unanswered_loop_capture_keeps_text_start_silence() {
             let world = crate::bridge_world::Controller::new();
             let mut source =
                 crate::bridge_world::scope(world.clone(), None, async { Source::new(200, false).unwrap() }).await;
-            let session = world.loop_session(source.controller.token()).unwrap();
+            let session = world.loop_session(source.token()).unwrap();
             assert!(world.set_loop_hold(session, Some(Instant::now() + Duration::from_secs(30))));
             let uplink = VoiceInput::default();
             // The text start's microphone ends: its paced silence begins.
             assert!(!source.capture(None, &uplink).unwrap());
             let (_lifetime, watch) = watch::channel(());
-            source.loop_reply = Some(LoopCapture {
+            source.set_loop_reply(Some(LoopCapture {
                 cap: Instant::now() + Duration::from_secs(30),
                 lifetime: watch,
-            });
+            }));
             let (_tx, rx) = mpsc::channel(2);
             let (mut events, mut mic) = (Events(rx), None);
             let (link, opened, started) = (Link::default(), Cell::new(0), Instant::now());
@@ -102,8 +102,10 @@ async fn window_expires(source: &mut Source, mic: &mut Option<Mic>) {
     advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
     assert!(!source.retire_expired_loop_capture(mic));
     advance(Duration::from_millis(1)).await;
-    capture::forward_frame(source, mic, Some(spoken_frame()), &uplink, &mut |_| Ok(())).unwrap();
-    assert!(source.controller.microphone_finished());
+    source
+        .forward_frame(mic, Some(spoken_frame()), &uplink, &mut |_| Ok(()))
+        .unwrap();
+    assert!(source.microphone_finished());
     assert_eq!(uplink.0.get(), 0);
     assert!(mic.is_none());
 }
@@ -116,24 +118,17 @@ async fn acquire(
     (opened, uplink): (&Cell<usize>, &VoiceInput),
 ) -> bool {
     let mut effective = options(base);
-    let window = capture::loop_window(source, &effective);
+    let window = source.loop_window(&effective);
     effective.listen_timeout = base.or(window);
-    capture::capture_after_reply(
-        link,
-        input,
-        (source, uplink, &mut None),
-        &effective,
-        window,
-        pending(),
-        &mut |notice| {
+    source
+        .capture_after_reply(link, input, (uplink, &effective, window), pending(), &mut |notice| {
             if matches!(notice, Notice::LoopMicOpened) {
                 opened.set(opened.get() + 1);
             }
             Ok(())
-        },
-    )
-    .await
-    .unwrap()
+        })
+        .await
+        .unwrap()
 }
 
 #[derive(Default)]

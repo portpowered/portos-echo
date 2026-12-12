@@ -8,12 +8,19 @@
 layers = [
     # 0 core shims
     ["bridge_time"],
-    ["bridge_health"],
-    # the screen server handle
-    ["bridge_screen"],
-    # 6 voice
+    # 6 voice owner
     ["bridge_voice"],
     # 7 binary wiring
     ["bridge_runtime"],
+]
+upward = []
+
+[echo-bridge-voice-session]
+layers = [
+    ["bridge_health"],
+    # the screen server handle
+    ["bridge_screen"],
+    # 6 voice session
+    ["bridge_voice"],
 ]
 upward = []

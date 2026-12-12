@@ -1,5 +1,5 @@
 //! One connected call spans wakes and awaits signaling and media cleanup on return.
-pub(super) use super::session_controller::validate;
+pub use super::session_controller::validate;
 use super::{Notice, SessionNotice, VoicePort, run_opened};
 use crate::bridge_world::{SessionPort, close_call, open_call};
 use crate::{
@@ -17,7 +17,7 @@ use tokio::{
 
 type SessionRequests = crate::bridge_codex::SessionWiring;
 
-pub(super) const NO_ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+pub const NO_ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 pub struct SessionOptions {
@@ -43,7 +43,8 @@ pub struct ConversationOptions<'a> {
 
 impl<'o> super::ServeOptions<'o> {
     /// `texts` is the delegated turn's instructions, then the Live prompt.
-    pub(super) fn conversation<'a>(&self, texts: (&'a str, &'a str), deadline: Instant) -> ConversationOptions<'a>
+    #[must_use]
+    pub fn conversation<'a>(&self, texts: (&'a str, &'a str), deadline: Instant) -> ConversationOptions<'a>
     where
         'o: 'a,
     {
@@ -91,7 +92,9 @@ where
     open_traced(device, io, peer, (options, None, Instant::now()), cancelled, observe).await
 }
 
-pub(super) async fn open_traced<L, R, W, P>(
+/// # Errors
+/// As [`open_conversation`].
+pub async fn open_traced<L, R, W, P>(
     mut device: (&L, &mut L::Events, <L::Events as LinkEvents>::Run),
     io: &mut RpcIo<R, W>,
     peer: P,
@@ -294,7 +297,9 @@ pub(super) fn settled(result: Result<u64, Error>, cleanup: Result<(), Error>) ->
     }
 }
 
-pub(super) async fn peer_created(
+/// # Errors
+/// The peer refused the call, or the trace refused the row.
+pub async fn peer_created(
     peer: &mut impl MediaPeer,
     trace: &mut Option<crate::bridge_trace::Trace>,
 ) -> Result<(), Error> {

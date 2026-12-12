@@ -1,7 +1,8 @@
 //! T3: production discovery owner, loopback MCP, controlled device/media/stdio.
-use super::*;
+use crate::Error;
 use crate::bridge_voice::{
     Notice, SessionNotice,
+    earcon::{microphone, scope, start},
     voice_config::tests::{MemoryPeer, admission_options},
     voice_tools::Tools,
 };
@@ -43,7 +44,8 @@ fn frame(value: i16) -> MicFrame {
 async fn tools(directory: &tempfile::TempDir, listener: &TcpListener) -> (Tools, crate::bridge_screen::Screen) {
     let mut config = echo_config::BridgeConfig::load("../../examples/bridge.example.toml").unwrap();
     config.audit.log_dir = directory.path().join("audit");
-    config.mcp.server[0].url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
+    config.mcp.server[0].url = format!("http://{address}/mcp"); // lint-rules: allow-literal the bound loopback address
     config.mcp.server[0].auth = echo_config::McpAuth::None;
     config.mcp.server[0].bearer_file = None;
     let mut trace = crate::bridge_trace::Trace::open(&directory.path().join("trace"), "api_key").unwrap();

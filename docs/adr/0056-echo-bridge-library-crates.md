@@ -96,6 +96,14 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   port. The move is mechanical: files move whole, and only paths, visibility and imports change. The call tests
   that run the voice owner (`bridge_voice::{conversation, tool_conversation, serve}`) stay in `echo-bridge` beside
   it (`bridge_voice::codex_tests`); a test file that held both kinds is split by test.
+- **Layer 6's session half, `echo-bridge-voice-session`.** The voice session (`bridge_voice`): the run loop, its
+  controller and capture source, listening, the earcon, the session's tools and policy and the voice view, with the
+  screen server handle (`bridge_screen`) and the health endpoint (`bridge_health`) below it. The voice owner
+  (admission, configuration, entry, host, runtime, kill, recovery, remote admission, call audio) stays in
+  `echo-bridge` for now: its `bridge_voice` (`voice_owner.rs`) re-exports the session's and adds its own. The move
+  is mechanical: files move whole, and only paths, visibility and imports change. The session's tests that the
+  owner's tests reach (`discovery_tests`, the loop-listen reservation tests) stay with the owner; they reach the
+  session's capture source through its `fake` items.
 
 ## Target layers
 
@@ -114,7 +122,8 @@ first; each crate stays within ADR 0055's 20,000-line cap:
 | 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 14k |
 | 4 | `echo-bridge-endpoint` | Port OS endpoint and its settings service, A2UI, vision | 12k |
 | 5 | `echo-bridge-codex` | the realtime and text call engine | 13k |
-| 6 | `echo-bridge-voice` (two crates) | the voice session owner, its tools, earcons and recovery | 26k |
+| 6 | `echo-bridge-voice-session` | the voice session: run loop, controller, source, listening, earcon, tools and policy, view, screen handle, health | 17k |
+| 6 | `echo-bridge-voice` | the voice owner: admission, configuration, entry, host, runtime, kill, recovery | 19k |
 | 7 | `echo-bridge` | `main`, wiring, the simulated-clock driver | 2k |
 
 How each upward reference is broken:
@@ -166,7 +175,7 @@ How each upward reference is broken:
 | voice's test switch → its tests: the fake Codex launch (`voice_host::launch`, `Some` only under `cfg(test)`) | Invert: the voice owner takes the launch as a value (`Configured::with_launch`, `None` by default), so production passes `None` and no function body switches on `cfg(test)`. The tests that scope `TEST_LAUNCHER` inject `fixture_launch`, which starts the fake inside the scope and the embedded Codex outside it |
 | voice's test switch → its tests: the pinned wake time (`bridge_time::wake_time`, which read `TEST_WAKE_TIME` under `cfg(test)`) | Invert: the voice reads the wake clock its call `Options` carry (`wake_time`), including the serve path's call-start context, which read the global before. Production passes `bridge_time::now`; the tests that pin `TEST_WAKE_TIME` inject `bridge_time::fixture_wake_time` |
 | voice's session → admission: `ServeOptions`, whose `conversation` the session implements | Move: the serving options are plain data; they go to the session controller (`bridge_voice::session_controller`), beside the session that builds each conversation's options from them, and `bridge_voice` re-exports them |
-| voice tests → runtime: the paused-clock driver (`bridge_clock::drive`) | Move: it goes to layer 1, beside the receipt the clock driver writes (`echo_bridge_world::clock_receipt::drive`); `bridge_clock` re-exports it |
+| voice tests → runtime: the paused-clock driver (`bridge_clock::drive`) | Move: it goes to layer 1, beside the receipt the clock driver writes (`echo_bridge_world::clock_receipt::drive`); the voice tests call it there |
 | operator's test switch → its tests: the screen observer (a `cfg(test)` parameter and block) | Invert: `execute_with_supervisor` always takes what to do with the bound screen (`Option<Bound>`), and production passes `None`; the sign-in tests pass a closure that takes the screen's address and actions (`Screen::release_observer`) |
 | voice's test switch → its tests: the standalone reply's World (`voice_source::standalone_world`, the voice fixture's floor only under `cfg(test)`) | Invert: the voice's `Options` and `SessionOptions` carry it (`standalone_world`); the bridge passes `Controller::new`, the voice's unit tests `Controller::for_voice_fixture`, and the integration tests `Controller::new` as before |
 
@@ -218,6 +227,11 @@ A pull request that finds an edge this table misses follows the same order of pr
   try_push_pcm, try_handoff}`). It only adds items, and each returns an error instead of panicking; the bridge's
   tests unwrap them through shims under the old names (`bridge_voice::codex_tests`, `reply_fixture`). The items
   `echo-bridge` uses are `pub` instead of `pub(crate)`.
+- `echo-bridge-voice-session`'s `fake` feature gives `echo-bridge`'s tests the loop-listen capture source
+  (`bridge_voice::fixture::LoopSource`), a direct call to the session tools' local host (`Tools::call_local`) and
+  the screen's action observer (`Screen::release_observer`). It only adds items, and each returns an error instead
+  of panicking. The items the voice owner and the binary use are `pub` instead of `pub(crate)`.
+  `module-layers.toml` keeps the session's own module order (health, screen, voice).
 
 ## Packages covered
 
@@ -228,5 +242,6 @@ A pull request that finds an edge this table misses follows the same order of pr
 - `echo-bridge-host`
 - `echo-bridge-install`
 - `echo-bridge-state`
+- `echo-bridge-voice-session`
 - `echo-bridge-wake`
 - `echo-bridge-world`

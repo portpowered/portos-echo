@@ -4,4 +4,4 @@ use crate::bridge_mcp::Grant;
 pub use echo_bridge_core::bridge_health::{Links, McpGrant, response};
 
 /// The bridge's health endpoint.
-pub(crate) type Health = echo_bridge_core::bridge_health::Health<Grant>;
+pub type Health = echo_bridge_core::bridge_health::Health<Grant>;
