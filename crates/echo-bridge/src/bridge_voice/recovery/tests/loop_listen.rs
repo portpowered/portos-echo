@@ -78,6 +78,17 @@ enum RetireAt {
     OpenCapture,
 }
 
+impl RetireAt {
+    /// The traced reason the retired loop's tick opened no capture.
+    fn skipped(self) -> &'static [&'static str] {
+        match self {
+            Self::BeforePlayed => &["window"],
+            Self::PendingCapture => &["inactive"],
+            Self::OpenCapture => &[],
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn wake_loop_listen_retires_only_the_owning_loop() {
     for at in [RetireAt::BeforePlayed, RetireAt::PendingCapture, RetireAt::OpenCapture] {
@@ -130,6 +141,7 @@ async fn wake_loop_listen_retires_only_the_owning_loop() {
             .await;
             retire(&timers, &token, &second).await;
             work.await.unwrap();
+            assert_eq!(*seen.skipped.borrow(), at.skipped());
         })
         .await
         .unwrap();
@@ -190,8 +202,10 @@ fn run<'a>(
             (options(None), Instant::now(), Some(session)),
             pending(),
             move |notice| {
-                if matches!(notice, Notice::LoopMicOpened) {
-                    seen.opened.set(seen.opened.get() + 1);
+                match notice {
+                    Notice::LoopMicOpened => seen.opened.set(seen.opened.get() + 1),
+                    Notice::LoopMicSkipped(reason) => seen.skipped.borrow_mut().push(reason),
+                    _ => {}
                 }
                 Ok(())
             },
@@ -242,6 +256,7 @@ async fn retire(timers: &cron::Timers, token: &Arc<()>, id: &str) {
 struct Seen {
     delivered: RefCell<Vec<String>>,
     opened: Cell<usize>,
+    skipped: RefCell<Vec<&'static str>>,
     audible: Cell<usize>,
     silence: Cell<usize>,
     uplink_ready: tokio::sync::Notify,

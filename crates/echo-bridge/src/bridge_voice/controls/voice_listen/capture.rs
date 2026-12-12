@@ -41,17 +41,17 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     let Some(window) = options.listen_timeout else {
-        return Ok(false);
+        return skip(source.loop_reply.is_some(), "window", observe);
     };
     let mut owner = source.loop_reply.take().filter(|_| loop_window.is_some());
     let for_loop = owner.is_some();
     if source.controller.dispatch_waiting() {
-        return Ok(!for_loop);
+        return skip(for_loop, "dispatch", observe).map(|_| !for_loop);
     }
     if let Some(owner) = &owner {
         source.retire_expired_loop_capture(microphone);
         if !loop_capture_allowed(source, owner) {
-            return Ok(false);
+            return skip(true, "inactive", observe);
         }
         if let Some((current, until)) = &mut source.loop_capture
             && current.lifetime.same_channel(&owner.lifetime)
@@ -61,7 +61,7 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         }
         source.retire_loop_capture(microphone);
         if !source.controller.microphone_finished() {
-            return Ok(false);
+            return skip(true, "microphone", observe);
         }
     } else if !crate::bridge_endpoint::remote_start::take_followup() {
         return Ok(true);
@@ -78,7 +78,8 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         result = request => result?,
     };
     let Some(run) = next.filter(|_| owner.as_ref().is_none_or(|owner| loop_capture_allowed(source, owner))) else {
-        return Ok(false);
+        let revoked = owner.as_ref().is_some_and(|owner| !loop_capture_allowed(source, owner));
+        return skip(for_loop, if revoked { "inactive" } else { "device" }, observe);
     };
     source.count_capture(microphone.replace(run));
     super::super::earcon::reset_capture();
@@ -89,6 +90,18 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         observe(Notice::LoopMicOpened)?;
     }
     Ok(!for_loop)
+}
+
+/// A loop tick's reply settled and left its capture closed: trace why.
+fn skip(
+    for_loop: bool,
+    reason: &'static str,
+    observe: &mut impl FnMut(Notice) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    if for_loop {
+        observe(Notice::LoopMicSkipped(reason))?;
+    }
+    Ok(false)
 }
 
 /// A wake word in a Port OS or timer run, which the device sends as a fresh
