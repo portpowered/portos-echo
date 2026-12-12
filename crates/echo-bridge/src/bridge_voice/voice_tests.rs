@@ -4,6 +4,7 @@ use echo_link::{
     LinkConnector, MicFrame,
     fake::{Command, FakeConnector, Observer},
 };
+use echo_media::PcmFrame;
 use std::{
     collections::VecDeque,
     pin::Pin,

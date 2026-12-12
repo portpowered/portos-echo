@@ -9,8 +9,8 @@ pub(super) use muse::tests::{BACKEND as MUSE_BACKEND, HeldMuse};
 pub(crate) use session_parts::SessionWiring;
 pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
-use super::{Event, MediaCall, MediaEvent, RetainedCall};
-use crate::{Error, bridge_voice::VoicePort, bridge_world::DelegationPort};
+use super::{Event, MediaCall, MediaEvent, RetainedCall, VoicePort};
+use crate::{Error, bridge_world::DelegationPort};
 use echo_agent_api::ToolHost;
 use echo_codex::codex_protocol::RequestId;
 use echo_core_api::{DelegationCommand, DelegationEvent, ToolWork};

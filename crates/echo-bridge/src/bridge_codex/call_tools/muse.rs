@@ -1,8 +1,8 @@
 //! Muse authority is bound to a native handoff, turn and live Wyoming run.
+mod muse_work;
 use crate::{
     Error,
     bridge_muse::{Access, Muse},
-    bridge_runtime::bridge_muse_work,
     bridge_trace::Trace,
 };
 use echo_agent_api::{AgentBackend, Task};
@@ -142,11 +142,11 @@ async fn execute(
     stop: oneshot::Receiver<()>,
 ) -> ToolResult {
     #[cfg(not(test))]
-    let result = bridge_muse_work::execute(backend, task, run, trace, stop).await;
+    let result = muse_work::execute(backend, task, run, trace, stop).await;
     #[cfg(test)]
     let result = match tests::BACKEND.try_with(Arc::clone) {
-        Ok(fixture) => bridge_muse_work::execute(&*fixture, task, run, trace, stop).await,
-        Err(_) => bridge_muse_work::execute(backend, task, run, trace, stop).await,
+        Ok(fixture) => muse_work::execute(&*fixture, task, run, trace, stop).await,
+        Err(_) => muse_work::execute(backend, task, run, trace, stop).await,
     };
     match result {
         Ok(Some(result)) => reply(&result.text, result.success()),

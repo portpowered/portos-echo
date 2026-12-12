@@ -16,7 +16,7 @@ pub(crate) use call_events::rpc_error;
 pub(crate) use call_host::TEST_LAUNCHER;
 pub(crate) use call_host::launch;
 pub use call_host::{with_host, with_host_options};
-pub use call_media::{MediaCall, MediaEvent};
+pub use call_media::{MediaCall, MediaEvent, voice_port::VoicePort};
 pub(crate) use call_realtime::ClientTool;
 pub(crate) use call_text::RetainedCall;
 pub(crate) use call_tools::MuseTool;

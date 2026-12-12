@@ -2,12 +2,11 @@
 use super::*;
 use crate::{
     bridge_codex::{
-        MuseTool, SessionWiring,
+        MuseTool, SessionWiring, VoicePort,
         call_tools::{HeldMuse, MUSE_BACKEND},
     },
     bridge_muse::Muse,
     bridge_trace::Trace,
-    bridge_voice::VoicePort,
     bridge_world::Controller,
 };
 use std::{path::Path, task::Poll, time::Duration};

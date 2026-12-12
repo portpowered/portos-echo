@@ -1,6 +1,5 @@
 //! Shared voice-owner pieces: the host control boundary, the runtime and the screen.
 pub mod bridge_clock;
-pub(crate) mod bridge_muse_work;
 pub(crate) mod bridge_screen;
 pub mod operator;
 // The reply pacing's tests with the call's reply audio, which sits above it.
