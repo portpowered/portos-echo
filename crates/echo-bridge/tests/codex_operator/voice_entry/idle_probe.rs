@@ -80,9 +80,13 @@ async fn t3_trace_idle_volume() {
 async fn idle_volume() {
     const IDLE_MS: u64 = 600_000;
     const STEP_MS: u64 = 50;
-    let (fixture, mut process, peer) = start().await;
-    let serviced = service_idle_probes(&mut process, peer, IDLE_MS / STEP_MS, STEP_MS).await;
+    let (fixture, mut process, mut peer) = start().await;
+    let serviced = service_idle_probes(&mut process, &mut peer, IDLE_MS / STEP_MS, STEP_MS).await;
+    // The satellite stays connected until the bridge has exited. The last
+    // step can leave a describe unanswered; closing the satellite first fails
+    // that probe and races the stop, which then exits 1 with "wyoming".
     process.finish(0).await;
+    drop(peer);
     fixture.assert_released();
     let events = trace(&fixture.root().join("trace"));
     let mut counts = std::collections::BTreeMap::new();
@@ -105,8 +109,8 @@ async fn idle_volume() {
     }
 }
 
-async fn service_idle_probes(process: &mut Process, peer: TcpStream, steps: u64, step_ms: u64) -> usize {
-    let (reader, mut writer) = peer.into_split();
+async fn service_idle_probes(process: &mut Process, peer: &mut TcpStream, steps: u64, step_ms: u64) -> usize {
+    let (reader, mut writer) = peer.split();
     let mut lines = BufReader::new(reader).lines();
     let mut serviced = 0;
     for _ in 0..steps {
@@ -127,8 +131,8 @@ async fn service_idle_probes(process: &mut Process, peer: TcpStream, steps: u64,
 
 async fn idle_probe_step(
     process: &mut Process,
-    lines: &mut Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
-    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    lines: &mut Lines<BufReader<tokio::net::tcp::ReadHalf<'_>>>,
+    writer: &mut tokio::net::tcp::WriteHalf<'_>,
     step_ms: u64,
 ) -> bool {
     let step = advance(process, step_ms);
