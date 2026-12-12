@@ -160,9 +160,8 @@ async fn only_a_stop_and_startup_configuration_are_terminal() {
         Error::Authorization,
         Error::Mcp(AuthError::RelinkRequired),
     ] {
-        assert!(terminal(&error, false, false), "{error}");
-        assert!(!terminal(&error, true, false), "{error}");
-        assert!(terminal(&error, true, true), "{error}");
+        assert!(terminal(&error, false), "{error}");
+        assert!(!terminal(&error, true), "{error}");
     }
     for error in [
         Error::Audio,
@@ -176,12 +175,11 @@ async fn only_a_stop_and_startup_configuration_are_terminal() {
         Error::Screen,
         Error::Mcp(AuthError::Transport),
     ] {
-        assert!(!terminal(&error, false, false), "{error}");
-        assert!(!terminal(&error, true, false), "{error}");
+        assert!(!terminal(&error, false), "{error}");
+        assert!(!terminal(&error, true), "{error}");
     }
     // A muted or cut run reports `control` without any stop: it is retried.
-    assert!(!terminal(&Error::Control, true, false));
-    assert!(terminal(&Error::Control, true, true));
+    assert!(!terminal(&Error::Control, true));
     // A credential revoked after readiness is retried at the cap, never fatal.
     let (_observer, link) = link();
     let mut rounds = vec![Round {
@@ -219,6 +217,29 @@ async fn a_requested_stop_during_a_retry_delay_is_a_clean_stop() {
     assert_eq!(start.elapsed(), Duration::from_millis(400));
     assert_eq!(stage.starts.len(), 1);
     assert_eq!(observer.commands(), [Command::Connect, Command::Probe, Command::Close]);
+}
+
+// #729: a failure on the same poll as a requested stop is that stop, never
+// the exit; a startup configuration failure keeps its own, and so does the
+// `control` of a mute or cut the stop ended.
+#[tokio::test(start_paused = true)]
+async fn a_failure_racing_a_requested_stop_exits_as_the_stop() {
+    let cases = [
+        (Error::Wyoming, Ok(())),
+        (Error::Input, Err(Error::Input)),
+        (Error::Control, Err(Error::Control)),
+    ];
+    for (error, exit) in cases {
+        let (_observer, link) = link();
+        let requested = std::rc::Rc::<std::cell::Cell<bool>>::default();
+        let mut stage = Script::new(vec![failed(error)], {
+            let requested = requested.clone();
+            async move |_| requested.set(true)
+        });
+        stage.requested = requested;
+        assert_eq!(supervise(&mut stage, &link, std::future::pending()).await, exit);
+        assert!(stage.reports.is_empty() && stage.starts.len() == 1);
+    }
 }
 
 // The device connection outlives failed generations: one connect, one capture
