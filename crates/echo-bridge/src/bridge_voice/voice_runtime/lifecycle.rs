@@ -1,5 +1,5 @@
 use super::{RuntimeCompletion, RuntimeOptions, execute_runtime};
-use crate::{Error, bridge_settings::SettingsService, bridge_time::Watch, bridge_trace::Trace};
+use crate::{Error, bridge_endpoint::SettingsService, bridge_time::Watch, bridge_trace::Trace};
 use echo_link::LinkConnector;
 use echo_media::MediaPeer;
 use echo_screen_server::SettingsRequest;

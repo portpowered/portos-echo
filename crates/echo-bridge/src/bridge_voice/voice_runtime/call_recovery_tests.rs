@@ -1,6 +1,6 @@
 //! T3 configured call recovery with typed Codex, loopback MCP, and fake media/device.
 use super::Clock;
-use crate::{bridge_operator::codex_host::TEST_LAUNCHER, bridge_voice::Configured};
+use crate::{bridge_codex::TEST_LAUNCHER, bridge_voice::Configured};
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, Supervisor, SupervisorConfig};
 use echo_config::{BridgeConfig, McpAuth};
 use echo_core_api::{Clock as _, SystemClock};

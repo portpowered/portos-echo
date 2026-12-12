@@ -10,6 +10,8 @@ use echo_link::{
     fake::{Command, FakeConnector, Observer},
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[path = "settings_fixture.rs"]
+mod settings_fixture;
 
 #[path = "tool_admission_tests.rs"]
 mod tool_cases;
@@ -437,7 +439,7 @@ async fn t3_agent_home_absent_section_preserves_intentional_defaults_without_tra
 // Keep the same server, prompt scope and RpcIo alive across all three calls.
 #[tokio::test]
 async fn t3_screen_settings_prompt_http_save_reaches_next_call_and_refusal_retains_rpc() {
-    use crate::bridge_settings::settings_http_tests::Fixture;
+    use self::settings_fixture::Fixture;
     let fixture = Fixture::open().await;
     let home = fixture.path("");
     let trace = home.join("trace");

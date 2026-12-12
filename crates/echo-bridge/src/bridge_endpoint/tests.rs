@@ -1,11 +1,7 @@
 //! T3: Settings service, registered grants, REST/uplink and gateway over loopback,
 //! against the strict live Port OS fake in `echo_mcp_auth::mock`.
 use super::*;
-use crate::{
-    bridge_mcp,
-    bridge_settings::{SettingsHost, SettingsService},
-    bridge_trace::Trace,
-};
+use crate::{bridge_endpoint::SettingsService, bridge_mcp, bridge_settings::SettingsHost, bridge_trace::Trace};
 use echo_config::{AgentTools, HomeConfig, McpAuth, McpServer, SettingsOverlay};
 use echo_contracts::secret::Secret;
 use echo_mcp_auth::{AuthOptions, LinkClient, mock::Mock};

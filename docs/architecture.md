@@ -108,7 +108,10 @@ lives in the [echo-bridge-core](../crates/echo-bridge-core/src/lib.rs) library c
 trace, the screen model (presentation, captions, reply pacing and lip sync) and the face catalog live in the
 [echo-bridge-world](../crates/echo-bridge-world/src/lib.rs) library crate. The last-good boot state, the
 device-side connections, the Port OS grant and the Muse link live in the
-[echo-bridge-state](../crates/echo-bridge-state/src/lib.rs) library crate.
+[echo-bridge-state](../crates/echo-bridge-state/src/lib.rs) library crate. The screen's settings host, the operator
+commands' parsing and the Codex host configuration, the command-line input, the runner skills and the prompts live
+in the [echo-bridge-host](../crates/echo-bridge-host/src/lib.rs) library crate; the binary runs the operator
+commands ([operator.rs](../crates/echo-bridge/src/bridge_runtime/operator.rs)).
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -860,6 +863,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-boot | [Slot selection, stop handshake, restart timing, firewall and Alexa policy](../crates/echo-boot/src/lib.rs) | [0039](adr/0039-a2-boot-supervision.md) | boot roles |
 | echo-bridge | [The executable: roles, orchestration, install](../crates/echo-bridge/src/lib.rs) | [0024](adr/0024-echo-bridge.md) | Echo (binary) |
 | echo-bridge-core | [The bridge's error type, clock, health listener, private files, kill marker, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
+| echo-bridge-host | [The settings host, the operator commands and Codex host configuration, the command-line input, runner skills and prompts](../crates/echo-bridge-host/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, operator commands |
 | echo-bridge-state | [The last-good boot state, connections, the Port OS grant and the Muse link](../crates/echo-bridge-state/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
 | echo-bridge-world | [The session World, the trace, the screen model and the face catalog](../crates/echo-bridge-world/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |

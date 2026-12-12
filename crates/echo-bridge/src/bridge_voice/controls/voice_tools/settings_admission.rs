@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge_settings::SettingsService;
+use crate::bridge_endpoint::SettingsService;
 use echo_config::{EffectiveConfig, SettingsOverlay};
 use echo_screen_contract::settings_v1::{LinkStatusV1, PromptTextsV1};
 use reqwest::{Client, StatusCode};

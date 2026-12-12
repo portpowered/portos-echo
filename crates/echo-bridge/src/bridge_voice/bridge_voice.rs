@@ -4,8 +4,7 @@ mod call_audio;
 #[path = "earcon/earcon.rs"]
 mod earcon;
 pub(crate) use earcon::connection;
-#[path = "controls/prompts/prompts.rs"]
-pub(crate) mod prompts;
+pub(crate) use echo_bridge_host::prompts;
 #[path = "recovery/remote_admission.rs"]
 mod remote_admission;
 #[path = "recovery/retained_link.rs"]
@@ -43,6 +42,7 @@ mod voice_tools;
 mod voice_view;
 #[path = "recovery/voice_wait.rs"]
 mod voice_wait;
+pub use crate::bridge_endpoint::{SettingsCompletion, SettingsService};
 pub use crate::bridge_wake::WakeReply;
 pub use crate::bridge_wake::admission::{Notice, ServeNotice, SessionNotice, Stats};
 pub use voice_admission::{ServeOptions, serve};
@@ -58,7 +58,6 @@ pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatc
 #[cfg(test)]
 pub(crate) use voice_tools::Art;
 pub(crate) use voice_tools::Faces;
-pub(crate) use voice_tools::normalize_skill_arguments;
 #[cfg(test)]
 #[path = "recovery/tests/quiescence.rs"]
 pub(crate) mod quiescence;

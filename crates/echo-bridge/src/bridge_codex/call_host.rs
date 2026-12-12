@@ -1,10 +1,12 @@
 //! Authenticate once before handing the single embedded generation to voice work.
-use crate::{Error, bridge_operator::codex_host};
+use crate::{
+    Error,
+    bridge_operator::{HostOptions, codex_host},
+};
 use echo_codex::codex_supervisor::{LocalIo, Supervisor};
 use echo_config::{CodexConfig, LiveMode};
 use echo_contracts::secret::Secret;
 use echo_signin::signin_codex::{self, AccountError};
-use std::path::Path;
 use tokio::time::{Instant, timeout_at};
 mod connections;
 pub(super) use connections::thread_settings;
@@ -18,16 +20,30 @@ pub(super) fn declare_imagegen(params: &mut serde_json::Value, config: Option<&e
     }
 }
 
-#[derive(Clone)]
-pub struct HostOptions<'a> {
-    pub config: &'a CodexConfig,
-    pub mode: LiveMode,
-    /// On configured starts, the source file whose bytes must survive either mode.
-    pub credential_source: Option<&'a Path>,
-    pub api_key: Option<&'a Secret<String>>,
-    pub routes: Option<&'a crate::bridge_operator::LocalRoutes>,
-    /// Absolute ceiling shared by process, account and device startup.
-    pub deadline: Instant,
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(crate) static TEST_LAUNCHER: Box<
+        dyn Fn(echo_codex::codex_supervisor::SupervisorConfig) -> Result<Supervisor, echo_codex::codex_supervisor::ProcessError>
+            + Send
+            + Sync,
+    >;
+}
+
+/// The generation launch for `HostOptions`: the bridge's own tests start the fake
+/// `TEST_LAUNCHER` scopes; everything else starts the embedded Codex.
+#[cfg_attr(
+    all(test, target_os = "linux"),
+    expect(clippy::unnecessary_wraps, reason = "production builds answer None")
+)]
+pub(crate) fn launch() -> Option<codex_host::Launch> {
+    #[cfg(all(test, target_os = "linux"))]
+    {
+        Some(|config| TEST_LAUNCHER.try_with(|launch| launch(config)).ok())
+    }
+    #[cfg(not(all(test, target_os = "linux")))]
+    {
+        None
+    }
 }
 
 /// Run one authenticated session with exclusive initialized process IO.
@@ -56,6 +72,7 @@ pub async fn with_host<T>(
             api_key,
             routes: None,
             deadline,
+            launch: launch(),
         },
         cancelled,
         session,
@@ -78,6 +95,7 @@ pub async fn with_host_options<T>(
         api_key,
         routes,
         deadline,
+        launch,
     } = options;
     tokio::pin!(cancelled);
     let supervisor = tokio::select! {
@@ -85,7 +103,7 @@ pub async fn with_host_options<T>(
         () = &mut cancelled => return Err(Error::Control),
         result = timeout_at(deadline, async {
             if Instant::now() >= deadline { return Err(Error::Deadline); }
-            codex_host::routed_supervisor(config, mode, credential_source, routes)
+            codex_host::routed_supervisor(config, mode, credential_source, routes, launch)
         }) => {
             result.map_err(|_| Error::Deadline)??
         },
@@ -162,6 +180,7 @@ mod tests {
         codex_supervisor::{HomeMode, LocalGeneration, LocalHome, LocalLauncher, ProcessError, SupervisorConfig},
     };
     use serde_json::{Value, json};
+    use std::path::Path;
     use std::{collections::VecDeque, time::Duration};
     use tokio::sync::mpsc;
 

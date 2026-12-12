@@ -4,7 +4,7 @@
 //!
 //! The notes tools retired (B6): Codex's own file tools edit the household
 //! notes in `home/workspace/notes`, copied there from `home/notes`, which stays.
-pub(crate) mod notes_files;
+pub(crate) use echo_bridge_host::notes_files;
 mod notes_prompts;
 #[cfg(test)]
 mod notes_walk_tests;

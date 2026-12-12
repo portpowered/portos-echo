@@ -14,23 +14,22 @@ pub(crate) use snapshot::{OwnCamera, presence_fixture, stream as camera_stream};
 mod screen;
 use crate::bridge_wake::admission::speaker;
 pub(crate) use screen::ScreenCommands;
+#[path = "settings/settings_service.rs"]
+mod settings_service;
+pub use settings_service::{SettingsCompletion, SettingsService};
 #[cfg(test)]
 mod tests;
 mod transport;
 pub(crate) mod voice;
 
-use crate::bridge_mcp::Grant;
+use crate::{bridge_mcp::Grant, bridge_settings::UNAVAILABLE};
 use echo_config::{BridgeConfig, McpAuth};
 use echo_contracts::endpoint::InstallRequest;
 use echo_core_api::Backoff;
 use echo_mcp_auth::{AuthError, EndpointExchange, EndpointRegistration, EndpointTokenSource, ExchangeError};
 use portos_device::{Attempts, auth_reason};
-use std::{
-    future::{Future, pending},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::future::{Future, pending};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::watch, time::sleep};
 use transport::{REQUEST_TIMEOUT, Transport};
 
@@ -38,8 +37,6 @@ use transport::{REQUEST_TIMEOUT, Transport};
 const DISCOVERY_DELAYS: [u64; 6] = [0, 5, 30, 120, 600, 1800];
 /// A failing exchange is sent again after 1 s, doubling to a one-minute cap.
 const EXCHANGE_BACKOFF: Backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
-
-pub(crate) const UNAVAILABLE: &str = "Port OS endpoint connection is unavailable.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Status {

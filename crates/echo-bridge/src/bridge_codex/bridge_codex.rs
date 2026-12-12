@@ -7,11 +7,15 @@ mod call_media;
 mod call_realtime;
 mod call_text;
 mod call_tools;
+pub use crate::bridge_operator::HostOptions;
 pub use call_audio::{CaptureAudio, ReplyAudio};
 #[cfg(test)]
 use call_events::live_history;
 pub(crate) use call_events::rpc_error;
-pub use call_host::{HostOptions, with_host, with_host_options};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use call_host::TEST_LAUNCHER;
+pub(crate) use call_host::launch;
+pub use call_host::{with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent};
 pub(crate) use call_realtime::ClientTool;
 pub(crate) use call_text::{HeldReply, RetainedCall};

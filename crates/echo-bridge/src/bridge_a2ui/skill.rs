@@ -8,15 +8,7 @@ use super::{A2ui, store::Media};
 
 pub(crate) const NAME: &str = "echo-screen";
 
-/// A built-in runner skill: its catalog line and its Markdown body, and the
-/// call's screen rules for the runner and the voice.
-pub(crate) struct ScreenSkill {
-    pub(crate) name: &'static str,
-    pub(crate) description: String,
-    pub(crate) body: String,
-    pub(crate) runner: String,
-    pub(crate) voice: String,
-}
+pub(crate) use echo_bridge_host::runner_skills::ScreenSkill;
 
 /// The runner's standing rule while it has the screen tools. What the screen
 /// shows outlives the call, so stop-like words go to `screen_control` first;

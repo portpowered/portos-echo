@@ -2,6 +2,7 @@
 pub mod bridge_clock;
 pub(crate) mod bridge_muse_work;
 pub(crate) mod bridge_screen;
+pub mod operator;
 // The reply pacing's tests with the call's reply audio, which sits above it.
 #[cfg(test)]
 #[path = "bridge_runtime/bridge_pacing/playout_tests.rs"]
