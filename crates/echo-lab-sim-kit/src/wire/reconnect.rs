@@ -26,6 +26,8 @@ pub(super) async fn serve(
 }
 
 impl Relay {
+    /// # Errors
+    /// Returns the failure as text, such as `wire: reconnect not configured`; `wire: reconnect observer stopped`.
     pub fn reconnect(&mut self) -> Result<(), String> {
         self.restart
             .take()
@@ -34,6 +36,8 @@ impl Relay {
             .map_err(|()| "wire: reconnect observer stopped".into())
     }
 
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub fn reconnected(&self) -> Result<bool, String> {
         let timing = self.timing();
         if let Some(error) = timing.failure {

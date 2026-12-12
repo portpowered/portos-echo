@@ -15,12 +15,16 @@ pub struct Trace {
 impl Trace {
     // Elapsed times and run IDs belong to one collected production process.
     // Keep its validated records and total byte budget for final oracles.
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub fn restarted(&mut self) -> Result<(), String> {
         self.finish()?;
         self.timestamps.clear();
         Ok(())
     }
 
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub fn append(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.finish_invalid()?;
         let result = self.append_valid(bytes);
@@ -80,6 +84,8 @@ impl Trace {
         Ok(())
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `trace: incomplete final JSON line`.
     pub fn finish(&self) -> Result<(), String> {
         self.finish_invalid()?;
         if !self.pending.is_empty() {
@@ -95,6 +101,7 @@ impl Trace {
         Ok(())
     }
 
+    #[must_use]
     pub fn partial(&self) -> bool {
         !self.pending.is_empty()
     }

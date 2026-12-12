@@ -345,7 +345,7 @@ fn transcripts_are_correlated_and_do_not_enter_error_text() {
     ];
     let text = observers::transcript(&values, Some("one")).unwrap();
     assert_eq!(
-        super::super::run_oracles::speech(text.as_bytes(), &["test".into(), "[a.*]".into()]),
+        echo_lab_core::run_oracles::speech(text.as_bytes(), &["test".into(), "[a.*]".into()]),
         Ok(())
     );
     assert_eq!(
@@ -353,7 +353,7 @@ fn transcripts_are_correlated_and_do_not_enter_error_text() {
         Err("speech expectation: missing transcript for current run".into())
     );
     assert_eq!(
-        super::super::run_oracles::speech(text.as_bytes(), &["absent".into()]),
+        echo_lab_core::run_oracles::speech(text.as_bytes(), &["absent".into()]),
         Err("speech expectation: recorded reply did not match".into())
     );
 }

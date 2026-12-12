@@ -163,7 +163,7 @@ fn run_budget_adds_one_allowance_per_declared_restart_cycle() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/scenarios")
             .join(name);
-        crate::lab_validate::load(path.to_str().unwrap()).unwrap()
+        echo_lab_core::lab_validate::load(path.to_str().unwrap()).unwrap()
     };
     // M1 declares 10 bridge and 10 hassmic-host restart cycles, of which sim runs 3 each; M3 none.
     let m1 = scenario("m1-hassmic-bridge.yaml");

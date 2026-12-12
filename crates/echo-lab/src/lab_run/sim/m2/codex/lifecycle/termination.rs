@@ -34,7 +34,7 @@ async fn kill_schedule(collect_first: bool) {
     owner.provider.quiesce().await.unwrap();
     owner.wake.send(()).await.unwrap();
     assert_eq!(owner.screen.next().await.unwrap()["state"]["state"], "listening");
-    owner.provider.next_capture().await;
+    owner.provider.next_capture().await.unwrap();
     at_phase(&mut observed, Phase::ReplyStopped).await;
     kill(&mut owner).await;
     resume.send(()).await.unwrap();
@@ -84,7 +84,7 @@ async fn finish(
         "sidebands":1, "external":0, "refreshes":0})
     );
     remove_root(root);
-    super::super::provider::driver::report(format_args!(
+    super::report(format_args!(
         "kill schedule collect_first={collect_first}: completed=1 played=1 kill=1 late_success=0 reply_PCM=0 refusal=1 idle_end={idle_ends} collection=1 released=1; {provider}"
     ));
 }

@@ -3,7 +3,8 @@
 //! 200 ms / 9600-byte bridge reply. Never derived from microphone capture.
 use echo_live::AudioFrame;
 
-pub(in crate::lab_run::sim) fn packet(sequence: u16) -> Option<AudioFrame> {
+#[must_use]
+pub fn packet(sequence: u16) -> Option<AudioFrame> {
     PACKETS.get(usize::from(sequence)).map(|payload| AudioFrame {
         sequence,
         timestamp: u32::from(sequence) * 960,

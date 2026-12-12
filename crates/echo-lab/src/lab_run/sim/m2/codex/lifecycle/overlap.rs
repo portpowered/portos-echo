@@ -8,7 +8,7 @@ pub(super) fn report(trace: &Trace, origin: &str, observed: &Value) {
         .filter(|r| r["event"] == "bridge.run_completed")
         .count();
     let played = trace.records.iter().filter(|r| r["event"] == "reply.played").count();
-    super::super::provider::driver::report(format_args!(
+    super::report(format_args!(
         "M2 owner {origin}/rtc_local: {observed}; completed={completed} played={played}; capture-only PCM=0; bridge/provider/satellite/listener/home collected=1"
     ));
 }
@@ -17,7 +17,7 @@ impl Owner {
     async fn hold_second(&mut self) {
         self.wake.send(()).await.unwrap();
         assert_eq!(self.screen.next().await.unwrap()["state"]["state"], "listening");
-        self.provider.maintained().await;
+        self.provider.maintained().await.unwrap();
         self.receipts(1);
         assert!(!self.bridge.exited().unwrap());
     }
@@ -54,16 +54,16 @@ async fn codex_lifecycle_active_survivor_services_own_peer_through_other_collect
             tokio::join!(first.run(1), second.run(1));
             second.hold_second().await;
             first.close(1).await;
-            second.provider.maintained().await;
+            second.provider.maintained().await.unwrap();
             second.receipts(1);
             assert!(!second.bridge.exited().unwrap());
-            second.provider.next_capture().await;
+            second.provider.next_capture().await.unwrap();
             let completed = second.bridge.expect("bridge.run_completed").await.unwrap();
             assert_eq!(completed["run_id"], "run-2");
             assert_eq!(second.screen.next().await.unwrap()["state"]["state"], "ready");
             second.receipts(2);
             second.close(2).await;
-            super::super::provider::driver::report(format_args!(
+            super::report(format_args!(
                 "F-2: B2 active -> A collected -> B maintenance -> B2 released/completed; retained calls=1 each"
             ));
         }),
@@ -98,6 +98,6 @@ async fn codex_lifecycle_premature_socket_eof_retains_first_run_and_keeps_the_br
         remove_root(second.root);
         first.receipts(1);
         first.close(1).await;
-        super::super::provider::driver::report(format_args!("F-4: real Wyoming EOF; bridge.recovering, no bridge.error; clean stop exit=0; B completed/played=1; B2 success=0; each owner collected once"));
+        super::report(format_args!("F-4: real Wyoming EOF; bridge.recovering, no bridge.error; clean stop exit=0; B completed/played=1; B2 success=0; each owner collected once"));
     })).await.unwrap();
 }

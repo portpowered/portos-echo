@@ -1,7 +1,7 @@
 //! One local provider process and one single-owner Opus remote per M2 case.
-pub(super) mod driver;
+mod driver;
 mod stream;
-use crate::lab_run::sim::process::Process;
+use crate::process::Process;
 use echo_live::LivePeer;
 use serde_json::{Value, json};
 use tokio::{
@@ -10,57 +10,73 @@ use tokio::{
     time::Instant,
 };
 
-pub(super) enum Control {
+enum Control {
     Transcripts,
     Reply,
     Tail,
     Quiesce(oneshot::Sender<()>),
     Close,
-    #[cfg(test)]
     NextCapture,
-    #[cfg(test)]
     Maintenance(oneshot::Sender<()>),
 }
-pub(in crate::lab_run::sim) struct Provider {
+pub struct Provider {
     pub origin: String,
     commands: mpsc::Sender<Control>,
     ticks: mpsc::Receiver<()>,
     task: Option<JoinHandle<Result<Value, String>>>,
 }
 impl Provider {
-    #[cfg(test)]
-    pub(super) async fn start_tls(python: &str, root: &std::path::Path) -> Result<Self, String> {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
+    pub async fn start_tls(python: &str, root: &std::path::Path) -> Result<Self, String> {
         let mut command = provider_command(python);
         command.env("ECHO_LAB_M2_PROVIDER_TLS", root);
         Self::start_command(command, false, false, false).await
     }
 
-    #[cfg(test)]
-    pub(super) async fn start_retained(python: &str) -> Result<Self, String> {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
+    pub async fn start_retained(python: &str) -> Result<Self, String> {
         Self::start_mode(python, true, None, false, true, None).await
     }
-    #[cfg(test)]
-    pub(super) async fn maintained(&self) {
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider control closed`; `m2: provider maintenance not observed`.
+    pub async fn maintained(&self) -> Result<(), String> {
         let (send, receive) = oneshot::channel();
-        self.commands.send(Control::Maintenance(send)).await.unwrap();
-        receive.await.unwrap();
+        self.commands
+            .send(Control::Maintenance(send))
+            .await
+            .map_err(|_| "m2: provider control closed")?;
+        receive
+            .await
+            .map_err(|_| "m2: provider maintenance not observed".into())
     }
-    #[cfg(test)]
-    pub(super) async fn next_capture(&self) {
-        self.commands.send(Control::NextCapture).await.unwrap();
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider control closed`.
+    pub async fn next_capture(&self) -> Result<(), String> {
+        self.commands
+            .send(Control::NextCapture)
+            .await
+            .map_err(|_| "m2: provider control closed".into())
     }
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub async fn start(python: &str) -> Result<Self, String> {
         Self::start_mode(python, false, None, false, false, None).await
     }
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub async fn start_m1(python: &str, wifi: Option<&std::path::Path>) -> Result<Self, String> {
         Self::start_mode(python, true, None, false, false, wifi).await
     }
-    #[cfg(test)]
-    pub(super) async fn start_fault(python: &str, fault: &str) -> Result<Self, String> {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
+    pub async fn start_fault(python: &str, fault: &str) -> Result<Self, String> {
         Self::start_mode(python, false, Some(fault), false, false, None).await
     }
-    #[cfg(test)]
-    pub(super) async fn start_quiet_edges(python: &str) -> Result<Self, String> {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
+    pub async fn start_quiet_edges(python: &str) -> Result<Self, String> {
         Self::start_mode(python, false, None, true, false, None).await
     }
     async fn start_mode(
@@ -101,27 +117,37 @@ impl Provider {
             task: Some(task),
         })
     }
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider media driver ended`.
     pub async fn tick(&mut self) -> Result<(), String> {
         self.ticks.recv().await.ok_or("m2: provider media driver ended".into())
     }
+    /// # Errors
+    /// Returns the failure as text, such as `m2: reply gate closed`.
     pub async fn reply(&self) -> Result<(), String> {
         self.commands
             .send(Control::Reply)
             .await
             .map_err(|_| "m2: reply gate closed".into())
     }
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider control closed`.
     pub async fn tail(&self) -> Result<(), String> {
         self.commands
             .send(Control::Tail)
             .await
             .map_err(|_| "m2: provider control closed".into())
     }
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider control closed`.
     pub async fn transcripts(&self) -> Result<(), String> {
         self.commands
             .send(Control::Transcripts)
             .await
             .map_err(|_| "m2: provider control closed".into())
     }
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider control closed`; `m2: provider media did not quiesce`.
     pub async fn quiesce(&self) -> Result<(), String> {
         let (send, receive) = oneshot::channel();
         self.commands
@@ -130,6 +156,8 @@ impl Provider {
             .map_err(|_| "m2: provider control closed")?;
         receive.await.map_err(|_| "m2: provider media did not quiesce".into())
     }
+    /// # Errors
+    /// Returns the failure as text, such as `m2: provider task missing`; `m2: provider task failed`.
     pub async fn close(mut self) -> Result<Value, String> {
         let _ = self.commands.send(Control::Close).await;
         self.task
@@ -144,7 +172,7 @@ fn provider_command(python: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(python);
     command
         .arg("-u")
-        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/m2/codex/provider.py"))
+        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/codex/provider.py"))
         .env_remove("ECHO_LAB_WIFI_FIXTURE")
         .env_remove("ECHO_LAB_M2_PROVIDER_TLS");
     command
@@ -261,7 +289,6 @@ async fn progress(
                     return Ok(Progress::Quiesced);
                 }
                 Some(Control::Close) | None => return Ok(Progress::Closed),
-                #[cfg(test)]
                 Some(Control::NextCapture | Control::Maintenance(_)) => return Err("m2: capture-only control".into()),
             },
         }
@@ -371,7 +398,8 @@ async fn step(
     Ok(received)
 }
 
-pub(super) fn valid(snapshot: &Value) -> bool {
+#[must_use]
+pub fn valid(snapshot: &Value) -> bool {
     snapshot
         == &json!({"event":"provider.snapshot", "calls":[{
         "path":"/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",

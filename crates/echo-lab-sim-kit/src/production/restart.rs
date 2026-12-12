@@ -8,6 +8,7 @@ use std::path::Path;
 pub const SIM_CYCLES: u64 = 3;
 
 /// The cycles the sim driver runs for a step that declares `declared`.
+#[must_use]
 pub fn sim_cycles(declared: u64) -> u64 {
     declared.min(SIM_CYCLES)
 }
@@ -20,6 +21,8 @@ async fn identity(world: &mut World) -> Result<u64, String> {
         .ok_or("restart: missing host identity".into())
 }
 
+/// # Errors
+/// Returns the failure as text, such as `restart: missing bridge identity`; `restart: missing host endpoint`.
 pub async fn restart(world: &mut World, process: &str, bridge: &Path, root: &Path) -> Result<Value, String> {
     let host_before = identity(world).await?;
     let bridge_before = world
@@ -79,6 +82,9 @@ async fn restart_host(world: &mut World, previous: u64, bridge: u32) -> Result<(
 }
 
 /// Same ordered complete-wake oracle as W1, within the current bridge generation.
+///
+/// # Errors
+/// Returns the failure of the step it delegates to.
 pub fn wake(world: &World) -> Result<(), String> {
     let selectors = super::super::selectors::parse(&[
         json!("wyoming.run_started"),
@@ -88,6 +94,8 @@ pub fn wake(world: &World) -> Result<(), String> {
     super::super::selectors::check(&world.trace.records, &selectors, world.run.as_deref())
 }
 
+/// # Errors
+/// Returns the failure of the step it delegates to.
 pub async fn group(
     world: &mut World,
     process: &str,

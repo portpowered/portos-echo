@@ -109,6 +109,12 @@ How each upward reference is broken:
 | `production::restart` → sim: `say` | Move with the step parsing: `sim/mod.rs` goes to the kit whole, its tests with it |
 | `run_oracles` tests → sim: `parse` | Test-only: the test that parses MCP actions through the sim's parser moves with the parser (step 3: into `sim/mod.rs`) |
 | `sim::process` → core: `run_command::ReapChild` implemented for Tokio's `Child` | Orphan rule (step 3): neither type is `echo-lab`'s, so `process.rs` wraps Tokio's child in a local `Reaped` type that implements the trait |
+| codex fixture → M2: `config::{configure, disable_earcon, child_count, add_retired_keys}` | Split (step 4): only `Root` and `embedded_environment` are shared, so they go to the kit's `codex::config`; the M2 bridge configuration stays in M2's `config.rs`, which names them from the kit |
+| playout collection → M2: `oracle::collect_observations` | Move (step 4): it is the playout collection's receipt parser, so it goes to the kit's `codex` with it, its test too |
+| wire tests → M4: `world::fixture` | Move (step 4): the finite utterance is what the relay's waveform observer matches, so it goes to the kit's `wire`; `m4::world` re-exports it |
+| mute test → `lab_run`: `completed` | Move (step 4): it reads only the report, so it goes to core's `run_report` |
+| M2, M3, M4, M7, M5 tests → kit: `#[cfg(test)]` hooks (`Process::observe_collection`, the provider's TLS, retained, fault and quiet-edge starts and its maintenance and next-capture controls, `Relay::wait_for_pcm`) | Plain items (step 4): a `#[cfg(test)]` item is absent from a dependent's test build, and a feature is barred above. They act only when called, so a run is unchanged. The provider's controls return an error instead of unwrapping. The provider's test print helper becomes a private test function in both the kit's driver tests and M2's lifecycle tests |
+| kit tests → `echo-lab` test support: `tests/sim_support/owners.rs` | Path (step 4): the kit's `process` includes the same file, which now includes `host_owner.rs` relatively; that names `crates/echo-lab`'s Python owner, so it resolves from either crate. `echo-lab`'s `sim::process` re-exports the kit's and adds the owners for its own tests |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -129,7 +135,12 @@ One open pull request at a time, each rebased onto main before it merges:
    from 43,799 to 40,875 `src` lines, and `echo-lab-core` has 3,127. The old paths stay as `use` and
    `pub use` of core's items in `lab_run`, `onboard` and `main`. `lab_gate` still reads
    `crates/echo-lab/data/probed-builds.txt`, and the schema test still reads `crates/echo-lab/tests/lab_m4.yaml`.
-4. `echo-lab-sim-kit`, with the Codex fixture, wire relay and `say` fixes.
+4. `echo-lab-sim-kit` (done), with the Codex fixture, wire relay and `say` rows and the rows marked step 4:
+   `echo-lab` goes from 40,875 to 33,937 `src` lines, `echo-lab-sim-kit` has 7,181 and `echo-lab-core` grows
+   to 3,143. `sim` re-exports the kit's items at their old paths, as do `m2::codex` and `m4`. The sim's Python
+   host and its tests stay in `crates/echo-lab`, since `echo-bridge`'s scripts and tests name them there; the
+   kit reaches them by path, and `provider.py` moves with the provider. `make test-sim-host` also runs the
+   kit's ignored T3 test.
 5. `echo-lab-device`.
 6. `echo-lab-call`. `echo-lab` is then about 16k lines, and its ratchet entry goes.
 7. `echo-lab-agent`.
@@ -142,9 +153,12 @@ One open pull request at a time, each rebased onto main before it merges:
   target.
 - `cargo test -p echo-lab-core --lib` runs the vocabulary, options, report, child control and schema tests,
   which ran in `echo-lab`'s bin target.
+- `cargo test -p echo-lab-sim-kit --lib` runs the step parsing, process, selector, production, Codex fixture and
+  wire relay tests, which ran in `echo-lab`'s bin target.
 
 ## Packages covered
 
 - `echo-lab`
 - `echo-lab-core`
 - `echo-lab-mcp`
+- `echo-lab-sim-kit`

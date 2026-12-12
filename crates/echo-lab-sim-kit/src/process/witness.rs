@@ -19,7 +19,9 @@ const MISSING: &str = "proof.availability: expected one result per bridge genera
 const INVALID: &str = "proof.availability: expected one valid result per bridge generation, actual invalid";
 
 impl super::Process {
-    pub(in crate::lab_run::sim) fn start_bridge(command: &mut Command, observed: bool) -> Result<Self, String> {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
+    pub fn start_bridge(command: &mut Command, observed: bool) -> Result<Self, String> {
         attach(command)?;
         if observed {
             Self::start_observed(command)
@@ -28,10 +30,9 @@ impl super::Process {
         }
     }
 
-    pub(in crate::lab_run::sim) fn start_bridge_with_log(
-        command: &mut Command,
-        log: std::fs::File,
-    ) -> Result<Self, String> {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
+    pub fn start_bridge_with_log(command: &mut Command, log: std::fs::File) -> Result<Self, String> {
         attach(command)?;
         Self::launch(command, log.into())
     }
@@ -44,7 +45,9 @@ struct Checks {
     trace_tick: bool,
 }
 
-pub(in crate::lab_run) fn execute(
+/// # Errors
+/// Returns the failure of the step it delegates to.
+pub fn execute(
     id: &str,
     root: &Path,
     output: &mut impl Write,
@@ -68,7 +71,9 @@ pub(in crate::lab_run) fn execute(
     })
 }
 
-pub(in crate::lab_run::sim) fn attach(command: &mut Command) -> Result<(), String> {
+/// # Errors
+/// Returns the failure of the step it delegates to.
+pub fn attach(command: &mut Command) -> Result<(), String> {
     command
         .env_remove(DIRECTORY_ENV)
         .env_remove(SEED_ENV)

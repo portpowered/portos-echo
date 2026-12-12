@@ -1,6 +1,8 @@
 use echo_screen_contract::UiState;
 use serde_json::Value;
 
+/// # Errors
+/// Returns the failure as text, such as `observation: size overflow`.
 pub fn bytes(path: &std::path::Path, limit: u64, category: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|_| format!("{category}: missing observation file"))?;
@@ -14,6 +16,8 @@ pub fn bytes(path: &std::path::Path, limit: u64, category: &str) -> Result<Vec<u
     Ok(bytes)
 }
 
+/// # Errors
+/// Returns the failure as text, such as `screen expectation: missing or malformed latest UiState`; `screen expectation: cannot encode UiState`.
 pub fn screen(bytes: &[u8], expected: &Value) -> Result<(), String> {
     let typed: UiState =
         serde_json::from_slice(bytes).map_err(|_| "screen expectation: missing or malformed latest UiState")?;
@@ -28,6 +32,8 @@ pub fn screen(bytes: &[u8], expected: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// # Errors
+/// Returns the failure as text, such as `speech expectation: missing transcript for current run`.
 pub fn transcript<'a>(records: &'a [Value], run: Option<&str>) -> Result<&'a str, String> {
     records
         .iter()
@@ -37,6 +43,8 @@ pub fn transcript<'a>(records: &'a [Value], run: Option<&str>) -> Result<&'a str
         .ok_or_else(|| "speech expectation: missing transcript for current run".into())
 }
 
+/// # Errors
+/// Returns the failure as text, such as `budget: unsupported metric`; `budget: invalid ceiling`.
 pub fn budget(records: &[Value], name: &str, ceiling: f64, run: Option<&str>) -> Result<(), String> {
     if name != "first_audio_after_endpoint_ms_p95" {
         return Err("budget: unsupported metric".into());

@@ -1,0 +1,21 @@
+[package]
+name = "echo-lab-sim-kit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"
+serde_norway = "0.9.42"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time", "test-util", "fs"] }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+# The run vocabulary, options, report, child control and scenario schema (ADR 0057, layer 1).
+echo-lab-core = { version = "0.1.0", path = "../echo-lab-core" }
+echo-live = { version = "0.1.0", path = "../echo-live", features = ["fake"] }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
