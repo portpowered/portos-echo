@@ -1,4 +1,4 @@
-use super::voice::{View, Voice};
+use super::{View, Voice};
 use echo_contracts::endpoint::{AdjustVolume, SetOutputMute, SetVolume, SpeakerReport};
 use echo_link::{EchoLink, SpeakerRequest, SpeakerState};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use tokio::{
 };
 
 #[derive(Clone, Default)]
-pub(super) struct Control(watch::Sender<Option<mpsc::Sender<Request>>>);
+pub(crate) struct Control(watch::Sender<Option<mpsc::Sender<Request>>>);
 
 enum Change {
     Absolute(SpeakerRequest),
@@ -28,11 +28,11 @@ const BUSY: &str = "busy";
 const SEND_WINDOW: Duration = Duration::from_secs(1);
 /// How long, from receipt, a sent command waits for the device to report the
 /// resulting speaker state. Port OS waits 60 s for the ack.
-pub(super) const SETTLE_WINDOW: Duration = Duration::from_secs(3);
+pub(crate) const SETTLE_WINDOW: Duration = Duration::from_secs(3);
 
 /// What became of one speaker command. Every command is acknowledged by one
 /// report carrying its `requestId`.
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     /// The device reported this speaker state after the command was sent.
     Applied(SpeakerReport),
     Invalid,
@@ -48,7 +48,7 @@ pub(super) enum Outcome {
 impl Outcome {
     /// The ack's refusal code, or `None` when the ack carries `speaker`.
     /// `NOT_SUPPORTED` means this device cannot do it; `NOT_READY` is transient.
-    pub(super) fn refusal(&self) -> Option<&'static str> {
+    pub(crate) fn refusal(&self) -> Option<&'static str> {
         match self {
             Self::Applied(_) => None,
             Self::Invalid => Some("INVALID_REQUEST"),
@@ -76,7 +76,7 @@ impl Drop for Attachment<'_> {
 }
 
 impl Control {
-    pub(super) async fn scope<T>(
+    pub(crate) async fn scope<T>(
         &self,
         client: &impl EchoLink,
         view: &watch::Sender<View>,
@@ -156,7 +156,7 @@ async fn send_requests(client: &impl EchoLink, view: &watch::Sender<View>, mut r
 
 /// Apply one speaker command, then wait within the settle window for the
 /// speaker state the device reports back.
-pub(super) async fn command(name: &str, body: Value, received: Instant) -> Outcome {
+pub(crate) async fn command(name: &str, body: Value, received: Instant) -> Outcome {
     let Some(change) = change(name, body) else {
         return Outcome::Invalid;
     };

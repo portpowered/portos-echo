@@ -1,5 +1,5 @@
 use super::*;
-use crate::{bridge_endpoint::voice::Voice, bridge_voice::ServeNotice};
+use crate::{bridge_voice::ServeNotice, bridge_wake::admission::Voice};
 use echo_contracts::endpoint::{AssistantState, Reply, StartSessionReply};
 use serde_json::json;
 use tokio::{sync::watch, time::Duration};

@@ -1,7 +1,7 @@
 use super::*;
-use crate::bridge_endpoint::{
-    camera_stream::{FrameBus, FrameRequest},
+use crate::bridge_camera::{
     presence_fixture::{FakeCamera, Input},
+    stream::{FrameBus, FrameRequest},
 };
 
 const PERIOD: Duration = Duration::from_millis(500);

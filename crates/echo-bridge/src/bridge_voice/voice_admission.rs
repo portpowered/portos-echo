@@ -1,6 +1,6 @@
 //! Idle supervision and first-wake admission on the authenticated IO borrower.
 use super::{
-    Notice, SessionNotice, SessionOptions,
+    Notice, ServeNotice, SessionNotice, SessionOptions,
     remote_admission::{self, Admission},
     voice_kill::Gate,
 };
@@ -31,22 +31,6 @@ pub struct ServeOptions<'a> {
     pub tools: Vec<DynamicTool>,
     pub session: SessionOptions,
     pub connect_timeout: Duration,
-}
-
-/// Ready means authenticated device readiness, never media connectivity.
-pub enum ServeNotice {
-    Ready,
-    Kill(bool),
-    Listening,
-    Probe,
-    /// An idle probe returned a failure before the borrower left its wait.
-    ProbeFailed,
-    /// The run ended without a reply; the device was told and service continues.
-    Unanswered {
-        reason: &'static str,
-    },
-    Device(LinkEvent<()>),
-    Session(SessionNotice),
 }
 
 /// Serve successive conversations inside `with_device`'s authenticated callback.
@@ -259,7 +243,7 @@ where
         peer,
         cancelled,
         observe,
-        (tools, super::voice_config::wake_time, trace),
+        (tools, crate::bridge_time::wake_time, trace),
     ));
     let result = match admission.remote {
         Some(run) => run.with_loop_listen(listen).scope(work).await,

@@ -1,5 +1,5 @@
 use super::{PERIOD, Samples, difference, gray};
-use crate::bridge_endpoint::presence_fixture::{Input, decode};
+use crate::bridge_camera::presence_fixture::{Input, decode};
 use echo_svc_cron::presence::PresenceState;
 use std::time::Duration;
 use tokio::time::Instant;

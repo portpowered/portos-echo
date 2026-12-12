@@ -3,20 +3,13 @@
 //! before its result is released, so a failed receipt never reports success.
 use super::{Error, Notice, session_controller::Controller};
 use crate::bridge_codex::{SessionCommand, SessionRequest};
+use crate::bridge_wake::admission::Receipt;
 use echo_agent_api::ToolResult;
 use echo_core_api::{SessionToolAction, SessionToolDecision, SessionToolRefusal};
 use serde_json::json;
 
 pub(super) const EXTEND: &str = "extend_session";
 pub(super) const END: &str = "end_session";
-
-/// Payload-free projection of one settled session tool invocation.
-pub struct Receipt {
-    pub tool: &'static str,
-    pub outcome: &'static str,
-    pub deadline_ms: Option<u64>,
-    pub capped: Option<bool>,
-}
 
 /// Answer one admitted request for the active run.
 /// # Errors

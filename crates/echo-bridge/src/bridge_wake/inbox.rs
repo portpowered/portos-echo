@@ -1,8 +1,7 @@
 use super::{PendingWake, Settlement, Wake, WakeMode, WakeOrigin, live::Receipt};
 use crate::{
-    bridge_endpoint::remote_start::WakeStart,
-    bridge_endpoint::voice::{RemoteEnd, SCREEN_START_WINDOW, Voice},
     bridge_trace::Trace,
+    bridge_wake::admission::{RemoteEnd, SCREEN_START_WINDOW, Voice, remote_start::WakeStart},
 };
 use echo_contracts::endpoint::{Delivery, Reply, StartSession, WhenActive};
 use serde_json::json;
@@ -136,7 +135,7 @@ impl WakeInbox {
             (None, None),
         )
         .await
-        .unwrap_or_else(crate::bridge_endpoint::voice::unavailable)
+        .unwrap_or_else(crate::bridge_wake::admission::unavailable)
     }
 
     async fn submit(

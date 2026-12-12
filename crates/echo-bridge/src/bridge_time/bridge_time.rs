@@ -107,3 +107,25 @@ pub(crate) async fn start(servers: Vec<String>, interval: Duration, trace: Optio
         }
     })))
 }
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_WAKE_TIME: std::cell::Cell<std::time::SystemTime>;
+}
+
+/// The time a wake tells the model; a test pins it with `TEST_WAKE_TIME`.
+pub(crate) fn wake_time() -> std::time::SystemTime {
+    #[cfg(test)]
+    if let Ok(now) = TEST_WAKE_TIME.try_with(std::cell::Cell::get) {
+        return now;
+    }
+    now()
+}
+
+/// The quiet time snapshot a wake appends for the model (core's `utc::time_context`).
+pub(crate) fn wake_time_context(zone: Option<&str>) -> Result<String, crate::Error> {
+    let context = echo_bridge_core::utc::time_context("Wake-time", wake_time(), zone)?;
+    Ok(format!(
+        "{context}\nUse this newer time snapshot for time answers. This is quiet context. Do not read it aloud or reply to it."
+    ))
+}

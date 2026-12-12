@@ -31,7 +31,7 @@ fn assert_no_reply(stats: &[crate::bridge_voice::Stats], observer: &Observer) {
 
 #[tokio::test(start_paused = true)]
 async fn voice_retained_wake_time_refresh_reuses_call_and_discards_old_pcm() {
-    use crate::bridge_voice::TEST_WAKE_TIME;
+    use crate::bridge_time::TEST_WAKE_TIME;
     TEST_WAKE_TIME.scope(std::cell::Cell::new(t0()), refreshed_wake()).await;
 }
 
@@ -73,7 +73,7 @@ async fn settle_reused_wakes(
     settle_wake_reply(work.as_mut(), observer).await;
     assert_eq!(completed.lock().unwrap().len(), 1);
     tokio::time::advance(Duration::from_secs(4)).await;
-    crate::bridge_voice::TEST_WAKE_TIME.with(|clock| clock.set(t0() + Duration::from_secs(420)));
+    crate::bridge_time::TEST_WAKE_TIME.with(|clock| clock.set(t0() + Duration::from_secs(420)));
     audio.send([123; 320]).await.unwrap(); // belongs to the prior, idle reply
     wake(observer);
     settle_wake_reply(work.as_mut(), observer).await;
@@ -128,7 +128,7 @@ where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    use crate::bridge_voice::{TEST_WAKE_TIME, call_instructions};
+    use crate::{bridge_time::TEST_WAKE_TIME, bridge_voice::call_instructions};
     let zone = Some(ZONE);
     let now = TEST_WAKE_TIME.with(std::cell::Cell::get);
     let base = call_instructions("Client audio bridge", now, zone).unwrap();
@@ -176,7 +176,7 @@ async fn voice_retained_wake_time_refresh_failure_keeps_capture_blocked_and_stop
         Failure::Deadline,
         Failure::Cancelled,
     ] {
-        crate::bridge_voice::TEST_WAKE_TIME
+        crate::bridge_time::TEST_WAKE_TIME
             .scope(std::cell::Cell::new(t0()), failed(failure))
             .await;
     }

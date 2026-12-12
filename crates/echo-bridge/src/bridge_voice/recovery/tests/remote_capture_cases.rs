@@ -172,7 +172,7 @@ fn mic_start(voice: &Voice, lease: watch::Receiver<()>) -> impl Future<Output = 
         },
         Instant::now(),
         lease,
-        (Some(crate::bridge_endpoint::voice::SCREEN_START_WINDOW), None),
+        (Some(crate::bridge_wake::admission::SCREEN_START_WINDOW), None),
     )
 }
 

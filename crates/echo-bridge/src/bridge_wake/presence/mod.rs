@@ -1,9 +1,9 @@
 use super::{Schedule, Timers};
-use crate::bridge_endpoint::{
+use crate::bridge_camera::{
     OwnCamera,
-    camera_stream::{FrameBus, FrameRequest, FrameSub, StreamEnd},
-    voice::Voice,
+    stream::{FrameBus, FrameRequest, FrameSub, StreamEnd},
 };
+use crate::bridge_wake::admission::Voice;
 use echo_svc_cron::presence::{Facts, Presence, PresenceState};
 use jiff::Timestamp;
 use serde_json::json;

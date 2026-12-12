@@ -24,10 +24,10 @@ pub(crate) fn bind(timers: &Timers) -> Option<ReminderOwner> {
         .ok()
 }
 
-pub(super) fn current() -> Option<Timers> {
+pub(crate) fn current() -> Option<Timers> {
     CURRENT.try_with(|slot| slot.borrow().clone()).ok().flatten()
 }
 
-pub(in crate::bridge_endpoint) async fn scope<T>(work: impl Future<Output = T>) -> T {
+pub(crate) async fn scope<T>(work: impl Future<Output = T>) -> T {
     CURRENT.scope(watch::Sender::new(None), work).await
 }

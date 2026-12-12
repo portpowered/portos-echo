@@ -61,7 +61,7 @@ pub(crate) struct OwnCamera {
 }
 
 impl OwnCamera {
-    pub(in crate::bridge_endpoint) fn new(camera: Camera, endpoint: watch::Receiver<Option<String>>) -> Self {
+    pub(crate) fn new(camera: Camera, endpoint: watch::Receiver<Option<String>>) -> Self {
         Self {
             camera,
             endpoint,
@@ -224,7 +224,7 @@ impl OwnCamera {
         let time = u64::try_from(sampled_at_ms)
             .ok()
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
-            .and_then(|at| Some((at, crate::bridge_voice::endpoint_timestamp(at).ok()?)));
+            .and_then(|at| Some((at, echo_bridge_core::utc::endpoint_timestamp(at).ok()?)));
         let Some((at, time_of_sample)) = time else {
             return refused("CAMERA_ERROR");
         };
@@ -238,7 +238,7 @@ impl OwnCamera {
             let Ok(Some((snapshot, saved))) = result else {
                 return refused("CAMERA_ERROR");
             };
-            super::super::note(trace, "media.saved", json!({"kind":"photo"}));
+            super::note(trace, "media.saved", json!({"kind":"photo"}));
             (snapshot, Some(saved))
         } else {
             (snapshot, None)

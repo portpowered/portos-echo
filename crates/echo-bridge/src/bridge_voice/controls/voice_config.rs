@@ -1,8 +1,7 @@
 //! Offline configuration admission, then explicitly nominated credential loading.
 use super::{HostOptions, RunnerSkills, RuntimeOptions, ServeOptions, SessionOptions};
 use crate::{Error, bridge_codex, bridge_time::Watch, bridge_trace::Trace};
-pub(crate) use echo_bridge_core::utc::endpoint_timestamp;
-use echo_bridge_core::utc::{calendar, utc_parts};
+use echo_bridge_core::utc::time_context;
 use echo_codex::DynamicTool;
 use echo_config::{BridgeConfig, EffectiveConfig, LiveMode};
 use echo_contracts::secret::Secret;
@@ -378,50 +377,6 @@ pub(super) fn session_guidance((runner, voice): (String, String), advertised: bo
 /// Append a call-local snapshot. Std has no portable local-zone discovery.
 pub(crate) fn call_instructions(prefix: &str, now: std::time::SystemTime, zone: Option<&str>) -> Result<String, Error> {
     Ok(format!("{prefix}\n{}", time_context("Call-start", now, zone)?))
-}
-
-#[cfg(test)]
-tokio::task_local! {
-    pub(crate) static TEST_WAKE_TIME: std::cell::Cell<std::time::SystemTime>;
-}
-
-pub(super) fn wake_time() -> std::time::SystemTime {
-    #[cfg(test)]
-    if let Ok(now) = TEST_WAKE_TIME.try_with(std::cell::Cell::get) {
-        return now;
-    }
-    crate::bridge_time::now()
-}
-
-pub(crate) fn wake_time_context(zone: Option<&str>) -> Result<String, Error> {
-    let context = time_context("Wake-time", wake_time(), zone)?;
-    Ok(format!(
-        "{context}\nUse this newer time snapshot for time answers. This is quiet context. Do not read it aloud or reply to it."
-    ))
-}
-
-fn time_context(label: &str, now: std::time::SystemTime, zone: Option<&str>) -> Result<String, Error> {
-    let (days, time) = utc_parts(now)?;
-    let (year, month, day) = calendar(days);
-    let weekday = match (days + 4).rem_euclid(7) {
-        0 => "Sunday",
-        1 => "Monday",
-        2 => "Tuesday",
-        3 => "Wednesday",
-        4 => "Thursday",
-        5 => "Friday",
-        _ => "Saturday",
-    };
-    let zone = zone.map_or_else(
-        || "local offset unavailable".into(),
-        |zone| format!("operator time zone: {zone}; answer time questions in {zone}"),
-    );
-    Ok(format!(
-        "[{label} context: {year:04}-{month:02}-{day:02} {weekday} {:02}:{:02}:{:02} UTC+00:00; {zone}]",
-        time / 3600,
-        time / 60 % 60,
-        time % 60
-    ))
 }
 
 #[cfg(test)]

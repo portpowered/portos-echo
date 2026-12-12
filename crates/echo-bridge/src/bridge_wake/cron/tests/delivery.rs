@@ -2,7 +2,7 @@ use super::{
     tests::{entries, fixture, fixture_at, runner},
     *,
 };
-use crate::{bridge_endpoint::voice::unavailable, bridge_voice::ServeNotice};
+use crate::{bridge_voice::ServeNotice, bridge_wake::admission::unavailable};
 use echo_contracts::endpoint::{AssistantState, Reply, StartSession, StartSessionReply, WhenActive};
 use futures_util::FutureExt;
 use serde_json::{Value, json};

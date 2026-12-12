@@ -235,7 +235,7 @@ fn read_route(answer: &Value, mode: &str, now: SystemTime) -> Result<Value, Refu
         .and_then(|leg| lat_lng(leg.pointer("/endLocation/latLng")));
     let arrive = now
         .checked_add(Duration::from_secs(seconds))
-        .and_then(|arrive| crate::bridge_voice::endpoint_timestamp(arrive).ok())
+        .and_then(|arrive| echo_bridge_core::utc::endpoint_timestamp(arrive).ok())
         .ok_or_else(unreadable)?;
     let markers: Vec<Value> = [("Start", start), ("End", end)]
         .into_iter()

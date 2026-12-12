@@ -25,8 +25,7 @@ pub(crate) use voice_admission::{endpoint_fixture, timer_generation_fixture};
 #[path = "controls/voice_config.rs"]
 mod voice_config;
 #[cfg(test)]
-pub(crate) use voice_config::{TEST_WAKE_TIME, call_instructions};
-pub(crate) use voice_config::{endpoint_timestamp, wake_time_context};
+pub(crate) use voice_config::call_instructions;
 #[path = "controls/voice_entry.rs"]
 pub(crate) mod voice_entry;
 mod voice_host;
@@ -45,14 +44,13 @@ mod voice_view;
 #[path = "recovery/voice_wait.rs"]
 mod voice_wait;
 pub use crate::bridge_wake::WakeReply;
-pub use voice_admission::{ServeNotice, ServeOptions, serve};
+pub use crate::bridge_wake::admission::{Notice, ServeNotice, SessionNotice, Stats};
+pub use voice_admission::{ServeOptions, serve};
 pub use voice_config::Configured;
 pub use voice_entry::execute_process;
 pub use voice_host::{HostOptions, with_device};
 pub use voice_runtime::{RuntimeCompletion, RuntimeOptions, execute, execute_with_settings};
-pub use voice_session::{
-    ConversationOptions, SessionNotice, SessionOptions, conversation, open_conversation, tool_conversation,
-};
+pub use voice_session::{ConversationOptions, SessionOptions, conversation, open_conversation, tool_conversation};
 pub use voice_tools::RunnerSkills;
 pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatch::Catalog, crate::Error> {
     voice_tools::session_catalog(Vec::new(), &[])
@@ -76,7 +74,6 @@ use echo_media::PcmFrame;
 use std::{future::Future, time::Duration};
 use tokio::time::{Instant, timeout};
 use voice_source::Source;
-pub use voice_source::Stats;
 /// The same run owner accepts production media and memory-only component ports.
 pub trait VoicePort {
     /// Bind the run identity, preserving queued tools' original binding.
@@ -147,26 +144,6 @@ pub trait VoicePort {
     fn capture_format(&self, format: echo_link::PcmFormat) {
         let _ = format;
     }
-}
-pub enum Notice {
-    EarconPlayed(Duration),
-    Device(LinkEvent<()>),
-    Transcript {
-        role: String,
-        text: String,
-        done: bool,
-    },
-    Thinking,
-    /// Audible reply audio reached the Echo's speaker.
-    ReplyStarted,
-    /// The speaker went quiet: the mouth closes until audio resumes.
-    ReplyPaused,
-    ReplyPlayed,
-    LoopMicOpened,
-    /// Per-reply counters while a persistent run retains capture.
-    ReplySettled(Stats),
-    SessionTool(session_tools::Receipt),
-    Mark(voice_wait::Mark),
 }
 
 #[derive(Clone, Copy)]

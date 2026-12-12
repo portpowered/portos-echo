@@ -47,3 +47,31 @@ pub fn calendar(days: i64) -> (i64, i64, i64) {
     let month = march_month + if march_month < 10 { 3 } else { -9 };
     (year + i64::from(month <= 2), month, day)
 }
+
+/// `[<label> context: YYYY-MM-DD Weekday HH:MM:SS UTC+00:00; <zone>]`: the time snapshot the models
+/// are told. Std has no portable local-zone discovery, so the operator's zone is named, not applied.
+/// # Errors
+/// [`Error::Input`] outside years 0 to 9999.
+pub fn time_context(label: &str, now: std::time::SystemTime, zone: Option<&str>) -> Result<String, Error> {
+    let (days, time) = utc_parts(now)?;
+    let (year, month, day) = calendar(days);
+    let weekday = match (days + 4).rem_euclid(7) {
+        0 => "Sunday",
+        1 => "Monday",
+        2 => "Tuesday",
+        3 => "Wednesday",
+        4 => "Thursday",
+        5 => "Friday",
+        _ => "Saturday",
+    };
+    let zone = zone.map_or_else(
+        || "local offset unavailable".into(),
+        |zone| format!("operator time zone: {zone}; answer time questions in {zone}"),
+    );
+    Ok(format!(
+        "[{label} context: {year:04}-{month:02}-{day:02} {weekday} {:02}:{:02}:{:02} UTC+00:00; {zone}]",
+        time / 3600,
+        time / 60 % 60,
+        time % 60
+    ))
+}

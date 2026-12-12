@@ -80,13 +80,13 @@ pub(crate) fn call_closed() {
 }
 
 pub(crate) fn resume_failed() {
-    if let Some(voice) = crate::bridge_endpoint::voice::Voice::current() {
+    if let Some(voice) = crate::bridge_wake::admission::Voice::current() {
         voice.reopen_failed();
     }
 }
 
 pub(crate) fn closing() -> bool {
-    crate::bridge_endpoint::voice::Voice::current().is_some_and(|voice| voice.has_park())
+    crate::bridge_wake::admission::Voice::current().is_some_and(|voice| voice.has_park())
 }
 
 pub(crate) fn armed_summary() -> String {
@@ -103,7 +103,7 @@ pub(crate) fn opening_text(
 }
 
 pub(crate) fn resume(
-    voice: &crate::bridge_endpoint::voice::Voice,
+    voice: &crate::bridge_wake::admission::Voice,
     state: echo_contracts::endpoint::AssistantState,
 ) -> Result<(), crate::Error> {
     let timers = Timers::current();

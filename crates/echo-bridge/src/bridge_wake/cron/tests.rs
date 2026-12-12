@@ -26,7 +26,7 @@ pub(super) async fn runner(timers: &Timers, name: &str, args: &Value) -> ToolRes
     timers.runner_tool(name, args, None).await.unwrap().unwrap()
 }
 
-async fn client_output(tool: &crate::bridge_codex::ClientTool, args: Value) -> Value {
+async fn client_output(tool: &crate::bridge_wake::ClientTool, args: Value) -> Value {
     serde_json::from_str(&tool.tool_output(args.to_string()).await).unwrap()
 }
 
