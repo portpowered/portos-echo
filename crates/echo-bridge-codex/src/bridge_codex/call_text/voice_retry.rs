@@ -1,23 +1,21 @@
-//! A Live text start's voice that stays silent is started once more.
+//! A Live text start's voice that stays silent is asked to speak the answer.
 //!
-//! Measured on the Echo (#591 follow-up): about one run in six, the voice
-//! started with the agent's answer in its history never takes its turn, and
-//! the run ends `no_response`. In good runs the first reply audio comes 1.4 to
-//! 2.2 s after the data channel opens. After a 40 s agent turn the first
-//! voice made no sound in 16 s (dev.71) while a retry spoke about 10 s after
-//! its start (dev.70). So when neither audio nor a voice event
-//! follows within [`VOICE_WAIT`] of the media connecting, the bridge stops that
-//! voice and starts it once more on a fresh peer. The history is the same but
-//! for the user's request, which the retry drops, and the answer, which it
-//! gets as plain sentences to speak (`answer_only`): on dev.59 a retry with
-//! identical items stayed silent too, and on dev.72 a retry that still had
-//! the request stayed silent after a 47 s agent turn. A second
-//! silence is left to the run's response wait, which the answer sets to
-//! [`VOICE_OWED`] so the retry has its [`RETRY_WINDOW`]. Codex refuses a start
-//! while a voice is active, so the start waits for the stop's closure.
+//! Measured on the Echo: the voice started with the agent's answer in its
+//! history often never takes its turn (dev.70 to dev.75: most runs after a
+//! tool-heavy agent turn), and the run ends `no_response`. Its uplink is
+//! steady (`call.voice_uplink`), its data channel shows only
+//! `session.started`, and a voice started afresh stays silent just as often
+//! (dev.71 to dev.75). In good runs the first reply audio comes 1.4 to 2.5 s
+//! after the data channel opens. So when neither audio nor a voice event
+//! follows within [`VOICE_WAIT`] of the media connecting, the bridge asks the
+//! same voice to speak the answer, as plain sentences
+//! (`thread/realtime/appendSpeech`): on dev.76 a silent voice spoke about
+//! 2.5 s after that request, in both runs of the first pair. A second silence
+//! is left to the run's response wait, which the answer sets to
+//! [`VOICE_OWED`], and the answer goes on the screen (`take_unspoken`).
 use super::{
     super::super::{Call, Event, MediaCall, MediaEvent, rpc_error},
-    AgentFirst, SPOKEN, Stage,
+    AgentFirst, Stage,
 };
 use crate::Error;
 use echo_media::{MediaPeer, PeerState, Renewal, SetupObserver, SetupStage};
@@ -34,95 +32,52 @@ use tokio::{
     time::Instant,
 };
 
-/// The first voice's wait for sound before its retry. On dev.71 a 15 s wait
-/// only held the user in silence: after a long agent turn the first voice
-/// made no sound at all, and the voice that spoke was the retry. Each
+/// The voice's wait for sound before it is asked to speak. On dev.71 a 15 s
+/// wait only held the user in silence: after a long agent turn the voice
+/// made no sound at all until it was retried. Each
 /// attempt's first sound is traced (`call.voice_first_audio`), also one after
 /// this wait lapsed.
 pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(6);
 
-/// Room for the retried voice to start speaking: on dev.70 it spoke about
-/// 10 s after its start.
+/// Room for the voice, once asked, to start speaking: on dev.76 it spoke
+/// about 2.5 s after the request.
 pub(in crate::bridge_codex) const RETRY_WINDOW: Duration = Duration::from_secs(20);
 
-/// How long the voice has, from its answer, to start speaking: the first
-/// voice's wait, the retry's window and 5 s of slack for starting both. The
+/// How long the voice has, from its answer, to start speaking: its wait, the
+/// retry's window and 5 s of slack. The
 /// run's response wait counts from the answer by this much
 /// (`Event::TurnCompleted::voice_owed`), not from the text.
 pub(in crate::bridge_codex) const VOICE_OWED: Duration =
     Duration::from_secs(VOICE_WAIT.as_secs() + RETRY_WINDOW.as_secs() + 5);
-
-/// The retry's items: the same items spoke nothing, so the retry drops the
-/// user's request, which the voice might act on (search, delegate) instead of
-/// speaking, and keeps only the answer, as plain sentences to speak. The first
-/// voice keeps the request, so each mute run shows both what the first voice
-/// did (`call.voice_events`) and whether an answer-only voice speaks.
-fn answer_only(items: &mut Vec<serde_json::Value>, plain: &str) {
-    items.retain(|item| item["role"] != "user");
-    if let Some(answer) = items.last_mut() {
-        answer["text"] = format!("{SPOKEN}{plain}").into();
-    }
-}
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
         self.due
     }
 
-    /// The voice attempt now running: the retry once it is started.
+    /// The voice attempt now running: 2 once the voice was asked to speak.
     pub(super) fn attempt(&self) -> u8 {
-        if self.retried && self.stage != Stage::Renewing {
-            2
-        } else {
-            1
-        }
+        if self.retried { 2 } else { 1 }
     }
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
-    /// Stop the silent voice. It starts again once Codex reports it closed
-    /// and the fresh peer's offer is in (`restart_voice`).
-    fn stop_silent_voice(&mut self) -> Result<(), Error> {
-        let params = json!({"threadId": self.thread});
-        let id = self
-            .io
-            .begin_request("thread/realtime/stop", &params)
-            .map_err(rpc_error)?;
-        if let Some(old) = self.agent_first.pending.replace(id) {
-            self.io.cancel(&old);
-        }
-        let first = &mut self.agent_first;
-        (first.stage, first.retried, first.closed, first.offer) = (Stage::Renewing, true, false, None);
-        let plain = self.agent_first.plain.as_ref().map(|plain| plain.chars().count());
-        self.note("call.voice_retry", json!({"wait_ms": wait_ms(), "plain_chars": plain}))
-    }
-
-    /// Codex closed a voice: true when it is the one the retry stopped.
-    pub(in crate::bridge_codex) fn voice_closed(&mut self) -> Result<bool, Error> {
-        if self.agent_first.stage != Stage::Renewing || self.agent_first.closed {
-            return Ok(false);
-        }
-        self.agent_first.closed = true;
-        self.restart_voice()?;
-        Ok(true)
-    }
-
-    fn restart_voice(&mut self) -> Result<(), Error> {
-        let first = &mut self.agent_first;
-        if first.stage != Stage::Renewing || !first.closed {
-            return Ok(());
-        }
-        let Some(offer) = first.offer.take() else {
-            return Ok(());
+    /// Ask the live voice to speak the answer as plain sentences; its turn
+    /// is awaited for [`RETRY_WINDOW`]. Without an answer there is nothing to
+    /// speak. The request's reply is read with the call's events
+    /// (`queue_request`); one that is refused or never comes keeps the call.
+    fn speak_answer(&mut self) -> Result<(), Error> {
+        let Some(plain) = self.agent_first.plain.clone() else {
+            return self.voice_silent("no_answer");
         };
-        let items = first
-            .last
-            .as_mut()
-            .and_then(|params| params["initialItems"].as_array_mut());
-        if let (Some(items), Some(plain)) = (items, first.plain.as_deref()) {
-            answer_only(items, plain);
-        }
-        self.start_voice(Some(offer), "voice_retry")
+        let deadline = Instant::now() + RETRY_WINDOW;
+        let params = json!({"threadId": self.thread, "text": plain});
+        let sent = self
+            .queue_request("thread/realtime/appendSpeech", &params, deadline)
+            .is_ok();
+        (self.agent_first.retried, self.agent_first.due) = (true, Some(deadline));
+        let fields = json!({"wait_ms": wait_ms(), "plain_chars": plain.chars().count(), "sent": sent});
+        self.note("call.voice_retry", fields)
     }
 
     /// No voice spoke the answer: it goes on the screen instead (`take_unspoken`).
@@ -140,8 +95,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.call.agent_first.unspoken.take()
     }
 
-    /// Arm the wait once the voice's media connects; retry the voice, or give
-    /// up after a retry, when it lapses without the voice taking its turn.
+    /// Arm the wait once the voice's media connects; ask the voice to speak,
+    /// or give up once asked, when it lapses without the voice taking its turn.
     pub(in crate::bridge_codex) fn voice_check(&mut self) -> Result<(), Error> {
         let connected = *self.peer.states().borrow() == PeerState::Connected;
         let first = &mut self.call.agent_first;
@@ -156,13 +111,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
                     return self.call.voice_silent("retry");
                 }
                 self.note_voice_events();
-                let failed = self.trace_failed.clone();
-                let observer = self.call.setup_trace.clone().map(|trace| setup_observer(trace, failed));
-                let Some(renewal) = self.peer.renew(observer) else {
-                    return self.call.voice_silent("no_renewal");
-                };
-                self.renewal = Some(renewal);
-                return self.call.stop_silent_voice();
+                return self.call.speak_answer();
             }
             _ => {}
         }
@@ -170,7 +119,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     }
 
     /// A held offer gone stale in the agent turn (`OFFER_FRESH`) is made
-    /// afresh on a new peer before the voice starts, as a retry's is.
+    /// afresh on a new peer before the voice starts.
     pub(in crate::bridge_codex) fn renew_offer(&mut self) -> Result<(), Error> {
         if self.call.agent_first.stage != Stage::Offering || self.renewal.is_some() {
             return Ok(());
@@ -185,27 +134,21 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         Ok(())
     }
 
-    /// Put the fresh peer in place of the stale or silent voice's and offer it.
+    /// Put the fresh peer in place of the stale one and start the voice on it.
     pub(in crate::bridge_codex) fn renewed(
         &mut self,
         renewed: Result<(P, String), echo_media::Error>,
     ) -> Result<(), Error> {
-        let offering = self.call.agent_first.stage == Stage::Offering;
         let (peer, offer) = match renewed {
             Ok(renewed) => renewed,
-            Err(error) if offering => {
+            Err(error) => {
                 self.call.note("call.offer_failed", json!({"cause": error.name()}))?;
                 return Err(Error::Unavailable);
             }
-            Err(_) => return self.call.voice_silent("renew_failed"),
         };
-        // Dropping the stale or silent voice's peer releases it.
+        // Dropping the stale peer releases it.
         drop(std::mem::replace(&mut self.peer, peer));
-        if offering {
-            return self.call.start_answer(Some(offer), "offer_renewed");
-        }
-        self.call.agent_first.offer = Some(offer);
-        self.call.restart_voice()
+        self.call.start_answer(Some(offer), "offer_renewed")
     }
 
     /// The next of the realtime events', the voice retry's and a delivered
@@ -257,7 +200,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     }
 
     /// Trace each voice attempt's first sound after the answer, also one that
-    /// comes after its wait lapsed or from the voice the retry is stopping.
+    /// comes after its wait lapsed.
     fn first_audio(&mut self) {
         let first = &mut self.call.agent_first;
         let attempt = first.attempt();
