@@ -193,6 +193,12 @@ async fn long_turn(server: &mut Server, started: &tokio::sync::Notify, ready: &t
     send(server, json!({"method":"turn/completed","params":ids})).await;
     let start = receive(server).await;
     assert_eq!(start["method"], "thread/realtime/start");
+    answer_live(server, &start, ready).await
+}
+
+/// The Live fake answers the voice start's offer and is served until it is
+/// connected, and on.
+async fn answer_live(server: &mut Server, start: &Value, ready: &tokio::sync::Notify) -> ! {
     let now = || tokio::time::Instant::now().into_std();
     let mut fake = echo_live::LivePeer::bind(([127, 0, 0, 1], 0).into(), now())
         .await
@@ -208,11 +214,16 @@ async fn long_turn(server: &mut Server, started: &tokio::sync::Notify, ready: &t
         if fake.ready() {
             ready.notify_one();
         }
-        let next = tokio::time::Instant::from_std(fake.flush().await.unwrap());
-        tokio::select! {
-            result = fake.readable() => { result.unwrap(); fake.receive(now()).await.unwrap(); },
-            () = tokio::time::sleep_until(next) => fake.timeout(now()).await.unwrap(),
-        }
+        step(&mut fake).await;
+    }
+}
+
+async fn step(fake: &mut echo_live::LivePeer) {
+    let now = || tokio::time::Instant::now().into_std();
+    let next = tokio::time::Instant::from_std(fake.flush().await.unwrap());
+    tokio::select! {
+        result = fake.readable() => { result.unwrap(); fake.receive(now()).await.unwrap(); },
+        () = tokio::time::sleep_until(next) => fake.timeout(now()).await.unwrap(),
     }
 }
 
@@ -229,10 +240,7 @@ async fn receive(server: &mut Server) -> Value {
 }
 
 async fn send(server: &mut Server, value: Value) {
-    let line = format!(
-        "{value}
-"
-    );
+    let line = format!("{value}\n");
     let _ = tokio::io::AsyncWriteExt::write_all(server.get_mut(), line.as_bytes()).await;
 }
 
