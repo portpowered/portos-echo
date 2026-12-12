@@ -64,23 +64,7 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     assert_eq!(stop["method"], "thread/realtime/stop");
     assert_eq!(stop["params"], json!({"threadId":"thread-1"}));
     assert_eq!(retry["method"], "thread/realtime/start");
-    // The retry differs from the silent start only in the answer, which it
-    // speaks as plain sentences: no markdown, no link targets.
-    let (first, again) = (
-        start["params"]["initialItems"].as_array().unwrap(),
-        retry["params"]["initialItems"].as_array().unwrap(),
-    );
-    assert_eq!((first.len(), &first[..2]), (again.len(), &again[..2]));
-    let answered = first[2]["text"].as_str().unwrap();
-    assert!(answered.ends_with(super::super::tests::ANSWER));
-    let spoken = again[2]["text"].as_str().unwrap();
-    assert_ne!(first[2], again[2]);
-    assert!(
-        ["#", "**", "|", "- ", "://", "```"]
-            .iter()
-            .all(|marker| !spoken.contains(marker)),
-        "{spoken}"
-    );
+    assert_answer_only(&start["params"]["initialItems"], &retry["params"]["initialItems"]);
     assert_eq!(start["params"]["transport"]["sdp"], "fixture-offer");
     assert_eq!(retry["params"]["transport"]["sdp"], "retry-offer");
     assert_eq!(
@@ -102,6 +86,29 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     );
     // The retry's first sound, timed from the answer.
     assert_eq!(first_audio(&path), [(json!(2), json!(VOICE_WAIT.as_millis()))]);
+}
+
+/// The retry keeps the prompt and drops the user's request, which the silent
+/// voice may have acted on; it speaks the answer only, as plain sentences: no
+/// markdown, no link targets.
+fn assert_answer_only(first: &Value, again: &Value) {
+    let (first, again) = (first.as_array().unwrap(), again.as_array().unwrap());
+    assert_eq!((first.len(), &first[1]["role"]), (3, &json!("user")));
+    assert!(again.iter().all(|item| item["role"] != "user"), "{again:?}");
+    assert_eq!((again.len(), &again[0]), (2, &first[0]));
+    assert!(
+        first[2]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(super::super::tests::ANSWER)
+    );
+    let spoken = again[1]["text"].as_str().unwrap();
+    assert!(
+        spoken.contains("do not search, delegate or call a function"),
+        "{spoken}"
+    );
+    let markers = ["#", "**", "|", "- ", "://", "```"];
+    assert!(markers.iter().all(|marker| !spoken.contains(marker)), "{spoken}");
 }
 
 /// A voice whose first sound comes inside its wait is played, not started
