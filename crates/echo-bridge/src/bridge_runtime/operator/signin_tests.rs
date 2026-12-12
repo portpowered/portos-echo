@@ -41,6 +41,20 @@ fn prepare(fixture: &Fixture, browser: bool) -> (echo_config::BridgeConfig, Oper
     parse(&args).unwrap().unwrap().prepare().unwrap().into_parts()
 }
 
+type ScreenObserver = tokio::sync::oneshot::Sender<(
+    std::net::SocketAddr,
+    tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>,
+)>;
+
+// Hand the bound screen's address and released actions to the test.
+fn observer(observe: ScreenObserver) -> Bound {
+    Box::new(move |screen: &mut Screen| {
+        let address = screen.address().ok_or(Error::Screen)?;
+        let _ = observe.send((address, screen.release_observer()));
+        Ok(())
+    })
+}
+
 fn released(
     fixture: &Fixture,
     actions: &mut tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>,
@@ -116,7 +130,7 @@ async fn exercise_completion(browser: bool, outcome: Completion) {
             fixture.owner_with_login(Some(login.clone())),
             &mut output,
             std::future::pending(),
-            Some(observe),
+            Some(observer(observe)),
         )
         .await;
         (result, output)
@@ -181,7 +195,7 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
             async {
                 let _ = cancelled.await;
             },
-            Some(observe),
+            Some(observer(observe)),
         )
         .await;
         (result, output)
@@ -224,7 +238,7 @@ async fn output_failure(fixture: &Fixture) {
             fixture.owner(),
             &mut writer,
             std::future::pending(),
-            Some(observe),
+            Some(observer(observe)),
         )
         .await
     };

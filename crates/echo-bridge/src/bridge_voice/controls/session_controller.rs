@@ -5,6 +5,17 @@ use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use std::future::Future;
 use tokio::time::Instant;
 
+/// What serving one authenticated generation needs: its kill marker, its calls' options and tools,
+/// each conversation's session settings and the connect deadline.
+#[derive(Clone)]
+pub struct ServeOptions<'a> {
+    pub kill_path: Option<&'a std::path::Path>,
+    pub call: crate::bridge_codex::Options<'a>,
+    pub tools: Vec<echo_codex::DynamicTool>,
+    pub session: SessionOptions,
+    pub connect_timeout: std::time::Duration,
+}
+
 pub(super) async fn run_opened<L: EchoLink>(
     client: &L,
     events: &mut L::Events,

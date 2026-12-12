@@ -20,11 +20,9 @@ use tokio::time::Instant;
 
 mod declarations;
 
-#[cfg(test)]
-type ScreenObserver = tokio::sync::oneshot::Sender<(
-    std::net::SocketAddr,
-    tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>,
-)>;
+/// What a caller does with the bound screen before the account run starts: the sign-in tests take its
+/// address and actions. Production passes `None`.
+type Bound = Box<dyn FnOnce(&mut Screen) -> Result<(), Error> + Send>;
 
 /// Write the default Echo model-facing declarations as one JSON array.
 /// # Errors
@@ -70,15 +68,7 @@ pub async fn execute_controlled(
     }
     let live = &config.live;
     let supervisor = codex_host::routed_supervisor(&config.codex, live.mode, Some(&live.credential_file), None, None)?;
-    execute_with_supervisor(
-        (config, operation),
-        supervisor,
-        writer,
-        cancelled,
-        #[cfg(test)]
-        None,
-    )
-    .await
+    execute_with_supervisor((config, operation), supervisor, writer, cancelled, None).await
 }
 
 async fn execute_with_supervisor(
@@ -86,14 +76,12 @@ async fn execute_with_supervisor(
     supervisor: echo_codex::codex_supervisor::Supervisor,
     writer: &mut impl Write,
     cancelled: impl std::future::Future<Output = ()>,
-    #[cfg(test)] release: Option<ScreenObserver>,
+    bound: Option<Bound>,
 ) -> Result<(), Error> {
     let mut screen =
         Screen::bind(matches!(operation, OperatorCommand::Signin { .. }).then_some(&config.screen)).await?;
-    #[cfg(test)]
-    if let Some(release) = release {
-        let address = screen.address().ok_or(Error::Screen)?;
-        let _ = release.send((address, screen.release_observer()));
+    if let Some(bound) = bound {
+        bound(&mut screen)?;
     }
     let deadline = Instant::now() + ACCOUNT_TIMEOUT;
     let mut terminal_published = false;
