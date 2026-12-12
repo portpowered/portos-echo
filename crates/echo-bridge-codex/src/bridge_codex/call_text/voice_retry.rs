@@ -3,7 +3,8 @@
 //! Measured on the Echo (#591 follow-up): about one run in six, the voice
 //! started with the agent's answer in its history never takes its turn, and
 //! the run ends `no_response`. In good runs the first reply audio comes 1.4 to
-//! 2.2 s after the data channel opens. So when neither audio nor a voice event
+//! 2.2 s after the data channel opens; after a 35 to 43 s agent turn it can
+//! take about 10 s (dev.70). So when neither audio nor a voice event
 //! follows within [`VOICE_WAIT`] of the media connecting, the bridge stops that
 //! voice and starts it once more on a fresh peer. The history is the same but
 //! for the answer, which the retry gets as plain sentences (`answer_shape`):
@@ -29,8 +30,11 @@ use tokio::{
     time::Instant,
 };
 
-/// About three times the slowest measured first audio.
-pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(6);
+/// Long enough for a slow first reply: on dev.70 a voice spoke about 10 s
+/// after it started, past the 6 s wait then in force, whose restart threw
+/// away a voice about to speak. Each attempt's first sound is traced
+/// (`call.voice_first_audio`), also one after this wait lapsed.
+pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(15);
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
@@ -202,7 +206,28 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         let Some(frame) = frame else { return };
         if self.call.agent_first.live_wake.frame(frame) {
             self.call.agent_first.live_wake.audio(Instant::now());
+            self.first_audio();
             self.voiced();
+        }
+    }
+
+    /// Trace each voice attempt's first sound after the answer, also one that
+    /// comes after its wait lapsed or from the voice the retry is stopping.
+    fn first_audio(&mut self) {
+        let first = &mut self.call.agent_first;
+        let attempt = if first.retried && first.stage != Stage::Renewing {
+            2
+        } else {
+            1
+        };
+        let Some(answered) = first.answered.filter(|_| attempt > first.audio_noted) else {
+            return;
+        };
+        first.audio_noted = attempt;
+        let ms = u64::try_from(answered.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let fields = json!({"attempt": attempt, "ms_after_answer": ms});
+        if self.call.note("call.voice_first_audio", fields).is_err() {
+            self.trace_failed.store(true, Ordering::Release);
         }
     }
 
