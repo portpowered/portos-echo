@@ -138,7 +138,7 @@ impl<'a> View<'a> {
                 self.screen.ready()?;
                 self.trace.record("bridge.ready", None, json!({}))?;
                 crate::bridge_state::ready(self.trace, self.health.mcp_grant().as_deref());
-                crate::bridge_runtime::publish("bridge.ready", None)
+                super::bridge_events::publish("bridge.ready", None)
             }
             ServeNotice::Listening => self.begin(true),
             ServeNotice::Unanswered { reason } => {
@@ -346,7 +346,7 @@ impl<'a> View<'a> {
             self.trace.record("session.ended", Some(id), json!({}))?;
         }
         self.trace.record("bridge.run_completed", Some(id), json!({}))?;
-        crate::bridge_runtime::publish("bridge.run_completed", Some(id))?;
+        super::bridge_events::publish("bridge.run_completed", Some(id))?;
         self.run = None;
         self.trace.tool_run(None)?;
         Ok(())

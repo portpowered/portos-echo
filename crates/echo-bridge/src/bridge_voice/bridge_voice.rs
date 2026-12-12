@@ -1,4 +1,6 @@
 //! One run joins Codex control/media, device capture, paced reply and played receipt.
+#[path = "view/bridge_events.rs"]
+mod bridge_events;
 #[path = "device/call_audio.rs"]
 mod call_audio;
 #[path = "earcon/earcon.rs"]
