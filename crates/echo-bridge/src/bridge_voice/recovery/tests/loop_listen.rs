@@ -21,7 +21,7 @@ async fn wake_loop_listen_timer() {
 async fn quiet_loop(origin: WakeOrigin) {
     let stops = cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
         let start = admit_text(origin, false).await;
-        let id = arm(&timers, session.token(), 5).await;
+        let id = arm(&timers, session.token(), 15).await;
         let token = session.token().clone();
         let stop = timers
             .client_tools()
@@ -41,7 +41,7 @@ async fn quiet_loop(origin: WakeOrigin) {
         settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {
             assert_eq!(fixture.link.requests(), 0);
         });
-        advance(Duration::from_secs(5)).await;
+        advance(Duration::from_secs(15)).await;
         cron::poll_loop_fixture(&timers, &voice);
         settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {
             assert_eq!(fixture.link.requests(), 0);
@@ -55,7 +55,7 @@ async fn quiet_loop(origin: WakeOrigin) {
         let stats = work.await.unwrap();
         assert!(stats.microphone_frames > 0);
         assert_eq!(seen.stop.borrow().as_deref(), Some(r#"{"stopped":["w_1"]}"#));
-        advance(Duration::from_secs(5)).await;
+        advance(Duration::from_secs(15)).await;
         cron::poll_loop_fixture(&timers, &voice);
         assert_eq!(
             (
@@ -82,8 +82,8 @@ async fn wake_loop_listen_retires_only_the_owning_loop() {
     for at in [RetireAt::BeforePlayed, RetireAt::PendingCapture, RetireAt::OpenCapture] {
         let stops = cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
             let token = session.token().clone();
-            let first = arm(&timers, &token, 5).await;
-            let second = arm(&timers, &token, 8).await;
+            let first = arm(&timers, &token, 15).await;
+            let second = arm(&timers, &token, 18).await;
             let (fixture, mut events) = Satellite::new().await;
             let seen = Seen::default();
             let (input, media) = mpsc::channel(4);
@@ -97,7 +97,7 @@ async fn wake_loop_listen_retires_only_the_owning_loop() {
             let mut work = run(&fixture.link, &mut events, &mut port, (start, session), &seen);
             let speaker = (&fixture.tx, &fixture.observer);
             settle_reply(&mut work, &input, speaker, || {});
-            advance(Duration::from_secs(5)).await;
+            advance(Duration::from_secs(15)).await;
             cron::poll_loop_fixture(&timers, &voice);
             let reply = start_reply(&mut work, &input, &fixture.observer);
             let first_opened = matches!(at, RetireAt::OpenCapture);

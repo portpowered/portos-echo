@@ -46,7 +46,7 @@ async fn screen_stop_action_stops_loop() {
             let run = Some(port.token());
             timers.runner_tool(name, &args, run).await.unwrap().unwrap().content
         };
-        let alarm = json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic","max_fires":1});
+        let alarm = json!({"label":"Alarm","every_seconds":15,"prompt":"Synthetic","max_fires":1});
         assert_eq!(call("start_loop", alarm).await["id"], "w_1");
         assert_eq!(
             call("set_timer", json!({"label":"Tea","in_seconds":120})).await["id"],
@@ -75,7 +75,7 @@ async fn screen_stop_action_stops_loop() {
             world.a2ui.received(stale).await;
         }
         assert_eq!(tiles(&world.served_replay().await), projected);
-        tokio::time::advance(std::time::Duration::from_secs(5)).await;
+        tokio::time::advance(std::time::Duration::from_secs(15)).await;
         crate::bridge_wake::cron::poll_loop_fixture(&timers, &voice);
         world.a2ui.sync_timers(Some(&mut watch)).await;
         assert_eq!(tiles(&world.served_replay().await), projected);

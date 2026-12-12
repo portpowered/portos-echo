@@ -29,6 +29,8 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
+#[path = "voice_retry_tests/live_wake.rs"]
+mod live_wake;
 #[path = "voice_retry_tests/shutdown.rs"]
 mod shutdown;
 

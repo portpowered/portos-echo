@@ -409,11 +409,15 @@ Parameters (for you, never read aloud):
 ```
 ````
 
-A loop tick's header gives the tick number and how to stop it:
+A loop tick is spoken. Its header gives the tick number, asks for one short line unlike the earlier ticks, and says
+how to stop it:
 
 ```text
-[Loop w_9 · tick 4 · stop with stop_loop]
+[Loop w_9 · tick 4 · <ask>]
 ```
+
+The ask reads "say one short new line now, unlike earlier ticks · if the user says they are up or asks to stop, call
+stop_loop".
 
 The first text of a new session lists what is still armed, one line each, so the voice can answer "what are you
 waiting for?" without a tool call.
@@ -425,7 +429,7 @@ A refused call returns `{error: <code>, reason: <one sentence the voice can say>
 | Code | Meaning |
 | --- | --- |
 | `too_many` | 32 durable or 8 session entries are already armed |
-| `period_too_short` | `every_seconds` is under 5 |
+| `period_too_short` | `every_seconds` is under 15 |
 | `in_past` | `at` is already past |
 | `bad_cron` | the cron expression does not parse |
 | `bad_zone` | the time zone is not a valid IANA zone |

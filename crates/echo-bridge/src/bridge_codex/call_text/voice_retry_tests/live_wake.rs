@@ -1,0 +1,83 @@
+//! T1: a wake on a Live voice, with the timings measured on the Echo
+//! (dev.55): a reply's tail of about 600 ms after `turn.done`, and first
+//! audio 1.4 to 2.2 s after a speech request.
+use super::*;
+use crate::bridge_codex::call_text::live_wake::{OUTPUT_QUIET, WAKE_REPLY_WAIT};
+
+/// A wake waits until the voice's last reply frame is [`OUTPUT_QUIET`] old:
+/// the measured 600 ms tail still holds it, the quiet second releases it.
+/// A wake whose reply starts within 2.2 s is not asked for again; a wake
+/// the voice leaves silent gets exactly one more speech request after
+/// [`WAKE_REPLY_WAIT`], with its trace row.
+#[tokio::test(start_paused = true)]
+async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (mut io, mut server) = fixture();
+    let (peer, frames) = voice(None);
+    frames.try_send([7; 320]).unwrap();
+    let client = async {
+        let mut call = MediaCall::new(&mut io, peer);
+        call.call.setup_trace = Some(Trace::open(&path, "api_key").unwrap());
+        call.open_with_text("synthetic typed request");
+        call.start(&options(), vec![], deadline()).await?;
+        call.text_turn_opened().await?;
+        let heard = next_frame(&mut call).await?;
+        assert_eq!(call.wake_quiet(), Some(heard + OUTPUT_QUIET));
+        tokio::time::advance(Duration::from_millis(600)).await;
+        assert_eq!(call.wake_quiet(), Some(heard + OUTPUT_QUIET));
+        tokio::time::advance(Duration::from_millis(400)).await;
+        assert_eq!(call.wake_quiet(), None);
+        // Answered at 2.2 s: no second request.
+        let spoken = Instant::now();
+        call.call.wake_spoken("Wake marker");
+        let answered = next_frame(&mut call).await?;
+        assert_eq!(answered - spoken, Duration::from_millis(2_200));
+        // Left silent: one request at the wait, none after.
+        call.call.wake_spoken("Wake marker");
+        let end = Instant::now() + WAKE_REPLY_WAIT * 2;
+        while let Ok(event) = timeout_at(end, call.next()).await {
+            assert!(event?.into_parts().1.is_none());
+        }
+        Ok::<_, crate::Error>(())
+    };
+    let remote = async {
+        answer_then_start(&mut server).await;
+        tokio::time::sleep(Duration::from_millis(1_000 + 2_200)).await;
+        frames.try_send([8; 320]).unwrap();
+        let retry = read(&mut server).await;
+        let asked = Instant::now();
+        write(&mut server, json!({"id":retry["id"],"result":{}})).await;
+        let quiet = timeout(WAKE_REPLY_WAIT / 2, read(&mut server)).await.is_err();
+        (retry, asked, quiet)
+    };
+    let started = Instant::now();
+    let (result, (retry, asked, quiet)) = tokio::join!(client, remote);
+    assert_eq!(result, Ok(()));
+    assert_eq!(retry["method"], "thread/realtime/appendSpeech");
+    assert_eq!(retry["params"], json!({"threadId":"thread-1","text":"Wake marker"}));
+    assert_eq!(asked - started, Duration::from_millis(1_000 + 2_200) + WAKE_REPLY_WAIT);
+    assert!(quiet);
+    let written = std::fs::read_to_string(&path).unwrap();
+    let retries: Vec<Value> = written
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == "call.wake_retry")
+        .map(|row| json!([row["wait_ms"], row["sent"]]))
+        .collect();
+    assert_eq!(retries, [json!([10_000, true])]);
+    assert!(!written.contains("Wake marker"));
+}
+
+async fn next_frame<R, W, P>(call: &mut MediaCall<'_, R, W, P>) -> Result<Instant, crate::Error>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+    P: MediaPeer,
+{
+    loop {
+        if call.next().await?.into_parts().1.is_some() {
+            return Ok(Instant::now());
+        }
+    }
+}

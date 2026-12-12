@@ -18,8 +18,9 @@ pub const ALARM_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_ALARM;
 const LABEL: &str = "Synthetic loop";
 const PROMPT: &str = "Synthetic loop marker.";
 const OPENING: &str = "The loop is armed.";
-const PERIOD_MS: u64 = 5_000;
-const CLOCK_STEP_MS: u64 = 100;
+const PERIOD_MS: u64 = 15_000;
+// Coarse enough that four 15 s ticks fit the sim's phase ceiling.
+const CLOCK_STEP_MS: u64 = 500;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -132,7 +133,7 @@ fn configure(root: &Path, outcome: Outcome) -> Result<(), String> {
     let text = std::fs::read_to_string(&path).map_err(|_| "capped loop: missing fixture config")?;
     let text = text.replace("session_listen_seconds = 15 ", "session_listen_seconds = 3 ");
     let mut text = if outcome == Outcome::Cap {
-        text.replace("session_max_seconds = 600 ", "session_max_seconds = 12 ")
+        text.replace("session_max_seconds = 600 ", "session_max_seconds = 36 ")
     } else {
         text.replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
     };
@@ -159,7 +160,7 @@ async fn arm_loop(world: &mut World, id: &str) -> Result<(), String> {
         .wait("loop arm", |world| world.provider.count("models") == 2, 0)
         .await?;
     let output = oracle::decode(&world.provider.observed.borrow()["models"][1]["outputs"][0]);
-    if output != Some(json!({"id":id,"label":LABEL,"every":"5 s"})) {
+    if output != Some(json!({"id":id,"label":LABEL,"every":"15 s"})) {
         return Err("capped loop: wrong provider arm result".into());
     }
     Ok(())
@@ -338,7 +339,7 @@ fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &
         ));
     }
     let selectors = json!([
-        "loop.started {id: w_1, every_s: 5}",
+        "loop.started {id: w_1, every_s: 15}",
         format!("wake.delivered {{id: w_1, origin: loop, via: inject, count: {ticks}}}"),
         format!("loop.stopped {{id: w_1, by: {reason}}}"),
         "session.ended"
@@ -362,7 +363,7 @@ fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &
     {
         return Err("loop: unexpected extra wake or stop".into());
     }
-    let evidence = json!({"id":"w_1","every_seconds":5,"deliveries":ticks,"stopped_by":reason,"session_ended":1,"post_stop_ticks":0});
+    let evidence = json!({"id":"w_1","every_seconds":PERIOD_MS / 1_000,"deliveries":ticks,"stopped_by":reason,"session_ended":1,"post_stop_ticks":0});
     let check = if outcome == Outcome::Cap {
         "capped_loop"
     } else {

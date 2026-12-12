@@ -50,6 +50,12 @@ def accept_loop(marker, connection, value, observed, frame, emit):
     return False
 
 
+def live_tail(observed, open_, emit):
+    """A Live reply's audio streams on after its turn.done (wake_live.rs)."""
+    observed['tail_open'] = open_
+    emit({'event': 'provider.tail', 'open': open_})
+
+
 def accept_live_wake(script, connection, value, observed, frame, emit):
     if value.get('type') != 'session.context.append':
         return False
@@ -60,6 +66,12 @@ def accept_live_wake(script, connection, value, observed, frame, emit):
         assert content == [{'type': 'input_text', 'text': script.wake_input()}], 'wrong live wake input'
         observed['wake_items'] = observed.get('wake_items', 0) + 1
         assert observed['wake_items'] == 1, 'duplicate live wake input'
+        return True
+    if value.get('channel') == 'speakable' and observed.get('tail_open'):
+        # As GPT-Live on the Echo (dev.55): a speech request that comes while
+        # the last reply's audio still streams after its turn.done goes unanswered.
+        observed['wake_speech_ignored'] = observed.get('wake_speech_ignored', 0) + 1
+        emit({'event': 'provider.wake_ignored', 'text': script.wake['text']})
         return True
     if value.get('channel') == 'speakable':
         assert observed.get('wake_items', 0) == 1, 'speech request before live wake input'

@@ -114,14 +114,14 @@ async fn voice_stop_loop_client_tool() {
         let armed = timers
             .runner_tool(
                 "start_loop",
-                &json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic tick"}),
+                &json!({"label":"Alarm","every_seconds":15,"prompt":"Synthetic tick"}),
                 Some(port.token()),
             )
             .await
             .unwrap()
             .unwrap()
             .content;
-        assert_eq!(armed, json!({"id":"w_1","label":"Alarm","every":"5 s"}));
+        assert_eq!(armed, json!({"id":"w_1","label":"Alarm","every":"15 s"}));
         let mut client = show_emotion(Arc::default());
         client.tools.extend(timers.client_tools());
         let names: Vec<_> = client.specs().into_iter().map(|spec| spec["name"].clone()).collect();

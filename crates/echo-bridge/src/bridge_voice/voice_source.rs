@@ -28,6 +28,8 @@ pub(super) struct Source {
     pub stats: Stats,
     pub(super) loop_reply: Option<LoopCapture>,
     pub(super) loop_capture: Option<(LoopCapture, Instant)>,
+    /// Replies settled one by one, each with its own `reply.played`.
+    pub(super) settled_replies: u32,
     /// The device was told a dispatch is running in silence.
     thinking: bool,
     /// When a text start's next silent uplink frame is due.
@@ -160,6 +162,7 @@ impl Source {
             stats: Stats::default(),
             loop_reply: None,
             loop_capture: None,
+            settled_replies: 0,
         })
     }
 

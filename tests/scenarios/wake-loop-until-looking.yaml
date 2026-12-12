@@ -1,6 +1,6 @@
 # Pending runtime until follow-user LookSample and simulated look injection are available.
-# Arm start_loop with every_seconds: 5 and until: {source: presence, state: looking}.
-# Drive engaged look samples starting at 22 s of fake time.
+# Arm start_loop with every_seconds: 15 and until: {source: presence, state: looking}.
+# Drive engaged look samples starting at 67 s of fake time.
 id: wake-loop-until-looking
 milestone: M3
 tiers: [T0]
@@ -8,7 +8,7 @@ setup: {}
 steps:
   - press: wake
   - expect_trace:
-      - "loop.started {id: w_1, every_s: 5}"
+      - "loop.started {id: w_1, every_s: 15}"
       - "wake.delivered {id: w_1, origin: loop, via: inject, count: 4}"
       - "loop.stopped {id: w_1, by: condition}"
 budgets: {}

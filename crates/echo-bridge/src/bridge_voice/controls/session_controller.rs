@@ -58,7 +58,7 @@ pub(super) async fn run_opened<L: EchoLink>(
     if let Some(drain) = drain.take() {
         drain.finish();
     }
-    if options.listen_timeout.is_none() {
+    if options.listen_timeout.is_none() && source.settled_replies == 0 {
         observe(Notice::ReplyPlayed)?;
     }
     source.count_capture(microphone);

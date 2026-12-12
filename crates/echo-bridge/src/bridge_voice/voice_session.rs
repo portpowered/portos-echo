@@ -325,6 +325,7 @@ async fn drive<L: EchoLink>(
         }
         // The camera view streams in the run only; the call traces each phase.
         call.run_open(true).await?;
+        let mut settled_each = false;
         let stats = run_opened(
             client,
             events,
@@ -343,7 +344,10 @@ async fn drive<L: EchoLink>(
                 run.take(),
             ),
             cancelled.as_mut(),
-            |notice| project_reply(notice, &mut options.muted, observe),
+            |notice| {
+                settled_each |= matches!(notice, Notice::ReplySettled(_));
+                project_reply(notice, &mut options.muted, observe)
+            },
         )
         .await;
         let closed = call.run_open(false).await;
@@ -353,11 +357,7 @@ async fn drive<L: EchoLink>(
             options.idle = Duration::ZERO;
         }
         completed = completed.checked_add(1).ok_or(Error::Unavailable)?;
-        observe(SessionNotice::MicrophoneCompleted(stats.clone()))?;
-        if options.listen_timeout.is_none() {
-            observe(SessionNotice::ReplyCompleted(stats.clone()))?;
-        }
-        observe(SessionNotice::Completed(stats))?;
+        run_ended(stats, options.listen_timeout.is_none() && !settled_each, observe)?;
         if super::prompts::changed() || crate::bridge_wake::park::closing() {
             return Ok(completed);
         }
@@ -387,6 +387,19 @@ async fn prepare_wake(
         () = cancelled.as_mut() => Err(Error::Control),
         result = timeout_at(deadline, clear_idle(call)) => result.map_err(|_| Error::Deadline)?,
     }
+}
+
+/// A run's end: its reply's row too when it settled none one by one.
+fn run_ended(
+    stats: super::Stats,
+    reply: bool,
+    observe: &mut impl FnMut(SessionNotice) -> Result<(), Error>,
+) -> Result<(), Error> {
+    observe(SessionNotice::MicrophoneCompleted(stats.clone()))?;
+    if reply {
+        observe(SessionNotice::ReplyCompleted(stats.clone()))?;
+    }
+    observe(SessionNotice::Completed(stats))
 }
 
 fn project_reply(

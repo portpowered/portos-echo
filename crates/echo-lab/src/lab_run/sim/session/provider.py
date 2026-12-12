@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
 from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
-from duplex.loop_ticks import accept_live_wake, realtime_delegate, realtime_offer
+from duplex.loop_ticks import accept_live_wake, live_tail, realtime_delegate, realtime_offer
 from photo_edit import provider as photo_edit
 
 answers = queue.Queue()
@@ -475,6 +475,8 @@ def main():
             elif any(key in command for key in ('delegate', 'transcripts', 'events', 'time_question', 'media_question')):
                 commands.put(command)
                 wake_write.sendall(b'e')
+            elif 'tail' in command:
+                live_tail(observed, command['tail'], emit)
             elif command == {'release_goodbye': True}:
                 release_goodbye.set()
             elif 'expect_items' in command:

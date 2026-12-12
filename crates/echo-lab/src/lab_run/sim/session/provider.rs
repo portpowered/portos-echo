@@ -20,6 +20,8 @@ pub(super) enum Control {
     MediaQuestion(&'static str),
     ReleaseGoodbye,
     ExpectItems(usize),
+    /// A Live reply's audio after its `turn.done`: no speech request is taken while open.
+    Tail(bool),
     Quiesce(oneshot::Sender<()>),
     Close,
 }
@@ -48,7 +50,7 @@ impl Provider {
         let (commands, receiver) = mpsc::channel(2);
         let (ticks, clock) = mpsc::channel(1);
         let (observe, observed) = watch::channel(
-            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
+            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"tails":[],"wakes_ignored":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
         );
         let task = tokio::spawn(owned(process, receiver, ticks, observe));
         Ok(Self {
@@ -270,6 +272,7 @@ async fn control(
         Some(Control::TimeQuestionOnAudio(text, armed)) => arm(question, text, armed)?,
         Some(Control::ReleaseGoodbye) => process.send(&json!({"release_goodbye":true})).await?,
         Some(Control::ExpectItems(count)) => process.send(&json!({"expect_items":{"count":count}})).await?,
+        Some(Control::Tail(open)) => process.send(&json!({"tail":open})).await?,
         Some(Control::Audio(indices)) => sequence.send(peer, indices).await?,
         Some(Control::Quiesce(done)) => {
             *quiesced = true;
@@ -352,11 +355,13 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
         Some("provider.append") => ("appends", value["delegation_id"].clone()),
         Some("provider.model") => ("models", json!({"turn":value["turn"],"outputs":value["outputs"]})),
         Some("provider.transcripts" | "provider.heard") => return Ok(()),
+        Some("provider.wake_ignored") => ("wakes_ignored", value["text"].clone()),
         Some("provider.events_sent") => ("events_sent", value["tag"].clone()),
         Some("provider.waiting") => ("waiting", value["turn"].clone()),
         Some("provider.time_turn") => ("time_turns", value.clone()),
         Some("provider.wake_response") => ("wake_responses", value["transcript"].clone()),
         Some("provider.wake_items_checked") => ("wake_item_checks", value["count"].clone()),
+        Some("provider.tail") => ("tails", value["open"].clone()),
         _ => return Err("session: provider contract failure".into()),
     };
     observed.send_modify(|state| {

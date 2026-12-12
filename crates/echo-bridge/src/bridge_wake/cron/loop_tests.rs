@@ -48,9 +48,9 @@ async fn loop_stop_delegate_is_scoped_to_the_live_run() {
         let stale = std::sync::Arc::new(());
         let call = async |name, args, run| timers.runner_tool(name, &args, run).await.unwrap().unwrap().content;
         let durable = call("set_timer", json!({"label":"Tea","in_seconds":120}), None).await;
-        let first = arm(&timers, &port, 5, None).await;
-        let second = arm(&timers, &port, 5, None).await;
-        advance(Duration::from_secs(5)).await;
+        let first = arm(&timers, &port, 15, None).await;
+        let second = arm(&timers, &port, 15, None).await;
+        advance(Duration::from_secs(15)).await;
         timers.poll(&voice);
         for id in [&durable["id"], &first["id"]] {
             assert_eq!(
@@ -127,18 +127,19 @@ pub(super) async fn fixture_with(
 async fn loop_ticks_project_one_identity_and_the_latest_ordinal() {
     fixture_run(async |_, timers, voice, port, inbox| {
         assert_eq!(
-            arm(&timers, &port, 5, Some(4)).await,
-            json!({"id":"w_1","label":"Loop","every":"5 s"})
+            arm(&timers, &port, 15, Some(3)).await,
+            json!({"id":"w_1","label":"Loop","every":"15 s"})
         );
-        for _ in 1..=4 {
-            advance(Duration::from_secs(5)).await;
+        // Three ticks stay inside the fixture run's 60 s cap.
+        for _ in 1..=3 {
+            advance(Duration::from_secs(15)).await;
             assert!(timers.poll(&voice).is_empty());
         }
         let final_tick = inbox.take().unwrap();
         assert_eq!(final_tick.wake.loop_id.as_ref().unwrap().0, "w_1");
         assert_eq!(final_tick.wake.origin.name(), "loop");
         assert!(final_tick.wake.mode == WakeMode::InjectOnly && final_tick.wake.speak);
-        assert!(final_tick.wake.text.ends_with("Synthetic marker (tick 4)"));
+        assert!(final_tick.wake.text.ends_with("Synthetic marker (tick 3)"));
         assert!(inbox.take().is_none());
         final_tick.settle(Settlement::Delivered);
         timers.poll(&voice);
@@ -159,7 +160,7 @@ async fn loop_cap_ends_loop_and_releases_hold() {
         let opened = Instant::now();
         port.played(true).unwrap();
         port.listen_after_reply(Duration::from_secs(5)).unwrap();
-        assert_eq!(arm(&timers, &port, 5, None).await["id"], "w_1");
+        assert_eq!(arm(&timers, &port, 15, None).await["id"], "w_1");
         assert_eq!(arm(&timers, &port, 70, None).await["id"], "w_2");
         let cap = opened + Duration::from_secs(60);
         advance(Duration::from_secs(30)).await;
@@ -202,7 +203,7 @@ async fn conditional(timers: &Timers, port: Option<&SessionPort>, until: &Value)
     timers
         .runner_tool(
             "start_loop",
-            &json!({"label":"Fixture","every_seconds":5,"prompt":"Marker","until":until,"max_minutes":1}),
+            &json!({"label":"Fixture","every_seconds":15,"prompt":"Marker","until":until,"max_minutes":1}),
             port.map(SessionPort::token),
         )
         .await
@@ -324,7 +325,7 @@ async fn loop_refuses_bad_inputs_and_rechecks_replaced_ancestors() {
                 assert_eq!(port.loop_hold(), None);
             }
             assert_refused(&conditional(&timers, None, &file("fixture/file")).await, "no_session");
-            assert_refused(&arm(&timers, &port, 4, None).await, "period_too_short");
+            assert_refused(&arm(&timers, &port, 14, None).await, "period_too_short");
             assert_eq!(
                 conditional(&timers, Some(&port), &file("fixture/file")).await["id"],
                 "w_1"
@@ -337,7 +338,7 @@ async fn loop_refuses_bad_inputs_and_rechecks_replaced_ancestors() {
                 assert_eq!(arm(&timers, &port, 70, None).await["id"], format!("w_{expected}"));
             }
             let hold = port.loop_hold();
-            assert_refused(&arm(&timers, &port, 5, None).await, "too_many");
+            assert_refused(&arm(&timers, &port, 15, None).await, "too_many");
             assert_eq!(port.loop_hold(), hold);
             let stopped = timers
                 .runner_tool("cancel_wake", &json!({"id":"w_1"}), Some(port.token()))

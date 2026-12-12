@@ -43,6 +43,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             let params = json!({"threadId":self.thread,"text":wake.text});
             self.append_request("thread/realtime/appendSpeech", params, deadline, cancelled.as_mut())
                 .await?;
+            self.wake_spoken(&wake.text);
         }
         Ok(())
     }

@@ -50,6 +50,8 @@ pub(in crate::bridge_codex) struct AgentFirst {
     /// The retry's stop closed the silent voice; the fresh peer's offer.
     closed: bool,
     offer: Option<String>,
+    /// A Live voice's wake: its quiet gate and its one re-request.
+    pub(in crate::bridge_codex) live_wake: super::LiveWake,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]

@@ -74,7 +74,9 @@ impl Tool {
                 json!({"id":{"type":"string"}}),
             ),
             Self::Loop => (
-                "Repeat a wake in the current voice session until its cap.",
+                "Repeat a spoken wake in the current voice session until its cap. Every tick is spoken aloud. \
+                 For reminders and alarms, use every_seconds of 15 to 60. Write the prompt to ask for one short, \
+                 new line each tick. Call stop_loop when the user says they are up or asks to stop.",
                 json!(["label", "every_seconds", "prompt"]),
                 loop_properties(),
             ),
@@ -292,7 +294,7 @@ fn stop_reason(by: ArmedBy) -> StopReason {
 
 fn loop_properties() -> Value {
     json!({
-        "label":{"type":"string"}, "every_seconds":{"type":"integer","minimum":5},
+        "label":{"type":"string"}, "every_seconds":{"type":"integer","minimum":super::session_loop::MIN_PERIOD_SECONDS},
         "prompt":{"type":"string"}, "params":{"type":"object"},
         "max_minutes":{"type":"integer","minimum":1,"maximum":30},
         "max_fires":{"type":"integer","minimum":1,"maximum":u32::MAX},
