@@ -1,4 +1,5 @@
 use crate::bridge_codex::ReplyAudio;
+use crate::reply_fixture::ReplyFixture;
 use echo_bridge_world::bridge_pacing::{ReplyMeter, ReplyQuality};
 use echo_core_api::ReplyFrame;
 use tokio::time::{Duration, Instant};

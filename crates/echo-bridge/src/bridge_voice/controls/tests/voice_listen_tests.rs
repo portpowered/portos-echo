@@ -1,4 +1,5 @@
 use super::*;
+use crate::reply_fixture::ReplyFixture;
 use echo_bridge_world::bridge_pacing::reply_lips::{LipSink, Lips};
 use echo_link::{
     LinkConnector,

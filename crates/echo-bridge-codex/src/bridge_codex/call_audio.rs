@@ -141,10 +141,10 @@ pub struct ReplyAudio {
     microphone: PacerEvent,
 }
 
-pub(crate) struct ReplySettlement {
-    pub(crate) playout: Playout,
-    pub(crate) heard: Heard,
-    pub(crate) lip_stats: LipStats,
+pub struct ReplySettlement {
+    pub playout: Playout,
+    pub heard: Heard,
+    pub lip_stats: LipStats,
 }
 
 fn reply_converter() -> Result<Converter, Error> {
@@ -197,7 +197,9 @@ impl ReplyAudio {
         Ok(())
     }
 
-    pub(crate) fn reset(&mut self, cut: bool) -> Result<Playout, Error> {
+    /// # Errors
+    /// Reports PCM converter initialization failure.
+    pub fn reset(&mut self, cut: bool) -> Result<Playout, Error> {
         let playout = self.port.read(State::playout);
         self.port
             .send(if cut { PacerEvent::Cut } else { PacerEvent::ReplyOpened });
@@ -206,21 +208,22 @@ impl ReplyAudio {
         Ok(playout)
     }
 
-    pub(crate) fn discard_output(&mut self) {
+    pub fn discard_output(&mut self) {
         self.partial = 0;
         self.port.send(PacerEvent::RemoteEnd);
     }
 
-    pub(crate) fn arrived(&self, audible: bool) -> Duration {
+    #[must_use]
+    pub fn arrived(&self, audible: bool) -> Duration {
         self.port.send(PacerEvent::PeerFrameArrived { audible });
         self.port.read(State::target)
     }
 
-    pub(crate) fn discarded(&self) {
+    pub fn discarded(&self) {
         self.port.send(PacerEvent::PeerFrameDiscarded);
     }
 
-    pub(crate) fn microphone(&mut self, frame: &PcmFrame) {
+    pub fn microphone(&mut self, frame: &PcmFrame) {
         if let PacerEvent::MicrophoneFrame(scratch) = &mut self.microphone {
             **scratch = *frame;
             self.port.dispatch(&mut self.microphone);
@@ -229,7 +232,7 @@ impl ReplyAudio {
 
     /// Cancellation while waiting consumes no PCM. The single staged frame
     /// remains in World until the transport takes it or the reply is cut.
-    pub(crate) async fn stage(&mut self, allow_fade: bool) -> Option<ReplyFrame> {
+    pub async fn stage(&mut self, allow_fade: bool) -> Option<ReplyFrame> {
         let mut out = self.port.send(PacerEvent::Offer { allow_fade });
         loop {
             if matches!(out.notification(), Some(Command::Pacer(PacerCommand::WriteFrame))) {
@@ -241,25 +244,27 @@ impl ReplyAudio {
         }
     }
 
-    pub(crate) fn handed(&self) {
+    pub fn handed(&self) {
         // The pacer still owns the clean staged reply. Only the speaker's
         // transport copy is mixed, so lips and captions use the reply alone.
         self.port.handed();
     }
 
     /// Hand an assistant transcript piece to captions; never waits.
-    pub(crate) fn caption(&self, text: &str, done: bool) {
+    pub fn caption(&self, text: &str, done: bool) {
         self.port.caption(text, done);
     }
 
-    pub(crate) fn played(&self) -> bool {
+    #[must_use]
+    pub fn played(&self) -> bool {
         matches!(
             self.port.send(PacerEvent::Played).notification(),
             Some(Command::Pacer(PacerCommand::PlayoutFinished))
         )
     }
 
-    pub(crate) fn settle(&self) -> ReplySettlement {
+    #[must_use]
+    pub fn settle(&self) -> ReplySettlement {
         let (playout, heard) = self.port.read(|state| (state.playout(), state.heard()));
         self.port.send(PacerEvent::ReplySettled);
         ReplySettlement {
@@ -269,23 +274,27 @@ impl ReplyAudio {
         }
     }
 
-    pub(crate) fn mouth_settle(&self) {
+    pub fn mouth_settle(&self) {
         self.port.send(PacerEvent::MouthSettled);
     }
 
-    pub(crate) fn mouth_due(&self) -> Option<Instant> {
+    #[must_use]
+    pub fn mouth_due(&self) -> Option<Instant> {
         self.port.instant(self.port.read(State::mouth_due))
     }
 
-    pub(crate) fn mouth_change(&self) -> Option<bool> {
+    #[must_use]
+    pub fn mouth_change(&self) -> Option<bool> {
         self.port.mouth_change()
     }
 
-    pub(crate) fn sounded(&self) -> bool {
+    #[must_use]
+    pub fn sounded(&self) -> bool {
         self.port.read(State::sounded)
     }
 
-    pub(crate) fn voiced(&self) -> bool {
+    #[must_use]
+    pub fn voiced(&self) -> bool {
         self.port.read(State::view).playing
     }
 
@@ -327,30 +336,39 @@ impl ReplyAudio {
         Some(frame.to_vec())
     }
 
-    #[cfg(test)]
-    pub(crate) fn mouth_fixture() -> Self {
-        Self::with_pacing(u16::MAX, false, Controller::for_voice_fixture).unwrap()
+    /// A reply on the voice fixture's World that leads by `u16::MAX` ms, without adapting.
+    /// # Errors
+    /// Reports PCM converter initialization failure.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn try_mouth_fixture() -> Result<Self, Error> {
+        Self::with_pacing(u16::MAX, false, Controller::for_voice_fixture)
     }
 
-    #[cfg(test)]
-    pub(crate) fn push_pcm(&mut self, frame: &ReplyFrame) {
-        **self.scratch.as_mut().unwrap() = *frame;
+    /// Queue one reply frame as converted PCM.
+    /// # Errors
+    /// The frame scratch is taken.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn try_push_pcm(&mut self, frame: &ReplyFrame) -> Result<(), Error> {
+        **self.scratch.as_mut().ok_or(Error::Audio)? = *frame;
         push_frame(&self.port, &mut self.scratch);
+        Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_handoff(&mut self, frame: &[u8]) {
+    /// Queue `frame` and hand it to the transport at once; an empty frame does nothing.
+    /// # Errors
+    /// `frame` is not one reply frame, or the pacer staged none.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn try_handoff(&mut self, frame: &[u8]) -> Result<(), Error> {
         if frame.is_empty() {
-            return;
+            return Ok(());
         }
-        self.push_pcm(frame.try_into().unwrap());
-        assert!(
-            self.port
-                .send(PacerEvent::Offer { allow_fade: false })
-                .take_frame()
-                .is_some()
-        );
+        self.try_push_pcm(frame.try_into().map_err(|_| Error::Audio)?)?;
+        self.port
+            .send(PacerEvent::Offer { allow_fade: false })
+            .take_frame()
+            .ok_or(Error::Audio)?;
         self.handed();
+        Ok(())
     }
 }
 

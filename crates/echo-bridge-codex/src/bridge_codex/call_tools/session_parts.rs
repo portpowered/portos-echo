@@ -70,18 +70,19 @@ impl ToolBudget {
 }
 
 /// The run owner's side of one production tool session.
-pub(crate) struct SessionWiring {
-    pub(crate) requests: mpsc::Receiver<SessionRequest>,
-    pub(crate) run: watch::Sender<Option<Arc<()>>>,
-    pub(crate) skills_enabled: bool,
-    pub(crate) muse: Option<MuseTool>,
-    pub(crate) screen: Option<A2ui>,
+pub struct SessionWiring {
+    pub requests: mpsc::Receiver<SessionRequest>,
+    pub run: watch::Sender<Option<Arc<()>>>,
+    pub skills_enabled: bool,
+    pub muse: Option<MuseTool>,
+    pub screen: Option<A2ui>,
     /// The connection tools' owner; none without a home.
-    pub(crate) connections: Option<crate::bridge_connections::ConnectionWiring>,
+    pub connections: Option<crate::bridge_connections::ConnectionWiring>,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static> ToolSession<'_, '_, R, W, P, H> {
-    pub(crate) fn wired(mut self, wiring: SessionWiring) -> Self {
+    #[must_use]
+    pub fn wired(mut self, wiring: SessionWiring) -> Self {
         self.skills_enabled = wiring.skills_enabled;
         self.muse = wiring.muse;
         if let Some(screen) = &wiring.screen {

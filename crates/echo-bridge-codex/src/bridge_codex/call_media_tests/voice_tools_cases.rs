@@ -1,7 +1,8 @@
 //! T1: single-reader tool scheduling with memory JSONL, controlled PCM and time.
 use super::*;
+use crate::bridge_codex::fixture::{self as fake, Host, HostState, budget};
 use crate::bridge_codex::{ToolBudget, ToolSession, VoicePort};
-use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
+use echo_agent_api::{ToolHost, ToolSpec};
 use echo_delegation::codex_dispatch::Catalog;
 use serde_json::Value;
 use std::future::Future;
@@ -10,78 +11,24 @@ use tokio::sync::Notify;
 #[path = "voice_tools_grace.rs"]
 mod grace;
 
-struct Host {
-    state: Arc<HostState>,
-    stalled: bool,
-    error: bool,
-}
-#[derive(Default)]
-struct HostState {
-    calls: Mutex<Vec<(String, Value, String)>>,
-    entered: Notify,
-}
-impl ToolHost for Host {
-    fn list_tools(&self) -> impl Future<Output = Result<Vec<ToolSpec>, ToolError>> {
-        std::future::ready(Ok(vec![]))
-    }
-    async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
-        self.state
-            .calls
-            .lock()
-            .unwrap()
-            .push((name.into(), args.clone(), key.into()));
-        self.state.entered.notify_one();
-        if self.stalled || args["text"] == "stall" {
-            std::future::pending::<()>().await;
-        }
-        if self.error {
-            return Err(ToolError::Server("untrusted body".into()));
-        }
-        Ok(ToolResult {
-            content: args,
-            is_error: false,
-        })
-    }
-}
 fn catalog() -> Catalog {
-    catalog_with_local(Vec::new())
+    fake::catalog().unwrap()
 }
 
 fn catalog_with_local(local: Vec<ToolSpec>) -> Catalog {
-    Catalog::with_local(
-        vec![ToolSpec {
-            name: "test.echo".into(),
-            description: "Echo text".into(),
-            input_schema: json!({"type":"object"}),
-        }],
-        &["test.echo".into()],
-        local,
-        &[crate::bridge_muse::TOOL],
-    )
-    .unwrap()
+    fake::catalog_with_local(local).unwrap()
 }
-fn budget() -> ToolBudget {
-    ToolBudget::new(100, || Ok(10))
-}
+
 async fn turn(server: &mut Server, method: &str, id: &str) {
-    notification(server, method, json!({"threadId":"thread-1","turn":{"id":id}})).await;
+    fake::turn(server, method, id).await.unwrap();
 }
+
 async fn tool(server: &mut Server, request: Value, turn: &str, call: &str) {
-    write(
-        server,
-        json!({"id":request,"method":"item/tool/call","params":{
-            "threadId":"thread-1","turnId":turn,"callId":call,"tool":"test_echo","arguments":{"text":"echo"}
-        }}),
-    )
-    .await;
+    fake::tool(server, request, turn, call).await.unwrap();
 }
+
 async fn done(server: &mut Server) {
-    notification(
-        server,
-        "thread/realtime/transcript/done",
-        json!({"threadId":"thread-1","role":"assistant","text":"done"}),
-    )
-    .await;
+    fake::done(server).await.unwrap();
 }
 async fn acknowledge_interrupt(server: &mut Server) {
     let interrupt = read(server).await;

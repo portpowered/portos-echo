@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2026, december, 12
 status: current; describes release v0.2.0 plus main
 ---
 
@@ -115,7 +115,9 @@ commands ([operator.rs](../crates/echo-bridge/src/bridge_runtime/operator.rs)). 
 hub, the wakes and timers, the camera and its frame bus, the bridge's speaker, the prompt tools and the Codex Cloud
 tools live in the [echo-bridge-wake](../crates/echo-bridge-wake/src/lib.rs) library crate.
 The Port OS endpoint and the settings service that drives it, A2UI and the camera view live in the
-[echo-bridge-endpoint](../crates/echo-bridge-endpoint/src/lib.rs) library crate.
+[echo-bridge-endpoint](../crates/echo-bridge-endpoint/src/lib.rs) library crate. The call engine, its
+signaling, media call and tool session, lives in the [echo-bridge-codex](../crates/echo-bridge-codex/src/lib.rs)
+library crate.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -134,7 +136,7 @@ kill and budget admission. A first wake creates a media peer and a call;
 idle expiry. Run, turn, pacing, delegation, Port OS and timer state live in a synchronous World stepped by the
 session controller ([ADR 0036](adr/0036-a1-world.md), [0037](adr/0037-a2-live-call.md),
 [0047](adr/0047-b1-world-delegation.md), [0050](adr/0050-b2-world-portos-timers.md)); the `echo-sub-*` crates are
-its subsystems. [bridge_codex](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs) owns signaling and
+its subsystems. [bridge_codex](../crates/echo-bridge-codex/src/bridge_codex/bridge_codex.rs) owns signaling and
 correlates tools; [bridge_mcp](../crates/echo-bridge-state/src/bridge_mcp/bridge_mcp.rs) owns the Port OS grant. The
 tool policy checks an exact allowlist, reserves durable effect keys and handles approval. View state is projected
 through one presentation owner; mute takes precedence over other activity.
@@ -438,7 +440,7 @@ phone. Each tool routes by source:
 A spoken name resolves to Port OS, then a saved device entry or a URL (device), then ChatGPT's directory with
 ChatGPT sign-in, then the device catalog. Success is spoken through `thread/realtime/appendText` ("Notion is
 connected."), and the automatic idle end waits while a connect is pending. At each call's start
-[call_host/connections.rs](../crates/echo-bridge/src/bridge_codex/call_host/connections.rs) renders the list before
+[call_host/connections.rs](../crates/echo-bridge-codex/src/bridge_codex/call_host/connections.rs) renders the list before
 `thread/start` and declares every catalog and saved device name's `mcp__<name>`, and the curated, saved and
 installed connectors' `mcp__codex_apps__<runtimeName>`, as direct-only namespaces. A connect during the call needs
 only a reload or a refresh; a ChatGPT connector outside the declared set gets its tools from the next call.
@@ -577,7 +579,7 @@ the Echo is measured for mouth openness and vowel and sent to the screen, stampe
 (`screen.mouth_delay_ms` after its place in the Echo's queue). Sending never waits; `reply.quality` `lips` reports
 what was sent, dropped or late.
 
-**Code:** [call_audio.rs](../crates/echo-bridge/src/bridge_codex/call_audio.rs) with
+**Code:** [call_audio.rs](../crates/echo-bridge-codex/src/bridge_codex/call_audio.rs) with
 [echo-audio](../crates/echo-audio/src/audio_pcm.rs); [media_audio.rs](../crates/echo-media/src/media_audio.rs) for
 Rubato and Opus; [ClockPacer](../crates/echo-sub-pacer/src/reply_playout.rs) and the
 [jitter estimate](../crates/echo-sub-pacer/src/reply_jitter.rs). Queues are bounded and count discarded frames; a
@@ -602,7 +604,7 @@ audio.
 | core ↔ screen app | Loopback HTTP assets, SSE `ScreenFrame`, POST `UiAction` | Page shows lost connection and reconnects; a lost action does not imply approval or stop audio |
 
 **Code:** [voice_host.rs](../crates/echo-bridge/src/bridge_voice/voice_host.rs) owns device and generation
-lifetime, [call_media.rs](../crates/echo-bridge/src/bridge_codex/call_media.rs) joins control and media readiness,
+lifetime, [call_media.rs](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs) joins control and media readiness,
 and the [screen server](../crates/echo-screen-server/src/lib.rs) owns presentation transport.
 
 ### WebRTC
@@ -665,7 +667,7 @@ Echo's own speaker. The bridge measures the microphone under each reply
 ([reply_ear.rs](../crates/echo-sub-pacer/src/reply_ear.rs)) but the measurement decides nothing. The pinned
 session's turn detection and noise reduction cannot be set by a client.
 
-**Code:** [call_events.rs](../crates/echo-bridge/src/bridge_codex/call_events.rs) projects notifications,
+**Code:** [call_events.rs](../crates/echo-bridge-codex/src/bridge_codex/call_events.rs) projects notifications,
 [the voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs) owns cancellation and the
 [Wyoming session](../crates/echo-wyoming/src/wyoming_session.rs) implements the acknowledged cut.
 
@@ -680,7 +682,7 @@ shows `Thinking` and hassmic gets `hassmic-thinking`; speaking wins while audio 
 abandon a late answer and finish the filler. Codex can route model work before admission observes `turn/started`;
 daily caps cannot undo that work.
 
-**Code:** [call_tools.rs](../crates/echo-bridge/src/bridge_codex/call_tools.rs) (dispatch and interrupts),
+**Code:** [call_tools.rs](../crates/echo-bridge-codex/src/bridge_codex/call_tools.rs) (dispatch and interrupts),
 [codex_dispatch.rs](../crates/echo-delegation/src/codex_dispatch.rs) (correlation) and
 [voice_source.rs](../crates/echo-bridge/src/bridge_voice/voice_source.rs) (filler versus answer).
 
@@ -717,7 +719,7 @@ model; a spoken fallback depends on the model.
 
 **Code:** [voice_tools.rs](../crates/echo-bridge/src/bridge_voice/controls/voice_tools.rs) (cached discovery and
 session tools), [tool_policy.rs](../crates/echo-bridge/src/bridge_voice/controls/tool_policy.rs) (effects and
-approval), [call_tools.rs](../crates/echo-bridge/src/bridge_codex/call_tools.rs) (dispatch) and
+approval), [call_tools.rs](../crates/echo-bridge-codex/src/bridge_codex/call_tools.rs) (dispatch) and
 [echo-mcp-client](../crates/echo-mcp-client/src/lib.rs) (HTTP MCP).
 
 ### Authentication
@@ -872,6 +874,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-audio | [PCM conversion, Opus, queues](../crates/echo-audio/src/lib.rs) | [0008](adr/0008-echo-audio.md) | core |
 | echo-boot | [Slot selection, stop handshake, restart timing, firewall and Alexa policy](../crates/echo-boot/src/lib.rs) | [0039](adr/0039-a2-boot-supervision.md) | boot roles |
 | echo-bridge | [The executable: roles, orchestration, install](../crates/echo-bridge/src/lib.rs) | [0024](adr/0024-echo-bridge.md) | Echo (binary) |
+| echo-bridge-codex | [The call engine: signaling, the media call, realtime and text calls and the tool session](../crates/echo-bridge-codex/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-core | [The bridge's error type, clock, health listener, private files, kill marker, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
 | echo-bridge-endpoint | [The Port OS endpoint and its settings service, A2UI and the camera view](../crates/echo-bridge-endpoint/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-host | [The settings host, the operator commands and Codex host configuration, the command-line input, runner skills and prompts](../crates/echo-bridge-host/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, operator commands |
@@ -1256,12 +1259,12 @@ Echo.
 | --- | --- |
 | (a) Boot | [boot roles](../crates/echo-bridge-install/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge/src/bridge_voice/voice_host.rs), [supervisor](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-codex/src/supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
 | (b) Wake | [Wyoming routing](../crates/echo-wyoming/src/wyoming_route.rs), [admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [earcon](../crates/echo-bridge/src/bridge_voice/earcon/earcon.rs), [view](../crates/echo-bridge/src/bridge_voice/voice_view.rs) |
-| (c) Setup | [call RPC](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs), [joint media owner](../crates/echo-bridge/src/bridge_codex/call_media.rs), [peer](../crates/echo-media/src/media_peer.rs), [signaling](../crates/echo-media/src/media_signal.rs) |
-| (d) Reply | [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [source/filler state](../crates/echo-bridge/src/bridge_voice/voice_source.rs), [audio conversion](../crates/echo-bridge/src/bridge_codex/call_audio.rs), [Wyoming playback](../crates/echo-wyoming/src/wyoming_session.rs), [page](../web/screen/src/page.ts) |
+| (c) Setup | [call RPC](../crates/echo-bridge-codex/src/bridge_codex/bridge_codex.rs), [joint media owner](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs), [peer](../crates/echo-media/src/media_peer.rs), [signaling](../crates/echo-media/src/media_signal.rs) |
+| (d) Reply | [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [source/filler state](../crates/echo-bridge/src/bridge_voice/voice_source.rs), [audio conversion](../crates/echo-bridge-codex/src/bridge_codex/call_audio.rs), [Wyoming playback](../crates/echo-wyoming/src/wyoming_session.rs), [page](../web/screen/src/page.ts) |
 | (e) Reuse | [session idle/run loop](../crates/echo-bridge/src/bridge_voice/voice_session.rs), [view](../crates/echo-bridge/src/bridge_voice/voice_view.rs), [call-start context](../crates/echo-bridge/src/bridge_voice/controls/voice_config.rs) |
-| (f) Barge-in | [barge reducer](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-session/src/reducer/barge.rs), [notification projection](../crates/echo-bridge/src/bridge_codex/call_events.rs), [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [cut control](../crates/echo-wyoming/src/wyoming_session.rs) |
-| (g) Tools | [call tools](../crates/echo-bridge/src/bridge_codex/call_tools.rs), [catalog/lifetime](../crates/echo-bridge/src/bridge_voice/controls/voice_tools.rs), [policy](../crates/echo-bridge/src/bridge_voice/controls/tool_policy.rs), [dispatcher](../crates/echo-delegation/src/codex_dispatch.rs) |
-| (h) Close | [session](../crates/echo-bridge/src/bridge_voice/voice_session.rs), [call stop](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs), [media close](../crates/echo-bridge/src/bridge_codex/call_media.rs), [device cleanup](../crates/echo-bridge/src/bridge_voice/voice_host.rs) |
+| (f) Barge-in | [barge reducer](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-session/src/reducer/barge.rs), [notification projection](../crates/echo-bridge-codex/src/bridge_codex/call_events.rs), [voice loop](../crates/echo-bridge/src/bridge_voice/bridge_voice.rs), [cut control](../crates/echo-wyoming/src/wyoming_session.rs) |
+| (g) Tools | [call tools](../crates/echo-bridge-codex/src/bridge_codex/call_tools.rs), [catalog/lifetime](../crates/echo-bridge/src/bridge_voice/controls/voice_tools.rs), [policy](../crates/echo-bridge/src/bridge_voice/controls/tool_policy.rs), [dispatcher](../crates/echo-delegation/src/codex_dispatch.rs) |
+| (h) Close | [session](../crates/echo-bridge/src/bridge_voice/voice_session.rs), [call stop](../crates/echo-bridge-codex/src/bridge_codex/bridge_codex.rs), [media close](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs), [device cleanup](../crates/echo-bridge/src/bridge_voice/voice_host.rs) |
 | (i) Recover | [voice recovery](../crates/echo-bridge/src/bridge_voice/recovery/voice_recovery.rs), [reconnect](../crates/echo-wyoming/src/wyoming_session/wyoming_reconnect.rs), [idle probe owner](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [failure view](../crates/echo-bridge/src/bridge_voice/voice_view.rs) |
 
 ## History

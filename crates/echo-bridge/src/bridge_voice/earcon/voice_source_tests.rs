@@ -1,4 +1,5 @@
 use super::*;
+use crate::reply_fixture::ReplyFixture;
 use echo_core_api::{BargeTrigger, SessionOutcome, SessionTurnEvent};
 use tokio::time::Duration;
 

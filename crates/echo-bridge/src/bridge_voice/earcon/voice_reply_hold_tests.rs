@@ -5,7 +5,7 @@
 //! closed), and only the run's end publishes Ready.
 use super::*;
 use crate::bridge_presentation::Presentation;
-use crate::{bridge_codex::ReplyAudio, bridge_voice::voice_listen::playout_notice};
+use crate::{bridge_codex::ReplyAudio, bridge_voice::voice_listen::playout_notice, reply_fixture::ReplyFixture};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
 

@@ -1,0 +1,46 @@
+[package]
+name = "echo-bridge-codex"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The codex call's signaling, peer and tool fixtures for echo-bridge's own tests. It only adds items.
+fake = ["echo-bridge-world/fake"]
+
+[dependencies]
+echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
+echo-audio = { version = "0.1.0", path = "../echo-audio" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint" }
+echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
+echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake" }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
+echo-codex = { version = "0.1.0", path = "../echo-codex" }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-delegation = { version = "0.1.0", path = "../echo-delegation" }
+echo-link = { version = "0.1.0", path = "../echo-link" }
+echo-media = { version = "0.1.0", path = "../echo-media" }
+echo-signin = { version = "0.1.0", path = "../echo-signin" }
+echo-sub-pacer = { version = "0.1.0", path = "../echo-sub-pacer" }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+
+[dev-dependencies]
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
+echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint", features = ["fake"] }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }
+echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake", features = ["fake"] }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
+echo-link = { version = "0.1.0", path = "../echo-link", features = ["fake"] }
+echo-live = { version = "0.1.0", path = "../echo-live", features = ["fake"] }
+tempfile = "3"

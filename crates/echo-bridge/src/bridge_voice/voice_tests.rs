@@ -1,5 +1,6 @@
 //! T1: one run owner, memory-only PCM/control and device boundaries, paused time.
 use super::*;
+use crate::reply_fixture::ReplyFixture;
 use echo_link::{
     LinkConnector, MicFrame,
     fake::{Command, FakeConnector, Observer},

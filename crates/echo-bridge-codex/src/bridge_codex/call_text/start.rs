@@ -25,7 +25,7 @@ use tokio::{
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R, W, P> {
     /// Before the call starts: with a camera view, a realtime text start's
     /// reply request waits for its first frame, and each hand-off carries its newest.
-    pub(crate) fn prepare_vision(&mut self, own: Option<&OwnCamera>) {
+    pub fn prepare_vision(&mut self, own: Option<&OwnCamera>) {
         let (viewed, image) = crate::bridge_vision::prepare(own);
         self.hold_text_reply(viewed);
         self.handoff_image(image.as_deref());
@@ -33,13 +33,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
 
     /// Start the call's camera view when the camera may stream into it; it
     /// takes the held reply request.
-    pub(crate) async fn start_vision(&mut self, own: Option<&OwnCamera>, trace: Option<Trace>) -> Option<Vision> {
+    pub async fn start_vision(&mut self, own: Option<&OwnCamera>, trace: Option<Trace>) -> Option<Vision> {
         let reply = self.held_reply();
         crate::bridge_vision::start(own, self.events(), reply, trace).await
     }
 
     /// Open a remote start's call with its first text turn, then start it.
-    pub(crate) async fn start_with_opening(
+    /// # Errors
+    /// As [`MediaCall::start`].
+    pub async fn start_with_opening(
         &mut self,
         options: &Options<'_>,
         tools: Vec<echo_codex::DynamicTool>,

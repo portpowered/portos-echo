@@ -1,6 +1,6 @@
 //! T1: lip sync from the production hand-off (`Mouth::wrote`) on a paused
 //! clock. The screen is a recording sink: taking, stalled, busy or absent.
-use crate::{bridge_codex::ReplyAudio, bridge_world::Controller};
+use crate::{bridge_codex::ReplyAudio, bridge_world::Controller, reply_fixture::ReplyFixture};
 use echo_bridge_world::bridge_pacing::reply_lips::{LipSink, Lips};
 use echo_screen_contract::mouth::{MouthBatch, MouthSample, MouthVowel};
 use echo_sub_pacer::LipStats;
