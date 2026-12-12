@@ -22,71 +22,81 @@ prefix_matches() {
 project_rows() {
   # A small JSON scanner skips nested values and recognizes only literal keys
   # from the trace writer. It never prints arbitrary input or partial frames.
+  # The awk on the Echo (20121220) crashes on user functions, substr(),
+  # unary "!" and unary minus, so none are used here: a stack replaces
+  # recursion, and each token is split off the line at an inserted newline,
+  # which no record holds.
   awk -v size="$1" '
-    function token(    c) {
-      sub(/^[ \t\r]+/, "", rest)
-      if (match(rest, /^"([^"\\[:cntrl:]]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*"/) ||
-          match(rest, /^(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?|true|false|null)/)) {
-        c=substr(rest, 1, RLENGTH)
-      } else {
-        c=substr(rest, 1, 1)
-      }
-      rest=substr(rest, length(c)+1)
-      return c
-    }
-    function value(t, depth,    object, closer, key, scalar) {
-      if (t != "{" && t != "[")
-        return t ~ /^".*"$|^-?[0-9]|^(true|false|null)$/
-      if (depth > 64) return 0
-      object=(t == "{")
-      closer=(object ? "}" : "]")
-      t=token()
-      if (t == closer) return 1
-      while (1) {
-        if (object) {
-          if (t !~ /^".*"$/ || token() != ":") return 0
-          key=t
-          if (depth == 0 && index(key, "\\")) return 0
-          t=token()
-        }
-        scalar=t
-        if (!value(t, depth+1)) return 0
-        if (depth == 0 && key ~ /^"(event|run_id|outcome|origin)"$/) {
-          if (key in meta) return 0
-          meta[key]=scalar
-        }
-        t=token()
-        if (t == closer) return 1
-        if (t != ",") return 0
-        t=token()
-      }
-    }
-    function record(    event, run, seq, detail, origin) {
-      event=meta["\"event\""]
-      if (event !~ /^"(wyoming\.run_(started|ended)|endpoint\.session_started|run\.ended|bridge\.run_completed|reply\.played|call\.start_failed|wake\.dropped)"$/) return
-      run=meta["\"run_id\""]
-      seq=substr(run, 6, length(run)-6)
-      if (run == "" || run == "null") run="-"
-      else if (run ~ /^"run-[1-9][0-9]*"$/ &&
-               (length(seq)<20 || (length(seq)==20 && "x" seq<="x18446744073709551615"))) run="run-" seq
-      else return
-      detail="-"
-      if (event == "\"reply.played\"" && meta["\"outcome\""] ~ /^"(played|cut)"$/)
-        detail=substr(meta["\"outcome\""], 2, length(meta["\"outcome\""])-2)
-      if (event == "\"wake.dropped\"") {
-        origin=meta["\"origin\""]
-        if (origin != "") detail=(origin == "\"local\"" ? "local" : "other")
-      }
-      output[++count]=substr(event, 2, length(event)-2) "\t" run "\t" detail
-      projected+=length(output[count])+1
-    }
     {
       bytes+=length($0)+1
       if (bad || bytes > size) next
       for (key in meta) delete meta[key]
       rest=$0
-      if (token() != "{" || !value("{", 0) || token() != "") bad=1
-      else record()
+      depth=0
+      # Next token: v value, i value or "]", o key or "}", k key, c ":", n "," or closer, e none.
+      want="v"
+      while (1) {
+        sub(/^[ \t\r]+/, "", rest)
+        sub(/^("([^"\\[:cntrl:]]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*"|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?|true|false|null|.)/, "&\n", rest)
+        split(rest, part, "\n")
+        t=part[1]
+        rest=part[2]
+        if (want == "e") {
+          if (t != "") bad=1
+          break
+        }
+        if ((want == "o" && t == "}") || (want == "i" && t == "]") || (want == "n" && t == closer[depth])) {
+          depth--
+          want=(depth ? "n" : "e")
+          continue
+        }
+        if (want == "n" && t == ",") {
+          want=(closer[depth] == "}" ? "k" : "v")
+          continue
+        }
+        if (want == "o" || want == "k") {
+          if (t !~ /^".*"$/ || (depth == 1 && index(t, "\\"))) { bad=1; break }
+          key=t
+          want="c"
+          continue
+        }
+        if (want == "c" && t == ":") {
+          want="v"
+          continue
+        }
+        if ((want != "v" && want != "i") || (depth == 0 && t != "{")) { bad=1; break }
+        if (depth == 1 && key ~ /^"(event|run_id|outcome|origin)"$/) {
+          if (key in meta) { bad=1; break }
+          meta[key]=t
+        }
+        if (t == "{" || t == "[") {
+          if (depth > 64) { bad=1; break }
+          closer[++depth]=(t == "{" ? "}" : "]")
+          want=(t == "{" ? "o" : "i")
+        } else if (t ~ /^".*"$|^-?[0-9]|^(true|false|null)$/) {
+          want="n"
+        } else {
+          bad=1
+          break
+        }
+      }
+      if (bad) next
+      event=meta["\"event\""]
+      if (event !~ /^"(wyoming\.run_(started|ended)|endpoint\.session_started|run\.ended|bridge\.run_completed|reply\.played|call\.start_failed|wake\.dropped)"$/) next
+      run=meta["\"run_id\""]
+      if (run == "" || run == "null") run="-"
+      else if (run ~ /^"run-[1-9][0-9]*"$/) {
+        gsub(/[^0-9]/, "", run)
+        if (length(run) > 20 || (length(run) == 20 && ("x" run) > "x18446744073709551615")) next
+        run="run-" run
+      } else next
+      detail="-"
+      if (event == "\"reply.played\"" && meta["\"outcome\""] ~ /^"(played|cut)"$/) detail=meta["\"outcome\""]
+      if (event == "\"wake.dropped\"" && meta["\"origin\""] != "") detail=(meta["\"origin\""] == "\"local\"" ? "local" : "other")
+      gsub(/"/, "", event)
+      gsub(/"/, "", detail)
+      output[++count]=event "\t" run "\t" detail
+      projected+=length(output[count])+1
     }
     END {
       if (bytes == size+1) { print "end"; exit }
