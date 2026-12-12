@@ -77,7 +77,8 @@ async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
 /// dev.57: only a turn the voice starts after a speaking wake and before
 /// any sound (a loop tick it delegated; its tool call already ended the
 /// wake's wait) owes its answer back. A delegation no wake waited on, such
-/// as a screen action, or one after the voice spoke, does not.
+/// as a screen action, one after the voice spoke, or one after a silent
+/// wake's wait and re-request are over, does not.
 #[tokio::test(start_paused = true)]
 async fn only_a_delegated_speaking_wake_owes_its_answer() {
     let (mut io, _server) = fixture();
@@ -89,9 +90,12 @@ async fn only_a_delegated_speaking_wake_owes_its_answer() {
     call.call.wake_spoken("Loop tick");
     call.call.agent_first.live_wake.audio(Instant::now());
     call.call.agent_first.live_wake.delegated("spoken");
+    call.call.wake_spoken("Loop tick");
+    tokio::time::advance(WAKE_REPLY_WAIT * 2 + Duration::from_millis(1)).await;
+    call.call.agent_first.live_wake.delegated("later");
     let wake = &mut call.call.agent_first.live_wake;
-    let owed = ["screen", "tick", "tick", "spoken"].map(|turn| wake.owed(turn));
-    assert_eq!(owed, [false, true, false, false]);
+    let owed = ["screen", "tick", "tick", "spoken", "later"].map(|turn| wake.owed(turn));
+    assert_eq!(owed, [false, true, false, false, false]);
 }
 
 async fn next_frame<R, W, P>(call: &mut MediaCall<'_, R, W, P>) -> Result<Instant, crate::Error>

@@ -50,8 +50,9 @@ pub(in crate::bridge_codex) struct LiveWake {
     /// A delivered speaking wake's or handed-back answer's speech, when its
     /// reply is due, and which of the two it is (`call.wake_retry`).
     awaiting: Option<(String, Instant, &'static str)>,
-    /// A speaking wake went to the voice, which has sent no sound since.
-    answering: bool,
+    /// Until when an agent turn answers the last speaking wake, which the
+    /// voice has sent no sound for: that wake's wait and its one re-request's.
+    answering: Option<Instant>,
     /// The agent turn the voice started instead of speaking that wake.
     owed: Option<String>,
     /// Received frames by peak level ([`PEAK_BOUNDS`]), numbers only.
@@ -70,7 +71,7 @@ impl LiveWake {
 
     pub(in crate::bridge_codex) fn audio(&mut self, now: Instant) {
         self.last_audio = Some(now);
-        self.answering = false;
+        self.answering = None;
     }
 
     /// Audio or a voice event: the voice answered.
@@ -82,7 +83,7 @@ impl LiveWake {
     /// without a sound (its tool call comes first, so the wake's wait is
     /// already over), that turn's answer is owed back.
     pub(in crate::bridge_codex) fn delegated(&mut self, turn: &str) {
-        if std::mem::take(&mut self.answering) {
+        if self.answering.take().is_some_and(|until| Instant::now() <= until) {
             self.owed = Some(turn.to_owned());
         }
     }
@@ -102,7 +103,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     pub(super) fn wake_spoken(&mut self, speech: &str) {
         let wake = &mut self.agent_first.live_wake;
         wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT, "wake"));
-        wake.answering = true;
+        wake.answering = Some(Instant::now() + WAKE_REPLY_WAIT * 2);
     }
 
     /// A delegated turn handed its final text back to a Live voice: the
