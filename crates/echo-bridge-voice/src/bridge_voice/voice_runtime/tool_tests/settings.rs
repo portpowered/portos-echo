@@ -5,10 +5,10 @@ use echo_link::fake::Command;
 use settings_editing_cases::seed_settings;
 use settings_fixture::{settings_runtime_patch, settings_runtime_url};
 
-#[path = "../../../../tests/codex_operator/configured/settings_editing_cases.rs"]
+#[path = "../../../../../echo-bridge/tests/codex_operator/configured/settings_editing_cases.rs"]
 mod settings_editing_cases;
 
-#[path = "../../../../tests/codex_operator/configured/settings_fixture.rs"]
+#[path = "../../../../../echo-bridge/tests/codex_operator/configured/settings_fixture.rs"]
 mod settings_fixture;
 
 mod account_voice;

@@ -1,7 +1,6 @@
-use super::super::{ServeNotice, ServeOptions, SessionNotice};
+use super::super::{ServeNotice, SessionNotice};
 use super::*;
 use echo_link::fake::Command;
-use echo_media::MediaPeer;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[path = "voice_context_tests.rs"]
@@ -143,66 +142,7 @@ async fn configured_call_options_include_context_and_preserve_policy() {
     assert_eq!(options.voice.call.instructions, echo_config::RUNNER_INSTRUCTIONS);
 }
 
-pub(in crate::bridge_voice) struct MemoryPeer;
-impl MediaPeer for MemoryPeer {
-    fn create(_: echo_media::PeerConfig) -> impl Future<Output = Result<Self, echo_media::Error>> {
-        std::future::ready(Ok(Self))
-    }
-    fn offer(&self) -> impl Future<Output = Result<String, echo_media::Error>> {
-        std::future::ready(Ok("fixture-offer".into()))
-    }
-    fn apply_answer(&self, _: &str) -> impl Future<Output = Result<(), echo_media::Error>> {
-        std::future::ready(Ok(()))
-    }
-    fn states(&self) -> tokio::sync::watch::Receiver<echo_media::PeerState> {
-        tokio::sync::watch::channel(echo_media::PeerState::Connected).1
-    }
-    fn observe_setup(&self, observer: echo_media::SetupObserver) -> Result<(), echo_media::Error> {
-        observer(echo_media::SetupStage::IceConnected)?;
-        observer(echo_media::SetupStage::DataChannelOpen)
-    }
-    fn send(&self, _: echo_media::PcmFrame) -> Result<(), echo_media::Error> {
-        Ok(())
-    }
-    async fn recv(&mut self) -> Result<Option<echo_media::PcmFrame>, echo_media::Error> {
-        std::future::pending().await
-    }
-    fn dropped_frames(&self) -> echo_media::DropCounts {
-        echo_media::DropCounts::default()
-    }
-    fn close(&mut self) -> impl Future<Output = Result<(), echo_media::Error>> {
-        std::future::ready(Ok(()))
-    }
-}
-pub(in crate::bridge_voice) fn admission_options() -> ServeOptions<'static> {
-    ServeOptions {
-        kill_path: None,
-        call: bridge_codex::Options {
-            model: Some("fixture-model"),
-            effort: Some("low"),
-            speed: echo_config::DelegateSpeed::Standard,
-            time_zone: Some("Europe/Berlin"),
-            wake_time: crate::bridge_time::now,
-            web_search: echo_config::WebSearch::default(),
-            exec_cwd: None,
-            connections: None,
-            instructions: "configured\n\u{8a9e} \n",
-            prompt: "live\n\u{8a9e} \n",
-        },
-        tools: vec![],
-        session: SessionOptions {
-            listen_timeout: None,
-            session_max: Duration::from_secs(600),
-            idle: Duration::from_secs(1),
-            response_timeout: Duration::from_secs(1),
-            played_timeout: Duration::from_secs(1),
-            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
-            reply_lead_ms: 200,
-            muted: false,
-        },
-        connect_timeout: Duration::from_secs(2),
-    }
-}
+pub(in crate::bridge_voice) use super::super::owner_fixture::{MemoryPeer, admission_options};
 pub(in crate::bridge_voice) async fn check_context(
     remote: (
         tokio::io::DuplexStream,

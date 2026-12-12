@@ -190,7 +190,7 @@ exercises a three-second setup. This scenario exercises mic admission.
 | Model action | Rust owner |
 | --- | --- |
 | Start and end jobs, reply deadlines and outcomes | `crates/echo-bridge-endpoint/src/bridge_endpoint/voice.rs`, `remote_start.rs` |
-| Capture reservation, deadline and refusal cleanup | `crates/echo-bridge/src/bridge_voice/recovery/remote_admission.rs` |
+| Capture reservation, deadline and refusal cleanup | `crates/echo-bridge-voice/src/bridge_voice/recovery/remote_admission.rs` |
 | Correlated pipeline admission | `crates/echo-wyoming/src/wyoming_route.rs` |
 | Lifecycle and command audit | `crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs`, `crates/echo-bridge-endpoint/src/bridge_endpoint/commands.rs` |
 

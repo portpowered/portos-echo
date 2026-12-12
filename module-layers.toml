@@ -6,12 +6,17 @@
 
 [echo-bridge]
 layers = [
-    # 0 core shims
+    # 7 binary wiring
+    ["bridge_runtime"],
+]
+upward = []
+
+[echo-bridge-voice]
+layers = [
+    # the SNTP clock over the core's time
     ["bridge_time"],
     # 6 voice owner
     ["bridge_voice"],
-    # 7 binary wiring
-    ["bridge_runtime"],
 ]
 upward = []
 

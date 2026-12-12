@@ -1,0 +1,57 @@
+[package]
+name = "echo-bridge-voice"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The owner's admission fixture for echo-bridge's endpoint tests. It only adds items.
+fake = ["echo-bridge-core/fake", "echo-bridge-world/fake"]
+
+[dependencies]
+echo-bridge-codex = { version = "0.1.0", path = "../echo-bridge-codex" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint" }
+echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
+echo-bridge-voice-session = { version = "0.1.0", path = "../echo-bridge-voice-session" }
+echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake" }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
+echo-codex = { version = "0.1.0", path = "../echo-codex" }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-link = { version = "0.1.0", path = "../echo-link" }
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+echo-media = { version = "0.1.0", path = "../echo-media" }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+
+[dev-dependencies]
+echo-bridge-codex = { version = "0.1.0", path = "../echo-bridge-codex", features = ["fake"] }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
+echo-bridge-endpoint = { version = "0.1.0", path = "../echo-bridge-endpoint", features = ["fake"] }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }
+echo-bridge-voice-session = { version = "0.1.0", path = "../echo-bridge-voice-session", features = ["fake"] }
+echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake", features = ["fake"] }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
+echo-delegation = { version = "0.1.0", path = "../echo-delegation" }
+echo-link = { version = "0.1.0", path = "../echo-link", features = ["fake"] }
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth", features = ["mock"] }
+echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
+echo-sub-trace = { version = "0.1.0", path = "../echo-sub-trace" }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
+jiff = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+tempfile = "3"
+toml = "0.9"
