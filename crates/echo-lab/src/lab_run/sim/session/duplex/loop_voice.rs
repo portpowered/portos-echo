@@ -14,7 +14,7 @@ const SPOKEN_ANSWER: &[u8] = include_bytes!(concat!(
 ));
 
 pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
-    let (armed, epoch) = tokio::time::timeout(wake::PHASE_CEILING, timer::arm(options, artifacts))
+    let (armed, epoch) = tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, timer::arm(options, artifacts))
         .await
         .map_err(|_| "voice stop: timer arm timed out")??;
     let script = json!({"realtime_loop":true,"loop_marker":PROMPT,"turns":[[
@@ -32,7 +32,7 @@ pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Res
             epoch,
         )
         .await?;
-    let result = tokio::time::timeout(wake::PHASE_CEILING, sequence(&mut world)).await;
+    let result = tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, sequence(&mut world)).await;
     if !matches!(&result, Ok(Ok(()))) {
         wake::retain_trace(&mut world, artifacts)?;
     }

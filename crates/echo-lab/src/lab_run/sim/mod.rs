@@ -11,6 +11,8 @@ pub mod suite;
 pub use echo_lab_call::{m2, m3};
 pub use echo_lab_sim_kit::{Sim, controlled, fixture, observers, parse, parse_step, production, selectors, trace};
 
+pub(super) use echo_lab_sim_kit::process::{RUN_LIVENESS, STAGE_LIVENESS};
+
 pub(super) mod process {
     pub use echo_lab_sim_kit::process::*;
 

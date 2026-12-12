@@ -218,6 +218,15 @@ pub fn host(python: &str) -> Command {
     command
 }
 
+/// Wall-clock liveness guards. In a sim run the bridge's time is its stepped clock, and every timing
+/// verdict is taken on that clock or on event order. Host wall time only names a process, socket or
+/// fake that stopped making progress, so these bounds are many times what a stage takes on a quiet
+/// host: a loaded runner stretches every stage, and a slow stage is never a failure.
+/// One wait on a real process, socket or local fake.
+pub const STAGE_LIVENESS: std::time::Duration = std::time::Duration::from_secs(60);
+/// A whole journey, stages and process starts included; the session drivers' run deadline.
+pub const RUN_LIVENESS: std::time::Duration = std::time::Duration::from_secs(120);
+
 // An announcement proves child-side readiness, not caller-side reachability.
 // Share one budget with host observation.
 const READINESS: std::time::Duration = std::time::Duration::from_secs(20);

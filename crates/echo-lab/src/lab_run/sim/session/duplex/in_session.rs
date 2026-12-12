@@ -115,7 +115,7 @@ async fn journey(options: &Options, outcome: Outcome, artifacts: &mut Artifacts)
         Some(1_796_626_200),
     )
     .await?;
-    let result = tokio::time::timeout(wake::PHASE_CEILING, turn_sequence(&mut world, outcome)).await;
+    let result = tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, turn_sequence(&mut world, outcome)).await;
     if !matches!(&result, Ok(Ok(()))) {
         wake::retain_trace(&mut world, artifacts)?;
     }

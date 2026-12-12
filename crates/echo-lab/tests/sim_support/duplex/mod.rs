@@ -22,8 +22,9 @@ fn checked(session: &Session, output: &Output, result: &str) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     let report = session.report();
-    assert_eq!(report["result"], result);
-    assert_eq!(report["checks"]["world_closed"], true);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(report["result"], result, "{stderr}");
+    assert_eq!(report["checks"]["world_closed"], true, "{stderr}");
     session.owners_closed();
     // The collected CLI reports world_closed only after World::close joins
     // its relay/Live tasks and collects the bridge and native host. Private

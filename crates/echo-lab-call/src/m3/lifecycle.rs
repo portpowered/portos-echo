@@ -63,10 +63,10 @@ async fn t3_m3_missing_admission_presentation_keeps_original_deadline() {
         std::task::Poll::Ready(())
     })
     .await;
-    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    tokio::time::advance(echo_lab_sim_kit::process::STAGE_LIVENESS).await;
     assert_eq!(
         ready.await,
-        Err("M3 first reply: missing Speaking before 5000 ms deadline".into())
+        Err("M3 first reply: missing Speaking at the stage liveness deadline".into())
     );
     assert_eq!(world.trace.records, [] as [Value; 0]);
 }

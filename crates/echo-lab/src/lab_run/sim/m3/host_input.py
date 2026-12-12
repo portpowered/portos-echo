@@ -1,5 +1,9 @@
 """Finite native capture input; an overlap never synthesizes another wake."""
 
+# Liveness only, as the sim driver's STAGE_LIVENESS: the waits below end on the
+# native host's own receipt, and a loaded runner only makes them slower.
+STAGE_LIVENESS_S = 60
+
 
 def finite_input(host, value, wake_signal):
     data = bytes(value["pcm"])
@@ -27,7 +31,7 @@ def finite_input(host, value, wake_signal):
         host.condition.notify_all()
         if value["action"] == "muted":
             ready = host.condition.wait_for(
-                lambda: host.fed >= target or host.error or host.cancelled.is_set(), 20)
+                lambda: host.fed >= target or host.error or host.cancelled.is_set(), STAGE_LIVENESS_S)
             if not ready or host.error or host.cancelled.is_set():
                 raise RuntimeError("muted native capture consumption failed")
 
@@ -40,7 +44,7 @@ def flush_observation(host, cancelled_error, wait=False):
             return re.findall(rb"duplex flush:[^\n]*\n", host.log)
         if wait:
             ready = host.condition.wait_for(
-                lambda: complete() or host.error or host.cancelled.is_set(), 5)
+                lambda: complete() or host.error or host.cancelled.is_set(), STAGE_LIVENESS_S)
             if host.cancelled.is_set():
                 raise cancelled_error("host command cancelled")
             if not ready or host.error:

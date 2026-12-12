@@ -37,3 +37,11 @@ test-group = 'pinned-host-suites'
 [[profile.ci.overrides]]
 filter = 'binary(=bridge_t3) | binary(=wyoming_t3) | binary(=satellite_t3) | binary(=sim_bridge_cli)'
 threads-required = 2
+
+# Each sim_host case runs whole `echo-lab run` scenarios: the CLI, the bridge, hassmic-host and the
+# Python fakes, up to three bridge generations (17 s on a quiet hosted runner). It asserts outcomes
+# and order; the bridge's timing is checked on its stepped clock. Wall time here is only liveness,
+# so the bound sits above the CLI's own 120 s run guard, which names the stalled stage first.
+[[profile.ci.overrides]]
+filter = 'binary(=sim_host)'
+slow-timeout = { period = "30s", terminate-after = 6, grace-period = "0s" }

@@ -90,7 +90,7 @@ async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, 
         Some(1_796_626_200),
     )
     .await?;
-    let result = tokio::time::timeout(wake::PHASE_CEILING, run(&mut world)).await;
+    let result = tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, run(&mut world)).await;
     wake::retain_trace(&mut world, artifacts)?;
     let observed = world.provider.observed.clone();
     let closed = world.close().await;

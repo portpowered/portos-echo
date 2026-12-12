@@ -5,17 +5,19 @@ use crate::lab_run::{
     run_options::Options,
     run_oracles,
     run_report::Artifacts,
-    sim::{admission, controlled, m2::codex::config::Root, process::Process, selectors, trace::Trace},
+    sim::{
+        RUN_LIVENESS, STAGE_LIVENESS, admission, controlled, m2::codex::config::Root, process::Process, selectors,
+        trace::Trace,
+    },
 };
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::Path, time::Duration};
+use std::{fs, io::Write, path::Path};
 use tokio::time::{Instant, timeout};
 
 pub const ID: &str = echo_lab_core::scenario_ids::WAKE_REMOTE_IDLE;
 pub(super) const TEXT: &str = "Wake marker";
 pub(super) const CONTEXT: &str = "context-only-fixture";
 const REPLY: &str = "Wake marker received.";
-pub(super) const PHASE_CEILING: Duration = Duration::from_secs(15);
 
 pub struct RemoteWake<'a> {
     options: &'a Options,
@@ -41,7 +43,7 @@ impl<'a> RemoteWake<'a> {
                 .enable_all()
                 .build()
                 .map_err(|_| "wake: runtime unavailable")?,
-            deadline: Instant::now() + Duration::from_secs(120),
+            deadline: Instant::now() + RUN_LIVENESS,
             outcome: None,
         })
     }
@@ -114,7 +116,7 @@ pub(super) async fn paired(
     .await?;
     world.step(500).await?;
     gateway.send(&json!({"action":"ready"})).await?;
-    timeout(PHASE_CEILING, gateway.expect("gateway.ready"))
+    timeout(STAGE_LIVENESS, gateway.expect("gateway.ready"))
         .await
         .map_err(|_| "wake: paired gateway readiness deadline")??;
     Ok((world, gateway))
@@ -129,13 +131,13 @@ pub(super) fn retain_trace(world: &mut World, artifacts: &mut Artifacts) -> Resu
 
 async fn run_wake(world: &mut World, gateway: &mut Process, script: &Value) -> Result<(String, String), String> {
     gateway.send(script).await?;
-    timeout(PHASE_CEILING, gateway.expect("gateway.remote_sent"))
+    timeout(STAGE_LIVENESS, gateway.expect("gateway.remote_sent"))
         .await
         .map_err(|_| "wake: remote start send deadline")??;
-    let transcript = timeout(PHASE_CEILING, playback(world))
+    let transcript = timeout(STAGE_LIVENESS, playback(world))
         .await
         .map_err(|_| "wake: provider or playback deadline")??;
-    let session = timeout(PHASE_CEILING, gateway_outcome(gateway))
+    let session = timeout(STAGE_LIVENESS, gateway_outcome(gateway))
         .await
         .map_err(|_| "wake: paired gateway reply deadline")??;
     Ok((transcript, session))
