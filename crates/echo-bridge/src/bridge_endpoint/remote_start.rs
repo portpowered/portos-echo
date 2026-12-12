@@ -158,15 +158,12 @@ impl Run {
         self
     }
 
-    pub(crate) async fn scope<T>(self, work: impl Future<Output = T>) -> T {
+    pub(crate) async fn scope<T>(self, work: impl Future<Output = T>) -> (T, Option<oneshot::Receiver<()>>) {
         let mut scoped = std::pin::pin!(INITIAL.scope(self, crate::bridge_trace::remote_scope(work)));
         let result = scoped.as_mut().await;
-        // Drop the run's pending text reply before waiting for its durable timer
-        // decision. The scheduler still runs here, even if work failed.
-        if let Some(settled) = scoped.as_mut().take_value().and_then(|run| run.timer_settlement) {
-            let _ = settled.await;
-        }
-        result
+        // Drop the pending text reply so Cron can settle a failed start.
+        let settlement = scoped.as_mut().take_value().and_then(|run| run.timer_settlement);
+        (result, settlement)
     }
 }
 
