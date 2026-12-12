@@ -113,6 +113,37 @@ fn linked(word: &str) -> bool {
     word.contains("://") || word.starts_with("www.")
 }
 
+/// What a voice start sends, as structure only (item 2, the sticky silent
+/// voice: compare a start that spoke with ones that did not): the parameter
+/// names, and for the prompt and each initial item its role, length and a
+/// digest. The digest is std's `DefaultHasher` with its fixed keys: equal
+/// text in one build gives an equal digest; it is no fingerprint across builds.
+pub(super) fn start_shape(params: &Value) -> Value {
+    let keys: Vec<&String> = params
+        .as_object()
+        .map(|params| params.keys().collect())
+        .unwrap_or_default();
+    let text = |text: &str| json!({"chars": text.chars().count(), "digest": digest(text)});
+    let items: Vec<Value> = params["initialItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let mut shape = text(item["text"].as_str().unwrap_or_default());
+            shape["role"] = item["role"].as_str().filter(|role| role.len() <= 16).into();
+            shape
+        })
+        .collect();
+    json!({"keys": keys, "prompt": text(params["prompt"].as_str().unwrap_or_default()), "items": items})
+}
+
+fn digest(text: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:08x}", hasher.finish() >> 32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +168,22 @@ mod tests {
                 "{spoken}"
             );
         }
+    }
+
+    /// A start's shape keeps names, roles, lengths and digests, never text.
+    #[test]
+    fn a_start_shape_keeps_structure_only() {
+        let params = json!({"threadId": "t", "prompt": "synthetic prompt",
+            "initialItems": [{"role": "user", "text": "synthetic words"}, {"role": "developer", "text": "synthetic words"}]});
+        let shape = start_shape(&params);
+        let items = shape["items"].as_array().unwrap();
+        assert_eq!(shape["keys"], json!(["initialItems", "prompt", "threadId"]));
+        assert_eq!(
+            (&shape["prompt"]["chars"], &items[0]["role"], &items[1]["chars"]),
+            (&json!(16), &json!("user"), &json!(15))
+        );
+        assert_eq!(items[0]["digest"], items[1]["digest"]);
+        assert_ne!(items[0]["digest"], shape["prompt"]["digest"]);
+        assert!(!shape.to_string().contains("synthetic"));
     }
 }
