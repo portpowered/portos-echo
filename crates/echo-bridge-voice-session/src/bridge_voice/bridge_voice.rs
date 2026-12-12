@@ -334,12 +334,25 @@ fn device<R>(
     observe(Notice::Device(event))
 }
 
+/// An answer just handed to a voice (`voice_owed`) is owed its time from now:
+/// the run's response wait counts from the answer, not from the text, so a
+/// long agent turn leaves the voice its time.
+fn owe_voice(event: &MediaEvent, source: &Source) {
+    if let Some(Event::TurnCompleted {
+        voice_owed: Some(owed), ..
+    }) = event.control_event()
+    {
+        source.controller.set_response_due(Instant::now() + *owed);
+    }
+}
+
 async fn media(
     event: MediaEvent,
     port: &mut impl VoicePort,
     source: &mut Source,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    owe_voice(&event, source);
     match event.into_parts() {
         (None, Some(frame)) => source.audio(&frame),
         (Some(Event::ReplyDone { text }), _) => {
@@ -370,12 +383,7 @@ async fn media(
                 .turn(|session| echo_core_api::SessionTurnEvent::DispatchStarted { session });
             Ok(())
         }
-        (
-            Some(Event::TurnCompleted {
-                answered, voice_owed, ..
-            }),
-            _,
-        ) => voice_listen::complete_turn((answered, voice_owed), port, source).await,
+        (Some(Event::TurnCompleted { answered, .. }), _) => voice_listen::complete_turn(answered, port, source).await,
         (Some(Event::SpeechStarted), _) => {
             source.speech_started();
             Ok(())

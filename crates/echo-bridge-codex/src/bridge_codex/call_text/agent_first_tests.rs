@@ -30,16 +30,7 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
         call.text_turn_opened()?;
         let mut seen = Vec::new();
         while call.agent_first.sdp.is_none() {
-            seen.push(match call.next().await? {
-                Event::TurnStarted { turn, .. } => format!("started {turn}"),
-                Event::TurnCompleted {
-                    turn,
-                    answered,
-                    voice_owed,
-                    ..
-                } => format!("completed {turn} {answered} {voice_owed:?}"),
-                _ => "other".into(),
-            });
+            seen.push(seen_as(call.next().await?));
         }
         Ok::<_, crate::Error>((seen, call.take_agent_sdp()))
     };
@@ -192,6 +183,20 @@ fn voice_rows(path: &std::path::Path) -> Vec<Value> {
             json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
         })
         .collect()
+}
+
+/// A call event as the agent-first test lists it.
+fn seen_as(event: Event) -> String {
+    match event {
+        Event::TurnStarted { turn, .. } => format!("started {turn}"),
+        Event::TurnCompleted {
+            turn,
+            answered,
+            voice_owed,
+            ..
+        } => format!("completed {turn} {answered} {voice_owed:?}"),
+        _ => "other".into(),
+    }
 }
 
 /// The fake app server: a minute-long agent turn, then the voice start's

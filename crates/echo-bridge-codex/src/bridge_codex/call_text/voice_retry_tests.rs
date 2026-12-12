@@ -62,12 +62,8 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
         retry["params"]["initialItems"].as_array().unwrap(),
     );
     assert_eq!((first.len(), &first[..2]), (again.len(), &again[..2]));
-    assert!(
-        first[2]["text"]
-            .as_str()
-            .unwrap()
-            .ends_with(super::super::tests::ANSWER)
-    );
+    let answered = first[2]["text"].as_str().unwrap();
+    assert!(answered.ends_with(super::super::tests::ANSWER));
     let spoken = again[2]["text"].as_str().unwrap();
     assert_ne!(first[2], again[2]);
     assert!(

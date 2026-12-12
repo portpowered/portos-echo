@@ -206,18 +206,7 @@ async fn after_reply<L: EchoLink>(
 /// so the runner's own `end_session` call is the only end authority. Once it
 /// is applied and the runner finishes with nothing to hand back, the reply
 /// owes no delegated answer: the farewell already spoken is all of it.
-/// A delegated turn completed. An answer handed to a voice to speak
-/// (`voice_owed`) gets that long from now: the run's response wait counts
-/// from the answer, not from the text, so a long turn leaves the voice its
-/// time.
-pub(super) async fn complete_turn(
-    (answered, voice_owed): (bool, Option<Duration>),
-    port: &mut impl VoicePort,
-    source: &mut Source,
-) -> Result<(), Error> {
-    if let Some(owed) = voice_owed {
-        source.controller.set_response_due(Instant::now() + owed);
-    }
+pub(super) async fn complete_turn(answered: bool, port: &mut impl VoicePort, source: &mut Source) -> Result<(), Error> {
     let completion = source.controller.dispatch_completed(answered, false);
     if completion.outcome == Some(Ok(SessionOutcome::FinishReply)) {
         close_reply(port, source).await?;

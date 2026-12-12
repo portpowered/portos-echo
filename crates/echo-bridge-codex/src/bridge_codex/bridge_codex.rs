@@ -58,11 +58,8 @@ pub enum Event {
         thread: String,
         turn: String,
     },
-    /// `answered` is false when the delegated runner finished without any
-    /// final text, so no hand-back will be spoken for this turn.
-    /// `voice_owed` is set when this turn's answer was just handed to a voice
-    /// to speak (the agent-first turn): the time, from now, the voice has to
-    /// start speaking it, retry included.
+    /// `answered` is false when the runner finished without final text, so nothing is handed back.
+    /// `voice_owed` is how long, from now, a voice just handed this turn's answer has to speak it.
     TurnCompleted {
         thread: String,
         turn: String,

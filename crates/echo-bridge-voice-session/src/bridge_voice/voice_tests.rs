@@ -52,8 +52,11 @@ fn port() -> (Port, mpsc::Sender<Result<MediaEvent, Error>>) {
     )
 }
 
+#[path = "voice_tests/events.rs"]
+mod events;
 #[path = "voice_tests/park.rs"]
 mod park_tests;
+use events::{said, turn};
 
 fn options() -> Options {
     Options {
@@ -362,28 +365,6 @@ async fn voice_all_webrtc_media_after_done_is_discarded() {
     observer.finish(Ok(()));
     assert_eq!(work.await.unwrap().reply_received, 4);
     assert_eq!(frames(&observer).len(), 0);
-}
-
-fn turn(started: bool) -> MediaEvent {
-    let (thread, turn, answered) = ("thread-1".to_owned(), "turn-1".to_owned(), true);
-    MediaEvent::control(if started {
-        Event::TurnStarted { thread, turn }
-    } else {
-        Event::TurnCompleted {
-            thread,
-            turn,
-            answered,
-            voice_owed: None,
-        }
-    })
-}
-
-fn said(text: &str) -> MediaEvent {
-    MediaEvent::control(Event::Transcript {
-        role: "assistant".into(),
-        text: text.into(),
-        done: false,
-    })
 }
 
 async fn send(tx: &mpsc::Sender<Result<MediaEvent, Error>>, events: impl IntoIterator<Item = MediaEvent>) {
