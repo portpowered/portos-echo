@@ -690,8 +690,10 @@ The operator base switch `portos_endpoint.remote_mic` defaults to false. When fa
 a no-text start returns `NOT_READY` within the immediate reply bound. EXT-HASSMIC is done
 in-tree: the embedded hassmic answers `hassmic-start-run {requestId}` with a follow-up pipeline
 run that echoes the id, refused while muted, with no client or while a run is busy. A loop
-armed in this session listens after its ticks without `remote_mic`; only a Port OS caller's own
-`listen: true` start still needs the switch.
+armed in this session keeps its listen window after each tick, and a wake word opens capture in
+it. A tick asks the device for a run only when the run began on the device's microphone or
+`remote_mic` is on: in a text start without it, the Echo answered no request and then played no
+later reply (dev.59 to dev.61), so the request waits on that root cause.
 
 The coordinator's A2 boot answer (2026-12-02) picks fix (a): init execs `/system/bin/sh -c
 "exec /data/local/echo/bin/boot ..."` under `seclabel u:r:su:s0`, because /data is nosuid and
