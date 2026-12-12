@@ -88,7 +88,7 @@ Bottom first. Sizes are `src` lines on main `7f8e4303` before the small moves be
 | 0 | `echo-lab-mcp` | `lab_mcp`: the strict Port OS authorization fake for M5 and `echo-bridge`'s grant tests | 2.5k |
 | 1 | `echo-lab-core` | The run vocabulary (`Step`, `Driver`, `McpAction`, `EndpointAction`, `combine`) and the step loop (`dispatch`), `Options` with the wake clip, the launcher and the bridge choice, the scenario ids that choice reads (`scenario_ids`), the report and its talkback, child control (`run_command`), oracles, JPEG check, lease, scenario schema (`lab_validate`), firmware gate (`lab_gate`) | 3k |
 | 2 | `echo-lab-sim-kit` | The sim's building blocks: step parsing and the default `Sim` driver (`sim/mod.rs`), `process`, `observers`, `selectors`, `trace`, `production`, `world`, the shared Codex fixture (root, tone, provider, playout collection) and the wire relay (`m4::wire`) | 7k |
-| 3 | `echo-lab-device` | The device drivers (`lab_run/device`, the Ring bench driver `run_device`), `lab_probe`, `lab_calibrate` | 12k |
+| 3 | `echo-lab-device` | The device drivers (`lab_run/device`, the Ring bench driver `run_device`), `lab_probe`, `lab_calibrate` | 11.5k |
 | 3 | `echo-lab-call` | The M2 Live connect and M3 full-duplex milestones (`sim/m2`, `sim/m3`) | 5.5k |
 | 3 | `echo-lab-agent` | The M4 spoof tool and M6 emotion milestones (`sim/m4`), M5 (`sim/mcp`) and M7 Muse (`sim/m7`) | 6.5k |
 | 4 | `echo-lab` | `main`, `lab_check`, the run dispatcher, the `--all` suite, the session scenarios and admission | 8k |
@@ -115,6 +115,9 @@ How each upward reference is broken:
 | mute test → `lab_run`: `completed` | Move (step 4): it reads only the report, so it goes to core's `run_report` |
 | M2, M3, M4, M7, M5 tests → kit: `#[cfg(test)]` hooks (`Process::observe_collection`, the provider's TLS, retained, fault and quiet-edge starts and its maintenance and next-capture controls, `Relay::wait_for_pcm`) | Plain items (step 4): a `#[cfg(test)]` item is absent from a dependent's test build, and a feature is barred above. They act only when called, so a run is unchanged. The provider's controls return an error instead of unwrapping. The provider's test print helper becomes a private test function in both the kit's driver tests and M2's lifecycle tests |
 | kit tests → `echo-lab` test support: `tests/sim_support/owners.rs` | Path (step 4): the kit's `process` includes the same file, which now includes `host_owner.rs` relatively; that names `crates/echo-lab`'s Python owner, so it resolves from either crate. `echo-lab`'s `sim::process` re-exports the kit's and adds the owners for its own tests |
+| device tests → `lab_run`: `load` | Split (step 5): one on-device test checked both the dispatcher's loading of M1 and M4 (milestone, tier, speech as text) and the configured driver's bridge. The loading half needs the dispatcher, so it goes to `echo-lab`'s `lab_run::device_tests`; the bridge half, which reads the driver's private state, stays in the device crate. One test becomes two |
+| device → `lab_run`: `Step`, `Driver`, `McpAction`, `combine`, `run_command`, `run_jpeg`, `run_lease`, `run_options`, `run_oracles`, `run_report`, `lab_gate`, `lab_validate`, the sim kit | None upward (step 5): `lab_run` only re-exported core's and the kit's items. The device crate's root imports them at the same names, so the drivers' `super::` and `crate::` paths still resolve; `pub(in crate::lab_run)` becomes `pub(crate)` |
+| calibration tests → `echo-lab`: the `echo-lab-fake-adb` fixture binary | Path (step 5): Cargo sets `CARGO_BIN_EXE_*` only inside the binary's own package, and the fixture binaries stay in `echo-lab`. The calibration tests already ran only in `echo-lab`'s `tests/probe_cli.rs`, which includes the probe and calibration sources by path; it now names `crates/echo-lab-device`, so they run there as before |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -141,7 +144,12 @@ One open pull request at a time, each rebased onto main before it merges:
    host and its tests stay in `crates/echo-lab`, since `echo-bridge`'s scripts and tests name them there; the
    kit reaches them by path, and `provider.py` moves with the provider. `make test-sim-host` also runs the
    kit's ignored T3 test.
-5. `echo-lab-device`.
+5. `echo-lab-device` (done), with the rows marked step 5: `echo-lab` goes from 33,985 to 22,474 `src` lines,
+   and `echo-lab-device` has 11,582. `lab_run` names `device` and `run_device` from it and `main` names
+   `lab_probe` and `lab_calibrate`. The probe's schema and pinned digests stay in `crates/echo-lab/data`, where
+   `echo-lab`'s probe tests also read the schema. The probe manifest's `source` names the device crate's version,
+   which is `echo-lab`'s 0.1.0; `tests/probe_cli.rs` compares it with `echo-lab`'s, so the two cannot drift
+   apart unseen. No device test is ignored, so `make test-sim-host` does not change.
 6. `echo-lab-call`. `echo-lab` is then about 16k lines, and its ratchet entry goes.
 7. `echo-lab-agent`.
 
@@ -155,10 +163,14 @@ One open pull request at a time, each rebased onto main before it merges:
   which ran in `echo-lab`'s bin target.
 - `cargo test -p echo-lab-sim-kit --lib` runs the step parsing, process, selector, production, Codex fixture and
   wire relay tests, which ran in `echo-lab`'s bin target.
+- `cargo test -p echo-lab-device --lib` runs the configured device journey, wake clip, on-device bridge, bench
+  driver and probe tests, which ran in `echo-lab`'s bin target. The calibration tests still run in `echo-lab`'s
+  `probe_cli` test.
 
 ## Packages covered
 
 - `echo-lab`
 - `echo-lab-core`
+- `echo-lab-device`
 - `echo-lab-mcp`
 - `echo-lab-sim-kit`
