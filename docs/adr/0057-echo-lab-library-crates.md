@@ -155,7 +155,7 @@ One open pull request at a time, each rebased onto main before it merges:
    `echo-lab`'s probe tests also read the schema. The probe manifest's `source` names the device crate's version,
    which is `echo-lab`'s 0.1.0; `tests/probe_cli.rs` compares it with `echo-lab`'s, so the two cannot drift
    apart unseen. No device test is ignored, so `make test-sim-host` does not change.
-6. `echo-lab-call` (done), with the rows marked step 6: `echo-lab` goes from 22,474 to 15,917 `src` lines,
+6. `echo-lab-call` (done), with the rows marked step 6: `echo-lab` goes from 22,474 to 15,916 `src` lines,
    within the cap, so its `[ratchet.echo-lab]` entry in `crate-budgets.toml` goes, as ADR 0055 asks (the lint
    fails on an entry within the cap); `echo-lab-call` has 6,656. `sim` re-exports `m2` and `m3` from it. M3's
    `provider.py` moves with `m3::live` and imports M4's `tools_provider.py` from `crates/echo-lab` by path; the
