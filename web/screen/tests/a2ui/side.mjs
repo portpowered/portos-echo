@@ -81,14 +81,18 @@ function top(items, placement) {
     return message;
 }
 
+/** The side page at `width`. A `held` pack's still does not decode until
+ *  the test calls `window.finishDecode()`, so its stage is not up yet. */
 export async function sidePage(
     t,
     pack = SIDE_PACK,
     width = 960,
     captions = true,
     key = undefined,
+    held = false,
 ) {
-    const page = await open(t, { pack, key });
+    const hold = (page) => page.evaluate(() => (window.pauseDecode = true));
+    const page = await open(t, { pack, key, before: held ? hold : undefined });
     await page.setViewportSize({ width, height: 600 });
     // The Echo's settings gear, top right, in the column the close button
     // shares; and the bridge's Settings saying whether captions are on.
@@ -108,6 +112,10 @@ export async function sidePage(
                   }
                 : base(url, options);
     }, captions);
+    if (held) {
+        await until(page, () => !!window.finishDecode);
+        return page;
+    }
     await page.locator(".pack-stage").waitFor();
     await page.locator(".pack-clock").waitFor();
     return page;
@@ -765,6 +773,33 @@ test("a2ui side: a face drawn in a page-filling picture slides left by its artwo
     const back = await glided(page);
     assert.equal(back.moves, 1);
     assert.deepEqual(back.end, [0, 0, 960, 600]);
+});
+
+// After a screen reload the bridge replays the open surface, and it can come
+// before the pack's stage is up: with no stage there is no side slot, so it
+// takes the whole screen. Once the stage mounts it moves to the side slot,
+// without waiting for its next update or a resize.
+test("a2ui side: a surface replayed before the pack's stage moves to the side slot once the stage mounts", async (t) => {
+    const page = await sidePage(t, SIDE_PACK, 960, true, undefined, true);
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    assert.equal(await page.locator(".pack-stage").count(), 0);
+    assert.equal(
+        await page.locator(".pack-surface").getAttribute("data-placed"),
+        "full",
+    );
+    const missed = await reports(page, "echo.placed");
+    assert.deepEqual(
+        missed.map(({ placement, slot_miss }) => [placement, slot_miss]),
+        [["no_slot", "no_stage"]],
+    );
+    await page.evaluate(() => window.finishDecode());
+    await until(page, () => !!document.querySelector(".pack-stage"));
+    const shown = await rested(page);
+    assert.equal(shown.placed, "side");
+    assert.equal(shown.side, true);
+    assert.deepEqual(shown.surface.slice(0, 3), [432, 96, 516]);
+    assert.deepEqual(await placements(page), ["no_slot", "side"]);
 });
 
 test("a2ui side: full stays whole-screen", async (t) => {

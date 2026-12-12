@@ -4,8 +4,9 @@ import { packPage } from "../packs/fixture.mjs";
 
 export const ECHO = "urn:portos:echo:a2ui:catalog:v1";
 
-export async function open(t, { key, pack } = {}) {
-    const page = await packPage(t, pack);
+// `before` runs before the page script (packPage).
+export async function open(t, { key, pack, before } = {}) {
+    const page = await packPage(t, pack, true, before);
     await page.evaluate((key) => {
         window.posts = [];
         window.settingsReads = 0;
