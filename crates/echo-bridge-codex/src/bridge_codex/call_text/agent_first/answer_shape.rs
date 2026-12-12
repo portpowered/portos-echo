@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_markdown_answer_is_counted_and_spoken_plain() {
-        let answer = "# Plan\n\n1. Read [the doc](https://example.invalid/d).\n- **Two** items\n```\nlet x = 1;\n```\n| a | b |\n|---|---|\n| 1 | 2 |\nSee www.example.invalid \u{e9}";
+        let answer = "# Plan\n\n1. Read [the doc](https://example.invalid/d).\n- **Two** items\n```\nlet x = 1;\n```\n| a | b |\n|---|---|\n| 1 | 2 |\nSee www.example.invalid \u{e9}"; // lint-rules: allow-literal inert answer text, never dialed
         let counts = json!({
             "bytes": answer.len(), "lines": 11, "headings": 1, "list_items": 2, "table_rows": 3,
             "fences": 2, "urls": 2, "non_ascii": 1, "truncated": true,
