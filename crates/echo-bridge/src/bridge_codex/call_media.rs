@@ -463,9 +463,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             })
             .await
         };
-        if matches!(frame, Ok(Some(_))) {
-            self.frame_heard();
-        }
+        self.frame_heard(frame.as_ref().ok().and_then(Option::as_ref));
         frame
     }
 
@@ -479,6 +477,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         if view.phase == CallPhase::Closed {
             return Ok(());
         }
+        let _ = self.call.rx_levels();
         self.early.clear();
         let (action, _) = self.state.send(|call| CallEvent::CloseRequested { call }).into_parts();
         let (control, media) =

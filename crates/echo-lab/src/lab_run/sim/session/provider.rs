@@ -205,6 +205,9 @@ async fn conversation(
     let mut quiesced = false;
     let mut sequence = Sequence::default();
     let mut question = None;
+    // A media tick owes one silent frame: a WebRTC voice keeps sending RTP
+    // between replies, as GPT-Live does on the Echo.
+    let silence = std::sync::atomic::AtomicU32::new(0);
     // Service the remote at the media frame cadence even without UDP traffic.
     let mut clock = tokio::time::interval(std::time::Duration::from_millis(20));
     loop {
@@ -216,7 +219,7 @@ async fn conversation(
             loop {
                 tokio::select! {
                     value = &mut line => break Some(value?),
-                    result = media_step(peer, &mut question, observed), if !quiesced => {
+                    result = media_step(peer, &mut question, observed, (&mut sequence, &silence)), if !quiesced => {
                         if peer.ready() {
                             observed.send_if_modified(|state| {
                                 let ready = state["media_ready"] == true;
@@ -229,7 +232,10 @@ async fn conversation(
                             break None;
                         }
                     },
-                    _ = clock.tick(), if !quiesced => {let _ = ticks.try_send(());},
+                    _ = clock.tick(), if !quiesced => {
+                        silence.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let _ = ticks.try_send(());
+                    },
                     control = commands.recv() => { action = control; break None; },
                 }
             }
@@ -295,7 +301,13 @@ async fn media_step(
     peer: &mut LivePeer,
     question: &mut Option<&'static str>,
     observed: &watch::Sender<Value>,
+    (sequence, silence): (&mut Sequence, &std::sync::atomic::AtomicU32),
 ) -> Result<Option<&'static str>, String> {
+    if peer.ready() {
+        for _ in 0..silence.swap(0, std::sync::atomic::Ordering::Relaxed) {
+            sequence.silent(peer).await?;
+        }
+    }
     let (packets, speech_packets) = step(peer).await?;
     if packets > 0 {
         observed.send_modify(|state| {
@@ -394,6 +406,19 @@ impl Sequence {
                 .map_err(|_| "session: reply media")?;
         }
         Ok(())
+    }
+
+    /// One 20 ms Opus frame of digital silence (CELT, 48 kHz mono).
+    async fn silent(&mut self, peer: &mut LivePeer) -> Result<(), String> {
+        let frame = echo_live::AudioFrame {
+            sequence: self.next,
+            timestamp: u32::from(self.next) * 960,
+            payload: vec![0xf8, 0xff, 0xfe],
+        };
+        self.next = self.next.wrapping_add(1);
+        peer.send_audio(frame, Instant::now().into_std())
+            .await
+            .map_err(|_| "session: silent media".into())
     }
 }
 

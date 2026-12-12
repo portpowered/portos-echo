@@ -15,6 +15,7 @@
 //! seconds is about five times the slowest, and well inside the run's 60 s
 //! response wait. A second silence is left to that wait.
 use super::{super::MediaCall, Call, Error};
+use echo_bridge_world::bridge_pacing::QUIET;
 use echo_config::LiveProtocol;
 use serde_json::json;
 use std::time::Duration;
@@ -27,6 +28,9 @@ use tokio::{
 pub(in crate::bridge_codex) const OUTPUT_QUIET: Duration = Duration::from_secs(1);
 /// How long a delivered speaking wake waits for its reply before one re-request.
 pub(in crate::bridge_codex) const WAKE_REPLY_WAIT: Duration = Duration::from_secs(10);
+/// Upper bounds of the received frames' peak levels counted per call
+/// (`call.rx_levels`): WebRTC silence, the [`QUIET`] line, then speech.
+const PEAK_BOUNDS: [u16; 6] = [0, QUIET, 256, 1024, 4096, u16::MAX];
 
 #[derive(Default)]
 pub(in crate::bridge_codex) struct LiveWake {
@@ -34,9 +38,20 @@ pub(in crate::bridge_codex) struct LiveWake {
     last_audio: Option<Instant>,
     /// A delivered speaking wake's speech and when its reply is due.
     awaiting: Option<(String, Instant)>,
+    /// Received frames by peak level ([`PEAK_BOUNDS`]), numbers only.
+    peaks: [u32; PEAK_BOUNDS.len()],
 }
 
 impl LiveWake {
+    /// One received frame: true when it holds more than WebRTC silence.
+    pub(in crate::bridge_codex) fn frame(&mut self, frame: &echo_media::PcmFrame) -> bool {
+        let peak = frame.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
+        if let Some(bucket) = PEAK_BOUNDS.iter().position(|bound| peak <= *bound) {
+            self.peaks[bucket] = self.peaks[bucket].saturating_add(1);
+        }
+        peak > QUIET
+    }
+
     pub(in crate::bridge_codex) fn audio(&mut self, now: Instant) {
         self.last_audio = Some(now);
     }
@@ -55,6 +70,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// A speaking wake went to the voice: its reply is now due.
     pub(super) fn wake_spoken(&mut self, speech: &str) {
         self.agent_first.live_wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT));
+    }
+
+    /// The call's received frames by peak level, once, as it closes.
+    pub(in crate::bridge_codex) fn rx_levels(&mut self) -> Result<(), Error> {
+        let peaks = std::mem::take(&mut self.agent_first.live_wake.peaks);
+        if peaks.iter().all(|count| *count == 0) {
+            return Ok(());
+        }
+        self.note_turn("call.rx_levels", json!({"peak_upto":PEAK_BOUNDS, "frames":peaks}))
     }
 }
 
