@@ -6,6 +6,8 @@ use echo_screen_contract::UiState;
 use serde_json::json;
 #[path = "view/voice_view_auto.rs"]
 mod auto;
+#[path = "view/voice_view_device.rs"]
+mod device;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Startup {
     Pending,
@@ -275,6 +277,9 @@ impl<'a> View<'a> {
         if matches!(event, echo_link::LinkEvent::StaleRemoteCapture) {
             return self.trace.record("endpoint.mic_start_stale", None, json!({}));
         }
+        if let echo_link::LinkEvent::Dropped(drop) = event {
+            return self.link_dropped(*drop);
+        }
         if matches!(event, echo_link::LinkEvent::Mute(true)) {
             self.thinking_off()?;
             if self.mouth == MouthActivity::ThinkingAfterEarcon {
@@ -309,30 +314,6 @@ impl<'a> View<'a> {
         } else {
             self.show_thinking()
         }
-    }
-
-    fn microphone_completed(&mut self, stats: &Stats) -> Result<(), Error> {
-        let id = self.run.as_deref().ok_or(Error::Unavailable)?;
-        self.trace
-            .record("wyoming.mic_frames", Some(id), json!({"count":stats.received_chunks}))?;
-        self.trace.record(
-            "mic.completed",
-            Some(id),
-            json!({
-                "count":stats.microphone_frames, "received_chunks":stats.received_chunks,
-                "dropped_chunks":stats.dropped_chunks, "tail_samples":stats.microphone_tail,
-                "uncaptured_chunks":stats.uncaptured_chunks
-            }),
-        )?;
-        if stats.uplink_dropped > 0 {
-            // Speech that never reached the call is a named loss, never silent.
-            self.trace.record(
-                "mic.uplink_dropped",
-                Some(id),
-                json!({"count":stats.uplink_dropped, "reason":"backlog_full"}),
-            )?;
-        }
-        Ok(())
     }
 
     fn completed(&mut self) -> Result<(), Error> {

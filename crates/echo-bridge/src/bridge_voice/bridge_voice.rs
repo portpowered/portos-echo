@@ -345,6 +345,7 @@ fn device<R>(
             LinkEvent::MicrophoneDropped(*count)
         }
         LinkEvent::Other => LinkEvent::Other,
+        LinkEvent::Dropped(dropped) => LinkEvent::Dropped(*dropped),
         LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => LinkEvent::StaleRemoteCapture,
         LinkEvent::Wake(_) if crate::bridge_endpoint::remote_start::remote() => return Ok(()),
         LinkEvent::Wake(_) => {

@@ -391,6 +391,7 @@ fn capture_event<R>(
             observe(ServeNotice::Device(LinkEvent::StaleRemoteCapture))?;
         }
         LinkEvent::MicrophoneDropped(count) => observe(ServeNotice::Device(LinkEvent::MicrophoneDropped(count)))?,
+        LinkEvent::Dropped(dropped) => observe(ServeNotice::Device(LinkEvent::Dropped(dropped)))?,
         LinkEvent::Played | LinkEvent::Other => {}
     }
     Ok(false)

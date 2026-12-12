@@ -73,7 +73,20 @@ pub enum LinkEvent<R> {
     Mute(bool),
     /// Ordered count of suppressed microphone chunks, with no audio payload.
     MicrophoneDropped(u64),
+    /// The device link dropped under the session, which redials on its own.
+    Dropped(LinkDrop),
     Other,
+}
+/// Why a device link dropped: fixed names only, never frame content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinkDrop {
+    /// The frame being handled when it failed, from a fixed list: `unread`
+    /// when the wire itself failed, `none` when no frame was involved.
+    pub frame: &'static str,
+    /// The error's category.
+    pub error: &'static str,
+    /// A reply was sent in full and its `played` receipt was still owed.
+    pub played_lost: bool,
 }
 /// Queued chunks drain before EOF or a terminal error.
 pub trait MicrophoneRun: Send {

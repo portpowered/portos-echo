@@ -172,6 +172,7 @@ mod tests {
             },
             payload: vec![],
             run: None,
+            dropped: None,
         }
     }
 

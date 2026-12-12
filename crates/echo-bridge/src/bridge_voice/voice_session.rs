@@ -466,6 +466,7 @@ async fn idle_step<E: LinkEvents>(
             LinkEvent::MicrophoneDropped(count) => {
                 observe(SessionNotice::Run(Notice::Device(LinkEvent::MicrophoneDropped(count))))?;
             }
+            LinkEvent::Dropped(dropped) => observe(SessionNotice::Run(Notice::Device(LinkEvent::Dropped(dropped))))?,
         },
         event = call.next() => match event?.into_parts().0 {
             Some(Event::Session(request)) => {

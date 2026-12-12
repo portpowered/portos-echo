@@ -433,6 +433,7 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                             observe(ServeNotice::Device(LinkEvent::Mute(value)))?;
                         }
                         LinkEvent::MicrophoneDropped(count) => observe(ServeNotice::Device(LinkEvent::MicrophoneDropped(count)))?,
+                        LinkEvent::Dropped(dropped) => observe(ServeNotice::Device(LinkEvent::Dropped(dropped)))?,
                     },
                 }
                 Ok::<_, Error>(None)

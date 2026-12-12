@@ -1,6 +1,7 @@
 use super::Reply;
 use crate::{ClientOptions, Error, PlayOutcome, wyoming_queue::FrameQueue};
-use echo_contracts::wyoming::AudioFormat;
+use echo_contracts::wyoming::{AudioChunkData, AudioFormat, WyomingEvent};
+use serde_json::Value;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -102,6 +103,37 @@ impl Playback {
 
     pub(super) fn finish(self, result: Result<PlayOutcome, Error>) {
         let _ = self.reply.send(result);
+    }
+}
+
+impl<W: tokio::io::AsyncWrite + Unpin> super::Session<W> {
+    pub(super) async fn audio(&mut self, payload: Option<Vec<u8>>) -> Result<(), Error> {
+        let Some(play) = &mut self.play else {
+            return Ok(());
+        };
+        if play.reply.is_closed() {
+            return Err(Error::Closed);
+        }
+        let event = if payload.is_some() {
+            WyomingEvent::AudioChunk(AudioChunkData {
+                rate: play.format.rate,
+                width: play.format.width,
+                channels: play.format.channels,
+                timestamp: None,
+                extra: play.format.extra.clone(),
+            })
+        } else {
+            play.stopped = true;
+            WyomingEvent::AudioStop(Value::Null)
+        };
+        self.send(event, payload.unwrap_or_default()).await
+    }
+}
+
+pub(super) async fn cancelled(play: &mut Option<Playback>) {
+    match play {
+        Some(play) => play.reply.closed().await,
+        None => std::future::pending().await,
     }
 }
 

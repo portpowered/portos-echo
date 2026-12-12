@@ -114,6 +114,26 @@ fn reject(command: Option<Command>) -> bool {
     false
 }
 
+/// A generation that ended under the bridge, by fixed names only: the frame
+/// whose handling failed (`unread` when the wire did, `none` without one), the
+/// error's category, and whether a sent reply's `played` was still owed.
+pub(super) fn drop_report(failed: Option<&'static str>, error: Error, played_lost: bool) -> echo_link::LinkDrop {
+    let error = match error {
+        Error::InvalidOptions => "invalid_options",
+        Error::Disconnected => "transport",
+        Error::Protocol => "protocol",
+        Error::Capacity => "capacity",
+        Error::Timeout => "timeout",
+        Error::Busy => "busy",
+        Error::Closed => "closed",
+    };
+    echo_link::LinkDrop {
+        frame: failed.unwrap_or("none"),
+        error,
+        played_lost,
+    }
+}
+
 #[cfg(test)]
 #[path = "wyoming_reconnect_tests.rs"]
 mod wyoming_tests;

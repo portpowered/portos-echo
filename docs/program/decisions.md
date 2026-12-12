@@ -694,6 +694,8 @@ armed in this session listens after its ticks without `remote_mic`; only a Port 
 `listen: true` start still needs the switch. That pipeline run names no `wake_word_name`, so the
 bridge reads the field as optional: while it required one, the run's first frame dropped the
 bridge's link to the device and the reply after it was never acknowledged (dev.59 to dev.62).
+Such a drop now traces `link.dropped`: the frame type from a fixed list (`unread` when the wire
+failed), the error category, and `played_lost` when a reply's `played` was still owed; never frame content.
 Under `-D` a requested run, and its microphone, stays open until `hassmic-end`: the bridge
 ends it when the listen window that asked for it lapses, or as soon as a reply playing then
 settles, since `hassmic-end` aborts a playing duplex reply (dev.63 left it open and hassmic

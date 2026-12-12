@@ -192,6 +192,7 @@ pub(super) async fn negotiating<E: LinkEvents, T>(
                 let event = match event {
                     LinkEvent::Mute(value) => LinkEvent::Mute(value),
                     LinkEvent::MicrophoneDropped(count) => LinkEvent::MicrophoneDropped(count),
+                    LinkEvent::Dropped(dropped) => LinkEvent::Dropped(dropped),
                     LinkEvent::Other => LinkEvent::Other,
                     LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => LinkEvent::StaleRemoteCapture,
                     LinkEvent::Wake(_) if crate::bridge_endpoint::remote_start::remote() => continue,

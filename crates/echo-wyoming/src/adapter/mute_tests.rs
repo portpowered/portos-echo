@@ -60,6 +60,13 @@ async fn malformed_mute_is_a_protocol_failure_and_info_stays_other() {
         let mut client = WyomingClient::from_io(io, ClientOptions::default());
         let mut events = EchoLink::events(&mut client).unwrap();
         send(&mut peer, "hassmic-mute", data, vec![]).await;
+        // The drop is named by its frame type and error, never its content.
+        let dropped = echo_link::LinkDrop {
+            frame: "hassmic-mute",
+            error: "protocol",
+            played_lost: false,
+        };
+        assert!(matches!(events.recv().await, Ok(Some(LinkEvent::Dropped(d))) if d == dropped));
         assert!(matches!(events.recv().await, Err(Error::Protocol)));
     }
 }
