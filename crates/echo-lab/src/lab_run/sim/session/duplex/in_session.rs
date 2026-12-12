@@ -12,6 +12,9 @@ use std::path::Path;
 #[path = "loop_voice.rs"]
 mod loop_voice;
 pub use loop_voice::VOICE_STOP_ID;
+#[path = "loop_text.rs"]
+mod loop_text;
+pub use loop_text::TEXT_START_ID;
 
 pub const ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_CAPPED;
 pub const ALARM_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_ALARM;
@@ -30,12 +33,14 @@ enum Outcome {
     TimerVoice,
     /// A capped GPT-Live loop whose first two ticks delegate (dev.57).
     Handback,
+    /// A capped GPT-Live loop armed by a Port OS text start (dev.58).
+    TextStart,
 }
 
 impl Outcome {
     fn ticks(self) -> usize {
         match self {
-            Self::Cap | Self::Handback => 3,
+            Self::Cap | Self::Handback | Self::TextStart => 3,
             Self::Voice => 4,
             Self::TimerVoice => 2,
         }
@@ -43,7 +48,7 @@ impl Outcome {
 
     fn reason(self) -> &'static str {
         match self {
-            Self::Cap | Self::Handback => "cap",
+            Self::Cap | Self::Handback | Self::TextStart => "cap",
             Self::Voice | Self::TimerVoice => "voice",
         }
     }
@@ -69,6 +74,7 @@ impl<'a> LoopJourney<'a> {
                 ALARM_ID => Outcome::Voice,
                 HANDBACK_ID => Outcome::Handback,
                 VOICE_STOP_ID => Outcome::TimerVoice,
+                TEXT_START_ID => Outcome::TextStart,
                 _ => Outcome::Cap,
             },
             runtime,
@@ -83,6 +89,8 @@ impl Driver for LoopJourney<'_> {
             Step::Press(key) if key == "wake" && self.trace.is_none() => {
                 let trace = if self.outcome == Outcome::TimerVoice {
                     self.runtime.block_on(loop_voice::journey(self.options, artifacts))?
+                } else if self.outcome == Outcome::TextStart {
+                    self.runtime.block_on(loop_text::journey(self.options, artifacts))?
                 } else {
                     self.runtime.block_on(journey(self.options, self.outcome, artifacts))?
                 };
@@ -163,7 +171,7 @@ async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String
         Outcome::Cap => capped_turns(world).await,
         Outcome::Handback => handback_turns(world).await,
         Outcome::Voice => alarm_turns(world).await,
-        Outcome::TimerVoice => Err("loop: timer journey must begin from its durable wake".into()),
+        Outcome::TimerVoice | Outcome::TextStart => Err("loop: this journey has no voice wake".into()),
     }
 }
 

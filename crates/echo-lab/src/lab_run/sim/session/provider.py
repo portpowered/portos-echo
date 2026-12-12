@@ -70,11 +70,17 @@ class Script:
         self.realtime = isinstance(turns, dict) and turns.get('realtime_loop', False)
         self.turns = turns.get('turns', []) if isinstance(turns, dict) else turns
         self.live_wake = bool(self.loop_marker or (self.wake and turns.get('live')))
+        # A Port OS text start whose agent turn runs turns[0] (it arms a loop):
+        # its answer reaches the voice in the call's history, as a plain start's.
+        self.text_loop = isinstance(turns, dict) and turns.get('text_loop', False)
+        self.opening = bool(self.wake and (not self.live_wake or self.text_loop))
         self.step = 0
         self.instructions = ''
         self.initial_history = ''
 
     def turn(self):
+        if self.text_loop and not observed['delegations']:
+            return 0
         return len(observed['delegations']) - 1
 
     def respond(self, body):
@@ -83,7 +89,7 @@ class Script:
             self.step += 1
             emit({'event': 'provider.model', 'turn': 0, 'outputs': []})
             return response_events(f'photo-response-{self.step}', item)
-        if self.wake:
+        if self.wake and not self.text_loop:
             return self.respond_wake(body)
         turn = self.turn()
         assert 0 <= turn < len(self.turns), 'model outside a delegated turn'
@@ -168,8 +174,10 @@ class Script:
         assert input_texts(history, 'user') == [self.wake_input()], 'wrong Live wake input'
         answers = [text.split('The agent\'s answer: ', 1)[1] for text in input_texts(history, 'developer')
                    if 'The agent\'s answer: ' in text]
-        assert answers == [self.wake['text'] + ' received.'], 'wrong Live opening answer'
-        observed['wake_items'] = observed.get('wake_items', 0) + 1
+        expected = self.turns[0][-1]['say'] if self.text_loop else self.wake['text'] + ' received.'
+        assert answers == [expected], 'wrong Live opening answer'
+        if not self.text_loop:
+            observed['wake_items'] = observed.get('wake_items', 0) + 1
         return answers[0]
 
     @staticmethod
@@ -368,7 +376,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         script.instructions = session.get('instructions', '')
         history = session.get('initial_items') or []
         script.initial_history = next(iter(input_texts(history, 'developer')), '')
-        if getattr(script, 'wake', None) and not script.live_wake:
+        if getattr(script, 'opening', False):
             try:
                 script.wake_answer = script.accept_wake_history(history)
             except AssertionError as error:
@@ -403,7 +411,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
-            if getattr(script, 'wake', None) and not script.live_wake:
+            if getattr(script, 'opening', False):
                 text = script.wake_answer
                 frame(self.connection, {'type': 'output_transcript.added', 'item': {'text': text}})
                 emit({'event': 'provider.wake_response', 'transcript': text})

@@ -98,6 +98,17 @@ pub(super) async fn paired(
     script: &Value,
     idle_audio: bool,
 ) -> Result<(World, Process), String> {
+    paired_with(options, artifacts, script, idle_audio, |_| Ok(())).await
+}
+
+/// A paired run whose bridge config `extra` edits after pairing.
+pub(super) async fn paired_with(
+    options: &Options,
+    artifacts: &Artifacts,
+    script: &Value,
+    idle_audio: bool,
+    extra: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(World, Process), String> {
     let root = Root::new()?;
     let (mut gateway, ready) = admission::open_peer(&options.python, &root.0).await?;
     let origin = ready["origin"].as_str().ok_or("wake: missing endpoint issuer")?;
@@ -108,7 +119,8 @@ pub(super) async fn paired(
         |bridge| {
             fs::copy(root.0.join("endpoint.crt"), bridge.join("endpoint.crt"))
                 .map_err(|_| "wake: cannot copy the fixture CA")?;
-            admission::configure(bridge, origin)
+            admission::configure(bridge, origin)?;
+            extra(bridge)
         },
         idle_audio,
         Some(admission::EPOCH),
