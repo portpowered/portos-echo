@@ -119,7 +119,7 @@ impl Issuer {
     }
 
     async fn upgrade(&self, generation: u64, trace_path: &Path) -> WebSocketStream<tokio::net::TcpStream> {
-        let accepted = tokio::time::timeout(Duration::from_secs(8), self.gateway.accept()).await;
+        let accepted = tokio::time::timeout(STAGE_LIVENESS, self.gateway.accept()).await;
         assert!(
             accepted.is_ok(),
             "gateway upgrade timed out: {:?}",
@@ -239,7 +239,7 @@ fn copied(root: &Path, generation: u64) -> Vec<u8> {
 
 async fn ready(listener: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
     let connected = tokio::select! {
-        connected = tokio::time::timeout(Duration::from_secs(8), connect_satellite(listener)) =>
+        connected = tokio::time::timeout(STAGE_LIVENESS, connect_satellite(listener)) =>
             connected.map_err(|_| "bridge did not complete its satellite probe".to_owned()),
         status = process.child.wait() => Err(format!("bridge exited {status:?} before the satellite probe: {}", process.stderr().await)),
     }.unwrap();
@@ -275,9 +275,7 @@ async fn assert_pair(issuer: &Issuer, process: &mut Process, path: &Path, outcom
 async fn operator_event(response: &mut reqwest::Response) -> Value {
     let mut event = Vec::new();
     while !event.ends_with(b"\n\n") {
-        let chunk = tokio::time::timeout(Duration::from_secs(8), response.chunk())
-            .await
-            .unwrap();
+        let chunk = tokio::time::timeout(STAGE_LIVENESS, response.chunk()).await.unwrap();
         event.extend(chunk.unwrap().unwrap());
     }
     serde_json::from_slice(event.strip_prefix(b"data: ").unwrap()).unwrap()

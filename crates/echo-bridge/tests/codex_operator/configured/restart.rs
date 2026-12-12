@@ -108,7 +108,7 @@ pub(in crate::codex_operator) async fn embedded_ready(
     process: &mut Process,
 ) -> tokio::net::TcpStream {
     let mut satellite = fixture.ready_socket(process).await;
-    tokio::time::timeout(Duration::from_secs(5), finish_registration(&mut satellite, process))
+    tokio::time::timeout(STAGE_LIVENESS, finish_registration(&mut satellite, process))
         .await
         .map_err(|_| format!("embedded settings registration stalled: {:?}", fixture.trace_events()))
         .unwrap();

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 12
 status: active; every change follows these rules
 ---
 
@@ -83,8 +83,11 @@ check exists, the coordinator checks it by hand.
 - **Component T3 tests may run without echo-lab.** A crate's own socket or process tests (a fake peer, a mock
   OAuth server, the pinned `hassmic-host`) live in the crate and run under `make test-unit` or `make test-sim`. Each
   is named or documented as T3, uses only 127.0.0.1 and local processes, waits on readiness rather than fixed sleeps,
-  and stays inside nextest's 30 s timeout with no retries. They prove a piece; they never stand in for a milestone
-  scenario, which always runs through `echo-lab run` with one file for every driver. Network-free tests stay T1/T2.
+  and stays inside nextest's 30 s timeout with no retries. A T3 case that drives a real bridge or whole scenarios may
+  have a longer wall-clock liveness bound, but only through a commented override in `.github/nextest.toml`, and only
+  while its timing verdicts stay on a stepped or paused clock (`sim_host`, `bridge_t3` `codex_operator::`). They
+  prove a piece; they never stand in for a milestone scenario, which always runs through `echo-lab run` with one
+  file for every driver. Network-free tests stay T1/T2.
 - **Coverage floors are suspended.** The owner removed the `coverage` CI job on 2026-11-18 (`decisions.md`). No
   change is required to meet a floor; `make coverage` still runs by hand.
 

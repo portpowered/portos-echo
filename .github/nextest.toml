@@ -28,6 +28,15 @@ package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)
 '''
 test-group = 'bridge-codex-operator'
 
+# Each codex_operator case runs a real bridge with its embedded Codex generation beside local fakes
+# and takes its timing verdicts on the bridge's sim clock or on event order. Wall time is only
+# liveness: one wait has STAGE_LIVENESS (30 s) and a whole journey RUN_LIVENESS (60 s), both in
+# tests/codex_operator/mod.rs, so the case's bound sits above them and a stall fails with its own
+# message. 8-10 s waits failed four cases at once on a loaded runner (run 48980504430, attempt 1).
+[[profile.ci.overrides]]
+filter = 'package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)'
+slow-timeout = { period = "30s", terminate-after = 3, grace-period = "0s" }
+
 [[profile.ci.overrides]]
 filter = 'package(=echo-bridge) & binary(=bridge_t3) & test(/^process::startup_tests::pinned_host_/)'
 test-group = 'pinned-host-suites'

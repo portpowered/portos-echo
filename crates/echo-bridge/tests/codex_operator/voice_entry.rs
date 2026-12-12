@@ -43,7 +43,7 @@ async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eo
         }
         let mut process = Process::spawn(&mut fixture.command());
         let mut satellite = fixture.ready_socket(&mut process).await;
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(STAGE_LIVENESS, async {
             assert_eq!(
                 fixture::registration(&mut satellite).await,
                 json!({"hassmic_failsafe_seconds":failsafe})
@@ -296,7 +296,7 @@ async fn recover(fixture: &EmbeddedVoice, path: &Path) {
 #[cfg(target_os = "linux")]
 async fn admitted(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net::TcpStream {
     let mut satellite = fixture.ready_socket(process).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(STAGE_LIVENESS, async {
         assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "run-satellite");
         assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
         bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;

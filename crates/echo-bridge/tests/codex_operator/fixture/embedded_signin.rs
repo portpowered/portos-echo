@@ -12,7 +12,6 @@ const DEVICE: &str = "synthetic-device";
 const AUTHORIZATION: &str = "synthetic-authorization";
 const VERIFIER: &str = "synthetic-verifier";
 pub(super) const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
-const ISSUER_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(super) struct Issuer {
     listener: TcpListener,
@@ -79,7 +78,7 @@ impl Issuer {
     }
 
     async fn request(&self, path: &str, process: &mut Process) -> (TcpStream, String) {
-        let receive = tokio::time::timeout(ISSUER_TIMEOUT, async {
+        let receive = tokio::time::timeout(STAGE_LIVENESS, async {
             let mut stream = self.listener.accept().await.unwrap().0;
             let (headers, body) = bridge_wire_auth::request_body(&mut stream, "issuer").await;
             assert_eq!(headers.lines().next().unwrap(), format!("POST {path} HTTP/1.1"));
@@ -176,7 +175,7 @@ impl Issuer {
             let (socket, _) = connection.unwrap();
             let mut request = BufReader::new(socket).lines();
             assert_eq!(
-                tokio::time::timeout(ISSUER_TIMEOUT, request.next_line())
+                tokio::time::timeout(STAGE_LIVENESS, request.next_line())
                     .await
                     .unwrap()
                     .unwrap(),

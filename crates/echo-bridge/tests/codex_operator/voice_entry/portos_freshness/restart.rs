@@ -271,7 +271,7 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
     fs::remove_file(journey.path(LIVE)).unwrap();
     let mut process = journey.spawn();
     let connected = connect_satellite(&journey.fixture.satellite).await;
-    tokio::time::timeout(Duration::from_secs(8), async {
+    tokio::time::timeout(STAGE_LIVENESS, async {
         while !issuer.state.lock().unwrap().held {
             tokio::task::yield_now().await;
         }
