@@ -361,10 +361,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         self.state.send(|call| CallEvent::RetireReceive { call });
     }
 
-    /// Apply a held voice's answer (`agent_live`), retry a silent one
+    /// Apply a held voice's answer (`agent_live`), renew its stale offer
+    /// (`renew_offer`), retry a silent one
     /// (`voice_check`) or a silent wake (`wake_retry`), and finish a receive reset.
     async fn before_read(&mut self, view: &CallView) -> Result<(), Error> {
         self.agent_live().await?;
+        self.renew_offer()?;
         self.voice_check()?;
         self.wake_retry()?;
         if view.receive == CallReceive::Resetting {

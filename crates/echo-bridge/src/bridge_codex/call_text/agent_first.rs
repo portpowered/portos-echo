@@ -13,6 +13,7 @@ use super::super::{Call, Options, Phase, rpc_error};
 use crate::Error;
 use echo_codex::{codex_protocol::RequestId, codex_rpc::RpcError};
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     time::Instant,
@@ -22,6 +23,12 @@ use tokio::{
 mod voice_retry;
 pub(in crate::bridge_codex) use voice_retry::{renewal, setup_observer};
 
+/// The media peer's negotiation deadline (`echo_media::PeerConfig`, 15 s)
+/// counts from its offer and must still cover the voice start, its answer and
+/// ICE/DTLS (1.3 s measured, baselines). A held offer older than this is
+/// renewed when the agent turn ends: a turn past the deadline left the voice
+/// an expired peer, whose answer could not be applied.
+const OFFER_FRESH: Duration = Duration::from_secs(5);
 /// The answer's share of the pinned item bound (four bytes a token).
 const ANSWER_MAX_BYTES: usize = 16_384;
 const ANSWERED: &str = "The agent has already done the user's typed request above. Speak its answer to the \
@@ -67,6 +74,8 @@ enum Stage {
     Live,
     /// The silent voice is stopping while a fresh peer makes its offer.
     Renewing,
+    /// The agent turn ended with a stale offer: a fresh peer makes its offer.
+    Offering,
 }
 
 impl AgentFirst {
@@ -76,7 +85,10 @@ impl AgentFirst {
 
     /// No voice is started: there is no realtime session to stop.
     pub(in crate::bridge_codex) fn before_live(&self) -> bool {
-        matches!(self.stage, Stage::Held | Stage::Running | Stage::Renewing)
+        matches!(
+            self.stage,
+            Stage::Held | Stage::Running | Stage::Renewing | Stage::Offering
+        )
     }
 
     /// The media is not live yet, whatever the call's phase says.
@@ -160,19 +172,42 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         };
         let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
         items.push(json!({"role": "developer", "text": item}));
+        self.agent_first.last = Some(params);
+        self.note("call.agent_answered", json!({"chars": chars, "status": status}))?;
+        let age = self.agent_first.offered.map(|at| at.elapsed());
+        if age.is_some_and(|age| age >= OFFER_FRESH) {
+            self.agent_first.stage = Stage::Offering;
+            return self.note("call.offer_renewing", json!({"offer_age_ms": age.map(millis)}));
+        }
+        self.start_answer(None, "agent_turn")
+    }
+
+    /// Start the voice with the agent's answer, which it speaks as its reply.
+    fn start_answer(&mut self, offer: Option<String>, after: &str) -> Result<(), Error> {
+        self.start_voice(offer, after)?;
+        self.note("call.response_requested", json!({"via": "agent_answer"}))
+    }
+
+    /// Send the voice start as last sent, with a fresh peer's offer if given.
+    fn start_voice(&mut self, offer: Option<String>, after: &str) -> Result<(), Error> {
+        let mut params = self.agent_first.last.clone().ok_or(Error::Input)?;
+        if let Some(offer) = offer {
+            params["transport"]["sdp"] = offer.into();
+            self.agent_first.offered = Some(Instant::now());
+        }
         let id = self
             .io
             .begin_request("thread/realtime/start", &params)
             .map_err(rpc_error)?;
-        self.agent_first.pending = Some(id);
+        if let Some(old) = self.agent_first.pending.replace(id) {
+            self.io.cancel(&old);
+        }
         self.agent_first.stage = Stage::Starting;
         self.agent_first.last = Some(params);
-        self.note("call.agent_answered", json!({"chars": chars, "status": status}))?;
         self.note(
             "call.realtime_start_sent",
-            json!({"voice_source": "account", "after": "agent_turn"}),
-        )?;
-        self.note("call.response_requested", json!({"via": "agent_answer"}))
+            json!({"voice_source": "account", "after": after}),
+        )
     }
 
     /// The started voice's answer SDP, for the media owner to apply.
@@ -236,8 +271,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         };
         if let Err(error) = self.peer.apply_answer(&sdp).await {
             // A fixed cause and the offer's age; never the answer or its SDP.
-            let age =
-                (self.call.agent_first.offered).map(|at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX));
+            let age = self.call.agent_first.offered.map(|at| millis(at.elapsed()));
             let fields = json!({"cause": error.name(), "offer_age_ms": age});
             self.call.note("call.answer_failed", fields)?;
             return Err(Error::Unavailable);
@@ -252,6 +286,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         first.holds_media()
             && (first.stage == Stage::Renewing || *self.peer.states().borrow() != echo_media::PeerState::Connected)
     }
+}
+
+fn millis(age: Duration) -> u64 {
+    u64::try_from(age.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn bounded(answer: &str) -> &str {
