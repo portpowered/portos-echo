@@ -25,13 +25,12 @@ async fn request(client: &WyomingClient, peer: &mut DuplexStream, request_id: &A
 }
 
 async fn pipeline(peer: &mut DuplexStream, request_id: Option<Value>) {
-    let mut data = json!({
-        "start_stage": "asr", "end_stage": "tts", "restart_on_end": false,
-        "wake_word_name": "Computer"
-    });
-    if let Some(request_id) = request_id {
-        data["requestId"] = request_id;
-        data["wake_word_name"] = json!("");
+    let mut data = json!({"start_stage": "asr", "end_stage": "tts", "restart_on_end": false});
+    // hassmic names the wake word only for its own wake; a requested run
+    // carries the id instead (echo-device `a_client_run_echoes_its_request_id_once`).
+    match request_id {
+        Some(request_id) => data["requestId"] = request_id,
+        None => data["wake_word_name"] = json!("Computer"),
     }
     send(peer, "run-pipeline", data, vec![]).await;
 }

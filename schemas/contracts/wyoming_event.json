@@ -162,15 +162,16 @@
           "type": "string"
         },
         "wake_word_name": {
-          "type": "string"
+          "description": "The wake word that started the run; empty when none did. hassmic names\nit only for its own wake: the run a client asks for (`hassmic-start-run`)\ncarries `requestId` instead.",
+          "type": "string",
+          "default": ""
         }
       },
       "additionalProperties": true,
       "required": [
         "start_stage",
         "end_stage",
-        "restart_on_end",
-        "wake_word_name"
+        "restart_on_end"
       ]
     }
   }

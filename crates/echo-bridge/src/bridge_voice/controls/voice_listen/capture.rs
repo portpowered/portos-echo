@@ -64,9 +64,6 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         if !source.controller.microphone_finished() {
             return skip(true, "microphone", observe);
         }
-        if !crate::bridge_endpoint::remote_start::device_runs() {
-            return skip(true, "no_device_run", observe);
-        }
     } else if !crate::bridge_endpoint::remote_start::take_followup() {
         return Ok(true);
     }

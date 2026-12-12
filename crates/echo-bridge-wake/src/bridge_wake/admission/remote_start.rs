@@ -130,7 +130,6 @@ impl Start {
             followup: AtomicBool::new(typed && remote_mic && self.payload.listen),
             loop_listen: None,
             text: typed,
-            device_runs: !typed || remote_mic,
         }
     }
 }
@@ -145,8 +144,6 @@ pub struct Run {
     followup: AtomicBool,
     loop_listen: Option<Duration>,
     text: bool,
-    /// The run may ask the device for a run of its own (`hassmic-start-run`).
-    device_runs: bool,
 }
 
 pub struct TextTurn {
@@ -161,8 +158,8 @@ tokio::task_local! { static INITIAL: Run; }
 impl Run {
     /// The window after each tick of a loop armed in this session, whatever
     /// started it: the user armed that loop (or the timer it rings for) in
-    /// their own session. A wake word opens capture in it; a tick's reply asks
-    /// the device for a run only when `device_runs()` allows.
+    /// their own session. `remote_mic` gates only a Port OS caller's own
+    /// `listen: true` start (`admit`, `prepare_capture`).
     #[must_use]
     pub fn with_loop_listen(mut self, configured: Option<Duration>) -> Self {
         self.loop_listen = configured;
@@ -195,16 +192,6 @@ pub fn text() -> bool {
     INITIAL.try_with(|run| run.text).unwrap_or(false)
 }
 
-/// Whether the run may ask the device for a run of its own after a loop
-/// tick: it began on the device's microphone, or `remote_mic` vouches for
-/// the device's own runs. A text start without it has no device run, and on
-/// the Echo (dev.59 to dev.61) its request went unanswered and the device
-/// played no later reply. Outside a remote start, true.
-#[must_use]
-pub fn device_runs() -> bool {
-    INITIAL.try_with(|run| run.device_runs).unwrap_or(true)
-}
-
 /// A text start's run whose text was already appended.
 #[cfg(any(test, feature = "fake"))]
 #[must_use]
@@ -219,7 +206,6 @@ pub fn text_fixture() -> Run {
         followup: AtomicBool::new(false),
         loop_listen: None,
         text: true,
-        device_runs: true,
     }
 }
 

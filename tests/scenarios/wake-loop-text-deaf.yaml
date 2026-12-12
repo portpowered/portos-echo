@@ -10,6 +10,6 @@ steps:
       - "loop.stopped {id: w_1, by: cap}"
       - session.ended
   - expect_trace:
-      - "mic.loop_skipped {reason: no_device_run, count: 2}"
+      - "mic.loop_skipped {reason: device, count: 2}"
 budgets: {}
 negative: []

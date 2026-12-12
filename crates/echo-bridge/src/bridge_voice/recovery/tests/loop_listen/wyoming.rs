@@ -192,10 +192,8 @@ impl Peer {
         let id = data["requestId"].as_str().unwrap();
         self.send(
             "run-pipeline",
-            json!({
-                "requestId":id,"start_stage":"asr","end_stage":"tts",
-                "restart_on_end":false,"wake_word_name":""
-            }),
+            // hassmic's own payload: no `wake_word_name` (echo-device).
+            json!({"start_stage":"asr","end_stage":"tts","restart_on_end":false,"requestId":id}),
             vec![],
         )
         .await;
