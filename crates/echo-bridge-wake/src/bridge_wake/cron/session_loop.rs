@@ -26,6 +26,7 @@ pub(super) struct Loop {
     token: Arc<()>,
     run_id: Option<String>,
     pub(super) cap: Instant,
+    period: Duration,
     remote_end: Option<RemoteEnd>,
     condition: Option<Condition>,
     final_tick: Option<FinalTick>,
@@ -137,6 +138,7 @@ impl Timers {
                 token: token.clone(),
                 run_id: self.0.trace.current_run().ok().flatten(),
                 cap: instant + span,
+                period: Duration::from_secs(args.every_seconds),
                 remote_end,
                 condition,
                 final_tick: None,
@@ -249,9 +251,11 @@ impl Timers {
         if entry.condition_fired() {
             entry.capture = None;
         }
+        // A tick's listen window ends by the next tick: past it the next
+        // tick's reply plays and the device microphone hears nobody.
         if !last {
             pending.capture = entry.capture.as_ref().map(|lifetime| LoopCapture {
-                cap: entry.cap,
+                cap: entry.cap.min(Instant::now() + entry.period),
                 lifetime: lifetime.subscribe(),
             });
         }
