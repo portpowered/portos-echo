@@ -44,7 +44,7 @@ pub(in crate::lab_run) fn wake_driver<'a>(
             Some(watch_file::FileWatch::new(options, id).map(|driver| Box::new(driver) as _))
         }
         timer::ID => Some(timer::DurableTimer::new(options).map(|driver| Box::new(driver) as _)),
-        id @ (in_session::ID | in_session::ALARM_ID | in_session::VOICE_STOP_ID) => {
+        id @ (in_session::ID | in_session::ALARM_ID | in_session::HANDBACK_ID | in_session::VOICE_STOP_ID) => {
             Some(in_session::LoopJourney::new(options, id).map(|driver| Box::new(driver) as _))
         }
         _ => None,

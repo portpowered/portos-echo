@@ -14,6 +14,15 @@
 //! First audio took 1.4 to 2.2 s in good runs (`voice_retry`), so ten
 //! seconds is about five times the slowest, and well inside the run's 60 s
 //! response wait. A second silence is left to that wait.
+//!
+//! A delegated answer is owed the same way. Codex hands it back to a Live
+//! voice as context with no speech request, and the voice may never speak it
+//! (dev.57: a loop tick's "tell me the time" resolved in 1.8 s, then nothing
+//! played and every later tick stayed queued). So when the voice answers a
+//! speaking wake by delegating, the turn's answer reply is due
+//! [`WAKE_REPLY_WAIT`] after the turn completes, then asked for once. A
+//! delegation no wake waited on, such as a screen action, hands nothing back:
+//! the voice already handled it.
 use super::{super::MediaCall, Call, Error};
 use echo_bridge_world::bridge_pacing::QUIET;
 use echo_config::LiveProtocol;
@@ -28,6 +37,8 @@ use tokio::{
 pub(in crate::bridge_codex) const OUTPUT_QUIET: Duration = Duration::from_secs(1);
 /// How long a delivered speaking wake waits for its reply before one re-request.
 pub(in crate::bridge_codex) const WAKE_REPLY_WAIT: Duration = Duration::from_secs(10);
+/// The speech asked for when a handed-back answer went unspoken.
+const HANDED_BACK: &str = "The agent has finished the request the user just made. Speak its answer to the user      now as your reply, briefly; do not delegate the request again. The agent's answer: ";
 /// Upper bounds of the received frames' peak levels counted per call
 /// (`call.rx_levels`): WebRTC silence, the [`QUIET`] line, then speech.
 const PEAK_BOUNDS: [u16; 6] = [0, QUIET, 256, 1024, 4096, u16::MAX];
@@ -36,8 +47,14 @@ const PEAK_BOUNDS: [u16; 6] = [0, QUIET, 256, 1024, 4096, u16::MAX];
 pub(in crate::bridge_codex) struct LiveWake {
     /// When the voice's last reply frame arrived.
     last_audio: Option<Instant>,
-    /// A delivered speaking wake's speech and when its reply is due.
-    awaiting: Option<(String, Instant)>,
+    /// A delivered speaking wake's or handed-back answer's speech, when its
+    /// reply is due, and which of the two it is (`call.wake_retry`).
+    awaiting: Option<(String, Instant, &'static str)>,
+    /// Until when an agent turn answers the last speaking wake, which the
+    /// voice has sent no sound for: that wake's wait and its one re-request's.
+    answering: Option<Instant>,
+    /// The agent turn the voice started instead of speaking that wake.
+    owed: Option<String>,
     /// Received frames by peak level ([`PEAK_BOUNDS`]), numbers only.
     peaks: [u32; PEAK_BOUNDS.len()],
 }
@@ -54,6 +71,7 @@ impl LiveWake {
 
     pub(in crate::bridge_codex) fn audio(&mut self, now: Instant) {
         self.last_audio = Some(now);
+        self.answering = None;
     }
 
     /// Audio or a voice event: the voice answered.
@@ -61,15 +79,42 @@ impl LiveWake {
         self.awaiting = None;
     }
 
+    /// An agent turn started. When the voice delegated a speaking wake
+    /// without a sound (its tool call comes first, so the wake's wait is
+    /// already over), that turn's answer is owed back.
+    pub(in crate::bridge_codex) fn delegated(&mut self, turn: &str) {
+        if self.answering.take().is_some_and(|until| Instant::now() <= until) {
+            self.owed = Some(turn.to_owned());
+        }
+    }
+
+    /// Whether `turn`, now complete, answered a speaking wake; once.
+    pub(in crate::bridge_codex) fn owed(&mut self, turn: &str) -> bool {
+        self.owed.take_if(|owed| owed == turn).is_some()
+    }
+
     pub(in crate::bridge_codex) fn due(&self) -> Option<Instant> {
-        self.awaiting.as_ref().map(|(_, due)| *due)
+        self.awaiting.as_ref().map(|(_, due, _)| *due)
     }
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// A speaking wake went to the voice: its reply is now due.
     pub(super) fn wake_spoken(&mut self, speech: &str) {
-        self.agent_first.live_wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT));
+        let wake = &mut self.agent_first.live_wake;
+        wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT, "wake"));
+        wake.answering = Some(Instant::now() + WAKE_REPLY_WAIT * 2);
+    }
+
+    /// A delegated turn handed its final text back to a Live voice: the
+    /// voice's reply with it is now due. A text start's own agent turn is
+    /// spoken by the voice it starts (`agent_first`), not here.
+    pub(in crate::bridge_codex) fn handback_owed(&mut self, answer: &str) {
+        if self.protocol != LiveProtocol::Live || !self.agent_first.voice_owns_answers() {
+            return;
+        }
+        let speech = format!("{HANDED_BACK}{}", super::agent_first::bounded(answer));
+        self.agent_first.live_wake.awaiting = Some((speech, Instant::now() + WAKE_REPLY_WAIT, "handback"));
     }
 
     /// The call's received frames by peak level, once, as it closes.
@@ -96,7 +141,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Medi
     /// Ask once more for a delivered wake's speech once its reply is overdue.
     pub(in crate::bridge_codex) fn wake_retry(&mut self) -> Result<(), Error> {
         let now = Instant::now();
-        let Some((speech, _)) = self.call.agent_first.live_wake.awaiting.take_if(|(_, due)| *due <= now) else {
+        let Some((speech, _, kind)) = self
+            .call
+            .agent_first
+            .live_wake
+            .awaiting
+            .take_if(|(_, due, _)| *due <= now)
+        else {
             return Ok(());
         };
         let params = json!({"threadId":self.call.thread, "text":speech});
@@ -106,6 +157,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Medi
             .is_ok();
         let wait_ms = u64::try_from(WAKE_REPLY_WAIT.as_millis()).unwrap_or(u64::MAX);
         self.call
-            .note_turn("call.wake_retry", json!({"wait_ms":wait_ms, "sent":sent}))
+            .note_turn("call.wake_retry", json!({"wait_ms":wait_ms, "sent":sent, "for":kind}))
     }
 }

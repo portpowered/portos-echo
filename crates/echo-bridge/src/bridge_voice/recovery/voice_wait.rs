@@ -23,7 +23,11 @@ pub(super) fn listen_lapsed(
     source: &mut Source,
     due: Option<Instant>,
     wait: SessionWait,
+    looping: bool,
 ) -> Option<Result<bool, Error>> {
+    if handback_lost(source, wait, looping) {
+        return None;
+    }
     match source.controller.wait_expired(wait, due, source.reply.voiced(), true) {
         Ok(SessionOutcome::Applied) => None,
         Ok(SessionOutcome::WaitExpired) if wait == SessionWait::Listen => {
@@ -36,7 +40,33 @@ pub(super) fn listen_lapsed(
     }
 }
 
-pub(super) fn expired(source: &mut Source, due: Option<Instant>, wait: SessionWait) -> Result<(), Error> {
+/// A loop's run outlives a delegated answer its voice never spoke (dev.57:
+/// a tick's resolved delegation played nothing, and every later tick stayed
+/// queued until `no_response`). When the answer's wait lapses while a loop
+/// holds the run, the answer is given up instead of the run, in the reply or
+/// in listening, and the loop's next tick may enter.
+fn handback_lost(source: &Source, wait: SessionWait, looping: bool) -> bool {
+    let controller = &source.controller;
+    if !looping || wait != SessionWait::Response || controller.dispatch_in_flight() || !controller.dispatch_waiting() {
+        return false;
+    }
+    let _ = controller.turn(|session| echo_core_api::SessionTurnEvent::EndDispatch {
+        session,
+        farewell: false,
+    });
+    true
+}
+
+pub(super) fn expired(
+    source: &mut Source,
+    due: Option<Instant>,
+    wait: SessionWait,
+    looping: bool,
+) -> Result<(), Error> {
+    if handback_lost(source, wait, looping) {
+        // The tick's reply ends with nothing said; the run goes on listening.
+        return source.reply.finish();
+    }
     match source
         .controller
         .wait_expired(wait, due, source.reply.voiced(), false)?

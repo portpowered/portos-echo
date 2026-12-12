@@ -115,6 +115,7 @@ fn scenario_command(bridge: &Path, name: &str, scenario: &serde_json::Value) -> 
                     | super::session::timer::ID
                     | super::session::in_session::ID
                     | super::session::in_session::ALARM_ID
+                    | super::session::in_session::HANDBACK_ID
                     | super::session::in_session::VOICE_STOP_ID
                     | super::session::watch_file::ID
                     | super::session::watch_file::PARK_ID
