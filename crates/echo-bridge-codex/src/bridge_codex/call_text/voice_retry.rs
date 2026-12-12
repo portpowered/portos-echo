@@ -97,6 +97,25 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.note("call.voice_retry", json!({"wait_ms": wait_ms(), "plain_chars": plain}))
     }
 
+    /// Ask the live voice to speak the plain answer (`thread/realtime/appendSpeech`).
+    fn speak_answer(&mut self) -> Result<(), Error> {
+        let Some(plain) = self.agent_first.plain.clone() else {
+            return self.voice_silent("no_answer");
+        };
+        let params = json!({"threadId": self.thread, "text": plain});
+        let deadline = Instant::now() + RETRY_WINDOW;
+        let sent = self
+            .queue_request("thread/realtime/appendSpeech", &params, deadline)
+            .is_ok();
+        let first = &mut self.agent_first;
+        (first.retried, first.due) = (true, Some(deadline));
+        let chars = plain.chars().count();
+        self.note(
+            "call.voice_retry",
+            json!({"wait_ms": wait_ms(), "plain_chars": chars, "via": "append_speech", "sent": sent}),
+        )
+    }
+
     /// Codex closed a voice: true when it is the one the retry stopped.
     pub(in crate::bridge_codex) fn voice_closed(&mut self) -> Result<bool, Error> {
         if self.agent_first.stage != Stage::Renewing || self.agent_first.closed {
@@ -156,6 +175,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
                     return self.call.voice_silent("retry");
                 }
                 self.note_voice_events();
+                return self.call.speak_answer();
+                #[allow(unreachable_code)]
                 let failed = self.trace_failed.clone();
                 let observer = self.call.setup_trace.clone().map(|trace| setup_observer(trace, failed));
                 let Some(renewal) = self.peer.renew(observer) else {
