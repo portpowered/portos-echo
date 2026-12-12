@@ -121,8 +121,11 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
         let run = start.admit("quiet-session", false);
         let mut call = MediaCall::new(&mut io, peer);
         call.call.setup_trace = Some(test.trace.clone());
-        run.scope(remote_start::open(&mut call, &options(), vec![], deadline()))
-            .await?;
+        let (opened, settled) = run
+            .scope(remote_start::open(&mut call, &options(), vec![], deadline()))
+            .await;
+        opened?;
+        let _ = settled.unwrap().await;
         call.close(deadline()).await
     };
     let (closed, items) = Box::pin(scope(Some((timers, &admission)), async {
