@@ -202,7 +202,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             {
                 images.turn = None;
             }
-            self.agent_turn_completed(&turn, params["turn"]["status"].as_str().unwrap_or(""))?;
+            let voice_owed = self.agent_turn_completed(&turn, params["turn"]["status"].as_str().unwrap_or(""))?;
             let owed = self.agent_first.live_wake.owed(&turn);
             let answer = self.answered.take_if(|(answered, _)| *answered == turn);
             if let Some((_, text)) = answer.as_ref().filter(|_| owed) {
@@ -212,6 +212,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 thread,
                 turn,
                 answered: answer.is_some(),
+                voice_owed,
             }
         })
     }

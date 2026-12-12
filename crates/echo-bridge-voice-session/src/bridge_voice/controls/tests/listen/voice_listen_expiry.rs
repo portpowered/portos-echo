@@ -226,6 +226,7 @@ fn handoff(started: bool) -> Event {
             thread,
             turn,
             answered: true,
+            voice_owed: None,
         }
     }
 }

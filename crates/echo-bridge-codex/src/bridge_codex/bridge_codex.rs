@@ -58,12 +58,13 @@ pub enum Event {
         thread: String,
         turn: String,
     },
-    /// `answered` is false when the delegated runner finished without any
-    /// final text, so no hand-back will be spoken for this turn.
+    /// `answered` is false when the runner finished without final text, so nothing is handed back.
+    /// `voice_owed` is how long, from now, a voice just handed this turn's answer has to speak it.
     TurnCompleted {
         thread: String,
         turn: String,
         answered: bool,
+        voice_owed: Option<std::time::Duration>,
     },
     ReplyHandoff(echo_contracts::ids::DelegationId),
     SpeechStarted,

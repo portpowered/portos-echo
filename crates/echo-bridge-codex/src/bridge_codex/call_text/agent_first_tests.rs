@@ -30,17 +30,17 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
         call.text_turn_opened()?;
         let mut seen = Vec::new();
         while call.agent_first.sdp.is_none() {
-            seen.push(match call.next().await? {
-                Event::TurnStarted { turn, .. } => format!("started {turn}"),
-                Event::TurnCompleted { turn, answered, .. } => format!("completed {turn} {answered}"),
-                _ => "other".into(),
-            });
+            seen.push(seen_as(call.next().await?));
         }
         Ok::<_, crate::Error>((seen, call.take_agent_sdp()))
     };
     let (result, (turn, start)) = tokio::join!(client, answer_then_start(&mut server));
     let (seen, sdp) = result.unwrap();
-    assert_eq!(seen, ["started turn-1", "other", "completed turn-1 true", "other"]);
+    // The voice has the 6 s wait, the retry's 20 s and 5 s of slack.
+    assert_eq!(
+        seen,
+        ["started turn-1", "other", "completed turn-1 true Some(31s)", "other"]
+    );
     assert_eq!(sdp.as_deref(), Some("fixture-answer"));
     assert_eq!(turn["method"], "turn/start");
     assert_eq!(turn["params"]["input"], json!([{"type":"text","text":TEXT}]));
@@ -183,6 +183,20 @@ fn voice_rows(path: &std::path::Path) -> Vec<Value> {
             json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
         })
         .collect()
+}
+
+/// A call event as the agent-first test lists it.
+fn seen_as(event: Event) -> String {
+    match event {
+        Event::TurnStarted { turn, .. } => format!("started {turn}"),
+        Event::TurnCompleted {
+            turn,
+            answered,
+            voice_owed,
+            ..
+        } => format!("completed {turn} {answered} {voice_owed:?}"),
+        _ => "other".into(),
+    }
 }
 
 /// The fake app server: a minute-long agent turn, then the voice start's

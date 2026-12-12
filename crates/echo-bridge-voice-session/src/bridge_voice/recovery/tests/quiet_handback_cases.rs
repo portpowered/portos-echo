@@ -11,6 +11,7 @@ fn resolved_empty() -> MediaEvent {
         thread: "thread-1".into(),
         turn: "turn-1".into(),
         answered: false,
+        voice_owed: None,
     })
 }
 

@@ -216,6 +216,7 @@ async fn goodbye_inputs(
                         thread,
                         turn,
                         answered: false,
+                        voice_owed: None,
                     },
                 )
                 .await;
