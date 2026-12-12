@@ -8,6 +8,7 @@ async fn muse_tool_advertised_once_only_while_paired() {
     let text = include_str!("../../../../../../examples/bridge.example.toml");
     let mut config = BridgeConfig::from_toml_str(text).unwrap();
     config.mcp.server.clear();
+    config.audit.log_dir = root.path().join("audit");
     let mut trace = Trace::open(&root.path().join("trace"), "api_key").unwrap();
     let mut screen = Screen::bind(None).await.unwrap();
     assert_catalog(&config, None, &screen, &mut trace, false).await;

@@ -42,6 +42,7 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
     let text = include_str!("../../../../../../examples/bridge.example.toml");
     let mut config = BridgeConfig::from_toml_str(text).unwrap();
     config.mcp.server.clear();
+    config.audit.log_dir = root.path().join("audit");
     let trace_path = root.path().join("trace");
     let mut trace = Trace::open(&trace_path, "api_key").unwrap();
     for served in [false, true] {
