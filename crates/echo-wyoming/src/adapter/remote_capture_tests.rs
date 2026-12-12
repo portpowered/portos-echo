@@ -194,3 +194,27 @@ async fn a_run_dropped_during_a_reply_ends_when_it_settles() {
     assert_eq!(receive(&mut peer).await.header.r#type, "hassmic-end");
     request(&client, &mut peer, &id).await;
 }
+
+/// A device that hangs up while a reply's `played` is owed: the trace must say
+/// the receipt was lost, not just that the link went.
+#[tokio::test(start_paused = true)]
+async fn a_drop_while_played_is_owed_reports_the_lost_receipt() {
+    let (client, mut events, mut peer) = setup().await;
+    let (frames, rx) = tokio::sync::mpsc::channel(1);
+    drop(frames);
+    let format = serde_json::from_value(json!({"rate":24000,"width":2,"channels":1})).unwrap();
+    let device = async {
+        for expected in ["audio-start", "audio-stop"] {
+            assert_eq!(receive(&mut peer).await.header.r#type, expected);
+        }
+        drop(peer);
+    };
+    let (played, ()) = tokio::join!(client.play(format, rx), device);
+    assert!(played.is_err());
+    let lost = echo_link::LinkDrop {
+        frame: "unread",
+        error: "transport",
+        played_lost: true,
+    };
+    assert!(matches!(events.recv().await, Ok(Some(LinkEvent::Dropped(d))) if d == lost));
+}

@@ -126,9 +126,25 @@ impl Router {
                 event: event.clone(),
                 payload,
                 run,
+                dropped: None,
             })
             .map_err(|_| Error::Capacity)?;
         Ok(event)
+    }
+
+    /// Report this connection's drop, ordered after its last event. A full
+    /// queue loses the report, never the drop.
+    pub(crate) fn dropped(&self, dropped: echo_link::LinkDrop) {
+        let _ = self.events.try_send(ReceivedEvent {
+            generation: self.generation.clone(),
+            audio_count: 0,
+            capture_active: false,
+            speaker: None,
+            event: WyomingEvent::Other(String::new(), serde_json::Value::Null),
+            payload: vec![],
+            run: None,
+            dropped: Some(dropped),
+        });
     }
 
     fn open(&mut self, pipeline: &echo_contracts::wyoming::RunPipelineData) -> Option<Run> {

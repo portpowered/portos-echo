@@ -51,6 +51,8 @@ struct Session<W> {
     // The last complete registration frame can be replayed on a new socket.
     registration: Option<Value>,
     closing: bool,
+    /// The frame whose handling failed, for the drop report.
+    failed: Option<&'static str>,
 }
 
 struct ReaderTask(JoinHandle<()>);
@@ -108,6 +110,7 @@ async fn generation<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         released: None,
         registration: enabled.clone(),
         closing: false,
+        failed: None,
     };
     reset.borrow_and_update();
     let work = async {
@@ -118,11 +121,19 @@ async fn generation<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         }
         session.run(commands, &mut incoming, &mut released).await
     };
-    let result = tokio::select! {
+    let (result, reset) = tokio::select! {
         biased;
-        _ = reset.changed() => Error::Timeout,
-        result = work => result,
+        _ = reset.changed() => (Error::Timeout, true),
+        result = work => (result, false),
     };
+    // A reset is the bridge's own redial; anything else dropped under it.
+    if !session.closing && !reset {
+        session.router.dropped(echo_link::LinkDrop {
+            frame: session.failed.unwrap_or("none"),
+            error: kind(result),
+            played_lost: session.play.as_ref().is_some_and(|play| play.stopped),
+        });
+    }
     *enabled = session.registration.take();
     session.router.end(if session.closing { Ok(()) } else { Err(result) });
     if let Some(reply) = session.describe.take() {
@@ -196,7 +207,12 @@ impl<W: AsyncWrite + Unpin> Session<W> {
     }
 
     fn received(&mut self, frame: Result<wyoming_wire::Frame, Error>) -> Result<(), Error> {
-        let frame = frame?;
+        let frame = frame.inspect_err(|_| self.failed = Some("unread"))?;
+        let kind = frame.kind();
+        self.route(frame).inspect_err(|_| self.failed = Some(kind))
+    }
+
+    fn route(&mut self, frame: wyoming_wire::Frame) -> Result<(), Error> {
         if self.router.device.view().link == LinkState::Paused && frame.pipeline_frame() {
             if let wyoming_wire::Frame::Control(frame) = frame {
                 frame.typed().map_err(|_| Error::Protocol)?;
@@ -495,5 +511,17 @@ async fn cancelled(play: &mut Option<Playback>) {
     match play {
         Some(play) => play.reply.closed().await,
         None => std::future::pending().await,
+    }
+}
+
+fn kind(error: Error) -> &'static str {
+    match error {
+        Error::InvalidOptions => "invalid_options",
+        Error::Disconnected => "transport",
+        Error::Protocol => "protocol",
+        Error::Capacity => "capacity",
+        Error::Timeout => "timeout",
+        Error::Busy => "busy",
+        Error::Closed => "closed",
     }
 }

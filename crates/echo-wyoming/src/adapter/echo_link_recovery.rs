@@ -138,6 +138,8 @@ async fn echo_link_queued_microphone_drains_before_transport_or_protocol_failure
                 LinkEvents::recv(&mut events).await.unwrap(),
                 Some(LinkEvent::Other)
             ));
+            let error = if malformed { "protocol" } else { "transport" };
+            assert_eq!(dropped(&mut events).await, error);
             assert!(matches!(LinkEvents::recv(&mut events).await, Err(error) if error == expected));
         };
         let server = async {
@@ -178,7 +180,9 @@ async fn echo_link_paused_reconnect_stays_paused_then_enabled_reconnect_register
     let caller = async {
         client.enable_capture(30).await.unwrap();
         EchoLink::pause(&client).await.unwrap();
-        // Fresh peer readiness arrives through the same retained receiver.
+        // A peer that hangs up is reported, then its replacement's readiness
+        // arrives through the same retained receiver.
+        assert_eq!(dropped(&mut events).await, "transport");
         assert!(matches!(
             LinkEvents::recv(&mut events).await.unwrap(),
             Some(LinkEvent::Other)
@@ -190,6 +194,7 @@ async fn echo_link_paused_reconnect_stays_paused_then_enabled_reconnect_register
         ));
         client.enable_capture(30).await.unwrap();
         client.enable_capture(30).await.unwrap();
+        assert_eq!(dropped(&mut events).await, "transport");
         assert!(matches!(
             LinkEvents::recv(&mut events).await.unwrap(),
             Some(LinkEvent::Other)
@@ -220,6 +225,15 @@ async fn reconnect_server(
     kind(&mut peer, "run-satellite").await;
     send(&mut peer, "ping", json!({}), vec![]).await;
     assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+}
+
+/// The next event is a drop report on an unread frame; returns its error.
+async fn dropped(events: &mut Events) -> &'static str {
+    let Ok(Some(LinkEvent::Dropped(dropped))) = LinkEvents::recv(events).await else {
+        unreachable!("expected a drop report")
+    };
+    assert_eq!((dropped.frame, dropped.played_lost), ("unread", false));
+    dropped.error
 }
 
 async fn kind(peer: &mut tokio::io::DuplexStream, expected: &str) {

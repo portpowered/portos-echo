@@ -80,6 +80,8 @@ pub struct ReceivedEvent {
     pub event: WyomingEvent,
     pub payload: Vec<u8>,
     pub run: Option<Run>,
+    /// Set only on the envelope that reports its connection's drop.
+    pub(crate) dropped: Option<echo_link::LinkDrop>,
 }
 
 /// Playback acknowledgment after hassmic drains the transmitted audio.
@@ -106,6 +108,16 @@ impl EventStream {
     /// # Errors
     /// Returns the connection's fixed failure category after queued events drain.
     pub async fn recv(&mut self) -> Result<Option<ReceivedEvent>, Error> {
+        loop {
+            match self.next().await {
+                Ok(Some(event)) if event.dropped.is_some() => {}
+                received => return received,
+            }
+        }
+    }
+
+    /// As `recv`, with each connection's drop report in its place.
+    pub(crate) async fn next(&mut self) -> Result<Option<ReceivedEvent>, Error> {
         match self.receiver.recv().await {
             Some(event) => Ok(Some(event)),
             None => match *self.terminal.borrow() {

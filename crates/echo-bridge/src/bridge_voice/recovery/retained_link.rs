@@ -98,6 +98,7 @@ impl<C: LinkConnector> Retained<C> {
                     }
                     Ok(Some(LinkEvent::Mute(value))) => observe(LinkEvent::Mute(value)),
                     Ok(Some(LinkEvent::MicrophoneDropped(count))) => observe(LinkEvent::MicrophoneDropped(count)),
+                    Ok(Some(LinkEvent::Dropped(dropped))) => observe(LinkEvent::Dropped(dropped)),
                     Ok(Some(LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. })) => {
                         observe(LinkEvent::StaleRemoteCapture);
                     }
@@ -260,6 +261,7 @@ impl<L: EchoLink> LinkEvents for Shared<L> {
             },
             LinkEvent::Mute(value) => LinkEvent::Mute(value),
             LinkEvent::MicrophoneDropped(count) => LinkEvent::MicrophoneDropped(count),
+            LinkEvent::Dropped(dropped) => LinkEvent::Dropped(dropped),
             LinkEvent::Played => LinkEvent::Played,
             LinkEvent::Other => LinkEvent::Other,
             LinkEvent::StaleRemoteCapture => LinkEvent::StaleRemoteCapture,

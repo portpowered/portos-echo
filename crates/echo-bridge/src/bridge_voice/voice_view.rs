@@ -275,6 +275,10 @@ impl<'a> View<'a> {
         if matches!(event, echo_link::LinkEvent::StaleRemoteCapture) {
             return self.trace.record("endpoint.mic_start_stale", None, json!({}));
         }
+        if let echo_link::LinkEvent::Dropped(drop) = event {
+            let fields = json!({"frame": drop.frame, "error": drop.error, "played_lost": drop.played_lost});
+            return self.trace.record("wyoming.dropped", self.run.as_deref(), fields);
+        }
         if matches!(event, echo_link::LinkEvent::Mute(true)) {
             self.thinking_off()?;
             if self.mouth == MouthActivity::ThinkingAfterEarcon {

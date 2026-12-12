@@ -49,7 +49,7 @@ impl Events {
     }
     async fn next(&mut self) -> Result<Option<LinkEvent<Run>>, Error> {
         if self.pending.is_none() {
-            self.pending = self.raw.recv().await.map_err(error)?;
+            self.pending = self.raw.next().await.map_err(error)?;
         }
         if self.generation() {
             return Ok(Some(LinkEvent::Mute(false)));
@@ -57,6 +57,10 @@ impl Events {
         let Some(event) = &self.pending else {
             return Ok(None);
         };
+        if let Some(dropped) = event.dropped {
+            self.pending = None;
+            return Ok(Some(LinkEvent::Dropped(dropped)));
+        }
         let mute = match &event.event {
             WyomingEvent::Other(name, data) if name == "hassmic-mute" => {
                 Some(data["muted"].as_bool().ok_or(Error::Protocol)?)
@@ -113,7 +117,7 @@ impl LinkEvents for Events {
         loop {
             // Unknown pre-Info frames never masquerade as the startup barrier.
             if self.pending.is_none() {
-                self.pending = self.raw.recv().await.map_err(error)?;
+                self.pending = self.raw.next().await.map_err(error)?;
             }
             if self.generation() {
                 return Ok(Some(LinkEvent::Mute(false)));
@@ -128,10 +132,12 @@ impl LinkEvents for Events {
             }
             if self.barrier
                 && self.pending.as_ref().is_some_and(|event| {
-                    !matches!(
-                        &event.event,
-                        WyomingEvent::Info(_) | WyomingEvent::RunPipeline(_) | WyomingEvent::AudioChunk(_)
-                    ) && !matches!(&event.event, WyomingEvent::Other(name, _) if name == "hassmic-mute")
+                    event.dropped.is_none()
+                        && !matches!(
+                            &event.event,
+                            WyomingEvent::Info(_) | WyomingEvent::RunPipeline(_) | WyomingEvent::AudioChunk(_)
+                        )
+                        && !matches!(&event.event, WyomingEvent::Other(name, _) if name == "hassmic-mute")
                 })
             {
                 self.pending = None;

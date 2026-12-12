@@ -146,6 +146,7 @@ pub(in crate::bridge_voice) async fn settle(
                 let event = match event {
                     LinkEvent::Mute(value) => { *muted = value; LinkEvent::Mute(value) }
                     LinkEvent::MicrophoneDropped(n) => LinkEvent::MicrophoneDropped(n),
+                    LinkEvent::Dropped(dropped) => LinkEvent::Dropped(dropped),
                     LinkEvent::Other | LinkEvent::Played => continue,
                     LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => LinkEvent::StaleRemoteCapture,
                     LinkEvent::Wake(_) => return Err(Error::Wyoming),

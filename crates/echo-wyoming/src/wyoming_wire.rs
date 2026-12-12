@@ -16,6 +16,19 @@ pub(crate) enum Frame {
 }
 
 impl Frame {
+    /// The frame's type from a fixed list: a drop report names no peer text.
+    pub(crate) fn kind(&self) -> &'static str {
+        const KNOWN: &str = "describe info run-satellite pause-satellite run-pipeline audio-start audio-chunk \
+            audio-stop played detection transcript voice-stopped error ping pong hassmic-mute hassmic-speaker";
+        match self {
+            Self::Audio(..) => "audio-chunk",
+            Self::Control(frame) => KNOWN
+                .split_whitespace()
+                .find(|known| *known == frame.header.r#type)
+                .unwrap_or("other"),
+        }
+    }
+
     pub(crate) fn pipeline_frame(&self) -> bool {
         match self {
             Self::Audio(..) => true,
