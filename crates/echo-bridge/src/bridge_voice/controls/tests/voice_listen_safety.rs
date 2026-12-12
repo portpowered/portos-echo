@@ -24,7 +24,7 @@ impl LinkEvents for Events {
 }
 
 struct Input {
-    microphone: Run,
+    microphone: Option<Run>,
     events: Events,
     capture: mpsc::Sender<MicFrame>,
     controls: mpsc::Sender<LinkEvent<Run>>,
@@ -35,7 +35,7 @@ impl Input {
         let (capture, microphone) = mpsc::channel(4);
         let (controls, events) = mpsc::channel(4);
         Self {
-            microphone: Run(microphone),
+            microphone: Some(Run(microphone)),
             events: Events(events),
             capture,
             controls,
@@ -100,7 +100,7 @@ async fn voice_listen_mute_discards_mic_during_farewell_without_touching_playbac
     let event = input.events.recv().await.unwrap().unwrap();
     super::super::super::device(&event, false, &mut source, &mut observe).unwrap();
     input.samples(1234, 320).await;
-    let frame = input.microphone.recv().await.unwrap();
+    let frame = input.microphone.as_mut().unwrap().recv().await.unwrap();
     assert!(source.capture(frame, &port).unwrap());
     assert!(muted.get());
     assert!(port.1.borrow().is_empty());

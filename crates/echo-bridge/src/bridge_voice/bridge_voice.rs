@@ -219,7 +219,7 @@ enum GenerationOutcome {
 
 async fn generation<L: EchoLink>(
     client: &L,
-    input: (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     context: (
         &mut Source,
@@ -292,7 +292,7 @@ async fn generation<L: EchoLink>(
 }
 
 async fn drive<L: EchoLink>(
-    link: (&L, &mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    link: (&L, &mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     (speaker, sink): (&Speaker, &mut Option<impl ReplySink>),
     (source, drain): (
@@ -308,6 +308,7 @@ async fn drive<L: EchoLink>(
     let mut played = None;
     let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
+        source.retire_expired_loop_capture(microphone);
         if source.controller.cutting() {
             return Err(Error::Control);
         }
@@ -327,7 +328,7 @@ async fn drive<L: EchoLink>(
             () = crate::bridge_endpoint::voice::ending() => return voice_listen::remote_cut(port, source),
             duration = earcon::completed() => observe(Notice::EarconPlayed(duration))?,
             () = voice_listen::until(deadline) => voice_wait::expired(source, deadline, on_timeout)?,
-            _ = loop_hold_changed.changed() => { source.retire_expired_loop_capture(); },
+            _ = loop_hold_changed.changed() => {},
             () = voice_listen::until(barge) => source.interrupt(port)?,
             () = voice_listen::until(source.reply.mouth_due()) => {
                 if let Some(notice) = voice_listen::playout_notice(&source.reply, source.controller.dispatch_in_flight()) {
@@ -353,7 +354,7 @@ async fn drive<L: EchoLink>(
 
 async fn step<E: LinkEvents>(
     events: &mut E,
-    microphone: &mut E::Run,
+    microphone: &mut Option<E::Run>,
     port: &mut impl VoicePort,
     (speaker, sink, bed_due): (&Speaker, Option<&impl ReplySink>, &mut Instant),
     source: &mut Source,
@@ -364,20 +365,17 @@ async fn step<E: LinkEvents>(
     let allow_fade = !source.controller.dispatch_held();
     tokio::select! {
         // Setup-time speech arrives as one burst; send what the peer refused.
-        () = uplink, if source.uplink_pending() => source.flush_uplink(port),
+        () = uplink, if source.uplink_pending() => source.flush_uplink(microphone, port),
         event = events.recv() => match event {
             Ok(Some(event)) => device(&event, sink.is_none(), source, observe),
             Ok(None) => { source.failure = "events_eof"; Err(Error::Wyoming) },
             Err(error) => { source.failure = "events_recv"; Err(error.into()) },
         },
-        frame = earcon::microphone(microphone), if !source.controller.microphone_finished() => {
+        frame = voice_listen::capture::microphone(microphone), if !source.controller.microphone_finished() => {
             let frame = frame.map_err(|error| { source.failure = "microphone_recv"; Error::from(error) })?;
-            if source.capture(frame, port)? {
-                observe(Notice::Device(LinkEvent::MicrophoneDropped(1)))?;
-            }
-            Ok(())
+            voice_listen::capture::forward_frame(source, microphone, frame, port, observe)
         },
-        () = voice_listen::until(source.silence_due()) => source.send_silence(port),
+        () = voice_listen::until(source.silence_due()) => source.send_silence(microphone, port),
         event = port.next() => media(event?, port, source, observe).await,
         frame = source.reply.stage(allow_fade), if pending.is_none() && source.playable() => {
             *pending = frame;

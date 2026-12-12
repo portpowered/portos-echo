@@ -56,7 +56,9 @@ fn setup_burst_waits_for_the_sender_in_order_and_mute_withholds_the_rest() {
     assert!(source.uplink_pending());
     assert_eq!(source.stats.microphone_frames, 5);
     port.room.set(2);
-    source.flush_uplink(&port).unwrap();
+    source
+        .flush_uplink(&mut None::<echo_link::fake::FakeRun>, &port)
+        .unwrap();
     assert_eq!(*port.sent.borrow(), [1, 2, 3, 4]);
     // Room for one: waiting speech goes first, the new frame queues behind it.
     port.room.set(1);
@@ -65,7 +67,9 @@ fn setup_burst_waits_for_the_sender_in_order_and_mute_withholds_the_rest() {
     assert!(source.uplink_pending());
     source.mute_uplink();
     port.room.set(5);
-    source.flush_uplink(&port).unwrap();
+    source
+        .flush_uplink(&mut None::<echo_link::fake::FakeRun>, &port)
+        .unwrap();
     assert_eq!(*port.sent.borrow(), [1, 2, 3, 4, 5]);
     assert!(!source.uplink_pending());
     assert_eq!(source.stats.microphone_frames, 6);
@@ -79,7 +83,9 @@ fn stalled_sender_backlog_is_bounded_and_keeps_the_newest_speech() {
         forward_test(&mut source, marker, &port).unwrap();
     }
     port.room.set(usize::MAX);
-    source.flush_uplink(&port).unwrap();
+    source
+        .flush_uplink(&mut None::<echo_link::fake::FakeRun>, &port)
+        .unwrap();
     let sent = port.sent.borrow();
     assert_eq!(sent.as_slice(), (1..=1500).collect::<Vec<_>>());
     assert_eq!(source.stats.uplink_dropped, 1);
@@ -96,7 +102,9 @@ fn sender_failure_leaves_the_oldest_unsent_frame_and_propagates_the_error() {
     assert_eq!(source.stats.microphone_frames, 1);
     port.failed.set(false);
     port.room.set(2);
-    source.flush_uplink(&port).unwrap();
+    source
+        .flush_uplink(&mut None::<echo_link::fake::FakeRun>, &port)
+        .unwrap();
     assert_eq!(*port.sent.borrow(), [11]);
     assert!(!source.uplink_pending());
 }

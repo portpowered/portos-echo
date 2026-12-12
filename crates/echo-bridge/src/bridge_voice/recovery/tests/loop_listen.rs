@@ -237,6 +237,7 @@ struct Seen {
     delivered: RefCell<Vec<String>>,
     opened: Cell<usize>,
     audible: Cell<usize>,
+    audible_ready: tokio::sync::Notify,
     stop: RefCell<Option<String>>,
 }
 
@@ -272,6 +273,7 @@ impl<'a> VoicePort for TestVoice<'a> {
     fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
         if frame.iter().any(|sample| sample.unsigned_abs() > 1000) {
             self.seen.audible.set(self.seen.audible.get() + 1);
+            self.seen.audible_ready.notify_one();
         }
         Ok(())
     }
@@ -348,6 +350,8 @@ fn speak(mic: &mpsc::Sender<MicFrame>) {
 
 #[path = "loop_listen/reservation.rs"]
 mod reservation;
+#[path = "loop_listen/wyoming.rs"]
+mod wyoming;
 
 async fn admit_text(origin: WakeOrigin, listen: bool) -> Run {
     let voice = Voice::default();

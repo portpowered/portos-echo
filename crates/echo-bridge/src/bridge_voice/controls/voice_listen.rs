@@ -1,7 +1,7 @@
 //! Keep capture and the run owned while a settled reply waits for activity.
 #[path = "voice_listen/capture.rs"]
 pub(super) mod capture;
-use capture::{capture_after_reply, loop_window};
+use capture::{capture_after_reply, forward_frame, loop_window, microphone};
 #[path = "voice_listen/wake.rs"]
 pub(super) mod wake;
 use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
@@ -42,7 +42,7 @@ pub(super) async fn forward(
 /// Every reply of one run; the run's open speech latch is reported at its end.
 pub(super) async fn replies<L: EchoLink>(
     client: &L,
-    input: (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     (source, drain): (
         &mut Source,
@@ -59,7 +59,7 @@ pub(super) async fn replies<L: EchoLink>(
 
 async fn reply_loop<L: EchoLink>(
     client: &L,
-    input: (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     context: (
         &mut Source,
@@ -156,7 +156,7 @@ fn settle_cut(
 
 async fn after_reply<L: EchoLink>(
     client: &L,
-    (events, microphone): (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    (events, microphone): (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
     (source, drain): (
         &mut Source,
@@ -167,6 +167,7 @@ async fn after_reply<L: EchoLink>(
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     tokio::pin!(cancelled);
+    source.retire_expired_loop_capture(microphone);
     // A granted end closes at the settled reply boundary.
     if source.controller.ending() {
         return Ok(false);
@@ -319,7 +320,7 @@ pub(super) async fn finish_reply(
 }
 
 async fn listen<E: LinkEvents>(
-    input: (&mut E, &mut E::Run),
+    input: (&mut E, &mut Option<E::Run>),
     port: &mut impl VoicePort,
     context: (
         &mut Source,
@@ -336,7 +337,7 @@ async fn listen<E: LinkEvents>(
     let mut held = false;
     let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
-        source.retire_expired_loop_capture();
+        source.retire_expired_loop_capture(microphone);
         super::voice_wait::run_marks::report(source, observe)?;
         // A connection's sign-in waits for the phone: only the session's
         // ceiling ends the wait, and the idle window starts again after it.
@@ -407,7 +408,7 @@ fn listen_deadline(
 }
 
 async fn listening_step<E: LinkEvents>(
-    (events, microphone): (&mut E, &mut E::Run),
+    (events, microphone): (&mut E, &mut Option<E::Run>),
     port: &mut impl VoicePort,
     source: &mut Source,
     turn_started: &mut bool,
@@ -417,12 +418,10 @@ async fn listening_step<E: LinkEvents>(
         event = events.recv() => super::device(&event?.ok_or(Error::Wyoming)?, true, source, observe)?,
         // A device that already ended capture keeps the run until idle or
         // explicit end; its settled EOF is never polled again.
-        frame = super::earcon::microphone(microphone), if !source.controller.microphone_finished() => {
-            if source.capture(frame?, port)? {
-                observe(Notice::Device(LinkEvent::MicrophoneDropped(1)))?;
-            }
+        frame = self::microphone(microphone), if !source.controller.microphone_finished() => {
+            forward_frame(source, microphone, frame?, port, observe)?;
         },
-        () = until(source.silence_due()) => source.send_silence(port)?,
+        () = until(source.silence_due()) => source.send_silence(microphone, port)?,
         event = port.next() => {
             let event = event?;
             // The runner can start before the native hand-off identifies the

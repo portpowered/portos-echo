@@ -1,7 +1,29 @@
 //! Follow-up capture at the settled reply boundary.
-use super::{Duration, EchoLink, Error, Future, Instant, LinkEvents, Notice, Options, Source};
+use super::{Duration, EchoLink, Error, Future, Instant, LinkEvents, Notice, Options, Source, VoicePort};
 use crate::bridge_wake::LoopCapture;
-use echo_link::MicrophoneRun;
+use echo_link::{LinkEvent, MicFrame, MicrophoneRun};
+
+pub(in crate::bridge_voice) async fn microphone(
+    run: &mut Option<impl MicrophoneRun>,
+) -> Result<Option<MicFrame>, echo_link::Error> {
+    match run {
+        Some(run) => super::super::earcon::microphone(run).await,
+        None => Ok(None),
+    }
+}
+
+pub(in crate::bridge_voice) fn forward_frame(
+    source: &mut Source,
+    run: &mut Option<impl MicrophoneRun>,
+    frame: Option<MicFrame>,
+    port: &impl VoicePort,
+    observe: &mut impl FnMut(Notice) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if !source.retire_expired_loop_capture(run) && source.capture(frame, port)? {
+        observe(Notice::Device(LinkEvent::MicrophoneDropped(1)))?;
+    }
+    Ok(())
+}
 
 pub(in crate::bridge_voice) fn loop_window(source: &Source, options: &Options) -> Option<Duration> {
     (options.listen_timeout.is_none() && source.loop_reply.as_ref().is_some_and(LoopCapture::active))
@@ -11,7 +33,7 @@ pub(in crate::bridge_voice) fn loop_window(source: &Source, options: &Options) -
 
 pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     client: &L,
-    (events, microphone): (&mut L::Events, &mut <L::Events as LinkEvents>::Run),
+    (events, microphone): (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     source: &mut Source,
     options: &Options,
     loop_window: Option<Duration>,
@@ -27,7 +49,7 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         return Ok(!for_loop);
     }
     if let Some(owner) = &owner {
-        source.retire_expired_loop_capture();
+        source.retire_expired_loop_capture(microphone);
         if !loop_capture_allowed(source, owner) {
             return Ok(false);
         }
@@ -37,7 +59,7 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
             *until = (Instant::now() + window).min(owner.cap);
             return Ok(false);
         }
-        source.retire_loop_capture();
+        source.retire_loop_capture(microphone);
         if !source.controller.microphone_finished() {
             return Ok(false);
         }
@@ -58,9 +80,7 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     let Some(run) = next.filter(|_| owner.as_ref().is_none_or(|owner| loop_capture_allowed(source, owner))) else {
         return Ok(false);
     };
-    let stats = std::mem::replace(microphone, run).stats();
-    source.stats.received_chunks += stats.received;
-    source.stats.dropped_chunks += stats.dropped;
+    source.count_capture(microphone.replace(run));
     super::super::earcon::reset_capture();
     source.controller.microphone_started();
     if let Some(owner) = owner {

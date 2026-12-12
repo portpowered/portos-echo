@@ -23,7 +23,7 @@ async fn wake_loop_listen_window_and_stale_response() {
                 source.loop_reply = Some(owner.clone());
                 let link = Link::default();
                 let (tx, rx) = mpsc::channel(2);
-                let (mut events, mut mic) = (Events(rx), Mic::idle("quiet text start"));
+                let (mut events, mut mic) = (Events(rx), Some(Mic::idle("quiet text start")));
                 let opened = Cell::new(0);
                 {
                     let started = Instant::now();
@@ -57,7 +57,7 @@ async fn wake_loop_listen_window_and_stale_response() {
                         assert!(!work.await);
                     }
                     assert_eq!(opened.get(), 1);
-                    window_expires(&mut source).await;
+                    window_expires(&mut source, &mut mic).await;
                     drop(lifetime);
                 }
             })
@@ -65,19 +65,20 @@ async fn wake_loop_listen_window_and_stale_response() {
     }
 }
 
-async fn window_expires(source: &mut Source) {
+async fn window_expires(source: &mut Source, mic: &mut Option<Mic>) {
     let uplink = VoiceInput::default();
     advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
-    assert!(!source.retire_expired_loop_capture());
+    assert!(!source.retire_expired_loop_capture(mic));
     advance(Duration::from_millis(1)).await;
-    source.capture(Some(spoken_frame()), &uplink).unwrap();
+    capture::forward_frame(source, mic, Some(spoken_frame()), &uplink, &mut |_| Ok(())).unwrap();
     assert!(source.controller.microphone_finished());
     assert_eq!(uplink.0.get(), 0);
+    assert!(mic.is_none());
 }
 
 async fn acquire(
     link: &Link,
-    input: (&mut Events, &mut Mic),
+    input: (&mut Events, &mut Option<Mic>),
     source: &mut Source,
     base: Option<Duration>,
     opened: &Cell<usize>,
