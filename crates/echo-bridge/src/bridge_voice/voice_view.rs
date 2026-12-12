@@ -320,7 +320,8 @@ impl<'a> View<'a> {
             Some(id),
             json!({
                 "count":stats.microphone_frames, "received_chunks":stats.received_chunks,
-                "dropped_chunks":stats.dropped_chunks, "tail_samples":stats.microphone_tail
+                "dropped_chunks":stats.dropped_chunks, "tail_samples":stats.microphone_tail,
+                "uncaptured_chunks":stats.uncaptured_chunks
             }),
         )?;
         if stats.uplink_dropped > 0 {

@@ -75,6 +75,8 @@ pub enum ServeNotice {
 pub struct Stats {
     pub received_chunks: u64,
     pub dropped_chunks: u64,
+    /// Unmuted device chunks no run took: a device microphone nobody hears.
+    pub uncaptured_chunks: u64,
     pub microphone_chunks: u64,
     pub microphone_frames: u64,
     pub microphone_tail: usize,

@@ -175,10 +175,22 @@ async fn a_run_dropped_during_a_reply_ends_before_the_next_request() {
         drop(run);
         let quiet = tokio::time::timeout(Duration::from_millis(1), receive(&mut peer));
         assert!(quiet.await.is_err(), "a playing reply keeps the run");
+        // The device still streams: no one hears it, and the bridge is told.
+        let format = json!({"rate":16000,"width":2,"channels":1});
+        send(&mut peer, "audio-chunk", format, vec![7, 0]).await;
         send(&mut peer, "played", json!(null), vec![]).await;
     };
     let (played, ()) = tokio::join!(client.play(format, rx), device);
     played.unwrap();
+    let mut lost = 0;
+    while let Some(event) = events.recv().await.unwrap() {
+        match event {
+            LinkEvent::MicrophoneDropped(count) => lost += count,
+            LinkEvent::Played => break,
+            _ => {}
+        }
+    }
+    assert_eq!(lost, 1);
     let deadline = (Instant::now() + WINDOW).into_std();
     EchoLink::request_remote_capture(&client, Arc::downgrade(&id), deadline)
         .await

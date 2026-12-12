@@ -78,6 +78,11 @@ impl<T> FrameQueue<T> {
         self.ready.notify_one();
     }
 
+    /// The run ended or its handle dropped: a frame pushed now is lost.
+    pub(crate) fn ended(&self) -> bool {
+        self.lock().end.is_some()
+    }
+
     pub(crate) fn stats(&self) -> RunStats {
         self.lock().stats
     }
