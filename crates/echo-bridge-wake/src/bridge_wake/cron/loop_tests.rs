@@ -131,16 +131,17 @@ async fn loop_cap_ends_loop_and_releases_hold() {
         assert_eq!(arm(&timers, &port, 15, None).await["id"], "w_1");
         assert_eq!(arm(&timers, &port, 70, None).await["id"], "w_2");
         let cap = opened + Duration::from_secs(60);
-        advance(Duration::from_secs(15)).await;
+        // Polled 200 ms late, the tick's listen window still lapses 500 ms
+        // before the next tick's scheduled fire, not 15 s after this poll.
+        advance(Duration::from_millis(15_200)).await;
         timers.poll(&voice);
-        // The listen window after a tick lapses at the next tick, not later.
         let tick = inbox.take().unwrap();
         assert_eq!(
             tick.capture.as_ref().unwrap().cap,
-            Instant::now() + Duration::from_secs(15)
+            Instant::now() + Duration::from_millis(14_300)
         );
         tick.settle(Settlement::Delivered);
-        advance(Duration::from_secs(15)).await;
+        advance(Duration::from_millis(14_800)).await;
         timers.poll(&voice);
         assert_eq!(port.loop_hold(), Some(cap));
         assert!(inbox.pending());
