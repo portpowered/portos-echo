@@ -41,6 +41,9 @@ pub(in crate::bridge_codex) struct AgentFirst {
     turn: Option<String>,
     answer: Option<String>,
     sdp: Option<String>,
+    /// When the offer in the voice start was made: the peer's own
+    /// negotiation deadline counts from it (`echo_media::PeerConfig`).
+    offered: Option<Instant>,
     /// The voice start as sent, for a retry (`voice_retry`).
     last: Option<Value>,
     /// When a connected voice that has not spoken is retried or given up.
@@ -85,7 +88,12 @@ impl AgentFirst {
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// Hold a v3 text start's realtime start instead of sending it. True
     /// when held: the call is active for the agent turn, without media.
-    pub(in crate::bridge_codex) fn hold_live(&mut self, options: &Options<'_>, offer: &str) -> Result<bool, Error> {
+    pub(in crate::bridge_codex) fn hold_live(
+        &mut self,
+        options: &Options<'_>,
+        offer: &str,
+        offered: Instant,
+    ) -> Result<bool, Error> {
         if options.protocol() != echo_config::LiveProtocol::Live || self.first_text.is_none() || self.quiet_first_text {
             return Ok(false);
         }
@@ -97,6 +105,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.agent_first = AgentFirst {
             stage: Stage::Held,
             params: Some(params),
+            offered: Some(offered),
             ..AgentFirst::default()
         };
         self.phase = Phase::Active;
@@ -225,7 +234,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         let Some(sdp) = self.call.take_agent_sdp() else {
             return Ok(());
         };
-        self.peer.apply_answer(&sdp).await.map_err(|_| Error::Unavailable)?;
+        if let Err(error) = self.peer.apply_answer(&sdp).await {
+            // A fixed cause and the offer's age; never the answer or its SDP.
+            let age =
+                (self.call.agent_first.offered).map(|at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX));
+            let fields = json!({"cause": error.name(), "offer_age_ms": age});
+            self.call.note("call.answer_failed", fields)?;
+            return Err(Error::Unavailable);
+        }
         self.call.note("call.answer_applied", json!({}))
     }
 

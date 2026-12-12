@@ -174,18 +174,18 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         // Only thread preparation is independent of the offer. Keep the final
         // realtime request behind both results, with no spawned sibling task.
         let mut trace = self.call.setup_trace.clone();
-        let (offer, ()) = tokio::try_join!(
+        let ((offer, offered), ()) = tokio::try_join!(
             async {
                 let offer = self.peer.offer().await.map_err(media_error)?;
                 if let Some(trace) = &mut trace {
                     trace.record("call.offer_ready", None, serde_json::json!({}))?;
                 }
-                Ok(offer)
+                Ok((offer, Instant::now()))
             },
             self.call.prepare(options, tools, deadline),
         )?;
         self.setup_stage(CallSetupStage::SignalingStarted);
-        if self.call.hold_live(options, &offer)? {
+        if self.call.hold_live(options, &offer, offered)? {
             // The call port counts a held voice as set up, so the call serves
             // the agent turn's tools; its media follows (`agent_live`).
             self.setup_stage(CallSetupStage::AnswerReceived);

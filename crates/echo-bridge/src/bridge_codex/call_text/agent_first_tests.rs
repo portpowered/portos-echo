@@ -1,6 +1,6 @@
 //! T1: a v3 text start's agent turn on in-memory JSONL IO and a paused clock.
 use super::super::super::{
-    Call, Event,
+    Call, Event, MediaCall,
     call_tests::{Server, deadline, fixture, notification, options, read, thread, write},
 };
 use super::ANSWERED;
@@ -21,7 +21,10 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
         call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
         call.first_text = Some(TEXT.into());
         call.prepare(&options(), vec![], deadline()).await?;
-        assert_eq!(call.hold_live(&options(), "fixture-offer"), Ok(true));
+        assert_eq!(
+            call.hold_live(&options(), "fixture-offer", tokio::time::Instant::now()),
+            Ok(true)
+        );
         call.text_turn_opened()?;
         let mut seen = Vec::new();
         while call.agent_first.sdp.is_none() {
@@ -72,7 +75,10 @@ async fn stopping_before_the_voice_starts_interrupts_the_agent_turn() {
         let mut call = Call::new(&mut io);
         call.first_text = Some(TEXT.into());
         call.prepare(&options(), vec![], deadline()).await?;
-        assert_eq!(call.hold_live(&options(), "fixture-offer"), Ok(true));
+        assert_eq!(
+            call.hold_live(&options(), "fixture-offer", tokio::time::Instant::now()),
+            Ok(true)
+        );
         call.text_turn_opened()?;
         assert!(matches!(call.next().await?, Event::TurnStarted { .. }));
         call.stop(deadline()).await
@@ -91,6 +97,117 @@ async fn stopping_before_the_voice_starts_interrupts_the_agent_turn() {
     assert_eq!(result, Ok(()));
     assert_eq!(interrupt["method"], "turn/interrupt");
     assert_eq!(interrupt["params"], json!({"threadId":"thread-1","turnId":"turn-1"}));
+}
+
+/// T3: an agent turn of a minute (paused clock), longer than the real peer's
+/// negotiation deadline. The offer made before the turn has expired with its
+/// peer, so the voice starts with a fresh peer's offer, answered by the local
+/// Live fake; the media connects over loopback.
+#[tokio::test]
+async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let config = echo_media::PeerConfig {
+        interface_allowlist: vec![std::net::Ipv4Addr::LOCALHOST.into()],
+        allow_loopback: true,
+        ..echo_media::PeerConfig::default()
+    };
+    let peer = <echo_media::Peer as echo_media::MediaPeer>::create(config)
+        .await
+        .unwrap();
+    let (mut io, mut server) = fixture();
+    let ready = tokio::sync::Notify::new();
+    let client = async {
+        let mut call = MediaCall::new(&mut io, peer);
+        call.trace_setup(crate::bridge_trace::Trace::open(&path, "api_key").unwrap())?;
+        call.call.first_text = Some(TEXT.into());
+        call.start(&options(), vec![], deadline()).await?;
+        call.text_turn_opened().await?;
+        loop {
+            tokio::select! {
+                event = call.next() => { event?; }
+                () = ready.notified() => break,
+            }
+        }
+        let mut states = echo_media::MediaPeer::states(&call.peer);
+        let state = *states
+            .wait_for(|state| *state != echo_media::PeerState::Connecting)
+            .await
+            .unwrap();
+        Ok::<_, crate::Error>(state)
+    };
+    let result = tokio::select! {
+        result = client => result,
+        never = long_turn(&mut server, &ready) => never,
+    };
+    let written = std::fs::read_to_string(&path).unwrap();
+    let rows: Vec<Value> = written
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| {
+            [
+                "call.offer_renewing",
+                "call.realtime_start_sent",
+                "call.answer_failed",
+                "call.answer_applied",
+            ]
+            .contains(&row["event"].as_str().unwrap_or_default())
+        })
+        .map(|row| {
+            let reason = row["after"].as_str().or(row["cause"].as_str());
+            json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            json!(["call.offer_renewing", null, 60]),
+            json!(["call.realtime_start_sent", "offer_renewed", null]),
+            json!(["call.answer_applied", null, null]),
+        ]
+    );
+    assert_eq!(result, Ok(echo_media::PeerState::Connected));
+}
+
+/// The fake app server: a minute-long agent turn, then the voice start's
+/// offer answered by the Live fake, which it serves until it is connected.
+async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
+    thread(server).await;
+    let turn = read(server).await;
+    write(server, json!({"id":turn["id"],"result":{"turn":{"id":"turn-1"}}})).await;
+    let ids = json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}});
+    notification(server, "turn/started", ids.clone()).await;
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    tokio::time::resume();
+    notification(server, "turn/completed", ids).await;
+    let start = read(server).await;
+    assert_eq!(start["method"], "thread/realtime/start");
+    let now = || tokio::time::Instant::now().into_std();
+    let mut fake = echo_live::LivePeer::bind(([127, 0, 0, 1], 0).into(), now())
+        .await
+        .unwrap();
+    let answer = fake
+        .answer(start["params"]["transport"]["sdp"].as_str().unwrap())
+        .await
+        .unwrap();
+    write(server, json!({"id":start["id"],"result":{}})).await;
+    notification(
+        server,
+        "thread/realtime/sdp",
+        json!({"threadId":"thread-1","sdp":answer}),
+    )
+    .await;
+    loop {
+        if fake.ready() {
+            ready.notify_one();
+        }
+        let next = tokio::time::Instant::from_std(fake.flush().await.unwrap());
+        tokio::select! {
+            result = fake.readable() => { result.unwrap(); fake.receive(now()).await.unwrap(); },
+            () = tokio::time::sleep_until(next) => fake.timeout(now()).await.unwrap(),
+        }
+    }
 }
 
 /// The fake app server: answer the agent turn, then accept the voice start.
