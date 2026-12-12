@@ -7,7 +7,7 @@ use super::*;
 /// stops registering at all. Pinned from portos-backend
 /// `integrations/portos-plugins/devices/portos-device/plugin.manifest.yaml`;
 /// add an interface here only once Port OS's manifest declares it.
-const DEVICE_PROFILE: [&str; 9] = [
+const DEVICE_PROFILE: [&str; 10] = [
     "speaker",
     "media-player",
     "snapshot",
@@ -16,6 +16,7 @@ const DEVICE_PROFILE: [&str; 9] = [
     "assistant-session",
     "generative-ui",
     "facial-expression",
+    "reminders-provider",
     "connectivity",
 ];
 

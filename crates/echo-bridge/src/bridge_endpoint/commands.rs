@@ -12,7 +12,7 @@ use super::{screen::ScreenCommands, snapshot::Camera};
 use crate::{bridge_trace::Trace, bridge_wake::cron::reminders};
 use echo_contracts::endpoint::{
     EndSession, FrameHeader, Reply, Report, StartSession,
-    capability::{ASSISTANT_SESSION, CONNECTIVITY, RouteInterface, SNAPSHOT, SPEAKER},
+    capability::{ASSISTANT_SESSION, CONNECTIVITY, REMINDERS_PROVIDER, RouteInterface, SNAPSHOT, SPEAKER},
 };
 use portos_device::Command;
 use serde_json::{Value, json};
@@ -39,15 +39,13 @@ pub(super) enum Prepared<T> {
 ///
 /// Port OS refuses the whole declaration (400) when one interface is outside
 /// the Port OS Device plugin's `device` profile, so only those are declared.
-/// `reminders-provider` is not in that profile yet: its commands are still
-/// answered (`bridge_wake::cron::reminders`), but it is not declared.
 pub(crate) async fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface> {
     let screen = screen.capabilities().await;
     [SPEAKER, SNAPSHOT, ASSISTANT_SESSION]
         .into_iter()
         .map(|interface| RouteInterface::new(interface, None))
         .chain(screen)
-        .chain([RouteInterface::new(CONNECTIVITY, None)])
+        .chain([REMINDERS_PROVIDER, CONNECTIVITY].map(|interface| RouteInterface::new(interface, None)))
         .collect()
 }
 
