@@ -149,7 +149,8 @@ fn configure(root: &Path, outcome: Outcome) -> Result<(), String> {
         _ => text.replace("[live]\n", "[live]\nprotocol = \"realtime\"\n"),
     };
     if outcome == Outcome::TimerVoice {
-        text.push_str("\n[portos_endpoint]\nremote_mic = true\n");
+        // The Echo's own setting: the loop armed in the session still listens.
+        text.push_str("\n[portos_endpoint]\nremote_mic = false\n");
     }
     std::fs::write(path, text).map_err(|_| "capped loop: cannot configure session windows".into())
 }

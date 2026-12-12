@@ -12,7 +12,7 @@ tests = 20000
 # once the crate is within the cap. A feature or fix may raise an entry by its own net lines, with the
 # delta and the reason in its PR body (ADR 0055).
 [ratchet.echo-bridge]
-src = 51125
+src = 51214
 
 # Seconds of unit tests per crate in test-unit-rust, summed over its tests from nextest's JUnit report;
 # `cargo xtask test-budget` checks them after the run. Each cap is about twice the slowest of four main

@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn echo_hassmic_lock();
     fn echo_hassmic_unlock();
     fn echo_hassmic_shutdown(fd: c_int);
+    fn echo_hassmic_start_run() -> c_int;
     fn echo_hassmic_listening() -> c_int;
     fn echo_hassmic_detection();
     fn echo_hassmic_thinking();
@@ -310,6 +311,15 @@ impl Core {
     pub fn continue_reply(&self) -> bool {
         // SAFETY: The core lock protects the reply state.
         unsafe { core_continue() != 0 }
+    }
+
+    /// Starts the client's own run, listening at once (`hassmic-start-run`);
+    /// false when muted, unlinked or a run is already open. The run's
+    /// `run-pipeline` goes out from the start hook before this returns.
+    #[must_use]
+    pub fn start_run(&self) -> bool {
+        // SAFETY: The core lock protects the pipeline and link state.
+        unsafe { echo_hassmic_start_run() != 0 }
     }
 
     #[must_use]

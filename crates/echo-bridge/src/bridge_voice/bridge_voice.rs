@@ -338,6 +338,9 @@ async fn step<E: LinkEvents>(
         // Setup-time speech arrives as one burst; send what the peer refused.
         () = uplink, if source.uplink_pending() => source.flush_uplink(microphone, port),
         event = events.recv() => match event {
+            Ok(Some(LinkEvent::Wake(run))) if crate::bridge_endpoint::remote_start::remote() => {
+                voice_listen::capture::wake_word(source, microphone, run, observe)
+            }
             Ok(Some(event)) => device(&event, sink.is_none(), source, observe),
             Ok(None) => { source.failure = "events_eof"; Err(Error::Wyoming) },
             Err(error) => { source.failure = "events_recv"; Err(error.into()) },

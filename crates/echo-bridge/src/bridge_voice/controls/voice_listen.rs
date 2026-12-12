@@ -7,9 +7,7 @@ pub(super) mod wake;
 use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
 use crate::bridge_speaker::Speaker;
 use echo_core_api::{ReplyFrame, SessionOutcome, SessionTurnEvent, SessionWait};
-#[cfg(test)]
-use echo_link::LinkEvent;
-use echo_link::{EchoLink, LinkEvents, ReplySink};
+use echo_link::{EchoLink, LinkEvent, LinkEvents, ReplySink};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
@@ -418,7 +416,12 @@ async fn listening_step<E: LinkEvents>(
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     tokio::select! {
-        event = events.recv() => super::device(&event?.ok_or(Error::Wyoming)?, true, source, observe)?,
+        event = events.recv() => match event?.ok_or(Error::Wyoming)? {
+            LinkEvent::Wake(run) if crate::bridge_endpoint::remote_start::remote() => {
+                capture::wake_word(source, microphone, run, observe)?;
+            }
+            event => super::device(&event, true, source, observe)?,
+        },
         // A device that already ended capture keeps the run until idle or
         // explicit end; its settled EOF is never polled again.
         frame = self::microphone(microphone), if !source.controller.microphone_finished() => {
