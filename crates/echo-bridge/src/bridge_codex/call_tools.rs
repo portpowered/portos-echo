@@ -257,7 +257,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                 {
                     self.admit_turn(&call.turn_id)?;
                 }
-                crate::bridge_voice::normalize_skill_arguments(&mut call, self.skills_enabled);
+                echo_bridge_host::runner_skills::normalize_skill_arguments(&mut call, self.skills_enabled);
                 self.dispatch(id, call)?;
             }
             _ => return Err(Error::Input),

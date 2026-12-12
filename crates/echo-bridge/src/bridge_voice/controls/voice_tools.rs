@@ -27,12 +27,10 @@ pub(crate) use emotion::Art;
 pub(crate) use emotion::Faces;
 #[path = "voice_tools/muse.rs"]
 mod muse;
-#[path = "voice_tools/runner_skills.rs"]
-mod runner_skills;
+use echo_bridge_host::runner_skills;
 #[path = "voice_tools/session_host.rs"]
 mod session_host;
 pub use runner_skills::RunnerSkills;
-pub(crate) use runner_skills::normalize_skill_arguments;
 use session_host::local_catalog;
 pub(super) use session_host::{Session, session_specs};
 

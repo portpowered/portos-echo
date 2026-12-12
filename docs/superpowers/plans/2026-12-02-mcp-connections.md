@@ -191,7 +191,7 @@ If Step 1 or 2 fails, the device source falls back to approach A. If Step 4 fail
 
 - Create: `crates/echo-config/src/config_connections.rs`, `crates/echo-config/src/connections_catalog.toml`
 - Modify: `crates/echo-config/src/lib.rs` (`BridgeConfig.connections`), `crates/echo-config/src/config_settings.rs`
-  (overlay `connections`), `crates/echo-bridge/src/bridge_settings/bridge_settings.rs` (restart check)
+  (overlay `connections`), `crates/echo-bridge-host/src/bridge_settings/bridge_settings.rs` (restart check)
 - Test: unit tests beside each file; `crates/echo-config/src/config_rule_tests.rs` for the name/URL rules
 
 **Interfaces:**
@@ -246,7 +246,7 @@ If Step 1 or 2 fails, the device source falls back to approach A. If Step 4 fail
 **Files:**
 
 - Create: `crates/echo-codex/src/codex_connections.rs`
-- Modify: `crates/echo-codex/src/lib.rs` (`ThreadSettings`), `crates/echo-bridge/src/bridge_operator/codex_routes.rs`
+- Modify: `crates/echo-codex/src/lib.rs` (`ThreadSettings`), `crates/echo-bridge-host/src/bridge_operator/codex_routes.rs`
   (drop the `mcp_servers` launch override), the call-start path in `crates/echo-bridge/src/bridge_codex/call_host.rs`
   (write config before `thread/start`), and every test that asserts `"mcp_servers": {}` (listed by
   `grep -rn '"mcp_servers"' crates`)
@@ -564,7 +564,7 @@ Runs only if Task 1 Step 4 passed.
 **Files:**
 
 - Create: `crates/echo-bridge/src/bridge_connections/chatgpt.rs` and its tests
-- Modify: `crates/echo-bridge/src/bridge_operator/codex_routes.rs` (launch overrides: `features.apps` follows the
+- Modify: `crates/echo-bridge-host/src/bridge_operator/codex_routes.rs` (launch overrides: `features.apps` follows the
   auth mode; `apps._default.default_tools_approval_mode`), `crates/echo-codex/src/lib.rs`
   (`ThreadSettings::with_connections` takes the `codex_apps` namespaces too), `crates/echo-config/src/config_connections.rs`
   (overlay `source` pin; a ChatGPT entry keyed by app id), `crates/echo-spoof-mcp` (a ChatGPT stand-in:

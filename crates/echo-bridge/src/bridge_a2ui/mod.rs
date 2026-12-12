@@ -15,7 +15,6 @@ mod validate;
 mod wakes;
 
 pub(crate) use camera_stream::Streams as CameraStreams;
-pub(crate) use skill::ScreenSkill;
 pub(crate) use tools::{CLOSE, NAMES, RENDER};
 pub(crate) use validate::Seen;
 

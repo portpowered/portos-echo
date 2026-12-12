@@ -65,6 +65,16 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   prepares embedded Codex's environment between them. The simulated-clock driver (`bridge_clock`) moves to the
   binary's `bridge_runtime`. The local HTTPS peer the bridge's MCP trust tests use moves to an `echo-bridge` test
   module (`bridge_tls_peer`).
+- **Layer 2's host half, `echo-bridge-host`.** The screen's settings host and store (`bridge_settings`), the
+  operator commands' parsing and preparation (`bridge_operator`), the Codex host configuration
+  (`bridge_operator::codex_host`: `HostOptions`, the generation launch and the Settings sign-in's account run), the
+  command-line input (`bridge_input`), the runner skills (`runner_skills`), the prompts (`prompts`) and the
+  owner-only home files they read (`notes_files`) move to `echo-bridge-host`. The input moves whole: the checks it
+  runs read the grant settings in the state and the origins and skills beside it. The binary runs the operator
+  commands (`bridge_runtime::operator`): the kill switch, the command-line sign-in with its screen, and
+  `codex tools --json`, whose declarations read the voice's session catalog. The settings service
+  (`SettingsService`), which drives the Port OS endpoint runtime beside the settings inbox, moves up to the
+  endpoint and takes the screen's camera exchange and screen commands instead of the `Screen`.
 
 ## Target layers
 
@@ -95,9 +105,9 @@ How each upward reference is broken:
 | wake → endpoint: `bind_reminder_owner` | Move: the slot that publishes the voice generation's timer owner goes to `bridge_wake::admission::reminder_owner`; the endpoint scopes and reads it |
 | endpoint → voice: `Notice`, `ServeNotice`, `SessionNotice` | Move to the admission module (`bridge_wake::admission`), with the `Stats` and session tool `Receipt` they carry; `bridge_voice` re-exports them |
 | endpoint, settings → voice: `Faces`, `Faces::offered` | Move: the face catalog goes to layer 1 |
-| endpoint, settings → voice: `connection::{paired, signin_completed}` | Invert: pairing and settings publish a sign-in event through the World; voice plays the earcon |
+| endpoint, settings → voice: `connection::{paired, signin_completed}` | Invert: pairing and settings publish a sign-in event through the World; voice plays the earcon. Settings' half is done: a completed sign-in is a host task-local signal (`bridge_settings::signin_completed`) that the voice runtime scopes and its connect earcon takes |
 | endpoint, A2UI, media → voice: `endpoint_timestamp`; codex → voice: `wake_time_context` | Move to core's `utc`: the timestamp and the pure time context (`utc::time_context`). The wake time's test seam (`TEST_WAKE_TIME`) is `#[cfg(test)]` in `echo-bridge`, so `wake_time` and `wake_time_context` go to its layer-0 shim `bridge_time` |
-| world, operator, settings → runtime: `bridge_screen::{Screen, captions, caption_strip}`, `bridge_pacing::reply_lips::Lips` | Split: the screen model moves to layer 1; the screen server, which needs A2UI, Codex and the endpoint, stays above |
+| world, operator, settings → runtime: `bridge_screen::{Screen, captions, caption_strip}`, `bridge_pacing::reply_lips::Lips` | Split: the screen model moves to layer 1; the screen server, which needs A2UI, Codex and the endpoint, stays above. The command-line sign-in, which shows its prompt on the screen, runs in the binary (`bridge_runtime::operator`); the settings service takes the camera exchange and screen commands, not the `Screen` |
 | operator, settings, private → runtime: `bridge_kill` | Move to core |
 | world, screen model, face catalog → mcp: `bridge_presentation::{Presentation, Face, failure_state}` | Move: the presentation is the screen model and goes to layer 1 |
 | presentation → mcp: `bridge_clock::receipt::Context` | Move: the simulated clock's receipt goes to layer 1, below the presentation, pacer and call that write it; its driver goes to the binary |
@@ -117,7 +127,11 @@ How each upward reference is broken:
 | state → operator: `codex_host::prepare_codex_env` | Split: the state locks (`lock`) and repairs (`Locked::reconcile`); the binary prepares Codex's environment between them. The pure environment (`codex_env`, `certificates`, `CODEX_HOME`) moves to the state, whose token layout and tests read it |
 | mcp → input: `loopback` | Move to core (`address::loopback`) |
 | health → mcp: `impl McpGrant for Grant` | Move: the impl goes with the grant |
-| input → mcp, operator, voice: `Settings::configured`, `validate_configured_origin`, `RunnerSkills` | Split: input only parses; the checks that need services move to the binary's wiring |
+| input → mcp, operator, voice: `Settings::configured`, `validate_configured_origin`, `RunnerSkills` | Move: input, the operator's origin checks and the runner skills go to layer 2 together; the grant settings are in the state below |
+| settings → endpoint: `Runtime`, `Control`, `OwnCamera`, `voice::local_scope`, `UNAVAILABLE` | Split: the settings service, which drives the endpoint runtime, moves up to the endpoint; the endpoint's `UNAVAILABLE` warning moves down to settings |
+| operator → voice: `default_session_catalog` | Split: `codex tools --json` and its declarations are the binary's wiring (`bridge_runtime::operator`); parsing and preparation stay in the host |
+| runner skills → A2UI: `ScreenSkill` | Move: the screen skill's type goes with the runner skills; A2UI builds it |
+| prompts, runner skills → notes: `notes_files` | Move: the owner-only home files go to layer 2 |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -142,11 +156,16 @@ A pull request that finds an edge this table misses follows the same order of pr
 - `echo-bridge-state`'s `fake` feature gives `echo-bridge`'s tests the grant owner's test constructor
   (`Runtime::open`), its auth client for approving a mock link and the paused-clock driver (`bridge_mcp::drive`).
   The bridge's MCP trust tests and their local HTTPS peer stay in `echo-bridge`: they go through the voice tools.
+- `echo-bridge-host` has no `fake` feature. The bridge's tests start their fake Codex through `HostOptions::launch`,
+  which `echo-bridge` sets only under its own `cfg(test)`, and the prompt admission test serves Settings over HTTP
+  from its own fixture. Two `echo_bridge` paths changed: `bridge_settings::SettingsService` is
+  `bridge_voice::SettingsService`, and `bridge_operator::{execute, codex_tools}` is `bridge_runtime::operator`.
 
 ## Packages covered
 
 - `echo-bridge`
 - `echo-bridge-core`
+- `echo-bridge-host`
 - `echo-bridge-install`
 - `echo-bridge-state`
 - `echo-bridge-world`

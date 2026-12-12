@@ -11,15 +11,12 @@ mod bridge_cloud;
 pub mod bridge_codex;
 mod bridge_endpoint;
 pub mod bridge_health;
-pub mod bridge_input;
+pub use echo_bridge_host::{bridge_input, bridge_operator, bridge_settings};
 pub use echo_bridge_state::{bridge_mcp, bridge_muse};
 #[path = "bridge_notes/notes.rs"]
 mod bridge_notes;
-pub mod bridge_operator;
 use echo_bridge_core::bridge_private;
 pub mod bridge_runtime;
-#[path = "bridge_settings/bridge_settings.rs"]
-pub mod bridge_settings;
 mod bridge_speaker;
 pub use echo_bridge_state::bridge_state;
 #[path = "bridge_time/bridge_time.rs"]

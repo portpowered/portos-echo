@@ -104,7 +104,7 @@ async fn connect_plays_once_for_admitted_signin_and_fresh_pairing() {
     let path = directory.path().join("trace");
     let trace = crate::bridge_trace::Trace::open(&path, "chatgpt").unwrap();
     connection::runtime(trace.clone(), async {
-        connection::signin_completed();
+        crate::bridge_settings::signin_completed();
         check_playback(94, &waveform::connect(), Some(false)).await;
         check_playback(94, &waveform::connect(), Some(true)).await;
     })

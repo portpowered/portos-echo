@@ -1,7 +1,7 @@
 //! Prompt tool contract and fixed decoding. The prompt owner supplies all IO.
 use super::Receipt;
-use crate::bridge_voice::prompts;
 use echo_agent_api::ToolSpec;
+use echo_bridge_host::prompts;
 use serde_json::{Value, json};
 use std::path::Path;
 

@@ -1,0 +1,41 @@
+[package]
+name = "echo-bridge-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
+echo-codex = { version = "0.1.0", path = "../echo-codex" }
+# The Codex host configuration launches the embedded Codex (ADR 0024: no child binary).
+echo-codex-embed = { version = "0.1.0", path = "../echo-codex-embed", features = ["embedded"] }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-device = { version = "0.1.0", path = "../echo-device" }
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+echo-signin = { version = "0.1.0", path = "../echo-signin" }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse" }
+echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+toml = "0.9"
+
+[dev-dependencies]
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+tempfile = "3"

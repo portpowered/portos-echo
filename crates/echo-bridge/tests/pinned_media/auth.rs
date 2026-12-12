@@ -63,6 +63,7 @@ async fn rejection(expired: bool, mode: LiveMode, refreshes: u64) {
             api_key: None,
             routes: Some(&routes),
             deadline: Instant::now() + Duration::from_secs(10),
+            launch: None,
         },
         std::future::pending(),
         async |_| {

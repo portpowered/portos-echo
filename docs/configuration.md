@@ -732,7 +732,7 @@ when updating the config.
 
 The bridge starts embedded Codex with a fixed set of off switches that `bridge.toml` cannot change: plugins,
 apps, remote models, model discovery, analytics, feedback, the update check and the tools the Echo does not
-use yet ([codex_routes.rs](../crates/echo-bridge/src/bridge_operator/codex_routes.rs) `restrictions`); the
+use yet ([codex_routes.rs](../crates/echo-bridge-host/src/bridge_operator/codex_routes.rs) `restrictions`); the
 exec role lifts the shell pair. Codex
 `rust-v0.174.0` added automatic model discovery for API-key providers on an `https` base URL: it requests
 `{base_url}/models` before the first turn. The bridge sets `features.api_key_model_discovery = false`, so

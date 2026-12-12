@@ -160,6 +160,7 @@ fn host_options<'a>(config: &'a CodexConfig, routes: &'a LocalRoutes, key: &'a S
         api_key: Some(key),
         routes: Some(routes),
         deadline: Instant::now() + Duration::from_secs(10),
+        launch: None,
     }
 }
 

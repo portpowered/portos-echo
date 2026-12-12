@@ -31,7 +31,12 @@ fn main() -> ExitCode {
                 screen_apk::version(std::io::stdout().lock(), env!("CARGO_PKG_VERSION")).map_err(|_| Error::Control),
             );
         }
-        Some("codex") => return outcome(bridge_operator::codex_tools(args.skip(1), &mut std::io::stdout())),
+        Some("codex") => {
+            return outcome(bridge_runtime::operator::codex_tools(
+                args.skip(1),
+                &mut std::io::stdout(),
+            ));
+        }
         Some("notices") => {
             if args.nth(1).is_some() {
                 return input_error(&Error::Input);
@@ -172,7 +177,7 @@ fn operator(command: bridge_operator::Command) -> ExitCode {
     }
     outcome(
         bridge_runtime::owner_runtime()
-            .and_then(|runtime| runtime.block_on(bridge_operator::execute(operation, &mut std::io::stdout()))),
+            .and_then(|runtime| runtime.block_on(bridge_runtime::operator::execute(operation, &mut std::io::stdout()))),
     )
 }
 

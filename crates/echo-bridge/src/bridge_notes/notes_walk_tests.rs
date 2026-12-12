@@ -2,7 +2,7 @@
 //! Android where `/data` and `/data/local` grant a non-root user only `x`.
 //! Root ignores directory modes: there these pass for any walk and prove nothing.
 use super::*;
-use crate::bridge_voice::prompts;
+use echo_bridge_host::prompts;
 use std::{
     fs,
     os::unix::fs::PermissionsExt,

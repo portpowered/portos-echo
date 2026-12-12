@@ -14,6 +14,7 @@ codex-embed = ["echo-codex-embed/embedded"]
 
 [dependencies]
 echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
 echo-bridge-install = { version = "0.1.0", path = "../echo-bridge-install" }
 echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
 echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }

@@ -1,40 +1,38 @@
 //! The authenticated idle waiter lends its earcon owner to connection events.
 use super::{Context, Sound};
-use crate::{Error, bridge_trace::Trace, bridge_voice::ServeNotice};
+use crate::{
+    Error,
+    bridge_settings::{signin_scope, take_signin},
+    bridge_trace::Trace,
+    bridge_voice::ServeNotice,
+};
 use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use serde_json::json;
-use std::{
-    cell::{Cell, RefCell},
-    future::Future,
-};
+use std::{cell::RefCell, future::Future};
 
 struct Runtime {
     trace: Trace,
-    signin: Cell<bool>,
     idle: RefCell<Option<Context>>,
 }
 tokio::task_local! { static RUNTIME: Runtime; }
 
+/// The Settings sign-ins completed inside `work` (`echo_bridge_host::bridge_settings::signin_scope`)
+/// are the ones this runtime's connect earcon takes.
 pub(crate) async fn runtime<T>(trace: Trace, work: impl Future<Output = T>) -> T {
     RUNTIME
         .scope(
             Runtime {
                 trace,
-                signin: Cell::default(),
                 idle: RefCell::default(),
             },
-            work,
+            signin_scope(work),
         )
         .await
 }
 
-pub(crate) fn signin_completed() {
-    let _ = RUNTIME.try_with(|r| r.signin.set(true));
-}
-
 pub(crate) fn discard_signin() {
-    let _ = RUNTIME.try_with(|r| {
-        if r.signin.take() {
+    let _ = RUNTIME.try_with(|_| {
+        if take_signin() {
             skipped("admission_failed");
         }
     });
@@ -104,7 +102,7 @@ impl Idle {
             if blocked {
                 super::preempt();
             }
-            if r.signin.take() {
+            if take_signin() {
                 request(r);
             }
         });

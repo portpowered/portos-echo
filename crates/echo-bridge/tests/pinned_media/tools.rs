@@ -7,10 +7,8 @@ use echo_delegation::codex_dispatch::Catalog;
 use echo_mcp_client::{McpClient, TokenError, TokenProvider};
 use echo_spoof_mcp::{Fault, Spoof};
 use std::io::Write as _;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 mod exec_sandbox;
 mod native_extras;
 mod reserved_search;
@@ -293,6 +291,7 @@ async fn client(
             api_key: Some(&key),
             routes: Some(routes),
             deadline: Instant::now() + Duration::from_secs(10),
+            launch: None,
         },
         std::future::pending(),
         async |io| {

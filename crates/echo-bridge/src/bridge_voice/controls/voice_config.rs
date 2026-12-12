@@ -219,11 +219,11 @@ impl Configured {
                 let api_key = self.api_key()?;
                 let (time, clock_trace) = self.watch_time().await;
                 let settings = if let Some(host) = retained {
-                    Some(crate::bridge_settings::SettingsService::resume(host))
+                    Some(crate::bridge_endpoint::SettingsService::resume(host))
                 } else {
                     startup
                         .map(|startup| {
-                            crate::bridge_settings::SettingsService::open(*startup, super::prompts::accepted()?)
+                            crate::bridge_endpoint::SettingsService::open(*startup, super::prompts::accepted()?)
                                 .map_err(|_| Error::Prompt("home.dir: settings unavailable"))
                         })
                         .transpose()
@@ -314,6 +314,7 @@ impl Configured {
                 routes: self.routes.as_ref(),
                 api_key,
                 deadline: Instant::now() + Duration::from_secs(30),
+                launch: crate::bridge_codex::launch(),
             },
             voice: ServeOptions {
                 kill_path: Some(&self.kill_path),

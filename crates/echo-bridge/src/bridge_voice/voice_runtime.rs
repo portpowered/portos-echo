@@ -9,9 +9,8 @@ use super::{
     voice_recovery::{Round, Stage, stopped, supervise},
     voice_view::View,
 };
-use crate::bridge_settings::{
-    SettingsCompletion, SettingsHost, SettingsService, openai_account::Account, settings_restart::replacement_pending,
-};
+use crate::bridge_endpoint::{SettingsCompletion, SettingsService};
+use crate::bridge_settings::{SettingsHost, openai_account::Account, settings_restart::replacement_pending};
 use crate::{Error, bridge_health::Health, bridge_runtime::bridge_screen::Screen, bridge_trace::Trace};
 use echo_config::{LiveMode, ScreenConfig};
 use echo_link::LinkConnector;
@@ -191,7 +190,11 @@ fn configure_screen_services(
     config: Option<&echo_config::BridgeConfig>,
     trace: &Trace,
 ) -> Option<SettingsService> {
-    let service = service.map(|host| host.with_screen_camera(screen).with_screen_commands(screen, trace));
+    let service = service.map(|host| {
+        #[cfg(target_os = "android")]
+        let host = host.with_screen_camera(screen.camera());
+        host.with_screen_commands(|| crate::bridge_endpoint::ScreenCommands::new(screen.a2ui(), screen.faces(trace)))
+    });
     let camera = service
         .as_ref()
         .and_then(SettingsService::own_camera)

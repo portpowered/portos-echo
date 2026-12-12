@@ -1,5 +1,5 @@
 //! T3 stdin driver: production settings owner and pack lifetime, no voice/provider.
-use echo_bridge::bridge_settings::{SettingsHost, SettingsService};
+use echo_bridge::{bridge_settings::SettingsHost, bridge_voice::SettingsService};
 use echo_config::{BridgeConfig, HomeConfig, SettingsOverlay};
 use echo_contracts::secret::Secret;
 use echo_screen_contract::{

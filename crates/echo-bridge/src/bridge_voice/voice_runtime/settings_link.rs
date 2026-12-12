@@ -1,6 +1,7 @@
 //! The generation's settings-facing owners: Port OS grant, Muse link and tools.
 use super::{RuntimeOptions, View};
-use crate::bridge_settings::{SettingsService, openai_account::Account, portos_permissions::PortosPermissions};
+use crate::bridge_endpoint::SettingsService;
+use crate::bridge_settings::{openai_account::Account, portos_permissions::PortosPermissions};
 use crate::{Error, bridge_health::Health, bridge_trace::Trace};
 use echo_screen_contract::settings_v1::LinkStatusV1;
 use std::sync::Arc;
