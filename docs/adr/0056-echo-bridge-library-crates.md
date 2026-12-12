@@ -168,6 +168,7 @@ How each upward reference is broken:
 | voice's session → admission: `ServeOptions`, whose `conversation` the session implements | Move: the serving options are plain data; they go to the session controller (`bridge_voice::session_controller`), beside the session that builds each conversation's options from them, and `bridge_voice` re-exports them |
 | voice tests → runtime: the paused-clock driver (`bridge_clock::drive`) | Move: it goes to layer 1, beside the receipt the clock driver writes (`echo_bridge_world::clock_receipt::drive`); `bridge_clock` re-exports it |
 | operator's test switch → its tests: the screen observer (a `cfg(test)` parameter and block) | Invert: `execute_with_supervisor` always takes what to do with the bound screen (`Option<Bound>`), and production passes `None`; the sign-in tests pass a closure that takes the screen's address and actions (`Screen::release_observer`) |
+| voice's test switch → its tests: the standalone reply's World (`voice_source::standalone_world`, the voice fixture's floor only under `cfg(test)`) | Invert: the voice's `Options` and `SessionOptions` carry it (`standalone_world`); the bridge passes `Controller::new`, the voice's unit tests `Controller::for_voice_fixture`, and the integration tests `Controller::new` as before |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 

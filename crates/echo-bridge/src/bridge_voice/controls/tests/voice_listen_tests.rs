@@ -148,6 +148,7 @@ async fn voice_listen_two_replies_keep_one_run_then_expire_without_noise_renewal
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         std::future::pending(),
@@ -373,6 +374,7 @@ async fn voice_listen_cancellation_during_idle_never_reports_successful_end() {
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         async {
@@ -437,6 +439,7 @@ async fn voice_listen_empty_reply_requires_receipt_then_waits_without_audible_fr
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         std::future::pending(),

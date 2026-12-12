@@ -17,18 +17,6 @@ mod voice_floor;
 /// One uplink frame: 320 samples at 16 kHz.
 const SILENCE_PERIOD: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// The World a reply paces on outside a voice scope (`ReplyAudio::new`). Standalone component fixtures script their
-/// arrivals against the voice fixture's floor; the bridge and its integration tests use a fresh World.
-#[cfg(test)]
-fn standalone_world() -> std::sync::Arc<crate::bridge_world::Controller> {
-    crate::bridge_world::Controller::for_voice_fixture()
-}
-
-#[cfg(not(test))]
-fn standalone_world() -> std::sync::Arc<crate::bridge_world::Controller> {
-    crate::bridge_world::Controller::new()
-}
-
 pub(super) struct Source {
     pub microphone: Option<CaptureAudio>,
     pub(super) mic_tap: MicTap,
@@ -160,10 +148,22 @@ impl Source {
         opened: Instant,
         max: Option<std::time::Duration>,
     ) -> Result<Self, Error> {
-        Self::with_controller(lead_ms, muted, Controller::open(opened, max)?)
+        let controller = Controller::open(opened, max)?;
+        Self::with_controller(
+            lead_ms,
+            muted,
+            controller,
+            crate::bridge_world::Controller::for_voice_fixture,
+        )
     }
 
-    pub(super) fn with_controller(lead_ms: u16, muted: bool, controller: Controller) -> Result<Self, Error> {
+    /// `standalone_world` is the World the reply paces on outside a voice scope (`ReplyAudio::new`).
+    pub(super) fn with_controller(
+        lead_ms: u16,
+        muted: bool,
+        controller: Controller,
+        standalone_world: fn() -> std::sync::Arc<crate::bridge_world::Controller>,
+    ) -> Result<Self, Error> {
         Ok(Self {
             microphone: None,
             mic_tap: MicTap::default(),

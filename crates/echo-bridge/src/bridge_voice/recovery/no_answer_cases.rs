@@ -17,6 +17,7 @@ fn guard(listen_timeout: Option<Duration>) -> Options {
         reply_lead_ms: 200,
         response_deadline: Instant::now() + WINDOW,
         played_timeout: Duration::from_secs(5),
+        standalone_world: crate::bridge_world::Controller::for_voice_fixture,
         muted: false,
     }
 }

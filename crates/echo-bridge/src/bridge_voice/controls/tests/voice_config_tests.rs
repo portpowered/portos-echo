@@ -196,6 +196,7 @@ pub(in crate::bridge_voice) fn admission_options() -> ServeOptions<'static> {
             idle: Duration::from_secs(1),
             response_timeout: Duration::from_secs(1),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             reply_lead_ms: 200,
             muted: false,
         },

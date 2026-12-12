@@ -352,6 +352,7 @@ impl Configured {
                     idle: Duration::from_secs(self.config.live.session_idle_seconds),
                     response_timeout: super::voice_session::NO_ANSWER_TIMEOUT,
                     played_timeout: Duration::from_secs(5),
+                    standalone_world: crate::bridge_world::Controller::new,
                     reply_lead_ms: self.config.audio.reply_lead_ms,
                     muted: false,
                 },

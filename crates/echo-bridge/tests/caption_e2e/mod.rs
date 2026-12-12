@@ -120,6 +120,7 @@ impl Stage {
             reply_lead_ms: REPLY_LEAD_MS,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(2),
+            standalone_world: echo_bridge_world::bridge_world::Controller::new,
             muted: false,
         };
         let work = async {

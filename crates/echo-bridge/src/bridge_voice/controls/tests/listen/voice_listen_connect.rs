@@ -54,6 +54,7 @@ async fn voice_listen_connect_waiting_holds_the_idle_end() {
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         std::future::pending(),

@@ -67,6 +67,7 @@ async fn inject_waits_for_turn_boundary() {
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(5),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         std::future::pending(),

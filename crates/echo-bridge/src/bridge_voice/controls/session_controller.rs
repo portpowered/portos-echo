@@ -97,7 +97,25 @@ fn run_source(options: &Options, opened: Instant, admitted: Option<Controller>) 
             options.response_deadline,
         )?,
     };
-    Source::with_controller(options.reply_lead_ms, options.muted, controller)
+    Source::with_controller(
+        options.reply_lead_ms,
+        options.muted,
+        controller,
+        options.standalone_world,
+    )
+}
+
+/// One run's options from its session's, with the run's response deadline.
+pub(super) fn run_options(options: &SessionOptions, response_deadline: Instant) -> Options {
+    Options {
+        listen_timeout: options.listen_timeout,
+        session_max: options.session_max,
+        response_deadline,
+        played_timeout: options.played_timeout,
+        standalone_world: options.standalone_world,
+        reply_lead_ms: options.reply_lead_ms,
+        muted: options.muted,
+    }
 }
 
 pub(super) fn validate(options: &SessionOptions) -> Result<(), Error> {

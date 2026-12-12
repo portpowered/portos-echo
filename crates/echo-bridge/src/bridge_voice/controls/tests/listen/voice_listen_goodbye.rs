@@ -133,6 +133,7 @@ fn farewell_options() -> Options {
         session_max: Duration::from_secs(60),
         response_deadline: Instant::now() + Duration::from_secs(10),
         played_timeout: Duration::from_secs(1),
+        standalone_world: crate::bridge_world::Controller::for_voice_fixture,
         reply_lead_ms: 200,
         muted: false,
     }
