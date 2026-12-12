@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test(start_paused = true)]
 async fn reminders_command_refusals_preserve_timers() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let settings = Settings::open(
             fixture.home.path(),

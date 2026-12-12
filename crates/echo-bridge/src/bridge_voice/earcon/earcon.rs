@@ -320,7 +320,7 @@ async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Contex
                 timeout(SETTLE, earcon.write(sink)).await.map_err(|_| echo_link::Error::Timeout)?
             } => result?,
         }
-        if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
+        if let Some(clock) = crate::clock_receipt::Context::current() {
             clock.submitted("earcon")?;
         }
         sent += 1;
@@ -333,7 +333,7 @@ async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Contex
     let cut = timeout(SETTLE, bridge_speaker::cut(client))
         .await
         .map_err(|_| Error::Deadline)??;
-    if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
+    if let Some(clock) = crate::clock_receipt::Context::current() {
         clock.discarded("earcon", cut.dropped_frames)?;
     }
     let dropped = u32::try_from(cut.dropped_frames).map_err(|_| Error::Wyoming)?;

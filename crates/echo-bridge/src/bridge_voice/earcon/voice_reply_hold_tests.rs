@@ -4,7 +4,7 @@
 //! Speaking; between replies and in gaps the run shows Connected (mouth
 //! closed), and only the run's end publishes Ready.
 use super::*;
-use crate::bridge_mcp::bridge_presentation::Presentation;
+use crate::bridge_presentation::Presentation;
 use crate::{bridge_codex::ReplyAudio, bridge_voice::voice_listen::playout_notice};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};

@@ -49,7 +49,7 @@ impl EndpointTokenSource for Token {
 #[tokio::test]
 async fn t3_endpoint_exchange_and_gateway_trust_the_configured_bundle() {
     let directory = tempfile::tempdir().unwrap();
-    crate::bridge_mcp::bridge_component::certificate(directory.path(), false);
+    crate::bridge_tls_peer::certificate(directory.path(), false);
     let mut peer = tokio::process::Command::new("python3")
         .args(["-u", "-c", PEER])
         .current_dir(directory.path())

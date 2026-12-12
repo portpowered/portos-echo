@@ -164,7 +164,7 @@ impl ReplyAudio {
     /// # Errors
     /// Reports PCM converter initialization failure.
     pub fn new(lead_ms: u16) -> Result<Self, Error> {
-        let adaptive = crate::bridge_mcp::bridge_clock::receipt::Context::current().is_none();
+        let adaptive = crate::clock_receipt::Context::current().is_none();
         Self::with_pacing(lead_ms, adaptive)
     }
 

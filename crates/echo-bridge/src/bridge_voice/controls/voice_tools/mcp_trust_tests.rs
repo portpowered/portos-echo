@@ -1,8 +1,7 @@
 //! T3 configured OAuth/MCP clients against controlled loopback HTTPS peers.
 use super::*;
-use crate::bridge_mcp::bridge_component::{
-    TlsPeer, approve, assert_mcp_trust_refused, assert_private, assert_tool_receipts, drive,
-};
+use crate::bridge_mcp::drive;
+use crate::bridge_tls_peer::{TlsPeer, approve, assert_mcp_trust_refused, assert_private, assert_tool_receipts};
 use crate::bridge_voice::session_tools::END;
 use crate::{bridge_health::Health, bridge_mcp::bridge_operations::Operation};
 

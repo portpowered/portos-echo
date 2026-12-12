@@ -25,7 +25,7 @@ fn production_runtime_defaults_the_port_os_gateway() {
     // The Echo's bundle is absent off the device: the endpoint never runs without its roots.
     assert_eq!(Runtime::configured(&config).err(), Some("ca_unavailable"));
     let directory = tempfile::tempdir().unwrap();
-    crate::bridge_mcp::bridge_component::certificate(directory.path(), false);
+    crate::bridge_tls_peer::certificate(directory.path(), false);
     config.codex.ca_file = Some(directory.path().join("ca.pem"));
     assert!(Runtime::configured(&config).is_ok());
     std::fs::write(directory.path().join("ca.pem"), "not PEM").unwrap();
@@ -40,7 +40,7 @@ fn production_runtime_defaults_the_port_os_gateway() {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_serves_while_route_discovery_lags() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -83,7 +83,7 @@ async fn t3_endpoint_serves_while_route_discovery_lags() {
 /// report the full state again with no state change in between.
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_reports_full_state_once_the_route_is_found() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -129,7 +129,7 @@ async fn t3_endpoint_reports_full_state_once_the_route_is_found() {
 /// ends discovery without stopping the served endpoint.
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_traces_a_refused_route_read_back() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -216,7 +216,7 @@ pub(super) async fn wait_warning(settings: &Settings, warning: &str) -> Value {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_pair_starts_from_enabled_base_configuration() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -235,7 +235,7 @@ async fn t3_endpoint_pair_starts_from_enabled_base_configuration() {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_pair_retries_the_committed_exchange_after_losing_its_response() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -283,7 +283,7 @@ async fn t3_endpoint_pair_retries_the_committed_exchange_after_losing_its_respon
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_pair_requires_the_existing_port_os_link() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -440,7 +440,7 @@ pub(super) async fn wait_event(home: &Path, event: &str) -> Vec<Value> {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_pair_retries_server_errors_and_traces_each_transition() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();

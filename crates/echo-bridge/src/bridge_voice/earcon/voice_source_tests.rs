@@ -113,7 +113,7 @@ fn sender_failure_leaves_the_oldest_unsent_frame_and_propagates_the_error() {
 async fn acknowledgement_playout_returns_directly_to_screen_thinking() {
     use super::super::{ServeNotice, SessionNotice, voice_listen::playout_notice, voice_view::View};
     use crate::{
-        bridge_health::Health, bridge_mcp::bridge_presentation::Presentation, bridge_runtime::bridge_screen::Screen,
+        bridge_health::Health, bridge_presentation::Presentation, bridge_runtime::bridge_screen::Screen,
         bridge_trace::Trace,
     };
     use echo_screen_contract::UiState;

@@ -5,12 +5,13 @@ use echo_mcp_auth::TokenProvider as _;
 use echo_mcp_client::{TokenError, TokenProvider};
 use std::sync::Arc;
 
-pub(crate) struct Token {
+pub struct Token {
     server: McpServer,
     grant: Option<Arc<Grant>>,
 }
 
 impl Token {
+    #[must_use]
     pub fn new(server: McpServer, grant: Option<Arc<Grant>>) -> Self {
         Self { server, grant }
     }

@@ -191,7 +191,7 @@ fn schedule(owner: &Owner) -> WakeId {
 
 #[tokio::test(start_paused = true)]
 async fn create_reminder_arms_timer() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let owner = fixture.owner().await;
         send(
@@ -244,7 +244,7 @@ fn declaration(mock: &Mock) -> Value {
 
 #[tokio::test(start_paused = true)]
 async fn list_reminders_shows_durable_only() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let owner = fixture.owner().await;
         let first = fixture.create().await;
@@ -278,7 +278,7 @@ async fn list_reminders_shows_durable_only() {
 
 #[tokio::test(start_paused = true)]
 async fn update_due_now_fires_once() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let mut owner = fixture.owner().await;
         fixture.create().await;
@@ -325,7 +325,7 @@ async fn update_due_now_fires_once() {
 
 #[tokio::test(start_paused = true)]
 async fn update_schedule_due_now_preserves_the_next_occurrence() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let mut owner = fixture.owner().await;
         assert_eq!(schedule(&owner).0, "w_1");
@@ -376,7 +376,7 @@ async fn assert_wake(owner: &mut Owner, origin: &str, id: &str, at: &str, text: 
 
 #[tokio::test(start_paused = true)]
 async fn delete_cancels() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let owner = fixture.owner().await;
         fixture.create().await;
@@ -401,7 +401,7 @@ async fn delete_cancels() {
 
 #[tokio::test(start_paused = true)]
 async fn stale_revision_refused() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let mut fixture = Fixture::open().await;
         let owner = fixture.owner().await;
         fixture.create().await;

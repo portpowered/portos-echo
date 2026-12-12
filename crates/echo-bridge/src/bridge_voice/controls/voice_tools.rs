@@ -380,6 +380,7 @@ pub(super) async fn open_portos(
     let Some(settings) = bridge_mcp::Settings::configured(config)? else {
         return Ok(None);
     };
+    let account = account.map(|account| Arc::new(account) as Arc<dyn bridge_mcp::AccountRoutes>);
     let mut runtime =
         bridge_mcp::Runtime::open_with_account(settings, screen.presentation.clone(), trace.clone(), epoch, account)
             .await?;

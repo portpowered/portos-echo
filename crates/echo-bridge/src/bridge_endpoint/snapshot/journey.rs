@@ -14,7 +14,7 @@ const TRANSCRIPT: &str = "integrated-private-transcript";
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_integrated() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();
@@ -63,7 +63,7 @@ async fn answer_idle_probes(device: &mut Device) {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_integrated_gateway_backs_off_after_the_host_ends_its_hour() {
-    Box::pin(bridge_mcp::bridge_component::drive(async {
+    Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();

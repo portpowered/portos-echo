@@ -92,7 +92,7 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
 
 #[tokio::test(start_paused = true)]
 async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
-    crate::bridge_mcp::bridge_clock::drive(Box::pin(held_wyoming_reply())).await;
+    crate::bridge_runtime::bridge_clock::drive(Box::pin(held_wyoming_reply())).await;
 }
 
 async fn held_wyoming_reply() {

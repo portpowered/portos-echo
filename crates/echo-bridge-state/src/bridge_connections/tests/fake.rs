@@ -150,7 +150,7 @@ pub(super) struct World {
 /// The directory the bridge gives embedded Codex as `CODEX_HOME`: where Codex
 /// writes connection tokens, so where the owner must find and remove them.
 pub(super) fn resolved_codex_home(config: &BridgeConfig) -> PathBuf {
-    let vars = crate::bridge_operator::codex_host::codex_env(&config.codex).unwrap();
+    let vars = crate::codex_env::codex_env(&config.codex).unwrap();
     let (_, home) = vars.into_iter().find(|(key, _)| *key == "CODEX_HOME").unwrap();
     PathBuf::from(home)
 }

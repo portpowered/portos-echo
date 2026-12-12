@@ -1,6 +1,6 @@
 //! The in-process Muse link behind the bridge's `AgentBackend` boundary.
 //! One link per runtime generation; its pairing is imported by the operator.
-use crate::{Error, bridge_runtime::bridge_muse_work::UNAVAILABLE, bridge_trace::Trace};
+use crate::{Error, bridge_trace::Trace};
 use echo_agent_api::{AgentBackend, AgentError, Task};
 use echo_config::BridgeConfig;
 use echo_contracts::{ids::TaskId, task::TaskEvent};
@@ -16,7 +16,9 @@ use std::{
 };
 use tokio::{sync::watch, task::JoinHandle};
 
-pub(crate) const TOOL: &str = "ask_muse";
+pub const TOOL: &str = "ask_muse";
+/// What the user hears when a Muse task cannot run or report.
+pub const UNAVAILABLE: &str = "Muse is unavailable. Please try again.";
 
 /// The private pairing the link owns inside `muse.state_dir`.
 pub const PAIRING: &str = "pairing.json";
@@ -24,25 +26,27 @@ const TASKS: &str = "tasks.json";
 
 tokio::task_local! {
     /// Muse task time owned by a guarded `--sim-clock` run; absent on a device.
-    pub(crate) static SIM_CLOCK: ControlledClock;
+    pub static SIM_CLOCK: ControlledClock;
 }
 
 /// Clear withdraws the launch generation's authority even if exec fails.
 /// A later save never re-enables that generation.
 #[derive(Clone, Default)]
-pub(crate) struct Access(Arc<AtomicBool>);
+pub struct Access(Arc<AtomicBool>);
 
 impl Access {
-    pub(crate) fn allows(&self) -> bool {
+    #[must_use]
+    pub fn allows(&self) -> bool {
         !self.0.load(Ordering::Acquire)
     }
 
-    pub(crate) fn withdraw(&self) {
+    pub fn withdraw(&self) {
         self.0.store(true, Ordering::Release);
     }
 }
 
-pub(crate) fn tool_spec() -> echo_agent_api::ToolSpec {
+#[must_use]
+pub fn tool_spec() -> echo_agent_api::ToolSpec {
     echo_agent_api::ToolSpec {
         name: TOOL.into(),
         description: "Ask Muse to handle the user’s request and report the result.".into(),
@@ -66,7 +70,7 @@ impl Muse {
     /// Start Muse for a configured `[muse]` section. An absent or unsafe pairing
     /// leaves Muse off with its reason and never stops the bridge.
     /// `local` runs (simulation routes) never fall back to the system roots.
-    pub(crate) fn open(config: &BridgeConfig, trace: Option<Trace>, local: bool) -> Option<Self> {
+    pub fn open(config: &BridgeConfig, trace: Option<Trace>, local: bool) -> Option<Self> {
         let muse = config.muse.as_ref()?;
         let roots = match muse.ca_file.as_ref() {
             Some(path) => std::fs::read(path).ok(),

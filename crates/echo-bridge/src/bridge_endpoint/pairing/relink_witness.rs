@@ -77,7 +77,7 @@ async fn paired(home: &Path, mock: &Mock, gateway: &mut Gateway, owner: &bridge_
 /// claimed token and stays connected: no 4403.
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_new_sign_in_renews_the_installed_link_once() {
-    Box::pin(bridge_mcp::bridge_component::drive(async {
+    Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -124,7 +124,7 @@ async fn t3_endpoint_new_sign_in_renews_the_installed_link_once() {
 /// and the new device authorization's install connects.
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_sign_in_after_unlink_restarts_pairing() {
-    Box::pin(bridge_mcp::bridge_component::drive(async {
+    Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -155,7 +155,7 @@ async fn t3_endpoint_sign_in_after_unlink_restarts_pairing() {
 /// re-exchanges and nothing reconnects afterwards.
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_forbidden_link_stops_after_one_refreshed_retry() {
-    Box::pin(bridge_mcp::bridge_component::drive(async {
+    Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();

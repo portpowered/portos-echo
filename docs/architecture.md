@@ -106,7 +106,9 @@ The `boot`, `install` and `exec` roles and the embedded screen APK live in the
 models are told, the health listener, owner-only state files, the kill marker, Wi-Fi setup and local media,
 lives in the [echo-bridge-core](../crates/echo-bridge-core/src/lib.rs) library crate. The session World, the
 trace, the screen model (presentation, captions, reply pacing and lip sync) and the face catalog live in the
-[echo-bridge-world](../crates/echo-bridge-world/src/lib.rs) library crate.
+[echo-bridge-world](../crates/echo-bridge-world/src/lib.rs) library crate. The last-good boot state, the
+device-side connections, the Port OS grant and the Muse link live in the
+[echo-bridge-state](../crates/echo-bridge-state/src/lib.rs) library crate.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -126,7 +128,7 @@ idle expiry. Run, turn, pacing, delegation, Port OS and timer state live in a sy
 session controller ([ADR 0036](adr/0036-a1-world.md), [0037](adr/0037-a2-live-call.md),
 [0047](adr/0047-b1-world-delegation.md), [0050](adr/0050-b2-world-portos-timers.md)); the `echo-sub-*` crates are
 its subsystems. [bridge_codex](../crates/echo-bridge/src/bridge_codex/bridge_codex.rs) owns signaling and
-correlates tools; [bridge_mcp](../crates/echo-bridge/src/bridge_mcp/bridge_mcp.rs) owns the Port OS grant. The
+correlates tools; [bridge_mcp](../crates/echo-bridge-state/src/bridge_mcp/bridge_mcp.rs) owns the Port OS grant. The
 tool policy checks an exact allowlist, reserves durable effect keys and handles approval. View state is projected
 through one presentation owner; mute takes precedence over other activity.
 
@@ -412,19 +414,19 @@ connected by voice with a QR code on the home screen and the last step on a phon
 [connections design](design/2026-12-02-mcp-connections.md) is the source; configuration is in
 [configuration](configuration.md#connections).
 
-[`bridge_connections`](../crates/echo-bridge/src/bridge_connections/mod.rs) owns them. Six runner dynamic tools
+[`bridge_connections`](../crates/echo-bridge-state/src/bridge_connections/mod.rs) owns them. Six runner dynamic tools
 (`list_connections`, `connect_service`, `connect_status`, `cancel_connect`, `disconnect_service`,
-`set_connection_approval`; [tools.rs](../crates/echo-bridge/src/bridge_connections/tools.rs)) reach a per-call
-`Connections` owner ([owner.rs](../crates/echo-bridge/src/bridge_connections/owner.rs)) through the call's tool
+`set_connection_approval`; [tools.rs](../crates/echo-bridge-state/src/bridge_connections/tools.rs)) reach a per-call
+`Connections` owner ([owner.rs](../crates/echo-bridge-state/src/bridge_connections/owner.rs)) through the call's tool
 session. The owner keeps the saved list in the home overlay's `[[connections]]`, renders it into Codex's
 configuration (`config/batchWrite`, then `config/mcpServer/reload`), and holds at most one connect waiting for the
 phone. Each tool routes by source:
 
 | Source | Code | Connect | Tokens |
 | --- | --- | --- | --- |
-| `ChatGpt` | [chatgpt.rs](../crates/echo-bridge/src/bridge_connections/chatgpt.rs) | With ChatGPT sign-in only (`features.apps`). `app/list {forceRefetch}` finds the connector; the screen's QR is its `installUrl`; the phone links it in ChatGPT, signed in to the Echo's account; the owner checks `app/list` every 5 s until `isAccessible`, saves `apps.<id>` and refreshes the call with `app/installed {threadId, forceRefresh}`. Disconnect only sets `enabled = false` on the Echo | OpenAI |
-| `Device` | [login.rs](../crates/echo-bridge/src/bridge_connections/login.rs), [callback_front.rs](../crates/echo-bridge/src/bridge_connections/callback_front.rs) | Writes `mcp_servers.<name>` with `mcp_oauth_callback_url = https://<wifi-ipv4>:8765/callback`, opens the TLS front on 8765, calls `mcpServer/oauth/login` and shows the `authorizationUrl` as a QR. The phone returns to the front, which forwards `GET /callback` unchanged to Codex's listener on `127.0.0.1:8766`; `mcpServer/oauthLogin/completed` closes the front. Cancel and timeout send `error=access_denied` with the login's `state` to that listener | `<codex.home>/.credentials.json`, removed per server by [credentials.rs](../crates/echo-bridge/src/bridge_connections/credentials.rs) on disconnect |
-| `PortOs` | [login.rs](../crates/echo-bridge/src/bridge_connections/login.rs) | Starts the [Port OS grant owner](#port-os-mcp-and-oauth)'s device-code link, as Settings does; `link_code` shows a QR beside the code. Already linked: says so and does nothing | Port OS grant store |
+| `ChatGpt` | [chatgpt.rs](../crates/echo-bridge-state/src/bridge_connections/chatgpt.rs) | With ChatGPT sign-in only (`features.apps`). `app/list {forceRefetch}` finds the connector; the screen's QR is its `installUrl`; the phone links it in ChatGPT, signed in to the Echo's account; the owner checks `app/list` every 5 s until `isAccessible`, saves `apps.<id>` and refreshes the call with `app/installed {threadId, forceRefresh}`. Disconnect only sets `enabled = false` on the Echo | OpenAI |
+| `Device` | [login.rs](../crates/echo-bridge-state/src/bridge_connections/login.rs), [callback_front.rs](../crates/echo-bridge-state/src/bridge_connections/callback_front.rs) | Writes `mcp_servers.<name>` with `mcp_oauth_callback_url = https://<wifi-ipv4>:8765/callback`, opens the TLS front on 8765, calls `mcpServer/oauth/login` and shows the `authorizationUrl` as a QR. The phone returns to the front, which forwards `GET /callback` unchanged to Codex's listener on `127.0.0.1:8766`; `mcpServer/oauthLogin/completed` closes the front. Cancel and timeout send `error=access_denied` with the login's `state` to that listener | `<codex.home>/.credentials.json`, removed per server by [credentials.rs](../crates/echo-bridge-state/src/bridge_state/credentials.rs) on disconnect |
+| `PortOs` | [login.rs](../crates/echo-bridge-state/src/bridge_connections/login.rs) | Starts the [Port OS grant owner](#port-os-mcp-and-oauth)'s device-code link, as Settings does; `link_code` shows a QR beside the code. Already linked: says so and does nothing | Port OS grant store |
 
 A spoken name resolves to Port OS, then a saved device entry or a URL (device), then ChatGPT's directory with
 ChatGPT sign-in, then the device catalog. Success is spoken through `thread/realtime/appendText` ("Notion is
@@ -446,7 +448,7 @@ port 8765 while a device sign-in waits; nothing listens there otherwise.
 ### Optional Muse link
 
 An alternative delegated-task backend, selected explicitly.
-[bridge_muse](../crates/echo-bridge/src/bridge_muse/bridge_muse.rs) owns one in-process
+[bridge_muse](../crates/echo-bridge-state/src/bridge_muse/bridge_muse.rs) owns one in-process
 [Muse link](../crates/echo-svc-muse/src/lib.rs) per runtime generation
 ([ADR 0048](adr/0048-muse-link-in-process.md)). `[muse] state_dir` turns it on; the link holds the imported
 pairing, registers `echo.report.result` with the Muse agent, sends each task as a correlated chat and keeps a
@@ -748,7 +750,7 @@ bridge then drops the last-good copy, so only a new sign-in restores voice.
 #### Last-known-good boot state
 
 The owner asked on 2026-11-23 that the bridge keep copies of its state and credentials and boot from them
-([decisions](program/decisions.md)). [bridge_state](../crates/echo-bridge/src/bridge_state/mod.rs) owns it. This
+([decisions](program/decisions.md)). [bridge_state](../crates/echo-bridge-state/src/bridge_state/mod.rs) owns it. This
 covers configuration and credentials; a bad release is covered separately by the boot role's
 [slots](#boot-and-install-layout).
 
@@ -855,6 +857,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-boot | [Slot selection, stop handshake, restart timing, firewall and Alexa policy](../crates/echo-boot/src/lib.rs) | [0039](adr/0039-a2-boot-supervision.md) | boot roles |
 | echo-bridge | [The executable: roles, orchestration, install](../crates/echo-bridge/src/lib.rs) | [0024](adr/0024-echo-bridge.md) | Echo (binary) |
 | echo-bridge-core | [The bridge's error type, clock, health listener, private files, kill marker, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
+| echo-bridge-state | [The last-good boot state, connections, the Port OS grant and the Muse link](../crates/echo-bridge-state/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
 | echo-bridge-world | [The session World, the trace, the screen model and the face catalog](../crates/echo-bridge-world/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-camera | [Camera shutter observation](../crates/echo-camera/src/lib.rs) | [0033](adr/0033-native-camera-shutter.md) | core |

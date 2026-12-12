@@ -75,7 +75,7 @@ impl Speaker {
                     // Keep the source open through the cut so the transport
                     // cannot race an ordinary audio-stop against the flush.
                     let stats = timeout(SETTLE, cut(client)).await.map_err(|_| Error::Deadline)??;
-                    if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
+                    if let Some(clock) = crate::clock_receipt::Context::current() {
                         clock.discarded("clip", stats.dropped_frames)?;
                     }
                 }

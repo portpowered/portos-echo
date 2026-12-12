@@ -35,7 +35,7 @@ impl LipSink for RemoteEndScreen {
 async fn remote_end_discards_staged_and_queued_pcm_without_a_lip_cut() {
     let sent = Arc::new(Mutex::new(Vec::new()));
     let lips = Lips::new(Box::new(RemoteEndScreen(sent.clone())), Duration::from_millis(200));
-    let stepped = crate::bridge_mcp::bridge_clock::receipt::Context::for_voice_test();
+    let stepped = crate::clock_receipt::Context::for_voice_test();
     let (_tx, rx) = mpsc::channel(1);
     let mut port = Port(rx, std::rc::Rc::default());
     crate::bridge_world::scope(crate::bridge_world::Controller::new(), Some(lips), async {
@@ -290,7 +290,7 @@ fn session_request(
 // a missing voice acknowledgement instead leaves the receipt pending.
 #[tokio::test(start_paused = true)]
 async fn voice_listen_acknowledges_clock_without_renewing_idle_and_expiry_wins() {
-    let context = crate::bridge_mcp::bridge_clock::receipt::Context::for_voice_test();
+    let context = crate::clock_receipt::Context::for_voice_test();
     let observer = Observer::default();
     let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let mut events = client.events().unwrap();
@@ -331,7 +331,7 @@ async fn voice_listen_acknowledges_clock_without_renewing_idle_and_expiry_wins()
 
 async fn clock_fence(
     mut listening: Pin<&mut impl Future<Output = Result<bool, Error>>>,
-    context: &crate::bridge_mcp::bridge_clock::receipt::Context,
+    context: &crate::clock_receipt::Context,
 ) {
     let mut step = Box::pin(context.next_step());
     for _ in 0..128 {

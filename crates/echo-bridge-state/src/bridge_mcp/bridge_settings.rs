@@ -1,5 +1,6 @@
 //! Offline grant configuration checks precede discovery and store creation.
-use crate::{Error, bridge_input::loopback};
+use crate::Error;
+use echo_bridge_core::address::loopback;
 use echo_config::{BridgeConfig, McpAuth};
 use echo_mcp_auth::{AuthOptions, LinkClient};
 use std::{net::SocketAddr, path::Path, time::Duration};
@@ -12,7 +13,11 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub(crate) fn configured(config: &BridgeConfig) -> Result<Option<Self>, Error> {
+    /// The grant settings of `config`, `None` without a configured Port OS server.
+    ///
+    /// # Errors
+    /// The server, operator listener or CA file is invalid.
+    pub fn configured(config: &BridgeConfig) -> Result<Option<Self>, Error> {
         let Some(server) = config
             .mcp
             .server
@@ -49,7 +54,8 @@ impl Settings {
     }
 
     /// A fresh copy of the grant store options, for reopening the store.
-    pub(crate) fn auth_options(&self) -> AuthOptions<LinkClient> {
+    #[must_use]
+    pub fn auth_options(&self) -> AuthOptions<LinkClient> {
         let options = &self.options;
         AuthOptions {
             resource_url: options.resource_url.clone(),
@@ -60,7 +66,11 @@ impl Settings {
         }
     }
 
-    pub(crate) fn ca_pem(config: &BridgeConfig) -> Result<Option<Vec<u8>>, Error> {
+    /// The configured CA bundle (`codex.ca_file`), `None` when unset.
+    ///
+    /// # Errors
+    /// The CA file cannot be read.
+    pub fn ca_pem(config: &BridgeConfig) -> Result<Option<Vec<u8>>, Error> {
         config
             .codex
             .ca_file

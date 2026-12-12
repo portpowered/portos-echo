@@ -1,5 +1,5 @@
 //! One admitted task and terminal; the run owner controls cancellation.
-use crate::{Error, bridge_trace::Trace};
+use crate::{Error, bridge_muse::UNAVAILABLE, bridge_trace::Trace};
 use echo_agent_api::{AgentBackend, Task};
 use echo_contracts::{ids::TaskId, task::TaskEvent};
 use serde_json::json;
@@ -27,7 +27,6 @@ impl Prepared {
     }
 }
 
-pub(crate) const UNAVAILABLE: &str = "Muse is unavailable. Please try again.";
 impl Prepared {
     pub(crate) fn success(&self) -> bool {
         matches!(self.outcome, Outcome::Completed)

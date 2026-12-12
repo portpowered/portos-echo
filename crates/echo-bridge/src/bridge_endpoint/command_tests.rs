@@ -9,7 +9,7 @@ mod reminders;
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_command_replies_are_correlated_and_deduplicated_across_reconnect() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -64,7 +64,7 @@ async fn t3_endpoint_command_replies_are_correlated_and_deduplicated_across_reco
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_mic_start_without_remote_capture_is_not_supported() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();
@@ -114,7 +114,7 @@ async fn assert_cycle(gateway: &mut Gateway, mock: &Mock) {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_keepalive_and_gateway_close_codes() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -167,7 +167,7 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_gateway_stop_origin_unauthorized() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -204,7 +204,7 @@ async fn t3_endpoint_gateway_stop_origin_unauthorized() {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
-    bridge_mcp::bridge_component::drive(async {
+    bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();

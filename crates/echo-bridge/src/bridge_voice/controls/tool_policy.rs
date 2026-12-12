@@ -4,7 +4,7 @@
 //! completion. This service keeps the journal file, approvals and the effect.
 use super::tool_ledger::Ledger;
 use crate::{
-    bridge_mcp::bridge_presentation::Presentation,
+    bridge_presentation::Presentation,
     bridge_runtime::bridge_screen::approval::Approvals,
     bridge_world::{Controller, EffectLease},
 };

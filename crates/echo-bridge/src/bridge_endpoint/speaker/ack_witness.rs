@@ -95,7 +95,7 @@ async fn plain_state(mock: &Mock, speaker: &Value) -> Value {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_speaker_ack_carries_the_reported_state() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let bench = bench().await;
             let sent = Instant::now();
             send_control(&bench.gateway, "set-volume", "volume", &json!({"volume":35})).await;
@@ -138,7 +138,7 @@ async fn t3_endpoint_speaker_ack_carries_the_reported_state() {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_speaker_ack_nobody_waits_for_is_done() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let bench = bench().await;
             bench.gateway.unwaited("late");
             send_control(&bench.gateway, "set-volume", "late", &json!({"volume":60})).await;
@@ -166,7 +166,7 @@ async fn t3_endpoint_speaker_ack_nobody_waits_for_is_done() {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_reports_nothing_while_the_gateway_is_disconnected() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let mut bench = bench().await;
             let posted = || {
                 bench

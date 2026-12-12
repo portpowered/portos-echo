@@ -83,7 +83,7 @@ fn bridge(args: &[String]) -> ExitCode {
         Ok(None) => (),
     }
     // Repair broken config or settings from last-good before they are read.
-    if let Err(error) = bridge_state::boot(args) {
+    if let Err(error) = boot_state(args) {
         return input_error(&error);
     }
     let settings = match bridge_input::parse(args) {
@@ -106,9 +106,23 @@ fn bridge(args: &[String]) -> ExitCode {
         }
     }
     if settings.sim_clock {
-        return outcome(bridge_mcp::bridge_clock::execute(settings));
+        return outcome(bridge_runtime::bridge_clock::execute(settings));
     }
     outcome(echo_bridge::bridge_voice::execute_process(settings))
+}
+
+/// Take the run lock, choose embedded Codex's trust and `CODEX_HOME`, then repair
+/// the config and settings overlay from last-good. A successful exec in between
+/// releases this image's lock and the final image performs the repair.
+fn boot_state(args: &[String]) -> Result<(), Error> {
+    let Some(locked) = bridge_state::lock(args) else {
+        return Ok(());
+    };
+    if let Some(codex) = locked.codex() {
+        bridge_operator::prepare_codex_env(codex)?;
+    }
+    locked.reconcile(args);
+    Ok(())
 }
 
 fn state(args: impl Iterator<Item = OsString>) -> ExitCode {

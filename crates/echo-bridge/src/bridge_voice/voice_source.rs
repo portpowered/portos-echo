@@ -451,7 +451,7 @@ pub(super) async fn cut_generation(
     let settled = async {
         let stats = cut.map_err(|_| Error::Deadline)??;
         // The cut discarded reply frames the paused clock counted as accepted.
-        if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
+        if let Some(clock) = crate::clock_receipt::Context::current() {
             clock.discarded("reply", stats.dropped_frames)?;
         }
         settle_cut(playback, result, deadline).await

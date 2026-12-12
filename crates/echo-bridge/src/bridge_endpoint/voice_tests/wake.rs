@@ -25,7 +25,7 @@ async fn start_session_without_text_while_live_is_busy() {
 
 async fn live_start(payload: Value, delivered: bool) {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();
@@ -98,7 +98,7 @@ async fn assert_live_append(app: &mut BufReader<DuplexStream>) {
 #[tokio::test(start_paused = true)]
 async fn idle_start_forwards_context_to_live_history() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();

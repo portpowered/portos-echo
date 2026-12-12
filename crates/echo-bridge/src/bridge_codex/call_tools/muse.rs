@@ -151,7 +151,7 @@ async fn execute(
     match result {
         Ok(Some(result)) => reply(&result.text, result.success()),
         Ok(None) => reply("tool request cancelled", false),
-        Err(_) => reply(bridge_muse_work::UNAVAILABLE, false),
+        Err(_) => reply(crate::bridge_muse::UNAVAILABLE, false),
     }
 }
 

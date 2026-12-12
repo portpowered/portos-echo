@@ -9,13 +9,14 @@ use std::sync::{Arc, atomic::Ordering};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Operation {
+pub enum Operation {
     Link,
     Refresh,
     Unlink,
 }
 
 impl Operation {
+    #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "link" => Some(Self::Link),
@@ -25,6 +26,7 @@ impl Operation {
         }
     }
 
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Link => "link",
@@ -33,6 +35,7 @@ impl Operation {
         }
     }
 
+    #[must_use]
     pub fn outcome(self) -> &'static str {
         match self {
             Self::Link => "linked",
@@ -51,17 +54,17 @@ pub(super) struct Request {
 }
 
 #[derive(Clone)]
-pub(crate) struct Operator {
+pub struct Operator {
     send: mpsc::Sender<Request>,
     slot: Arc<Semaphore>,
 }
 
-pub(crate) struct OperationReceipt {
+pub struct OperationReceipt {
     pub result: oneshot::Receiver<Result<&'static str, AuthError>>,
     pub progress: mpsc::Receiver<UiState>,
 }
 
-pub(crate) enum StartError {
+pub enum StartError {
     Busy,
     Closed,
 }
@@ -80,15 +83,19 @@ pub(super) enum ScreenOperation {
 }
 
 impl Grant {
-    pub(crate) fn start_screen_operation(&self, operation: Operation) -> Result<(), StartError> {
+    /// Start a grant operation from the paired screen.
+    ///
+    /// # Errors
+    /// Another operation is running or the grant cannot start this one.
+    pub fn start_screen_operation(&self, operation: Operation) -> Result<(), StartError> {
         self.start_link_operation(operation, None)
     }
 
-    pub(crate) fn start_link_operation(
-        &self,
-        operation: Operation,
-        attempt_id: Option<String>,
-    ) -> Result<(), StartError> {
+    /// Start a grant operation, tagged with the screen's `attempt_id` when given.
+    ///
+    /// # Errors
+    /// Another operation is running or the grant cannot start this one.
+    pub fn start_link_operation(&self, operation: Operation, attempt_id: Option<String>) -> Result<(), StartError> {
         let mut screen = self.screen_operation.lock().map_err(|_| StartError::Closed)?;
         let receipt = self.operator.submit(operation, attempt_id.clone())?;
         *screen = ScreenOperation::Pending {
@@ -100,7 +107,7 @@ impl Grant {
         Ok(())
     }
 
-    pub(crate) fn cancel_setup_link(&self, id: &str) -> bool {
+    pub fn cancel_setup_link(&self, id: &str) -> bool {
         let Ok(mut screen) = self.screen_operation.lock() else {
             return false;
         };
@@ -113,7 +120,7 @@ impl Grant {
         false
     }
 
-    pub(crate) fn screen_operation(&self) -> (PortosOperationStateV2, Option<PortosChallengeV2>) {
+    pub fn screen_operation(&self) -> (PortosOperationStateV2, Option<PortosChallengeV2>) {
         let Ok(mut screen) = self.screen_operation.lock() else {
             return (PortosOperationStateV2::Failed, None);
         };
@@ -134,7 +141,7 @@ impl Grant {
         }
     }
 
-    pub(crate) fn screen_operation_active(&self) -> bool {
+    pub fn screen_operation_active(&self) -> bool {
         matches!(
             self.screen_operation().0,
             PortosOperationStateV2::Linking | PortosOperationStateV2::Unlinking
@@ -181,7 +188,11 @@ impl Operator {
         }
     }
 
-    pub(crate) fn start(&self, operation: Operation) -> Result<OperationReceipt, StartError> {
+    /// Submit an operator operation.
+    ///
+    /// # Errors
+    /// Another operation is running or the grant cannot start this one.
+    pub fn start(&self, operation: Operation) -> Result<OperationReceipt, StartError> {
         self.submit(operation, None)
     }
 

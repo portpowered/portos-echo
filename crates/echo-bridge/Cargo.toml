@@ -13,9 +13,9 @@ default = ["codex-embed"]
 codex-embed = ["echo-codex-embed/embedded"]
 
 [dependencies]
-echo-boot = { version = "0.1.0", path = "../echo-boot" }
 echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
 echo-bridge-install = { version = "0.1.0", path = "../echo-bridge-install" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
 echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
 echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
 echo-sub-call = { version = "0.1.0", path = "../echo-sub-call" }
@@ -64,31 +64,28 @@ sha2 = "0.11"
 hex = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
-# The configured CA bundle for the endpoint gateway: already in the tree through tokio-tungstenite and reqwest.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-native-certs = "0.8"
-# The phone-facing connection callback front (MCP connections Task 5): the screen server's HTTP stack behind TLS.
-axum = "0.8"
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio", "service"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tempfile = "3"
 
 [dev-dependencies]
 allocation-counter = "0.8"
+# Local HTTPS peers for the wake upload and speaker TLS tests.
+axum = "0.8"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }
 echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
 hmac = "0.13"
 echo-lab = { version = "0.1.0", path = "../echo-lab" }
-p256 = { version = "0.14", features = ["ecdsa"] }
 echo-link = { version = "0.1.0", path = "../echo-link", features = ["fake"] }
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth", features = ["mock"] }
 echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
 echo-live = { version = "0.1.0", path = "../echo-live", features = ["fake"] }
 echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
 tokio = { version = "1", features = ["test-util", "process"] }
-x509-parser = "0.18"
 
 # The bridge is the only shipped binary. These fixtures drive the bridge's private World witness
 # (HelperWorld) for echo-lab's sim driver and T3 tests; echo-lab finds them beside its own binary.

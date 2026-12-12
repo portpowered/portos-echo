@@ -1,6 +1,5 @@
 //! Bounded HTTP parser and sessions; browser origins cannot operate the grant.
 use super::bridge_operations::{Operation, Operator, StartError};
-use crate::bridge_settings::openai_account::Account;
 use echo_contracts::secret::Secret;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -10,6 +9,18 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::JoinSet,
 };
+
+/// The `ChatGPT` account operations the operator listener serves
+/// (`openai_signin_status`, `openai_signin_start`). The settings host owns the
+/// account and implements them; the grant's listener only forwards (ADR 0056).
+pub trait AccountRoutes: Send + Sync {
+    /// The recovery state the operator polls, as its JSON body.
+    fn recovery_status(&self) -> Value;
+    /// Start a relink; `false` when the account cannot start one now.
+    fn relink_start(&self) -> bool;
+}
+
+type Account = Arc<dyn AccountRoutes>;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Request {

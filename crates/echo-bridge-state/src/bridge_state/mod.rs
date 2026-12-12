@@ -13,24 +13,26 @@
 //! `state.restore_failed{item,reason}`. Contents, paths and digests are never
 //! printed or traced.
 //!
-//! Every hook here is a no-op unless [`boot`] installed the store for this
-//! process, so in-process runtimes and tests are unaffected.
+//! Every hook here is a no-op unless boot ([`lock`], then [`Locked::reconcile`])
+//! installed the store for this process, so in-process runtimes and tests are
+//! unaffected.
 mod boot;
 mod command;
+pub mod credentials;
 mod layout;
-pub(crate) mod portos;
+pub mod portos;
 mod restore;
-pub(crate) mod store_io;
+pub mod store_io;
 #[cfg(test)]
 mod tests;
 
 use crate::bridge_trace::Trace;
-pub use boot::boot;
+pub use boot::{Locked, lock};
 pub use command::{Command, parse};
 use echo_config::{BridgeConfig, LiveMode};
 pub use layout::Item;
 use layout::{Layout, chatgpt_shaped};
-pub(crate) use restore::chatgpt_auth;
+pub use restore::chatgpt_auth;
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
 use store_io::Set;
@@ -50,12 +52,12 @@ struct Store {
 }
 
 /// The screen warning a start-up restore left for this process.
-pub(crate) fn warning() -> Option<String> {
+pub fn warning() -> Option<String> {
     STORE.get().and_then(|store| store.warning.clone())
 }
 
 /// Copy the boot state after a successful `bridge.ready`.
-pub(crate) fn ready(trace: &mut Trace, grant: Option<&crate::bridge_mcp::Grant>) {
+pub fn ready(trace: &mut Trace, grant: Option<&crate::bridge_mcp::Grant>) {
     if let Some(store) = STORE.get() {
         save(store, "ready", None, Some(trace));
         if let Some(grant) = grant {
@@ -66,7 +68,7 @@ pub(crate) fn ready(trace: &mut Trace, grant: Option<&crate::bridge_mcp::Grant>)
 
 /// Copy the `ChatGPT` credential again after an admitted account read: refresh
 /// tokens rotate, so an old copy goes stale. Only once a set exists.
-pub(crate) fn admitted() {
+pub fn admitted() {
     if let Some(store) = STORE.get()
         && store.layout.current().is_dir()
     {
@@ -76,20 +78,20 @@ pub(crate) fn admitted() {
 
 /// Copy the boot state after a connection was signed in or removed: the
 /// saved list, its tokens and the callback front's TLS pair.
-pub(crate) fn connection(trace: Option<&mut Trace>) {
+pub fn connection(trace: Option<&mut Trace>) {
     if let Some(store) = STORE.get() {
         save(store, "connection", None, trace);
     }
 }
 
 /// The private directory beside the config, once the store is open.
-pub(crate) fn private_dir() -> Option<std::path::PathBuf> {
+pub fn private_dir() -> Option<std::path::PathBuf> {
     STORE.get().map(|store| store.layout.private.clone())
 }
 
 /// Drop a credential the owner deliberately removed from every last-good set,
 /// so a later restore never brings it back. Operator snapshots are left alone.
-pub(crate) fn forget(item: Item) {
+pub fn forget(item: Item) {
     let Some(store) = STORE.get() else { return };
     let Some(entry) = store.layout.entry(item) else { return };
     let Ok(_updates) = store.updates.lock() else { return };

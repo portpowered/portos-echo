@@ -1,6 +1,6 @@
 //! The checklist samples the same account, grant and device status as Settings.
 use super::settings_link::SettingsLink;
-use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_state::store_io};
+use crate::{Error, bridge_presentation::Presentation, bridge_state::store_io};
 use echo_screen_contract::{Step, UiState, settings_v1::LinkStatusV1};
 use std::{path::PathBuf, time::Duration};
 

@@ -11,7 +11,6 @@ pub use call_audio::{CaptureAudio, ReplyAudio};
 #[cfg(test)]
 use call_events::live_history;
 pub(crate) use call_events::rpc_error;
-pub(crate) use call_host::{CURATED_APPS, config_edits};
 pub use call_host::{HostOptions, with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent};
 pub(crate) use call_realtime::ClientTool;

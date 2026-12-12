@@ -17,7 +17,7 @@ use tokio::{
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_session_shares_voice_admission_and_ends_the_device_run() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();

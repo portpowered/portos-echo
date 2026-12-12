@@ -46,10 +46,7 @@ pub(super) async fn replies<L: EchoLink>(
     client: &L,
     input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
-    (source, drain): (
-        &mut Source,
-        &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
-    ),
+    (source, drain): (&mut Source, &mut Option<crate::clock_receipt::VoiceDrain>),
     options: &Options,
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
@@ -63,10 +60,7 @@ async fn reply_loop<L: EchoLink>(
     client: &L,
     input: (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
-    context: (
-        &mut Source,
-        &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
-    ),
+    context: (&mut Source, &mut Option<crate::clock_receipt::VoiceDrain>),
     options: &Options,
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
@@ -160,10 +154,7 @@ async fn after_reply<L: EchoLink>(
     client: &L,
     (events, microphone): (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
     port: &mut impl VoicePort,
-    (source, drain): (
-        &mut Source,
-        &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
-    ),
+    (source, drain): (&mut Source, &mut Option<crate::clock_receipt::VoiceDrain>),
     options: &Options,
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
@@ -246,7 +237,7 @@ async fn close_reply(port: &mut impl VoicePort, source: &mut Source) -> Result<(
     Ok(())
 }
 
-async fn clock_step(drain: &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>) {
+async fn clock_step(drain: &mut Option<crate::clock_receipt::VoiceDrain>) {
     match drain {
         Some(drain) => drain.acknowledge().await,
         None => std::future::pending().await,
@@ -324,10 +315,7 @@ pub(super) async fn finish_reply(
 async fn listen<E: LinkEvents>(
     input: (&mut E, &mut Option<E::Run>),
     port: &mut impl VoicePort,
-    context: (
-        &mut Source,
-        &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
-    ),
+    context: (&mut Source, &mut Option<crate::clock_receipt::VoiceDrain>),
     followup: bool,
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,

@@ -121,7 +121,8 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     }
     let live = private.join("bridge.toml");
     fs::write(&live, "invalid config").unwrap();
-    echo_bridge::bridge_state::boot(&["--config".to_owned(), live.to_str().unwrap().to_owned()]).unwrap();
+    let args = ["--config".to_owned(), live.to_str().unwrap().to_owned()];
+    echo_bridge_state::bridge_state::lock(&args).unwrap().reconcile(&args);
     assert_eq!(
         fs::read(live).unwrap(),
         fs::read(private.join("last-good/current/bridge.toml")).unwrap()

@@ -6,7 +6,7 @@ use crate::{
     Error,
     bridge_codex::SessionWiring,
     bridge_connections::{ConnectionWiring, Connections, ConnectionsOptions},
-    bridge_mcp::bridge_presentation::Presentation,
+    bridge_presentation::Presentation,
     bridge_runtime::bridge_screen::Screen,
     bridge_trace::Trace,
 };

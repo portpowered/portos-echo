@@ -5,18 +5,18 @@ use echo_agent_api::{ToolResult, ToolSpec};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-pub(crate) const LIST: &str = "list_connections";
-pub(crate) const CONNECT: &str = "connect_service";
-pub(crate) const STATUS: &str = "connect_status";
-pub(crate) const CANCEL: &str = "cancel_connect";
-pub(crate) const DISCONNECT: &str = "disconnect_service";
-pub(crate) const APPROVAL: &str = "set_connection_approval";
+pub const LIST: &str = "list_connections";
+pub const CONNECT: &str = "connect_service";
+pub const STATUS: &str = "connect_status";
+pub const CANCEL: &str = "cancel_connect";
+pub const DISCONNECT: &str = "disconnect_service";
+pub const APPROVAL: &str = "set_connection_approval";
 
 /// Every connection tool name; the runner catalog reserves them.
-pub(crate) const NAMES: [&str; 6] = [LIST, CONNECT, STATUS, CANCEL, DISCONNECT, APPROVAL];
+pub const NAMES: [&str; 6] = [LIST, CONNECT, STATUS, CANCEL, DISCONNECT, APPROVAL];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ConnectionTool {
+pub enum ConnectionTool {
     List,
     Connect,
     Status,
@@ -26,7 +26,8 @@ pub(crate) enum ConnectionTool {
 }
 
 impl ConnectionTool {
-    pub(crate) fn named(name: &str) -> Option<Self> {
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             LIST => Self::List,
             CONNECT => Self::Connect,
@@ -40,24 +41,25 @@ impl ConnectionTool {
 }
 
 /// One connection tool call, answered by the call's tool session.
-pub(crate) struct ConnectionRequest {
-    pub(crate) tool: ConnectionTool,
-    pub(crate) args: Value,
-    pub(crate) reply: oneshot::Sender<ToolResult>,
+pub struct ConnectionRequest {
+    pub tool: ConnectionTool,
+    pub args: Value,
+    pub reply: oneshot::Sender<ToolResult>,
 }
 
 /// Where a connection is made. The device signs in through the phone and the
 /// Echo's callback front; `ChatGPT` connectors are linked in `ChatGPT`; Port
 /// OS is filled in by a later task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ConnectionSource {
+pub enum ConnectionSource {
     ChatGpt,
     Device,
     PortOs,
 }
 
 /// The schemas the runner sees, after the discovered MCP tools.
-pub(crate) fn specs() -> Vec<ToolSpec> {
+#[must_use]
+pub fn specs() -> Vec<ToolSpec> {
     let empty = json!({"type":"object","properties":{},"additionalProperties":false});
     let name = json!({"type":"string","minLength":1,"maxLength":64,
         "description":"The service's name, as the user said it, e.g. notion."});
@@ -111,7 +113,7 @@ fn spec(name: &str, description: &str, input_schema: Value) -> ToolSpec {
 }
 
 /// A short answer for the runner to speak from.
-pub(crate) fn said(text: impl Into<String>) -> ToolResult {
+pub fn said(text: impl Into<String>) -> ToolResult {
     ToolResult {
         content: json!({"text": text.into()}),
         is_error: false,
@@ -119,7 +121,7 @@ pub(crate) fn said(text: impl Into<String>) -> ToolResult {
 }
 
 /// A refusal the runner can still explain.
-pub(crate) fn refused(text: impl Into<String>) -> ToolResult {
+pub fn refused(text: impl Into<String>) -> ToolResult {
     ToolResult {
         content: json!({"text": text.into()}),
         is_error: true,

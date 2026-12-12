@@ -275,7 +275,7 @@ async fn snapshot_traces_an_unreadable_shutter() {
 
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_snapshot_without_a_source() {
-    Box::pin(bridge_mcp::bridge_component::drive(async {
+    Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
@@ -296,7 +296,7 @@ async fn t3_endpoint_snapshot_without_a_source() {
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_snapshot_obeys_shutter_and_recovers_from_failures() {
     tokio::task::LocalSet::new()
-        .run_until(Box::pin(bridge_mcp::bridge_component::drive(async {
+        .run_until(Box::pin(bridge_mcp::drive(async {
             let home = tempfile::tempdir().unwrap();
             let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
             mock.enable_endpoint_audience().unwrap();
