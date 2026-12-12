@@ -109,7 +109,7 @@ async fn exercise(
     cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
     peer.capture(input, observed, seen, 1).await;
     mute_after_retirement(peer, observed, seen, alarm).await;
-    advance(WINDOW - Duration::from_millis(1)).await;
+    advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
     cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
     peer.capture(input, observed, seen, 2).await;
     retire(&alarm.timers, &alarm.token, &alarm.second).await;
