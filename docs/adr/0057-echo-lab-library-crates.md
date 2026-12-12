@@ -1,0 +1,140 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 11
+status: accepted
+---
+
+# Split echo-lab into library crates
+
+## Context
+
+`echo-lab` had 46,300 Rust lines in `src` on 2026-12-11 (main `7f8e4303`), more than twice the 20,000-line cap
+in [ADR 0055](0055-crate-budgets.md), which holds it by a ratchet. `lab_run/sim` alone had 28,811 lines, so one
+move cannot bring the crate under the cap. Every change to the lab rebuilds the whole binary's test target, and,
+through `echo-bridge`'s dev-dependency on the lab's library, `echo-bridge`'s integration tests too.
+
+`echo-lab` is one binary, the scenario, probe and calibration CLI ([ADR 0003](0003-echo-lab-schema-validation.md)).
+Its library target held only `lab_mcp`, the Port OS authorization fake that `echo-bridge`'s grant tests use.
+
+## The module graph
+
+Measured on main `7f8e4303`, reading `crate::`, `super::` and `self::` paths and `use` trees lexically outside
+`#[cfg(test)]` items, as `cargo xtask lint-shape` reads them:
+
+- The binary's top-level modules are acyclic: `lab_calibrate` uses `lab_probe` and `lab_gate`; `lab_run` uses
+  `lab_gate` and `lab_validate`. `lab_mcp`, in the library, uses no other module.
+- Inside `lab_run`, 12 of its parts, 36,763 lines, are one strongly connected component: the run vocabulary and
+  dispatcher (`lab_run`'s own files), `device`, and `sim` with its `admission`, `m2`, `m3`, `m4`, `process`,
+  `production`, `session`, `suite` and `world`. Only the sim's `observers`, `selectors` and `trace`, and its `m7`
+  and `mcp` milestones, sit outside it.
+- The component has five sources:
+  - `lab_run/mod.rs` mixes layers. It declares `Step` and `Driver`, which every driver implements, and it also
+    dispatches to every driver.
+  - `Options` holds two device types: the wake clip (`device::pcm::Clip`) and the on-device launcher
+    (`device::onboard::Launcher`). It also asks the sim suite which prebuilt bridge a scenario runs
+    (`sim::suite::scenario_bridge`).
+  - The report checks the M6 measurement with `sim::m4::emotion::validate_measurement`.
+  - `sim/mod.rs` parses steps for every driver, including the device driver. That parsing names the admission
+    and session scenario ids.
+  - The sim's shared pieces live inside milestones: the Codex fixture root, tone and provider and the playout
+    collection in `m2::codex`, and the Wyoming and Live wire relay in `m4::wire`. `world`, `production`, `m3`,
+    `m4`, `mcp`, `session` and `admission` all reach into them.
+
+## Decision
+
+- **Library crates, one binary.** Parts of `echo-lab` move into `echo-lab-*` library crates. The `echo-lab`
+  binary links them and dispatches as before. No new binary or child process; the fixture binaries
+  (`echo-lab-fake-adb`, `echo-lab-fake-run`) stay where they are.
+- **Behaviour, CLI, output formats and reports stay identical.** A split moves code; it does not change what it
+  does.
+- **Old paths keep working.** Where another crate uses a moved item through `echo_lab::`, `echo-lab`'s library
+  re-exports it, as it re-exports `echo_lab_mcp` as `echo_lab::lab_mcp`.
+- **Bottom-up, one pull request at a time,** in the order below. Each pull request moves one layer, lowers the
+  `echo-lab` ratchet in `crate-budgets.toml` to its count on its own head rebased onto main, adds the crate to
+  `lanes.toml` and updates the docs. The entry goes in the pull request that brings `echo-lab` within the cap.
+- **No cycles, between crates or between modules.** A cycle is broken in the order of
+  [ADR 0056](0056-echo-bridge-library-crates.md): move the item down; split a module that mixes layers; invert
+  with a port the lower layer owns; pass a function in last, with a comment saying why.
+- **Tests move with their code.** A test that needs a layer above its code stays in the higher crate. A
+  `#[cfg(test)]` behaviour switch is never turned into a cargo feature: a dev-dependency's feature is also on for
+  the dependent's integration tests and changes what they test. A `fake` feature may only add test items.
+- **What a move must carry along.**
+  - An item that crosses a crate boundary becomes `pub`, and pedantic clippy then asks for `# Errors` sections and
+    `#[must_use]`; each pull request adds them.
+  - Code that passes `env!("CARGO_MANIFEST_DIR")` or `include_str!`s a Python helper keeps the path it had: the
+    helper moves with its code, or the path still names `crates/echo-lab`. Example: the wake clip hands the lab's
+    manifest directory to `wake_clip.py`. The Makefile's Python test directories (`sim/host_tests`,
+    `device/clip_tests`) and `echo-bridge`'s `lab_sim_script.rs`, which names `sim/host_tests/owner.py`, follow
+    the files.
+  - The sim's T3 tests are `#[ignore]`d and run in `make test-sim-host` through `--bin echo-lab`, and in
+    `targeted.yml` through `-p echo-lab --bin echo-lab`. A pull request that moves one adds the new crate's lib
+    target there, so every one still runs. `cargo xtask ci-parity` holds the `test-sim-host` recipe's text
+    (`xtask/src/ci_parity/shards.rs`), so the same pull request updates it.
+  - A crate whose tests exceed the 30 s default gets a `[test_seconds]` entry, and `echo-lab`'s 650 s goes down by
+    what moved.
+- **The lint.** `module-layers.toml` gets no `[echo-lab]` section. The lint reads a crate's library root, and
+  `echo-lab`'s modules are in its binary root. Its top-level modules have no upward reference. The cycles are
+  inside `lab_run`, below the lint's grain, and each pull request turns a layer of them into a crate, where Cargo
+  refuses a cycle.
+
+## Target layers
+
+Bottom first. Sizes are `src` lines on main `7f8e4303` before the small moves below; each crate stays within the
+20,000-line cap.
+
+| Layer | Crate | Contents | About |
+| --- | --- | --- | --- |
+| 0 | `echo-lab-mcp` | `lab_mcp`: the strict Port OS authorization fake for M5 and `echo-bridge`'s grant tests | 2.5k |
+| 1 | `echo-lab-core` | The run vocabulary (`Step`, `Driver`, `McpAction`, `EndpointAction`, `combine`), `Options`, the report and its talkback, child control (`run_command`), oracles, JPEG check, lease, scenario schema (`lab_validate`), firmware gate (`lab_gate`) | 3k |
+| 2 | `echo-lab-sim-kit` | The sim's building blocks: step parsing and the default `Sim` driver (`sim/mod.rs`), `process`, `observers`, `selectors`, `trace`, `production`, `world`, the shared Codex fixture (root, tone, provider, playout collection) and the wire relay (`m4::wire`) | 7k |
+| 3 | `echo-lab-device` | The device drivers (`lab_run/device`, the Ring bench driver `run_device`), `lab_probe`, `lab_calibrate` | 12k |
+| 3 | `echo-lab-call` | The M2 Live connect and M3 full-duplex milestones (`sim/m2`, `sim/m3`) | 5.5k |
+| 3 | `echo-lab-agent` | The M4 spoof tool and M6 emotion milestones (`sim/m4`), M5 (`sim/mcp`) and M7 Muse (`sim/m7`) | 6.5k |
+| 4 | `echo-lab` | `main`, `lab_check`, the run dispatcher, the `--all` suite, the session scenarios and admission | 8k |
+
+How each upward reference is broken:
+
+| From → to: items | Fix |
+| --- | --- |
+| everything → `lab_run`: `Step`, `Driver`, `McpAction`, `McpControl`, `EndpointAction`, `combine` | Split: the vocabulary moves from `lab_run/mod.rs` to core; the dispatcher (`load`, `say`, `driver`, `execute`, `run`) stays in `echo-lab` |
+| `Options` → device: `pcm::Clip`, `onboard::Launcher` | Move: they are option values. The clip and the launcher's description and validation (`Launcher::select`) move to core. `Remote`, which runs the launcher over adb, and the clip's playback stay in the device crate. The clip still hands `crates/echo-lab` to `wake_clip.py` |
+| `Options` → suite: `scenario_bridge` | Move: choosing a scenario's prebuilt bridge reads only the scenario and the running executable, and goes to core's options |
+| report → M4: `emotion::validate_measurement` | Move: the M6 measurement's shape check (screen-contract types only) goes to core's report |
+| step parsing → admission, session: `admission::ID`, `session::wake::ID`, `session::wake_live::ID` | Move: the scenario ids that parsing admits move to the kit; admission and session read them there |
+| world, production, M3, M4, M5, session, admission → M2: `codex::config::{Root, embedded_environment}`, `codex::tone::packet`, `codex::provider::Provider`, `codex::{collect_playout, collect_playout_for, collect_run_playout}` | Split: the shared Codex fixture moves to the kit; the M2 journey, lifecycle, timing and wake tests stay in `echo-lab-call` |
+| M2, M3, M7, session → M4: `wire::{Relay, Timing, frame, audible_pcm}` | Move: the wire relay is shared; it goes to the kit |
+| `production::restart` → sim: `say` | Move with the step parsing: `sim/mod.rs` goes to the kit whole, its tests with it |
+| `run_oracles` tests → sim: `parse` | Test-only: the test that parses MCP actions through the sim's parser moves with the parser |
+
+A pull request that finds an edge this table misses follows the same order of preference and adds its row.
+
+## Pull request order
+
+One open pull request at a time, each rebased onto main before it merges:
+
+1. `echo-lab-mcp`: move `lab_mcp` (this decision's first change). It is already its own library target and uses
+   no other module, so it moves as it is: `echo-lab` goes from 46,300 to 43,799 `src` lines, and `echo-lab-mcp`
+   has 2,505. `echo-lab`'s library re-exports it. `echo-lab-mcp` takes the
+   `echo-mcp-auth` dev-dependency, which only its tests used, and lint-deps R7 bars `echo-core-api` from every
+   `echo-lab*` crate.
+2. `echo-bridge`'s grant tests name `echo_lab_mcp` and drop the `echo-lab` dev-dependency, so a lab change no
+   longer rebuilds `echo-bridge`'s test targets. It is separate because the bridge split is changing
+   `echo-bridge` at the same time.
+3. `echo-lab-core`, with the first five fixes in the table.
+4. `echo-lab-sim-kit`, with the scenario id, Codex fixture, wire relay and `say` fixes.
+5. `echo-lab-device`.
+6. `echo-lab-call`. `echo-lab` is then about 16k lines, and its ratchet entry goes.
+7. `echo-lab-agent`.
+
+## Consequences
+
+- A change in a moved crate rebuilds that crate's tests and the crates above it, not the whole lab.
+- After step 2, a lab change does not rebuild `echo-bridge`'s tests.
+- `cargo test -p echo-lab-mcp --lib` runs the authorization fake's T3 witnesses, which ran in `echo-lab`'s lib
+  target.
+
+## Packages covered
+
+- `echo-lab`
+- `echo-lab-mcp`

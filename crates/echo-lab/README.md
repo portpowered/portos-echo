@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 11
 status: active
 ---
 
@@ -107,6 +107,8 @@ lane. The upstream host's wildcard listeners remain an accepted limitation:
 
 ## M5 authorization counterpart
 
+The counterpart is the `echo-lab-mcp` crate
+([ADR 0057](../../docs/adr/0057-echo-lab-library-crates.md)), re-exported as `echo_lab::lab_mcp`.
 `echo_lab::lab_mcp::Fixture` owns one loopback authorization listener and one
 synthetic grant. Bind it with the scenario's UTC epoch, pass `validator()` to
 `Spoof::start_authorized`, then call `set_resource(spoof.url())` before linking.
@@ -128,7 +130,7 @@ Refresh replay revokes that grant. An omitted resource deliberately produces
 a first-party access token which MCP rejects; a wrong resource returns
 `400 invalid_target`. MCP and revoke accept no DPoP proof.
 
-`cargo test --locked -p echo-lab --lib` exercises this boundary with the real
+`cargo test --locked -p echo-lab-mcp --lib` exercises this boundary with the real
 auth client and private store. These component witnesses do not replace the
 real bridge's M5 scenario or prove cloud/device compatibility.
 

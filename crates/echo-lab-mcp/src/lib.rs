@@ -1,5 +1,8 @@
 //! Strict section-9 authorization counterpart for isolated T3 M5 sessions.
 //! The scenario owns approval and fake UTC; no real principal or service exists.
+//!
+//! The bottom layer of echo-lab (ADR 0057). It never depends on `echo-lab`, which re-exports it as
+//! `echo_lab::lab_mcp`.
 mod mcp_home;
 mod mcp_observations;
 mod mcp_proof;
