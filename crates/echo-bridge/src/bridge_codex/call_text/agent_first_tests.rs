@@ -116,7 +116,7 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
         .await
         .unwrap();
     let (mut io, mut server) = fixture();
-    let ready = tokio::sync::Notify::new();
+    let (started, ready) = (tokio::sync::Notify::new(), tokio::sync::Notify::new());
     let client = async {
         let mut call = MediaCall::new(&mut io, peer);
         call.trace_setup(crate::bridge_trace::Trace::open(&path, "api_key").unwrap())?;
@@ -125,7 +125,9 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
         call.text_turn_opened().await?;
         loop {
             tokio::select! {
-                event = call.next() => { event?; }
+                event = call.next() => if matches!(event?.control_event(), Some(Event::TurnStarted { .. })) {
+                    started.notify_one();
+                },
                 () = ready.notified() => break,
             }
         }
@@ -138,13 +140,21 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
     };
     let result = tokio::select! {
         result = client => result,
-        never = long_turn(&mut server, &ready) => never,
+        never = long_turn(&mut server, &started, &ready) => never,
     };
     let written = std::fs::read_to_string(&path).unwrap();
     let rows: Vec<Value> = written
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|row| row["event"].as_str().is_some_and(|event| event.starts_with("call.")))
+        .filter(|row| {
+            [
+                "call.offer_renewing",
+                "call.realtime_start_sent",
+                "call.answer_failed",
+                "call.answer_applied",
+            ]
+            .contains(&row["event"].as_str().unwrap_or_default())
+        })
         .map(|row| {
             let reason = row["after"].as_str().or(row["cause"].as_str());
             json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
@@ -166,13 +176,15 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
 /// The fake app server: a minute-long agent turn, then the voice start's
 /// offer answered by the Live fake, which it serves until it is connected.
 /// A call that fails closes its IO, leaving its result to the client.
-async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
+async fn long_turn(server: &mut Server, started: &tokio::sync::Notify, ready: &tokio::sync::Notify) -> ! {
     let thread = receive(server).await;
     let ids = json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}});
     send(server, json!({"id":thread["id"],"result":{"thread":{"id":"thread-1"}}})).await;
     let turn = receive(server).await;
     send(server, json!({"id":turn["id"],"result":{"turn":{"id":"turn-1"}}})).await;
     send(server, json!({"method":"turn/started","params":ids.clone()})).await;
+    // The turn's minute passes once the call has read its start.
+    started.notified().await;
     tokio::time::pause();
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     tokio::time::resume();
