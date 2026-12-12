@@ -23,7 +23,7 @@ mod lab_probe {
     }
 }
 mod lab_gate {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_gate.rs"));
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../echo-lab-core/src/lab_gate.rs"));
 }
 mod lab_calibrate {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lab_calibrate/mod.rs"));

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use tokio::time::Instant;
 
-pub(in crate::lab_run) const ID: &str = "audio-clip-ducked";
+pub(in crate::lab_run) const ID: &str = echo_lab_core::scenario_ids::AUDIO_CLIP_DUCKED;
 const START: &str = "Play the test clip.";
 const MARKER: &str = "Read the test marker.";
 const ANSWER: &str = "The test marker.";

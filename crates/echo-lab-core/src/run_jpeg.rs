@@ -1,5 +1,7 @@
 //! Structural JPEG validation only: entropy bytes are deliberately not decoded.
 
+/// # Errors
+/// The bytes are not a structurally valid baseline JPEG.
 pub fn validate(bytes: &[u8]) -> Result<(), &'static str> {
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return Err("JPEG missing SOI");
@@ -120,10 +122,7 @@ mod tests {
 
     #[test]
     fn valid_fixture_and_structural_garbage_entropy_pass() {
-        assert_eq!(
-            validate(include_bytes!("../../../../tests/goldens/lab-frame.jpg")),
-            Ok(())
-        );
+        assert_eq!(validate(include_bytes!("../../../tests/goldens/lab-frame.jpg")), Ok(()));
         for marker in [0xc0, 0xc1, 0xc2] {
             let mut bytes = jpeg(SOF, true, true, b"garbage entropy");
             let position = bytes.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();

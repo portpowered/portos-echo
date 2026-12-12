@@ -7,7 +7,7 @@ use crate::lab_run::{
 };
 use serde_json::{Value, json};
 
-pub const ID: &str = "wake-presence-back";
+pub const ID: &str = echo_lab_core::scenario_ids::WAKE_PRESENCE_BACK;
 const LABEL: &str = "Return";
 const PROMPT: &str = "Tell me I am back.";
 const OPENING: &str = "I will let you know when you return.";

@@ -108,7 +108,7 @@ test-python-dots-faces:
 test-python-companion-shown:
 	python -B tests/test_companion_shown.py
 test-python-clips:
-	python -m unittest discover -s crates/echo-lab/src/lab_run/device/clip_tests
+	python -m unittest discover -s crates/echo-lab-core/src/run_options/clip_tests
 test-python-package-cache:
 	python -B -m unittest discover -v -s scripts -p test_package_cache.py
 test-python-package-screen:

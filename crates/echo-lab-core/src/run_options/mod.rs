@@ -21,16 +21,26 @@ const ALLOWED: &[&str] = &[
     "--live",
 ];
 
+mod bridge;
+mod clip;
+mod destination;
+pub mod launcher;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use bridge::{bundled_bridge, default_bridge, production_bridge, scenario_bridge};
+pub use clip::{Clip, INVALID_CLIP};
+pub use destination::destination;
+pub use launcher::Launcher;
+
 pub struct Options {
-    pub wake_clip: Option<super::device::pcm::Clip>,
+    pub wake_clip: Option<Clip>,
     pub sim: bool,
     pub bridge: Option<PathBuf>,
     pub bridge_config: Option<PathBuf>,
     /// The bridge runs on the Echo; this launcher says how to start, stop and read it.
-    pub on_device: Option<super::device::onboard::Launcher>,
+    pub on_device: Option<Launcher>,
     pub scenarios: Vec<String>,
     pub port: PathBuf,
     pub adb: PathBuf,
@@ -89,6 +99,9 @@ fn collect(args: &[String]) -> Result<(Vec<String>, BTreeMap<String, String>), S
     Ok((paths, flags))
 }
 
+/// Parses `echo-lab run`'s arguments.
+/// # Errors
+/// An option is unknown, missing, duplicated, incoherent or names a missing file.
 pub fn parse(args: &[String]) -> Result<Options, String> {
     let (scenarios, flags) = collect(args)?;
     if flags.keys().any(|key| !ALLOWED.contains(&key.as_str())) || scenarios.is_empty() {
@@ -126,11 +139,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             .map(String::as_str)
             .map(configuration_path)
             .transpose()?,
-        on_device: super::device::onboard::Launcher::select(
-            flags.get("--device-bridge"),
-            flags.contains_key("--bridge"),
-            real,
-        )?,
+        on_device: Launcher::select(flags.get("--device-bridge"), flags.contains_key("--bridge"), real)?,
         scenarios,
         port: explicit(required(&flags, "--port")?)?,
         adb: explicit(required(&flags, "--adb")?)?,
@@ -161,10 +170,10 @@ fn device_output(flags: &BTreeMap<String, String>) -> PathBuf {
     )
 }
 
-fn wake_clip(flags: &BTreeMap<String, String>) -> Result<Option<super::device::pcm::Clip>, String> {
+fn wake_clip(flags: &BTreeMap<String, String>) -> Result<Option<Clip>, String> {
     flags
         .get("--wake-clip")
-        .map(|path| super::device::pcm::Clip::load(path, flags.get("--python").map_or("python", String::as_str)))
+        .map(|path| Clip::load(path, flags.get("--python").map_or("python", String::as_str)))
         .transpose()
 }
 
@@ -266,86 +275,12 @@ fn configuration_path(value: &str) -> Result<PathBuf, String> {
     Ok(path.to_owned())
 }
 
-pub fn destination(path: &Path) -> Result<PathBuf, String> {
-    let name = path
-        .file_name()
-        .filter(|name| *name != "." && *name != "..")
-        .ok_or("run output: expected a fresh directory name")?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let target = parent
-        .canonicalize()
-        .map_err(|_| "run output: parent must exist")?
-        .join(name);
-    if target.exists() {
-        return Err("run output: destination already exists".into());
-    }
-    let output = std::process::Command::new("git")
-        .args(["worktree", "list", "--porcelain", "-z"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .map_err(|_| "run output: cannot inspect worktrees")?;
-    if !output.status.success() {
-        return Err("run output: cannot inspect worktrees".into());
-    }
-    check_worktrees(&output.stdout, &target, |root| {
-        resolved_worktree(root.canonicalize(), || std::fs::symlink_metadata(root).map(|_| ()))
-    })?;
-    if target.ancestors().any(|ancestor| ancestor.join(".git").exists()) {
-        return Err("run output: artifacts must be outside git".into());
-    }
-    Ok(target)
-}
-
-fn check_worktrees(
-    listing: &[u8],
-    target: &Path,
-    mut resolve: impl FnMut(&Path) -> Result<Option<PathBuf>, String>,
-) -> Result<(), String> {
-    let fields: Vec<_> = listing.split(|byte| *byte == 0).collect();
-    for record in fields.split(|field| field.is_empty()) {
-        if record
-            .iter()
-            .any(|field| *field == b"prunable" || field.starts_with(b"prunable "))
-        {
-            continue;
-        }
-        for field in record {
-            if let Some(root) = std::str::from_utf8(field)
-                .ok()
-                .and_then(|s| s.strip_prefix("worktree "))
-                && let Some(root) = resolve(Path::new(root))?
-                && target.starts_with(root)
-            {
-                return Err("run output: artifacts must be outside all repository worktrees".into());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn resolved_worktree(
-    canonical: std::io::Result<PathBuf>,
-    metadata: impl FnOnce() -> std::io::Result<()>,
-) -> Result<Option<PathBuf>, String> {
-    match canonical {
-        Ok(root) => Ok(Some(root)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match metadata() {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            _ => Err("run output: cannot resolve worktree".into()),
-        },
-        Err(_) => Err("run output: cannot resolve worktree".into()),
-    }
-}
-
 fn selected_bridge(flags: &BTreeMap<String, String>, scenario: &serde_json::Value) -> Result<PathBuf, String> {
     Ok(if let Some(value) = flags.get("--bridge") {
         explicit(value)
             .map_err(|_| format!("sim: --bridge requires an explicit executable path to an existing file: {value}"))?
     } else {
-        super::sim::suite::scenario_bridge(scenario)?
+        scenario_bridge(scenario)?
     })
 }
 
@@ -415,72 +350,5 @@ mod tests {
             args.extend([option.into(), "./missing".into()]);
             assert_eq!(parse(&args).err().unwrap(), error);
         }
-    }
-}
-
-#[cfg(test)]
-mod worktree_tests {
-    use super::{check_worktrees, resolved_worktree};
-    use std::io::{Error, ErrorKind};
-    use std::path::{Path, PathBuf};
-
-    #[test]
-    fn worktree_records_skip_prunable_and_keep_live_siblings_and_final_record() {
-        for marker in ["prunable", "prunable gitdir file points to non-existent location"] {
-            let listing = format!(
-                "worktree /missing\0detached\0{marker}\0\0worktree /live space\nline\0branch refs/heads/main\0locked reason\0"
-            );
-            let mut roots = Vec::new();
-            let result = check_worktrees(listing.as_bytes(), Path::new("/live space\nline/output"), |root| {
-                roots.push(root.to_owned());
-                Ok(Some(root.to_owned()))
-            });
-            assert_eq!(roots, [PathBuf::from("/live space\nline")]);
-            assert_eq!(
-                result.unwrap_err(),
-                "run output: artifacts must be outside all repository worktrees"
-            );
-        }
-    }
-
-    #[test]
-    fn worktree_external_output_and_absent_unmarked_records_are_accepted() {
-        let mut roots = Vec::new();
-        assert_eq!(
-            check_worktrees(
-                b"worktree /absent\0\0worktree /live\0\0",
-                Path::new("/external/out"),
-                |root| {
-                    roots.push(root.to_owned());
-                    Ok((root == Path::new("/live")).then(|| root.to_owned()))
-                }
-            ),
-            Ok(())
-        );
-        assert_eq!(roots, [PathBuf::from("/absent"), PathBuf::from("/live")]);
-    }
-
-    #[test]
-    fn worktree_resolution_skips_only_confirmed_absence() {
-        assert_eq!(
-            resolved_worktree(Ok(PathBuf::from("/live")), || unreachable!()),
-            Ok(Some(PathBuf::from("/live")))
-        );
-        assert_eq!(
-            resolved_worktree(Err(Error::from(ErrorKind::NotFound)), || Err(Error::from(
-                ErrorKind::NotFound
-            ))),
-            Ok(None)
-        );
-        for metadata in [Ok(()), Err(ErrorKind::PermissionDenied), Err(ErrorKind::Other)] {
-            assert_eq!(
-                resolved_worktree(Err(Error::from(ErrorKind::NotFound)), || metadata.map_err(Error::from)).unwrap_err(),
-                "run output: cannot resolve worktree"
-            );
-        }
-        let result = check_worktrees(b"worktree /live\0\0", Path::new("/external/out"), |_| {
-            resolved_worktree(Err(Error::from(ErrorKind::PermissionDenied)), || unreachable!())
-        });
-        assert_eq!(result.unwrap_err(), "run output: cannot resolve worktree");
     }
 }

@@ -13,8 +13,8 @@ use std::path::Path;
 mod loop_voice;
 pub use loop_voice::VOICE_STOP_ID;
 
-pub const ID: &str = "wake-loop-capped";
-pub const ALARM_ID: &str = "wake-loop-alarm";
+pub const ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_CAPPED;
+pub const ALARM_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_ALARM;
 const LABEL: &str = "Synthetic loop";
 const PROMPT: &str = "Synthetic loop marker.";
 const OPENING: &str = "The loop is armed.";

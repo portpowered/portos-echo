@@ -36,6 +36,8 @@ fn read(path: &str) -> Result<Value, String> {
 }
 
 /// The execution path uses the same embedded schema as `validate`.
+/// # Errors
+/// The file cannot be read or parsed, or fails the schema or its frame paths.
 pub fn load(path: &str) -> Result<Value, String> {
     let value = read(path).map_err(|_| "scenario: cannot read or parse YAML")?;
     let validator = schema().map_err(|_| "scenario: invalid embedded schema")?;
@@ -47,6 +49,8 @@ pub fn load(path: &str) -> Result<Value, String> {
 }
 
 /// Portable artifact-relative paths: reject Windows escapes even on Unix.
+/// # Errors
+/// The path is empty, absolute, Windows-shaped or traverses.
 pub fn frame_path(value: &str) -> Result<(), String> {
     if value.is_empty()
         || value.contains(['\\', ':'])
@@ -71,6 +75,9 @@ fn frame_paths(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates scenario files, printing one line per file.
+/// # Errors
+/// The embedded schema is invalid or the output cannot be written.
 pub fn validate(paths: &[String], output: &mut impl Write) -> io::Result<bool> {
     let validator = schema()?;
     let selected = if paths.is_empty() {

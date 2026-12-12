@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::{process::Command, time::Instant};
 
-pub(in crate::lab_run) const ID: &str = "remote-admission-start-end";
+pub(in crate::lab_run) const ID: &str = echo_lab_core::scenario_ids::ADMISSION;
 const DEVICE: &str = "10000000-0000-4000-8000-000000000001";
 const NAME: &str = "Synthetic admission";
 pub(super) const EPOCH: u64 = 1_800_000_000;

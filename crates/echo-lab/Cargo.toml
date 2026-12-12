@@ -23,6 +23,8 @@ echo-codex = { version = "0.1.0", path = "../echo-codex" }
 echo-config = { version = "0.1.0", path = "../echo-config" }
 # The Port OS authorization fake (ADR 0057); the lib re-exports it as echo_lab::lab_mcp.
 echo-lab-mcp = { version = "0.1.0", path = "../echo-lab-mcp" }
+# The run vocabulary, options, report, child control, oracles and scenario schema (ADR 0057, layer 1).
+echo-lab-core = { version = "0.1.0", path = "../echo-lab-core" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
 # M7 runs the loopback Muse fake in process; the bridge under test links the real link.

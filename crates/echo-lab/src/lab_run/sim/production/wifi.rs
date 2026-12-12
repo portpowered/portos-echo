@@ -15,7 +15,7 @@ use tokio::{
     process::{Child, Command},
 };
 
-pub const ID: &str = "a2-wifi-settings";
+pub const ID: &str = echo_lab_core::scenario_ids::WIFI_SETTINGS;
 const BRIDGE_LOG: &str = "core.log";
 const DEVICE_LOG: &str = "device.log";
 

@@ -1,7 +1,10 @@
 /// Shared read-only admission rule; callers retain their own bounded transport.
-pub(crate) fn firmware(mut property: impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
+/// The probed builds stay in `crates/echo-lab/data`, where the coordinator's probe records them.
+/// # Errors
+/// A property read failed, the build is not probed, or the Echo is not booted to Android.
+pub fn firmware(mut property: impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
     let build = property("ro.build.version.incremental")?;
-    if !include_str!("../data/probed-builds.txt")
+    if !include_str!("../../echo-lab/data/probed-builds.txt")
         .lines()
         .any(|known| known == build)
     {

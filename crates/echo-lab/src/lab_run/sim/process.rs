@@ -52,7 +52,7 @@ impl Process {
         let diagnostic = diagnostic::Diagnostic::start(child.stderr.take());
         let Some(output) = child.stdout.take() else {
             drop(input);
-            super::super::run_command::stop_child(&mut child, super::super::run_command::CLEANUP, false)?;
+            super::super::run_command::stop_child(&mut Reaped(&mut child), super::super::run_command::CLEANUP, false)?;
             return Err("launch: missing owned stdout".into());
         };
         Ok(Self {
@@ -156,12 +156,15 @@ impl Process {
     }
 }
 
-impl super::super::run_command::ReapChild for Child {
+/// Tokio's child behind echo-lab-core's `ReapChild`: the orphan rule needs a local type (ADR 0057).
+struct Reaped<'a>(&'a mut Child);
+
+impl super::super::run_command::ReapChild for Reaped<'_> {
     fn exited(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.try_wait()
+        self.0.try_wait()
     }
     fn force(&mut self) -> std::io::Result<()> {
-        self.start_kill()
+        self.0.start_kill()
     }
 }
 
@@ -172,7 +175,9 @@ impl Drop for Process {
             let remaining = self.stopping.map_or(super::super::run_command::CLEANUP, |start| {
                 super::super::run_command::CLEANUP.saturating_sub(start.0.elapsed())
             });
-            if let Ok((status, _)) = super::super::run_command::stop_child(&mut self.child, remaining, self.forced) {
+            if let Ok((status, _)) =
+                super::super::run_command::stop_child(&mut Reaped(&mut self.child), remaining, self.forced)
+            {
                 self.status = Some(status);
             }
         }

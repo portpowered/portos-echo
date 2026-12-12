@@ -81,6 +81,11 @@ path = "crates/echo-lab-mcp"
 kind = "lib"
 
 [[crate]]
+name = "echo-lab-core"
+path = "crates/echo-lab-core"
+kind = "lib"
+
+[[crate]]
 name = "echo-config"
 path = "crates/echo-config"
 kind = "lib"

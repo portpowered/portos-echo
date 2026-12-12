@@ -15,8 +15,8 @@ use std::{
 };
 use tokio::process::{Child, Command};
 
-pub const ID: &str = "wake-watch-file";
-pub const PARK_ID: &str = "wake-parked-file";
+pub const ID: &str = echo_lab_core::scenario_ids::WAKE_WATCH_FILE;
+pub const PARK_ID: &str = echo_lab_core::scenario_ids::WAKE_PARKED_FILE;
 const LABEL: &str = "Build marker";
 const PROMPT: &str = "The synthetic marker is ready.";
 const OPENING: &str = "The watch is armed.";

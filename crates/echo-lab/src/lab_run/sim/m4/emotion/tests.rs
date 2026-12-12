@@ -1,4 +1,6 @@
 use super::*;
+// The report's M6 shape check lives in echo-lab-core (ADR 0057); this test needs the M4 world.
+use echo_lab_core::run_report::validate_measurement;
 
 fn frames() -> Vec<Value> {
     sequence()

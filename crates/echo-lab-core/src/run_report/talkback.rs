@@ -52,7 +52,7 @@ pub(super) fn validate(report: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lab_run::run_report::Artifacts;
+    use crate::run_report::Artifacts;
 
     fn row(step: usize, attempts: u8, woke: Option<bool>) -> Attempt {
         Attempt {

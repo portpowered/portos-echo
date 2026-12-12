@@ -1,9 +1,10 @@
 mod lab_calibrate;
 mod lab_check;
-mod lab_gate;
 mod lab_probe;
 mod lab_run;
-mod lab_validate;
+
+// The firmware gate and scenario schema are echo-lab-core's (ADR 0057); these names keep their paths.
+use echo_lab_core::{lab_gate, lab_validate};
 
 use std::io::{self, Write};
 use std::process::ExitCode;
