@@ -16,7 +16,11 @@ mod session_watch;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::quiet_timer_fixture;
+pub(crate) use tests::{fixture_at as timer_fixture_at, quiet_timer_fixture};
+#[cfg(test)]
+#[path = "cron/tests/delivery.rs"]
+mod delivery_tests;
+mod timer_delivery;
 mod timer_tool;
 #[cfg(test)]
 mod watch_tests;
@@ -32,7 +36,7 @@ use crate::{
 };
 use echo_config::BridgeConfig;
 use echo_core_api::{TimersCommand, TimersEvent};
-use echo_svc_cron::{Cron, CronError, Due, FileStore, Limits, Scope};
+use echo_svc_cron::{Claimed, Cron, CronError, Due, FileStore, Limits, Scope};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use jiff::{Timestamp, tz::TimeZone};
 use std::{
@@ -64,6 +68,9 @@ struct State {
 
 struct Schedule {
     cron: Cron<FileStore>,
+    deferred_due: Option<Claimed>,
+    // An active delivery has no settlement decision until the inbox replies.
+    claimed_timers: BTreeMap<super::WakeId, Option<timer_delivery::PendingSettlement>>,
     loops: BTreeMap<super::WakeId, session_loop::Loop>,
     watches: BTreeMap<super::WakeId, session_watch::Watch>,
     pending: VecDeque<(PendingWake, RemoteEnd)>,
@@ -168,6 +175,8 @@ impl Timers {
             record_missed(trace.clone(), missed);
             Schedule {
                 cron,
+                deferred_due: None,
+                claimed_timers: BTreeMap::new(),
                 loops: BTreeMap::new(),
                 watches: BTreeMap::new(),
                 pending: VecDeque::new(),
@@ -258,7 +267,12 @@ impl Timers {
         let now = timestamp(self.0.clock)?;
         let instant = Instant::now();
         let result = operation(schedule, now, instant);
-        let deadline = schedule.cron.next_due().and_then(|due| {
+        let due = schedule
+            .deferred_due
+            .as_ref()
+            .map(|_| now)
+            .or_else(|| schedule.cron.next_due());
+        let deadline = due.and_then(|due| {
             let wait = if due > now {
                 due.duration_since(now).unsigned_abs()
             } else {
@@ -275,6 +289,13 @@ impl Timers {
         let deadline = deadline
             .into_iter()
             .chain(presence)
+            .chain(
+                schedule
+                    .claimed_timers
+                    .values()
+                    .flatten()
+                    .map(|pending| pending.retry_at),
+            )
             .chain(schedule.loops.values().map(|entry| entry.cap))
             .chain(
                 schedule
@@ -298,16 +319,8 @@ impl Timers {
 
     #[cfg(test)]
     fn due(&self) -> Vec<Due> {
-        self.report_due(self.change(Cron::try_take_due))
-    }
-
-    fn report_due(&self, result: Result<(Vec<Due>, Vec<echo_svc_cron::Missed>), CronError>) -> Vec<Due> {
-        let mut trace = self.0.trace.clone();
-        let Ok((due, missed)) = result else {
-            let _ = trace.record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
-            return Vec::new();
-        };
-        record_missed(trace, missed);
+        let (due, missed) = self.change(Cron::try_take_due).unwrap();
+        record_missed(self.0.trace.clone(), missed);
         due
     }
 
@@ -343,11 +356,7 @@ impl Timers {
         let mut ends = voice.terminal();
         let world = self.world();
         if self.change(|_, _| Ok(())).is_err() {
-            let _ = self
-                .0
-                .trace
-                .clone()
-                .record("wake.store_failed", None, serde_json::json!({"operation":"load"}));
+            self.record_store_failed("load");
         }
         let mut deliveries = FuturesUnordered::new();
         let mut scoped = FuturesUnordered::new();
@@ -372,8 +381,8 @@ impl Timers {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 () = world.timer_due.notified() => {
-                    for wake in self.poll(voice).into_iter().filter_map(|due| self.wake(due)) {
-                        deliveries.push(inbox.post(wake));
+                    for claim in self.poll(voice) {
+                        deliveries.push(self.deliver(&inbox, claim));
                     }
                     readings.extend(self.start_conditions());
                 }
@@ -382,7 +391,7 @@ impl Timers {
                         self.condition_read(voice, &id, reading);
                     }
                 }
-                Some(_) = deliveries.next() => {}
+                Some(()) = deliveries.next() => {}
                 Some(owner) = scoped.next() => self.watch_delivered(&owner),
             }
             // A scoped wake owns the opening attempt until it settles. Later

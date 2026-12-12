@@ -9,7 +9,7 @@ pub(super) fn fixture(trace: &Trace, private: &Path) -> Timers {
     fixture_at(trace, private, "2026-12-07T06:50:00Z")
 }
 
-fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
+pub(crate) fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
     let epoch = SystemTime::from(at.parse::<Timestamp>().unwrap());
     Timers::open(
         private,
@@ -22,7 +22,7 @@ fn fixture_at(trace: &Trace, private: &Path, at: &str) -> Timers {
     )
 }
 
-async fn runner(timers: &Timers, name: &str, args: &Value) -> ToolResult {
+pub(super) async fn runner(timers: &Timers, name: &str, args: &Value) -> ToolResult {
     timers.runner_tool(name, args, None).await.unwrap().unwrap()
 }
 
@@ -30,15 +30,13 @@ async fn client_output(tool: &crate::bridge_codex::ClientTool, args: Value) -> V
     serde_json::from_str(&tool.tool_output(args.to_string()).await).unwrap()
 }
 
-pub(crate) async fn quiet_timer_fixture(trace: &Trace, private: &Path) -> Wake {
+pub(crate) async fn quiet_timer_fixture(trace: &Trace, private: &Path) -> Timers {
     let timers = fixture(trace, private);
     let [timer, ..] = timers.client_tools();
     let args = json!({"label":"Tea", "in_seconds":60, "speak":false, "params":{"kind":"fixture"}});
     assert_eq!(client_output(&timer, args).await["id"], "w_1");
     drop(timers);
-    let timers = fixture(trace, private);
-    tokio::time::advance(Duration::from_secs(60)).await;
-    timers.wake(timers.due().pop().unwrap()).unwrap()
+    fixture(trace, private)
 }
 
 #[tokio::test(start_paused = true)]
@@ -87,14 +85,29 @@ async fn timer_tools_return_zoned_time_and_project_exactly_one_durable_wake_each
         tokio::time::advance(Duration::from_secs(599)).await;
         assert!(inbox.take().is_none());
         tokio::time::advance(Duration::from_secs(1)).await;
-        assert_live_deliveries(&mut inbox).await;
-        assert!(
-            !std::fs::read_to_string(trace_path)
-                .unwrap()
-                .contains("Synthetic durable marker")
-        );
+        let saved = private.path().join("cron/wakes.json");
+        assert_live_deliveries(&mut inbox, &saved).await;
+        let mut screen = timers.screen_wakes();
+        tokio::time::timeout(Duration::from_secs(1), screen.wait_for(|wakes| wakes.timers.is_empty()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(entries(&saved), Vec::<Value>::new());
+        assert_live_timer_trace(&trace_path);
     })
     .await;
+}
+
+fn assert_live_timer_trace(path: &Path) {
+    let trace = std::fs::read_to_string(path).unwrap();
+    let deliveries: Vec<_> = trace
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .filter(|row| row["event"] == "wake.delivered")
+        .map(|row| json!([row["origin"], row["via"]]))
+        .collect();
+    assert_eq!(deliveries, [json!(["timer", "inject"]), json!(["timer", "inject"])]);
+    assert!(!trace.contains("Synthetic durable marker"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -239,41 +252,6 @@ async fn voice_wake_tools_list_and_cancel_by_id() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_denied_timer_wake_records_one_private_safe_drop() {
-    let private = tempfile::tempdir().unwrap();
-    let path = private.path().join("trace");
-    let trace = Trace::open(&path, "api_key").unwrap();
-    let timers = fixture(&trace, private.path());
-    let voice = Voice::default();
-    let (_lease, receiver) = watch::channel(());
-    let inbox = WakeInbox::new(voice.clone(), receiver, Some(&trace));
-    let marker = "Synthetic private wake marker";
-    let armed = runner(
-        &timers,
-        "set_timer",
-        &json!({"label":"Tea","in_seconds":1,"prompt":marker}),
-    )
-    .await;
-    assert_eq!(armed.content["id"], "w_1");
-    tokio::time::advance(Duration::from_secs(1)).await;
-    let due = timers.due().pop().unwrap();
-    let wake = timers.wake(due).unwrap();
-    assert_eq!(inbox.post(wake).await, Err(super::super::WakeRefused::NotReady));
-    assert!(timers.due().is_empty());
-    assert!(tokio::time::timeout(Duration::ZERO, voice.next_start()).await.is_err());
-    let text = std::fs::read_to_string(path).unwrap();
-    assert!(!text.contains(marker));
-    let rows: Vec<Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|row: &Value| row["event"] == "wake.dropped")
-        .collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["origin"], "timer");
-    assert_eq!(rows[0]["reason"], "not_ready");
-}
-
-#[tokio::test(start_paused = true)]
 async fn session_end_removes_only_session_entries() {
     use echo_svc_cron::{Entry, Kind};
 
@@ -384,7 +362,14 @@ fn refusal_has_code_and_reason() {
     }
 }
 
-async fn assert_live_deliveries(inbox: &mut super::super::CallInbox) {
+pub(super) fn entries(path: &Path) -> Vec<Value> {
+    serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["entries"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+async fn assert_live_deliveries(inbox: &mut super::super::CallInbox, saved: &Path) {
     let mut deliveries = Vec::new();
     for _ in 0..2 {
         let pending = tokio::time::timeout(Duration::from_millis(50), inbox.recv())
@@ -409,6 +394,17 @@ async fn assert_live_deliveries(inbox: &mut super::super::CallInbox) {
     );
     assert_eq!(runner.wake.params, json!({"kind":"test"}).as_object().cloned());
     assert!(runner.wake.speak);
+    let claims: Vec<_> = entries(saved)
+        .into_iter()
+        .map(|entry| {
+            assert!(entry["claim"]["since"].is_string());
+            json!([entry["id"], entry["claim"]["attempt"]])
+        })
+        .collect();
+    assert_eq!(claims, [json!(["w_1", 1]), json!(["w_2", 1])]);
+    for pending in deliveries {
+        pending.settle(crate::bridge_wake::Settlement::Delivered);
+    }
 }
 
 #[tokio::test(start_paused = true)]

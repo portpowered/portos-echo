@@ -433,6 +433,39 @@ pub(crate) async fn endpoint_fixture(
     result
 }
 
+pub(crate) async fn timer_generation_fixture<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    io: &mut RpcIo<R, W>,
+    peer: impl MediaPeer,
+    timers: crate::bridge_wake::cron::Timers,
+    (trace, stopping, observer): (crate::bridge_trace::Trace, tokio::sync::watch::Receiver<bool>, Observer),
+) -> Result<(), Error> {
+    crate::bridge_endpoint::voice::local_scope(async {
+        let retained = super::super::retained_link::Retained::new(FakeConnector::new(observer));
+        let mut link = retained.connect().await.unwrap();
+        let voice = Voice::current().unwrap();
+        let mut peer = Some(peer);
+        let work = service(
+            &mut link,
+            io,
+            options(),
+            async || Ok(peer.take().unwrap()),
+            super::super::voice_recovery::stopped(stopping),
+            |_| Ok(()),
+            (
+                None,
+                Some(trace),
+                false,
+                None,
+                Some(remote_admission::Options::retained(false)),
+            ),
+        );
+        let result = Box::pin(crate::bridge_wake::cron::scope(Some((timers, &voice)), Box::pin(work))).await;
+        retained.close().await;
+        result
+    })
+    .await
+}
+
 /// The assembled runner instructions name this Echo's own Port OS endpoint
 /// by its stored (synthetic) id only while it is paired, and the voice is
 /// told to hand a request to look to the runner; unpaired adds neither.

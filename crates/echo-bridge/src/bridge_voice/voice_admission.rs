@@ -8,6 +8,7 @@ use crate::{Error, bridge_codex, bridge_endpoint::voice::Voice};
 use echo_codex::{DynamicTool, codex_io::RpcIo, codex_protocol::Message};
 use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use echo_media::MediaPeer;
+use futures_util::{FutureExt as _, future::FusedFuture};
 use std::{future::Future, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -161,13 +162,7 @@ where
     P: MediaPeer,
 {
     let (mut tools, trace, _, termination, remote) = context;
-    let wake_failure = super::earcon::failed();
-    let cancelled = async {
-        tokio::select! {
-            () = cancelled => (),
-            () = wake_failure => (),
-        }
-    };
+    let cancelled = service_cancellation(cancelled);
     tokio::pin!(cancelled);
     let mut gate = Gate::new(options.kill_path);
     loop {
@@ -190,7 +185,7 @@ where
         let killed = std::cell::Cell::new(false);
         let lease = admission.remote.as_ref().map(|remote| remote.lease.clone());
         let opening_park = endpoint.is_some_and(Voice::park_opening);
-        let result = Box::pin(serve_admitted(
+        let (result, settlement) = Box::pin(serve_admitted(
             (client, &mut events, admission),
             io,
             &mut options,
@@ -200,6 +195,9 @@ where
             (tools.as_deref_mut(), trace.clone()),
         ))
         .await;
+        if !remote_admission::wait_for_timer_settlement(settlement, cancelled.as_mut()).await {
+            return result;
+        }
         if killed.get()
             && let Some(termination) = termination
         {
@@ -218,6 +216,17 @@ where
     }
 }
 
+fn service_cancellation(cancelled: impl Future<Output = ()>) -> impl FusedFuture<Output = ()> {
+    let wake_failure = super::earcon::failed();
+    async move {
+        tokio::select! {
+            () = cancelled => (),
+            () = wake_failure => (),
+        }
+    }
+    .fuse()
+}
+
 async fn serve_admitted<L, R, W, P>(
     (client, events, admission): (&L, &mut L::Events, Admission<DeviceRun<L>>),
     io: &mut RpcIo<R, W>,
@@ -229,7 +238,7 @@ async fn serve_admitted<L, R, W, P>(
         Option<&mut super::voice_tools::Tools>,
         Option<crate::bridge_trace::Trace>,
     ),
-) -> Result<(), Error>
+) -> (Result<(), Error>, Option<tokio::sync::oneshot::Receiver<()>>)
 where
     L: EchoLink,
     R: AsyncRead + Unpin,
@@ -254,7 +263,7 @@ where
     ));
     let result = match admission.remote {
         Some(run) => run.with_loop_listen(listen).scope(work).await,
-        None => work.await,
+        None => (work.await, None),
     };
     (options.session.listen_timeout, options.session.idle) = (listen, idle);
     result
@@ -482,7 +491,7 @@ async fn probe(client: &impl EchoLink) -> Result<(), Error> {
 mod tests;
 
 #[cfg(test)]
-pub(crate) use tests::endpoint_fixture;
+pub(crate) use tests::{endpoint_fixture, timer_generation_fixture};
 
 #[cfg(test)]
 #[path = "controls/prompts/admission_tests.rs"]

@@ -45,7 +45,9 @@ async fn text_start_feeds_the_call_paced_silence_so_the_voice_answers() {
     }
     send(&tx, answer()).await;
     play(work.as_mut(), &observer).await;
-    let stats = work.await.unwrap();
+    let (result, settlement) = work.await;
+    assert!(settlement.is_none());
+    let stats = result.unwrap();
     assert_eq!((stats.reply_received, stats.reply_sent), (12, 12));
     assert_eq!(played.get(), 1);
 }
@@ -77,7 +79,8 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
         satellite.send("played", json!({})).await;
         wire
     };
-    let (result, wire) = tokio::join!(work, script);
+    let ((result, settlement), wire) = tokio::join!(work, script);
+    assert!(settlement.is_none());
     assert_eq!(result, Err(Error::Unavailable));
     assert_eq!(wire, ["hassmic-end"]);
     satellite.wake().await;

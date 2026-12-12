@@ -177,24 +177,28 @@ fn run<'a>(
     (start, session): (Run, crate::bridge_world::SessionPort),
     seen: &'a Seen,
 ) -> Pin<Box<impl Future<Output = Result<crate::bridge_voice::Stats, Error>> + 'a>> {
-    Box::pin(
-        start
-            .with_loop_listen(Some(WINDOW))
-            .scope(crate::bridge_voice::run_opened(
-                link,
-                events,
-                Mic("quiet text".into(), Some(mpsc::channel(1).1)),
-                port,
-                (options(None), Instant::now(), Some(session)),
-                pending(),
-                move |notice| {
-                    if matches!(notice, Notice::LoopMicOpened) {
-                        seen.opened.set(seen.opened.get() + 1);
-                    }
-                    Ok(())
-                },
-            )),
-    )
+    // Construct the silent microphone before awaiting so its sender drops here.
+    let scoped = start
+        .with_loop_listen(Some(WINDOW))
+        .scope(crate::bridge_voice::run_opened(
+            link,
+            events,
+            Mic("quiet text".into(), Some(mpsc::channel(1).1)),
+            port,
+            (options(None), Instant::now(), Some(session)),
+            pending(),
+            move |notice| {
+                if matches!(notice, Notice::LoopMicOpened) {
+                    seen.opened.set(seen.opened.get() + 1);
+                }
+                Ok(())
+            },
+        ));
+    Box::pin(async move {
+        let (result, settlement) = scoped.await;
+        assert!(settlement.is_none());
+        result
+    })
 }
 
 struct Satellite {

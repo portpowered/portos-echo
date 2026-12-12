@@ -122,14 +122,15 @@ fn update(timers: &Timers, request: wire::UpdateReminder) -> Outcome<wire::Updat
     if due.is_none() && request.notes.is_none() {
         return Err("INVALID_REQUEST");
     }
+    let id = WakeId(request.reminder_id);
     let entry = timers
-        .change(|cron, now| {
-            cron.reschedule(
-                &WakeId(request.reminder_id),
-                revision,
-                due.map(|due| due.max(now)),
-                request.notes,
-            )
+        .modify(|schedule, now, _| {
+            if schedule.claimed_timers.contains_key(&id) {
+                return Err(CronError::Unavailable);
+            }
+            schedule
+                .cron
+                .reschedule(&id, revision, due.map(|due| due.max(now)), request.notes)
         })
         .map_err(|error| refusal(&error))?;
     Ok(wire::UpdateReminderResponse {

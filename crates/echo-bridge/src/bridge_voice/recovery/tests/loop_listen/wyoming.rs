@@ -52,7 +52,7 @@ async fn retired_wyoming_run() {
         let start = admit_text(WakeOrigin::Portos, false)
             .await
             .with_loop_listen(Some(WINDOW));
-        let work = start.scope(crate::bridge_voice::run_opened(
+        let scoped = start.scope(crate::bridge_voice::run_opened(
             &link,
             &mut events,
             Capture::Silent,
@@ -61,6 +61,7 @@ async fn retired_wyoming_run() {
             pending(),
             |notice| observe(&notice, &receipts),
         ));
+        let work = async { scoped.await.0 };
         let alarm = Alarm {
             timers,
             voice,
