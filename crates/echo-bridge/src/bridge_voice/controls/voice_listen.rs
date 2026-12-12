@@ -99,7 +99,7 @@ async fn reply_loop<L: EchoLink>(
         if source.controller.follow_up() == echo_core_api::FollowUp::Unanswered {
             break;
         }
-        if options.listen_timeout.is_some() {
+        if settles_each(source, port, options) {
             settled(source, port, &mut previous, observe)?;
         }
         if !after_reply(
@@ -271,12 +271,24 @@ pub(super) async fn think<L: EchoLink>(
     Ok(())
 }
 
+/// A listening run settles each reply. So does a run without a listen
+/// window once a loop or a queued wake follows the reply (a loop's ticks, a
+/// Port OS inject): each reply has its own `reply.played` row, and the run's
+/// end adds none (`settled_replies`).
+fn settles_each(source: &Source, port: &impl VoicePort, options: &Options) -> bool {
+    options.listen_timeout.is_some()
+        || source.settled_replies != 0
+        || source.controller.loop_hold().is_some()
+        || port.wake_pending()
+}
+
 fn settled(
     source: &mut Source,
     port: &impl VoicePort,
     previous: &mut super::Stats,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    source.settled_replies += 1;
     let mut stats = source.stats.clone();
     stats.reply_dropped += source.reply.dropped_frames();
     let totals = stats.clone();

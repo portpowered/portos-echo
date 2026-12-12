@@ -13,6 +13,8 @@ use tokio::time::timeout;
 pub const ID: &str = echo_lab_core::scenario_ids::WAKE_REMOTE_LIVE;
 pub const QUESTION: &str = "What time is it?";
 const FIRST_REPLY: &str = "It is noon.";
+/// The reply audio GPT-Live sent after `turn.done` on the Echo (dev.55).
+const TAIL_MS: u64 = 600;
 
 pub struct RemoteLive<'a> {
     options: &'a Options,
@@ -149,7 +151,46 @@ async fn play_before_wake(world: &mut World, gateway: &mut Process) -> Result<()
     let pcm = world.start_pcm(0).await?;
     expect_items(world, 0).await?;
     world.tail_pcm(pcm).await?;
-    world.played(0, FIRST_REPLY).await
+    played_with_tail(world).await
+}
+
+/// The first reply settles while about 600 ms of its audio still streams
+/// after `turn.done`; the provider takes no speech request until that tail
+/// ends. A wake delivered at the local boundary goes unanswered (bug 1).
+/// The reply's audio has reached the bridge; the provider's tail is its
+/// refusal, held open past the boundary on the fake clock alone.
+async fn played_with_tail(world: &mut World) -> Result<(), String> {
+    world.provider.control(Control::Tail(true)).await?;
+    world
+        .wait("tail open", |world| world.provider.count("tails") == 1, 0)
+        .await?;
+    world.transcript("reply-done", "assistant", FIRST_REPLY, true).await?;
+    let sent = world.epoch();
+    while world.count("reply.played") == 0 {
+        if world.epoch() >= sent + TAIL_MS {
+            return Err("live wake: no reply boundary inside the tail".into());
+        }
+        world.provider.tick().await?;
+        world.step(20).await?;
+    }
+    world
+        .wait(
+            "device Played",
+            |world| world.satellite.observed.borrow().replies_played() == 1,
+            0,
+        )
+        .await?;
+    while world.epoch() < sent + TAIL_MS {
+        world.provider.tick().await?;
+        world.step(20).await?;
+    }
+    if world.provider.count("wakes_ignored") != 0 {
+        return Err("live wake: the wake went out while the reply's audio still streamed".into());
+    }
+    world.provider.control(Control::Tail(false)).await?;
+    world
+        .wait("tail closed", |world| world.provider.count("tails") == 2, 0)
+        .await
 }
 
 async fn play_wake_reply(world: &mut World) -> Result<String, String> {
@@ -157,7 +198,7 @@ async fn play_wake_reply(world: &mut World) -> Result<String, String> {
         .wait(
             "one speakable wake response",
             |world| world.provider.count("wake_responses") == 1,
-            0,
+            20,
         )
         .await?;
     let transcript = world.provider.observed.borrow()["wake_responses"][0]
@@ -262,6 +303,7 @@ fn verify(provider: &Value, trace: &Trace, wire: &Value, transcript: &str) -> Re
         || provider["external"] != 0
         || provider["wake_items"] != 1
         || provider["wake_speech_requests"] != 1
+        || provider["wake_speech_ignored"].as_u64().unwrap_or(0) != 0
     {
         return Err("live wake: expected one local call, one exact context item and one speakable request".into());
     }

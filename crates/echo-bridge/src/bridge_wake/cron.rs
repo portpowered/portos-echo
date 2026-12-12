@@ -12,6 +12,8 @@ mod management;
 #[path = "presence/mod.rs"]
 mod presence;
 mod session_loop;
+#[cfg(test)]
+pub(crate) use session_loop::TICK_ASK;
 mod session_watch;
 #[cfg(test)]
 mod tests;

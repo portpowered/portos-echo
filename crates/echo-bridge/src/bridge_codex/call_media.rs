@@ -362,10 +362,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     }
 
     /// Apply a held voice's answer (`agent_live`), retry a silent one
-    /// (`voice_check`) and finish a receive reset.
+    /// (`voice_check`) or a silent wake (`wake_retry`), and finish a receive reset.
     async fn before_read(&mut self, view: &CallView) -> Result<(), Error> {
         self.agent_live().await?;
         self.voice_check()?;
+        self.wake_retry()?;
         if view.receive == CallReceive::Resetting {
             self.finish_receive_reset(view.receive_generation).await?;
         }
@@ -461,7 +462,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             .await
         };
         if matches!(frame, Ok(Some(_))) {
-            self.voiced();
+            self.frame_heard();
         }
         frame
     }

@@ -23,12 +23,12 @@ async fn session_end_stops_loops() {
             for id in ["w_2", "w_3"] {
                 let result = call(
                     "start_loop",
-                    json!({"label":"Fixture","every_seconds":5,"prompt":"Tick"}),
+                    json!({"label":"Fixture","every_seconds":15,"prompt":"Tick"}),
                 )
                 .await;
                 assert_eq!(result["id"], id);
             }
-            advance(Duration::from_secs(5)).await;
+            advance(Duration::from_secs(15)).await;
             assert_eq!(poll_loop_fixture(&timers, &voice), 0);
             assert!(inbox.pending());
             assert_eq!(voice.end("stale", Instant::now()).await.code(), "NOT_FOUND");

@@ -34,8 +34,8 @@ async fn t3_wake_loop_listen_releases_wyoming_run_before_later_capture() {
 async fn retired_wyoming_run() {
     let stops = cron::with_loop_fixture(async |_, timers, voice, session, inbox| {
         let token = session.token().clone();
-        let first = arm(&timers, &token, 5).await;
-        let second = arm(&timers, &token, 8).await;
+        let first = arm(&timers, &token, 15).await;
+        let second = arm(&timers, &token, 18).await;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let adapter = connector(listener.local_addr().unwrap(), ClientOptions::default());
         let (mut link, mut peer) = Peer::connect(adapter, &listener).await;
@@ -106,7 +106,7 @@ async fn exercise(
     alarm: &Alarm,
 ) {
     peer.reply(input, observed).await;
-    advance(Duration::from_secs(5)).await;
+    advance(Duration::from_secs(15)).await;
     cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
     peer.capture(input, observed, seen, 1).await;
     mute_after_retirement(peer, observed, seen, alarm).await;

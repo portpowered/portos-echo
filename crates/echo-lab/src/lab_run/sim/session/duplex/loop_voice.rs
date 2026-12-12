@@ -1,8 +1,8 @@
 //! Spoken stop after two settled replies in a quiet timer-started call.
 use super::super::timer;
 use super::{
-    Artifacts, CLOCK_STEP_MS, Control, LABEL, OPENING, Options, Outcome, PROMPT, Trace, Value, World, arm_loop,
-    configure, json, play_realtime_reply, settle, stop_from_voice, voice_completed, wake,
+    Artifacts, CLOCK_STEP_MS, Control, LABEL, OPENING, Options, Outcome, PERIOD_MS, PROMPT, Trace, Value, World,
+    arm_loop, configure, json, play_realtime_reply, settle, stop_from_voice, voice_completed, wake,
 };
 
 pub const VOICE_STOP_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_VOICE_STOP;
@@ -18,7 +18,7 @@ pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Res
         .await
         .map_err(|_| "voice stop: timer arm timed out")??;
     let script = json!({"realtime_loop":true,"loop_marker":PROMPT,"turns":[[
-        {"call":"start_loop","arguments":{"label":LABEL,"every_seconds":5,"prompt":PROMPT,"max_fires":8}},
+        {"call":"start_loop","arguments":{"label":LABEL,"every_seconds":PERIOD_MS / 1_000,"prompt":PROMPT,"max_fires":8}},
         {"say":OPENING}
     ]]});
     let (mut world, _, _) = armed
@@ -67,7 +67,7 @@ async fn sequence(world: &mut World) -> Result<(), String> {
     world
         .wait("loop handback", |world| world.count("delegation.resolved") == 1, 20)
         .await?;
-    play_realtime_reply(world, 0, OPENING, false).await?;
+    play_realtime_reply(world, 0, OPENING, true).await?;
     if world.satellite.capture_requests() != 0 {
         return Err("voice stop: capture opened before the first tick reply".into());
     }
@@ -86,7 +86,7 @@ async fn sequence(world: &mut World) -> Result<(), String> {
         {
             return Err(format!("voice stop: wrong text for tick {tick}"));
         }
-        play_realtime_reply(world, tick, &format!("Loop check {tick} completed."), false).await?;
+        play_realtime_reply(world, tick, &format!("Loop check {tick} completed."), true).await?;
         world
             .wait(
                 "matched loop capture",

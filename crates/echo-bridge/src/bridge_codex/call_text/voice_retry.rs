@@ -135,31 +135,45 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.call.restart_voice()
     }
 
-    /// The next of the realtime events' and the voice retry's deadlines.
+    /// The next of the realtime events', the voice retry's and a delivered
+    /// wake's (`live_wake`) deadlines.
     pub(in crate::bridge_codex) fn wake_due(&self) -> Option<Instant> {
-        match (self.realtime.due(), self.call.agent_first.voice_due()) {
-            (Some(events), Some(voice)) => Some(events.min(voice)),
-            (events, voice) => events.or(voice),
-        }
+        [
+            self.realtime.due(),
+            self.call.agent_first.voice_due(),
+            self.call.agent_first.live_wake.due(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Audio or a voice event shows the voice took its turn.
     pub(in crate::bridge_codex) fn heard(&mut self, event: &Result<MediaEvent, Error>) {
         let Ok(event) = event else { return };
-        let voiced = event.audio.is_some()
-            || match event.control_event() {
-                Some(Event::Transcript { role, .. }) => role == "assistant",
-                Some(
-                    Event::ReplyDone { .. } | Event::Tool { .. } | Event::TurnStarted { .. } | Event::ReplyHandoff(_),
-                ) => true,
-                _ => false,
-            };
+        if event.audio.is_some() {
+            return self.frame_heard();
+        }
+        let voiced = match event.control_event() {
+            Some(Event::Transcript { role, .. }) => role == "assistant",
+            Some(Event::ReplyDone { .. } | Event::Tool { .. } | Event::TurnStarted { .. } | Event::ReplyHandoff(_)) => {
+                true
+            }
+            _ => false,
+        };
         if voiced {
             self.voiced();
         }
     }
 
-    pub(in crate::bridge_codex) fn voiced(&mut self) {
+    /// One reply frame arrived.
+    pub(in crate::bridge_codex) fn frame_heard(&mut self) {
+        self.call.agent_first.live_wake.audio(Instant::now());
+        self.voiced();
+    }
+
+    fn voiced(&mut self) {
+        self.call.agent_first.live_wake.voiced();
         let first = &mut self.call.agent_first;
         if first.stage == Stage::Live {
             (first.heard, first.due) = (true, None);

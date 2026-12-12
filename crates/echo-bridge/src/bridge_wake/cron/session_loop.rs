@@ -63,6 +63,13 @@ impl StopReason {
     }
 }
 
+/// What a tick asks of the voice, in its header.
+pub(crate) const TICK_ASK: &str =
+    "say one short new line now, unlike earlier ticks · if the user says they are up or asks to stop, call stop_loop";
+
+/// Every tick is spoken: a shorter period talks over its own replies.
+pub(super) const MIN_PERIOD_SECONDS: u64 = 15;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StartArgs {
@@ -88,8 +95,8 @@ impl StartArgs {
         {
             return Err(bad_arguments());
         }
-        if args.every_seconds < 5 {
-            return Err(refusal("period_too_short", "Choose a period of at least five seconds."));
+        if args.every_seconds < MIN_PERIOD_SECONDS {
+            return Err(refusal("period_too_short", "Choose a period of at least 15 seconds."));
         }
         Ok(args)
     }
@@ -268,7 +275,7 @@ impl Timers {
         Some(Wake {
             origin: WakeOrigin::Loop,
             text: format!(
-                "[Loop {} · tick {tick} · stop with stop_loop]\n{} (tick {tick})",
+                "[Loop {} · tick {tick} · {TICK_ASK}]\n{} (tick {tick})",
                 due.id.0, due.prompt
             ),
             params: due.params.take(),

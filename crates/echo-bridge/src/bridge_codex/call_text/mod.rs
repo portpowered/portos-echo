@@ -1,8 +1,10 @@
 //! Bounded appendText operations on the existing call and event owner.
 mod agent_first;
+mod live_wake;
 mod owned;
 mod wake;
 pub(super) use agent_first::{AgentFirst, renewal, setup_observer};
+use live_wake::LiveWake;
 pub(super) use owned::Owned;
 
 use super::{Call, Error, Phase, RpcIo, rpc_error};
@@ -197,17 +199,24 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// Queue one user text without awaiting it: `next` reads its reply with
     /// the call's events, so a cancelled poll keeps both.
     fn queue_text(&mut self, text: &str, deadline: Instant) -> Result<&mut QueuedText, Error> {
+        let params = json!({"threadId":self.thread, "role":"user", "text":text});
+        self.queue_request("thread/realtime/appendText", &params, deadline)
+    }
+
+    /// Queue one append request the same way.
+    fn queue_request(
+        &mut self,
+        method: &str,
+        params: &serde_json::Value,
+        deadline: Instant,
+    ) -> Result<&mut QueuedText, Error> {
         if self.phase != Phase::Active || self.queued_text.is_some() {
             return Err(Error::Unavailable);
         }
         if Instant::now() >= deadline {
             return Err(Error::Deadline);
         }
-        let params = json!({"threadId":self.thread, "role":"user", "text":text});
-        let id = self
-            .io
-            .begin_request("thread/realtime/appendText", &params)
-            .map_err(rpc_error)?;
+        let id = self.io.begin_request(method, params).map_err(rpc_error)?;
         Ok(self.queued_text.insert(QueuedText {
             id,
             deadline,

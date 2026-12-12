@@ -39,7 +39,7 @@ async fn start_loop(fixture: &Fixture, run: &SessionPort, until: Value) -> Value
         .tool(
             "start_loop",
             json!({
-                "label":"Wait","prompt":"Keep waiting.","every_seconds":5,"until":until
+                "label":"Wait","prompt":"Keep waiting.","every_seconds":15,"until":until
             }),
             Some(run),
         )
@@ -166,13 +166,16 @@ async fn presence_stops_loop_with_final_facts() {
     inbox.bind_run(Some(run.token().clone()));
     assert_eq!(
         start_loop(&fixture, &run, condition("left")).await,
-        json!({"id":"w_1","label":"Wait","every":"5 s"})
+        json!({"id":"w_1","label":"Wait","every":"15 s"})
     );
     absent(&fixture, &camera, &bus).await;
     let wake = inbox.take().unwrap().wake;
     assert_eq!(
         wake.text,
-        "[Loop w_1 · tick 3 · stop with stop_loop]\nKeep waiting. (tick 3)"
+        format!(
+            "[Loop w_1 · tick 1 · {}]\nKeep waiting. (tick 1)",
+            crate::bridge_wake::cron::TICK_ASK
+        )
     );
     assert_eq!(
         wake.params.unwrap()["fired"],

@@ -371,8 +371,15 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     fn wake_pending(&self) -> bool {
         self.wakes.pending()
     }
+    /// A queued wake, once a Live voice's output is quiet (`live_wake`).
     fn wake_ready(&self) -> impl Future<Output = ()> + use<'p, 'a, R, W, P, H> {
-        self.wakes.ready()
+        let (ready, quiet) = (self.wakes.ready(), self.port.wake_quiet());
+        async move {
+            ready.await;
+            if let Some(quiet) = quiet {
+                tokio::time::sleep_until(quiet).await;
+            }
+        }
     }
     async fn deliver_wake(
         &mut self,
