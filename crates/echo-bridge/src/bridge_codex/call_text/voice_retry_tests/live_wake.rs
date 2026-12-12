@@ -74,6 +74,23 @@ async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
     assert!(!written.contains("Wake marker"));
 }
 
+/// dev.57: only a turn the voice starts while a speaking wake's reply is
+/// due (a loop tick it delegated) owes its answer back; a delegation no
+/// wake waited on, such as a screen action, does not.
+#[tokio::test(start_paused = true)]
+async fn only_a_delegated_speaking_wake_owes_its_answer() {
+    let (mut io, _server) = fixture();
+    let mut call = MediaCall::new(&mut io, voice(None).0);
+    call.call.agent_first.live_wake.delegated("screen");
+    call.call.wake_spoken("Loop tick");
+    call.call.agent_first.live_wake.delegated("tick");
+    let wake = &mut call.call.agent_first.live_wake;
+    assert_eq!(
+        [wake.owed("screen"), wake.owed("tick"), wake.owed("tick")],
+        [false, true, false]
+    );
+}
+
 async fn next_frame<R, W, P>(call: &mut MediaCall<'_, R, W, P>) -> Result<Instant, crate::Error>
 where
     R: tokio::io::AsyncRead + Unpin,

@@ -18,8 +18,11 @@
 //! A delegated answer is owed the same way. Codex hands it back to a Live
 //! voice as context with no speech request, and the voice may never speak it
 //! (dev.57: a loop tick's "tell me the time" resolved in 1.8 s, then nothing
-//! played and every later tick stayed queued). So the answer's reply is due
-//! [`WAKE_REPLY_WAIT`] after the turn completes, then asked for once.
+//! played and every later tick stayed queued). So when the voice answers a
+//! speaking wake by delegating, the turn's answer reply is due
+//! [`WAKE_REPLY_WAIT`] after the turn completes, then asked for once. A
+//! delegation no wake waited on, such as a screen action, hands nothing back:
+//! the voice already handled it.
 use super::{super::MediaCall, Call, Error};
 use echo_bridge_world::bridge_pacing::QUIET;
 use echo_config::LiveProtocol;
@@ -47,6 +50,8 @@ pub(in crate::bridge_codex) struct LiveWake {
     /// A delivered speaking wake's or handed-back answer's speech, when its
     /// reply is due, and which of the two it is (`call.wake_retry`).
     awaiting: Option<(String, Instant, &'static str)>,
+    /// The turn the voice started while a speaking wake's reply was due.
+    owed: Option<String>,
     /// Received frames by peak level ([`PEAK_BOUNDS`]), numbers only.
     peaks: [u32; PEAK_BOUNDS.len()],
 }
@@ -68,6 +73,19 @@ impl LiveWake {
     /// Audio or a voice event: the voice answered.
     pub(in crate::bridge_codex) fn voiced(&mut self) {
         self.awaiting = None;
+    }
+
+    /// The voice started an agent turn: it answered the wake it was due
+    /// to answer, if any, and that turn's answer is then owed back.
+    pub(in crate::bridge_codex) fn delegated(&mut self, turn: &str) {
+        if self.awaiting.take().is_some_and(|(_, _, kind)| kind == "wake") {
+            self.owed = Some(turn.to_owned());
+        }
+    }
+
+    /// Whether `turn`, now complete, answered a speaking wake; once.
+    pub(in crate::bridge_codex) fn owed(&mut self, turn: &str) -> bool {
+        self.owed.take_if(|owed| owed == turn).is_some()
     }
 
     pub(in crate::bridge_codex) fn due(&self) -> Option<Instant> {

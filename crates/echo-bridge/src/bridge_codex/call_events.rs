@@ -194,7 +194,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             self.agent_turn_started(&turn);
             // A wake's voice that delegates has answered it; the answer is
             // owed when the turn completes (`handback_owed`).
-            self.agent_first.live_wake.voiced();
+            self.agent_first.live_wake.delegated(&turn);
             Event::TurnStarted { thread, turn }
         } else {
             if let Some(images) = &mut self.images
@@ -203,8 +203,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 images.turn = None;
             }
             self.agent_turn_completed(&turn, params["turn"]["status"].as_str().unwrap_or(""))?;
+            let owed = self.agent_first.live_wake.owed(&turn);
             let answer = self.answered.take_if(|(answered, _)| *answered == turn);
-            if let Some((_, text)) = &answer {
+            if let Some((_, text)) = answer.as_ref().filter(|_| owed) {
                 self.handback_owed(text);
             }
             Event::TurnCompleted {
