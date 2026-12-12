@@ -1,4 +1,5 @@
 //! Joint signaling/media owner; readiness requires ICE, DTLS and the data channel.
+pub(super) mod voice_port;
 use super::{
     Call, Event, Options,
     call_audio::{media_error, received, remote_audio},

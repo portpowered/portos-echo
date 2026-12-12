@@ -1,9 +1,6 @@
 //! T1: single-reader tool scheduling with memory JSONL, controlled PCM and time.
 use super::*;
-use crate::{
-    bridge_codex::{ToolBudget, ToolSession},
-    bridge_voice::VoicePort,
-};
+use crate::bridge_codex::{ToolBudget, ToolSession, VoicePort};
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use echo_delegation::codex_dispatch::Catalog;
 use serde_json::Value;

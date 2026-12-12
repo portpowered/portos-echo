@@ -17,8 +17,6 @@ layers = [
     ["bridge_runtime"],
 ]
 upward = [
-    "bridge_codex -> bridge_runtime::bridge_muse_work",
-    "bridge_codex -> bridge_voice::VoicePort",
     "bridge_voice -> bridge_runtime::Control",
     "bridge_voice -> bridge_runtime::bridge_screen::Screen",
     "bridge_voice -> bridge_runtime::bridge_screen::approval::Approvals",

@@ -262,7 +262,7 @@ async fn read_text<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     }
 }
 
-pub(crate) trait RetainedCall: crate::bridge_voice::VoicePort {
+pub(crate) trait RetainedCall: super::VoicePort {
     fn refresh_wake_time(
         &mut self,
         deadline: Instant,
@@ -294,7 +294,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Reta
     }
 }
 
-impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> crate::bridge_voice::VoicePort
+impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::VoicePort
     for super::MediaCall<'a, R, W, P>
 {
     fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {

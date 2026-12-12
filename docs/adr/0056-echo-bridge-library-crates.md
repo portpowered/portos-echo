@@ -129,7 +129,8 @@ How each upward reference is broken:
 | face catalog → runtime, voice: `Screen`, `Tools` (`Faces::offered`, the catalog's `impl Tools`) | Split: the catalog moves; `Screen::faces` builds it, and the voice tools' face methods stay with `Tools` |
 | captions → runtime: `impl Screen { fn captions }` | Split: `captions::for_screen` builds the caption task from the server's sink; `Screen::captions` stays with the screen |
 | muse → runtime: `bridge_muse_work::UNAVAILABLE` | Move to Muse |
-| codex → voice: `VoicePort` | Move: the port goes to Codex, which calls it; voice implements it |
+| codex → voice: `VoicePort` | Move: the port goes to Codex, beside the media call (`bridge_codex::VoicePort`). The media call and the tool session implement it and the voice run drives it, so voice now references Codex downward; `bridge_voice` re-exports it |
+| codex → runtime: `bridge_muse_work` | Move: running one admitted Muse task goes, with its tests, to the Muse tool, its only caller (`bridge_codex::call_tools::muse::muse_work`) |
 | codex, input, operator, notes → voice: `normalize_skill_arguments`, `RunnerSkills`, `default_session_catalog`, `prompts` | Move to layer 2 (host) |
 | connections → codex: `CURATED_APPS`, `config_edits` | Move: the connections' Codex config edits move to `bridge_connections::config_edits`, which the call host reads |
 | settings, operator → codex: `HostOptions`; operator → settings: `prepare_codex_env` | Move: the Codex host configuration joins `bridge_operator::codex_host` in layer 2 |
