@@ -14,8 +14,10 @@ tests = 20000
 # voice owner moved out (2026-12-12).
 
 # Seconds of unit tests per crate in test-unit-rust, summed over its tests from nextest's JUnit report;
-# `cargo xtask test-budget` checks them after the run. Each cap is about twice the slowest of four main
-# runs (2026-12-11: 48840059076, 48845897549, 48859469151, 48866829834), so runner noise cannot trip it.
+# `cargo xtask test-budget` checks them after the run. A crate over its cap is re-run once and fails only if
+# it is over again: one shared runner stall is counted once per test it hits. Each cap is about twice the
+# slowest of four main runs (2026-12-11: 48840059076, 48845897549, 48859469151, 48866829834), so runner
+# noise cannot trip it.
 # A crate not listed gets `default`, twice the largest unlisted crate (echo-screen-server, 13 s).
 [test_seconds]
 default = 30

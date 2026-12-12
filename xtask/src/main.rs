@@ -35,13 +35,17 @@ fn dispatch(subcommand: Option<&str>) -> Result<Subcommand, &'static str> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let subcommand = args.first().map(String::as_str);
-    let expected = match subcommand {
-        Some("coverage-check") => 3,
-        Some("test-budget") => 2,
-        _ => 1,
+    let arity_ok = match subcommand {
+        Some("coverage-check") => args.len() == 3,
+        // The junit path, nextest's exit status, then the nextest command to re-run a crate over its cap.
+        Some("test-budget") => args.len() >= 4,
+        _ => args.len() == 1,
     };
-    if args.len() != expected {
-        eprintln!("Usage: cargo xtask <subcommand>; coverage-check <lcov-path> <base-ref>; test-budget <junit-path>");
+    if !arity_ok {
+        eprintln!(
+            "Usage: cargo xtask <subcommand>; coverage-check <lcov-path> <base-ref>; \
+             test-budget <junit-path> <nextest-status> <nextest command...>"
+        );
         return ExitCode::from(2);
     }
     let result = match dispatch(subcommand) {
@@ -69,7 +73,7 @@ fn main() -> ExitCode {
             eprintln!("{error}");
             "coverage-check failed"
         }),
-        Ok(Subcommand::Budget) => test_budget::run(&args[1]).map_err(|error| {
+        Ok(Subcommand::Budget) => test_budget::run(&args[1], &args[2], &args[3..]).map_err(|error| {
             eprintln!("{error}");
             "test-budget failed"
         }),
