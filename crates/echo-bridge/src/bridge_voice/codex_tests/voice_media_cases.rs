@@ -73,6 +73,7 @@ async fn media_call_runs_device_capture_reply_drain_and_played_on_one_io_owner()
                 reply_lead_ms: 200,
                 response_deadline: deadline(),
                 played_timeout: std::time::Duration::from_secs(1),
+                standalone_world: crate::bridge_world::Controller::for_voice_fixture,
                 muted: false,
             },
             std::future::pending(),

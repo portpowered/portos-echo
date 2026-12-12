@@ -166,14 +166,14 @@ async fn exercise() {
         events: receiver,
         retired: retired.clone(),
     };
-    let settled = std::cell::RefCell::new(Vec::new());
-    let played = std::cell::Cell::new(0);
+    let (settled, played) = (std::cell::RefCell::new(Vec::new()), std::cell::Cell::new(0));
     let options = Options {
         listen_timeout: Some(Duration::from_secs(1)),
         session_max: Duration::from_secs(600),
         reply_lead_ms: 200,
         response_deadline: tokio::time::Instant::now() + Duration::from_secs(10),
         played_timeout: Duration::from_secs(2),
+        standalone_world: echo_bridge_world::bridge_world::Controller::new,
         muted: false,
     };
     let work = async {

@@ -85,6 +85,7 @@ fn runtime_options<'a>(
                 idle: std::time::Duration::from_secs(1),
                 response_timeout: OBSERVATION_TIMEOUT,
                 played_timeout: OBSERVATION_TIMEOUT,
+                standalone_world: crate::bridge_world::Controller::for_voice_fixture,
                 reply_lead_ms: 200,
                 muted: false,
             },

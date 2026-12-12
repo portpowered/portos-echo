@@ -1,6 +1,6 @@
 //! One connected call spans wakes and awaits signaling and media cleanup on return.
 pub(super) use super::session_controller::validate;
-use super::{Notice, Options, SessionNotice, VoicePort, run_opened};
+use super::{Notice, SessionNotice, VoicePort, run_opened};
 use crate::bridge_world::{SessionPort, close_call, open_call};
 use crate::{
     Error,
@@ -28,6 +28,8 @@ pub struct SessionOptions {
     pub idle: Duration,
     pub response_timeout: Duration,
     pub played_timeout: Duration,
+    /// The World a reply paces on outside a voice scope.
+    pub standalone_world: fn() -> std::sync::Arc<crate::bridge_world::Controller>,
     pub reply_lead_ms: u16,
     pub muted: bool,
 }
@@ -333,14 +335,7 @@ async fn drive<L: EchoLink>(
             microphone,
             call,
             (
-                Options {
-                    listen_timeout: options.listen_timeout,
-                    session_max: options.session_max,
-                    response_deadline: deadline,
-                    played_timeout: options.played_timeout,
-                    reply_lead_ms: options.reply_lead_ms,
-                    muted: options.muted,
-                },
+                super::session_controller::run_options(options, deadline),
                 opened,
                 run.take(),
             ),

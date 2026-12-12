@@ -108,6 +108,7 @@ async fn call(satellite: &fixture::Satellite) -> (Result<Stats, Error>, Vec<Stat
         reply_lead_ms: 200,
         response_deadline: tokio::time::Instant::now() + Duration::from_secs(20),
         played_timeout: Duration::from_secs(2),
+        standalone_world: echo_bridge_world::bridge_world::Controller::new,
         muted: false,
     };
     let work = async {

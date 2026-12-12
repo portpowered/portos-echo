@@ -173,6 +173,7 @@ pub(super) async fn call(script: impl AsyncFnOnce(&mpsc::Sender<MediaEvent>, &Ro
         reply_lead_ms: 200,
         response_deadline: Instant::now() + Duration::from_secs(10),
         played_timeout: Duration::from_secs(2),
+        standalone_world: echo_bridge_world::bridge_world::Controller::new,
         muted: false,
     };
     let work = async {

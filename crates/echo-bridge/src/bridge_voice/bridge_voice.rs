@@ -90,6 +90,9 @@ pub struct Options {
     pub reply_lead_ms: u16,
     pub response_deadline: Instant,
     pub played_timeout: Duration,
+    /// The World a reply paces on outside a voice scope: `Controller::new` in the bridge; component fixtures pass
+    /// the voice fixture's floor (`Controller::for_voice_fixture`).
+    pub standalone_world: fn() -> std::sync::Arc<crate::bridge_world::Controller>,
     pub muted: bool,
 }
 

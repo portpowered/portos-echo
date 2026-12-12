@@ -52,8 +52,8 @@ pub(super) fn current_controller() -> Option<Arc<Controller>> {
 pub struct PacerPort(Arc<Controller>);
 
 impl PacerPort {
-    /// Open on the scope's World, or on `standalone` outside one. The caller picks `standalone`, so its own
-    /// `#[cfg(test)]` decides whether component fixtures get the voice fixture's floor: a feature here would also
+    /// Open on the scope's World, or on `standalone` outside one. The caller picks `standalone`, so its unit
+    /// tests decide whether component fixtures get the voice fixture's floor: a feature here would also
     /// reach the caller's integration tests, which run the real World.
     #[must_use]
     pub fn open(lead_ms: u16, adaptive: bool, standalone: fn() -> Arc<Controller>) -> Self {

@@ -54,6 +54,7 @@ async fn voice_listen_barge_after_settled_reply_retains_run_and_fresh_idle_deadl
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         std::future::pending(),
@@ -235,8 +236,7 @@ async fn voice_listen_dispatch_in_flight_ignores_speech_and_holds_the_run_for_it
         unreachable!()
     };
     let (tx, rx) = mpsc::channel(64);
-    let mut port = Port(rx, std::rc::Rc::default());
-    let receipts = Cell::new(0);
+    let (mut port, receipts) = (Port(rx, std::rc::Rc::default()), Cell::new(0));
     let mut work = Box::pin(super::super::super::run(
         &client,
         &mut events,
@@ -248,6 +248,7 @@ async fn voice_listen_dispatch_in_flight_ignores_speech_and_holds_the_run_for_it
             reply_lead_ms: 200,
             response_deadline: Instant::now() + Duration::from_secs(10),
             played_timeout: Duration::from_secs(1),
+            standalone_world: crate::bridge_world::Controller::for_voice_fixture,
             muted: false,
         },
         std::future::pending(),
