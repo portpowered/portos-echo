@@ -29,8 +29,10 @@ COMMIT = 'a' * 40
 CARGO_ARGS = ['nextest', 'run', '--workspace', '--tests', '--benches', '--examples', '--locked',
               '--config-file', '.github/nextest.toml', '--profile', 'ci', '--partition', 'count:2/4',
               '--no-tests=pass']
-# test-unit-rust then checks each crate's unit-test seconds against crate-budgets.toml (ADR 0055).
-BUDGET_ARGS = ['xtask', 'test-budget', 'target/nextest/ci/junit.xml']
+# test-unit-rust then checks each crate's unit-test seconds against crate-budgets.toml (ADR 0055). It gets
+# nextest's status and the unsharded command, to re-run a crate over its cap once.
+BUDGET_ARGS = ['xtask', 'test-budget', 'target/nextest/ci/junit.xml', '0',
+               'cargo'] + CARGO_ARGS[:CARGO_ARGS.index('--partition')]
 
 
 def http_error(status, retry_after=None):

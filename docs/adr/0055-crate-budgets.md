@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2026, december, 12
 status: accepted
 ---
 
@@ -48,11 +48,26 @@ flake. Line counts are deterministic and track compile time closely enough.
 - **A unit-test time cap.** `make test-unit-rust` asks nextest for a JUnit report and then runs
   `cargo xtask test-budget`, which sums each crate's test seconds and prints the table, largest first, into the job
   summary every run.
-  - The run fails when a crate is over its cap in the `[test_seconds]` table. A crate not listed gets `default`.
+  - A crate over its cap in the `[test_seconds]` table has its tests run once more, with the same nextest command
+    unsharded and filtered to that crate (`-E 'package(=<crate>)'`, so the build and features are the first
+    run's). The run fails only when the crate is over its cap again. A crate not listed gets `default`.
+    - Both measurements are printed. When the re-run is within the cap, the gate says the first one was a
+      one-off stall and passes. The re-run's report is kept beside the first as `junit-rerun.xml`.
+    - Why a re-run: a seconds sum counts one short stall once per test it hits. Twice, one stall of a few
+      seconds on a runner slowed about ten fs-heavy tests of one crate at once while the rest of the run was
+      normal: `echo-bridge-state` took 39.5 s against 30 s (run 48988163488; main 5 to 9 s), and
+      `echo-bridge-wake` 35.8 s against 30 s (run 49028479910, attempt 1; its last 12 runs 3.0 to 7.0 s). A
+      run-wide slowdown factor would not see that. A crate that has really grown is over on both runs, and the
+      re-run costs compute only when a crate is over.
+    - Counting overlapping test time once, from the report's per-test timestamps, was not chosen: it measures
+      something else, close to the crate's wall time under eight threads, which moves with how nextest
+      interleaves crates. Every cap would have to be re-measured against it.
   - A timing gate that trips at random is a flake, so each cap is about twice the slowest of four main runs. The
     same crate varied up to 1.6 times between runs: `echo-bridge` took 229 to 361 s.
   - `default` is 30 s, twice the largest crate it covers (`echo-screen-server`, 13 s).
   - A stale entry, one that names no crate in the report, fails the run.
+  - When nextest itself failed, its report may be partial: the gate re-runs nothing and checks no stale entry,
+    and the run fails on the nextest failure.
   - The 30 s terminate for one test in `.github/nextest.toml` stays.
 - **No compile-time gate.** The line cap is the enforcement.
 

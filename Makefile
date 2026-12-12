@@ -72,8 +72,11 @@ SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))
 .PHONY: test-unit-rust build-unit-rust test-unit-python test-unit-screen test-alloc
 test-unit: test-unit-rust test-unit-python test-unit-screen
 
+# The unit selection. `cargo xtask test-budget` re-runs a crate over its test-seconds cap once with this
+# same command, unsharded and filtered to that crate, and fails only if it is over again (ADR 0055).
+UNIT_NEXTEST = cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci
 test-unit-rust:
-	status=0; cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD) || status=$$?; cargo xtask test-budget "$${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml" || [ $$status -ne 0 ] || status=1; exit $$status
+	status=0; $(UNIT_NEXTEST) $(NEXTEST_SHARD) || status=$$?; cargo xtask test-budget "$${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml" $$status $(UNIT_NEXTEST) || [ $$status -ne 0 ] || status=1; exit $$status
 	if [ -z "$(NEXTEST_PARTITION)" ] || [ "$(NEXTEST_PARTITION)" = count:1/4 ]; then $(MAKE) test-alloc; fi
 
 # The unit and sim tests' binaries, compiled and not run. Main's warm host build runs this before it
