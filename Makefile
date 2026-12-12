@@ -223,14 +223,14 @@ COVERAGE_DEPENDENCY_SOURCES := \.cargo.(registry|git).|\.rustup.toolchains.|.rus
 COVERAGE_HOST_T3 := -p echo-wyoming --test wyoming_t3
 
 coverage: hassmic-host
-	cargo build --locked -p echo-bridge --bins
+	cargo build --locked -p echo-bridge -p echo-bridge-world --bins
 	if [ "$$(uname -s)" = Linux ]; then python scripts/test_coverage_profiles.py --instrumented; fi
 	cargo +nightly-2026-11-05 llvm-cov clean --workspace
 	mkdir -p target/llvm-cov
 	cargo +nightly-2026-11-05 llvm-cov --workspace --all-targets --locked --branch --no-report
 	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test bridge_t3 --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov $(COVERAGE_HOST_T3) --locked --branch --no-report -- --ignored --nocapture
-	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
+	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge-world --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --test sim_host --locked --branch --no-report -- --ignored --nocapture --test-threads=2
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --bin echo-lab --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab-sim-kit --lib --locked --branch --no-report -- --ignored --nocapture

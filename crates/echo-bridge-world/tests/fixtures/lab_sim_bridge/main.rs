@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use echo_bridge::world_witness::HelperWorld;
+use echo_bridge_world::bridge_world::witness::HelperWorld;
 use echo_contracts::wyoming::{AudioFormat, WyomingEvent};
 use echo_wyoming::{EventStream, PlayOutcome, Run, WyomingClient};
 use tokio::sync::{mpsc, oneshot};
