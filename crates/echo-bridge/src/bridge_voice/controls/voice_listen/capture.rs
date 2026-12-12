@@ -79,9 +79,11 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         observe,
     )
     .await?;
-    let Some(run) = next.filter(|_| owner.as_ref().is_none_or(|owner| loop_capture_allowed(source, owner))) else {
-        let revoked = owner.as_ref().is_some_and(|owner| !loop_capture_allowed(source, owner));
-        return skip(for_loop, if revoked { "inactive" } else { "device" }, observe);
+    let revoked = owner.as_ref().is_some_and(|owner| !loop_capture_allowed(source, owner));
+    let run = match next {
+        _ if revoked => return skip(for_loop, "inactive", observe),
+        Ok(run) => run,
+        Err(reason) => return skip(for_loop, reason, observe),
     };
     source.count_capture(microphone.replace(run));
     super::super::earcon::reset_capture();
@@ -100,6 +102,8 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
 /// paced silence: GPT-Live is clocked by its input audio, and after a 2 s
 /// hole it answered no later tick (dev.59). The simulated clock's steps are
 /// acknowledged only after the wait's own deadline, events and silence.
+/// Without a run, the reason a loop traces: `open` when the device's own run
+/// is still open (hassmic refuses then, so it is not asked), else `device`.
 async fn device_run<L: EchoLink>(
     client: &L,
     (events, microphone): (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
@@ -107,7 +111,7 @@ async fn device_run<L: EchoLink>(
     (deadline, mut owner): (Instant, Option<&mut LoopCapture>),
     cancelled: impl Future<Output = ()>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
-) -> Result<Option<<L::Events as LinkEvents>::Run>, Error> {
+) -> Result<Result<<L::Events as LinkEvents>::Run, &'static str>, Error> {
     let request: Arc<str> = echo_mcp_auth::new_request_id().map_err(|_| Error::Unavailable)?.into();
     let asked = client.request_remote_capture(Arc::downgrade(&request), deadline.into_std());
     tokio::pin!(asked, cancelled);
@@ -116,21 +120,20 @@ async fn device_run<L: EchoLink>(
         tokio::select! {
             biased;
             () = cancelled.as_mut() => return Err(Error::Control),
-            () = crate::bridge_endpoint::voice::ending() => return Ok(None),
-            () = tokio::time::sleep_until(deadline) => return Ok(None),
-            () = revoked(owner.as_deref_mut()) => return Ok(None),
-            result = asked.as_mut(), if !sent => {
-                if result.is_err() {
-                    return Ok(None);
-                }
-                sent = true;
-            }
+            () = crate::bridge_endpoint::voice::ending() => return Ok(Err("device")),
+            () = tokio::time::sleep_until(deadline) => return Ok(Err("device")),
+            () = revoked(owner.as_deref_mut()) => return Ok(Err("device")),
+            result = asked.as_mut(), if !sent => match result {
+                Ok(()) => sent = true,
+                Err(echo_link::Error::Busy) => return Ok(Err("open")),
+                Err(_) => return Ok(Err("device")),
+            },
             event = events.recv(), if sent => match event?.ok_or(Error::Wyoming)? {
-                LinkEvent::RemoteCapture { request_id, run } if request_id == request.as_ref() => return Ok(Some(run)),
+                LinkEvent::RemoteCapture { request_id, run } if request_id == request.as_ref() => return Ok(Ok(run)),
                 event => {
                     super::super::device(&event, true, source, observe)?;
                     if matches!(event, LinkEvent::Mute(true)) {
-                        return Ok(None);
+                        return Ok(Err("device"));
                     }
                 }
             },

@@ -96,6 +96,19 @@ async fn sequence(world: &mut World, deaf: bool) -> Result<(), String> {
                 && world.satellite.capture_requests() == asked
         })
         .await?;
+        // The listen window lapses well before the next tick: its device run
+        // ends there, so the device's microphone stops (on dev.63 it streamed
+        // to the session's end), not only when the next tick asks again.
+        world
+            .wait(
+                "lapsed loop window ends its device run",
+                |world| world.satellite.released() == opened,
+                CLOCK_STEP_MS,
+            )
+            .await?;
+        if world.count("wake.delivered") != tick + 1 {
+            return Err("text loop: the device run outlived its listen window".into());
+        }
     }
     settle(world).await
 }

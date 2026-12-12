@@ -25,6 +25,8 @@ pub(in crate::lab_run::sim::session) struct Satellite {
     capture_requests: Arc<AtomicUsize>,
     /// Count `hassmic-start-run` but open no run, as the Echo did on dev.58.
     deaf: Arc<AtomicBool>,
+    /// Requested runs the bridge ended with `hassmic-end`.
+    released: Arc<AtomicUsize>,
     inputs: mpsc::Sender<Input>,
     task: JoinHandle<Result<(), String>>,
 }
@@ -43,7 +45,8 @@ impl Satellite {
         let (inputs, receive) = mpsc::channel(1);
         let capture_requests = Arc::new(AtomicUsize::new(0));
         let deaf = Arc::new(AtomicBool::new(false));
-        let requests = (capture_requests.clone(), deaf.clone());
+        let released = Arc::new(AtomicUsize::new(0));
+        let requests = (capture_requests.clone(), deaf.clone(), released.clone());
         let task = tokio::spawn(async move {
             let (peer, _) = listener.accept().await.map_err(|_| "duplex: Wyoming accept failed")?;
             serve(peer, receive, observe, audio, requests).await
@@ -53,6 +56,7 @@ impl Satellite {
             observed,
             capture_requests,
             deaf,
+            released,
             inputs,
             task,
         })
@@ -77,6 +81,10 @@ impl Satellite {
 
     pub fn capture_requests(&self) -> usize {
         self.capture_requests.load(Ordering::Relaxed)
+    }
+
+    pub fn released(&self) -> usize {
+        self.released.load(Ordering::Relaxed)
     }
 
     async fn input(&self, wake: bool, pcm: Option<Vec<u8>>) -> Result<(), String> {
@@ -129,7 +137,7 @@ async fn serve(
     mut inputs: mpsc::Receiver<Input>,
     observed: watch::Sender<Timing>,
     audio: bool,
-    (requests, deaf): (Arc<AtomicUsize>, Arc<AtomicBool>),
+    (requests, deaf, released): (Arc<AtomicUsize>, Arc<AtomicBool>, Arc<AtomicUsize>),
 ) -> Result<(), String> {
     let (mut read, mut write) = peer.into_split();
     let mut timing = Timing::default();
@@ -137,6 +145,9 @@ async fn serve(
         timing.allow_idle_audio();
     }
     let mut playing = false;
+    // hassmic under -D: a run stays open until `hassmic-end`, and while one is
+    // open it refuses `hassmic-start-run` (echo-device `start_run`).
+    let mut run: Option<bool> = None;
     let started = Instant::now();
     loop {
         let next = frame(&mut read);
@@ -146,6 +157,9 @@ async fn serve(
                 result = &mut next => break result?,
                 input = inputs.recv() => {
                     let Some((utterance, sent)) = input else { return Ok(()); };
+                    if utterance.0 {
+                        run = Some(false);
+                    }
                     let result = capture(&mut write, &mut timing, started, utterance).await;
                     observed.send_replace(timing.clone());
                     let _ = sent.send(result.clone());
@@ -169,11 +183,15 @@ async fn serve(
                 playing = false;
             }
             "hassmic-end" => {
+                if run.take() == Some(true) {
+                    released.fetch_add(1, Ordering::Relaxed);
+                }
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
             }
             "hassmic-start-run" => {
-                if !deaf.load(Ordering::Relaxed) {
+                if !deaf.load(Ordering::Relaxed) && run.is_none() {
                     open_remote(&mut write, &mut timing, started, &event).await?;
+                    run = Some(true);
                 }
                 requests.fetch_add(1, Ordering::Relaxed);
             }

@@ -1,6 +1,8 @@
 use crate::wyoming_client::device::Connection;
 use crate::wyoming_events;
-use crate::{ClientOptions, CutStats, Error, PlayOutcome, wyoming_route::Router, wyoming_wire};
+use crate::{
+    ClientOptions, CutStats, Error, PlayOutcome, wyoming_queue::MicQueue, wyoming_route::Router, wyoming_wire,
+};
 use echo_contracts::wyoming::{AudioChunkData, AudioFormat, WyomingEvent};
 use echo_core_api::{DeviceControl, DeviceEvent, LinkState};
 use serde_json::Value;
@@ -44,6 +46,8 @@ struct Session<W> {
     router: Router,
     describe: Option<Reply<WyomingEvent>>,
     play: Option<Playback>,
+    /// A requested run whose handle dropped: ended once nothing plays.
+    released: Option<Weak<MicQueue>>,
     // The last complete registration frame can be replayed on a new socket.
     registration: Option<Value>,
     closing: bool,
@@ -82,6 +86,7 @@ async fn generation<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 ) -> (Error, bool) {
     let (reader, writer) = tokio::io::split(io);
     let (tx, mut incoming) = mpsc::channel(1);
+    let (release, mut released) = mpsc::unbounded_channel();
     let mut wire = wyoming_wire::Reader::new(opts.max_frame_bytes, opts.mic_capacity);
     let mut reader_task = ReaderTask(tokio::spawn(async move {
         let mut reader = BufReader::new(reader);
@@ -96,10 +101,11 @@ async fn generation<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let mut session = Session {
         writer,
         wire: wyoming_wire::Writer::new(),
-        router: Router::with_device(events, opts.mic_capacity, Connection::new(control)),
+        router: Router::with_device(events, opts.mic_capacity, Connection::new(control), release),
         opts,
         describe: None,
         play: None,
+        released: None,
         registration: enabled.clone(),
         closing: false,
     };
@@ -110,7 +116,7 @@ async fn generation<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         {
             return error;
         }
-        session.run(commands, &mut incoming).await
+        session.run(commands, &mut incoming, &mut released).await
     };
     let result = tokio::select! {
         biased;
@@ -145,6 +151,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
         incoming: &mut mpsc::Receiver<Result<wyoming_wire::Frame, Error>>,
+        released: &mut mpsc::UnboundedReceiver<Arc<MicQueue>>,
     ) -> Error {
         loop {
             let frames = self
@@ -157,12 +164,16 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                 () = cancelled(&mut self.play) => self.cancel_playback().await,
                 command = commands.recv() => self.command(command).await,
                 frame = incoming.recv() => self.received(frame.unwrap_or(Err(Error::Disconnected))),
+                Some(queue) = released.recv() => {
+                    self.release(&queue);
+                    Ok(())
+                }
                 frame = async { match frames { Some(queue) => queue.recv().await, None => std::future::pending().await } } => match frame {
                     Ok(frame) => self.audio(frame).await,
                     Err(error) => Err(error),
                 },
             };
-            if let Err(error) = result {
+            if let Err(error) = self.end_released(result).await {
                 return error;
             }
         }
@@ -292,15 +303,23 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         }
         let request_id = id.upgrade().filter(|_| Instant::now() < deadline);
         let view = self.router.device.view();
-        if let Some(request_id) = request_id.filter(|_| view.link == LinkState::Registered && !view.privacy.mic_muted) {
-            let data = serde_json::json!({"requestId": &*request_id});
-            drop(request_id);
-            self.send(WyomingEvent::Other("hassmic-start-run".into(), data), vec![])
-                .await?;
-            self.router.reserve_remote(id, deadline);
-            let _ = reply.send(Ok(()));
-        } else {
-            let _ = reply.send(Err(Error::Closed));
+        match request_id.filter(|_| view.link == LinkState::Registered && !view.privacy.mic_muted) {
+            // hassmic refuses a client run while its own is open, and under -D
+            // a run stays open until the bridge ends it: refuse without asking.
+            Some(_) if view.run_open => {
+                let _ = reply.send(Err(Error::Busy));
+            }
+            Some(request_id) => {
+                let data = serde_json::json!({"requestId": &*request_id});
+                drop(request_id);
+                self.send(WyomingEvent::Other("hassmic-start-run".into(), data), vec![])
+                    .await?;
+                self.router.reserve_remote(id, deadline);
+                let _ = reply.send(Ok(()));
+            }
+            None => {
+                let _ = reply.send(Err(Error::Closed));
+            }
         }
         Ok(())
     }
@@ -386,6 +405,36 @@ impl<W: AsyncWrite + Unpin> Session<W> {
             }
         }
         Ok(stats)
+    }
+
+    /// A requested run's handle was dropped: the bridge's listen window ended.
+    /// Under -D hassmic keeps that run, and its microphone, open until told.
+    /// It is ended once nothing plays: hassmic-end aborts a playing reply.
+    fn release(&mut self, queue: &Arc<MicQueue>) {
+        if self.is_current(queue) && self.router.device.view().run_open {
+            self.released = Some(Arc::downgrade(queue));
+        }
+    }
+
+    /// After each step: end a released run once nothing plays.
+    async fn end_released(&mut self, step: Result<(), Error>) -> Result<(), Error> {
+        step?;
+        if self.play.is_some() {
+            return Ok(());
+        }
+        let released = self.released.take().and_then(|queue| queue.upgrade());
+        if released.is_some_and(|queue| self.is_current(&queue)) && self.router.device.view().run_open {
+            self.end_device().await?;
+            self.router.end(Ok(()));
+        }
+        Ok(())
+    }
+
+    fn is_current(&self, queue: &Arc<MicQueue>) -> bool {
+        self.router
+            .current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, queue))
     }
 
     async fn end_device(&mut self) -> Result<(), Error> {

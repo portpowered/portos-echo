@@ -340,7 +340,10 @@ fn device<R>(
             observe(Notice::Device(LinkEvent::Mute(*muted)))?;
             return Ok(());
         }
-        LinkEvent::MicrophoneDropped(count) => LinkEvent::MicrophoneDropped(*count),
+        LinkEvent::MicrophoneDropped(count) => {
+            source.stats.uncaptured_chunks += if source.muted { 0 } else { *count };
+            LinkEvent::MicrophoneDropped(*count)
+        }
         LinkEvent::Other => LinkEvent::Other,
         LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => LinkEvent::StaleRemoteCapture,
         LinkEvent::Wake(_) if crate::bridge_endpoint::remote_start::remote() => return Ok(()),

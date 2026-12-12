@@ -694,6 +694,12 @@ armed in this session listens after its ticks without `remote_mic`; only a Port 
 `listen: true` start still needs the switch. That pipeline run names no `wake_word_name`, so the
 bridge reads the field as optional: while it required one, the run's first frame dropped the
 bridge's link to the device and the reply after it was never acknowledged (dev.59 to dev.62).
+Under `-D` a requested run, and its microphone, stays open until `hassmic-end`: the bridge
+ends it when the listen window that asked for it lapses, or as soon as a reply playing then
+settles, since `hassmic-end` aborts a playing duplex reply (dev.63 left it open and hassmic
+refused every later request). `mic.completed.uncaptured_chunks` counts unmuted device
+chunks no run took. A request while some other device run is open is not sent; the loop
+traces `mic.loop_skipped` with reason `open`, and `device` only for a device that did not answer.
 
 The coordinator's A2 boot answer (2026-12-02) picks fix (a): init execs `/system/bin/sh -c
 "exec /data/local/echo/bin/boot ..."` under `seclabel u:r:su:s0`, because /data is nosuid and

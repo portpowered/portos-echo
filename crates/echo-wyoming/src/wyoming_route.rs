@@ -6,7 +6,7 @@ use echo_contracts::wyoming::WyomingEvent;
 use echo_core_api::DeviceEvent;
 use echo_link::SpeakerState;
 use std::sync::{Arc, Weak};
-use tokio::time::Instant;
+use tokio::{sync::mpsc, time::Instant};
 
 pub(crate) struct Router {
     pub(crate) generation: Arc<()>,
@@ -16,16 +16,22 @@ pub(crate) struct Router {
     pub(crate) device: Connection,
     remote: Option<(Weak<str>, Instant)>,
     stale_capture: bool,
+    release: mpsc::UnboundedSender<Arc<MicQueue>>,
 }
 
 impl Router {
     #[cfg(test)]
     pub(crate) fn new(events: wyoming_events::Sender, capacity: usize) -> Self {
         let control = Arc::new(crate::wyoming_client::device::Standalone::default());
-        Self::with_device(events, capacity, Connection::new(control))
+        Self::with_device(events, capacity, Connection::new(control), mpsc::unbounded_channel().0)
     }
 
-    pub(crate) fn with_device(events: wyoming_events::Sender, capacity: usize, device: Connection) -> Self {
+    pub(crate) fn with_device(
+        events: wyoming_events::Sender,
+        capacity: usize,
+        device: Connection,
+        release: mpsc::UnboundedSender<Arc<MicQueue>>,
+    ) -> Self {
         Self {
             generation: Arc::new(()),
             current: None,
@@ -34,6 +40,7 @@ impl Router {
             device,
             remote: None,
             stale_capture: false,
+            release,
         }
     }
 
@@ -72,11 +79,14 @@ impl Router {
     }
 
     pub(crate) fn route_frame(&mut self, frame: Frame) -> Result<WyomingEvent, Error> {
+        // A frame for a run whose handle dropped reaches no one: report it.
+        let mut lost = false;
         let (event, payload) = match frame {
             Frame::Audio(data, payload) => {
                 if !self.stale_capture
                     && let Some(queue) = &self.current
                 {
+                    lost = queue.ended();
                     queue.push(MicFrame {
                         data: data.clone(),
                         payload,
@@ -111,7 +121,7 @@ impl Router {
             .try_send(ReceivedEvent {
                 generation: self.generation.clone(),
                 audio_count,
-                capture_active: self.device.view().capture_open && !self.stale_capture,
+                capture_active: self.device.view().capture_open && !self.stale_capture && !lost,
                 speaker,
                 event: event.clone(),
                 payload,
@@ -122,6 +132,7 @@ impl Router {
     }
 
     fn open(&mut self, pipeline: &echo_contracts::wyoming::RunPipelineData) -> Option<Run> {
+        let requested = pipeline.extra.contains_key("requestId");
         self.stale_capture = !self.accepts_pipeline(pipeline.extra.get("requestId"));
         if self.stale_capture {
             return None;
@@ -136,6 +147,7 @@ impl Router {
         Some(Run {
             pipeline: pipeline.clone(),
             queue,
+            release: requested.then(|| self.release.clone()),
         })
     }
 
