@@ -39,6 +39,18 @@ const ANSWERED: &str = "The agent has already done the user's typed request abov
 /// A retry's answer item: the same answer as plain sentences.
 const SPOKEN: &str = "The agent has already done the user's typed request above. Say its answer to the user \
      now in a few plain spoken sentences; do not delegate the request again. The agent's answer: ";
+/// The agent turn's own developer context (`turn/start.additionalContext`):
+/// its answer is spoken, not read. Measured on the Echo (dev.69, 2026-12-12):
+/// after a tool-heavy turn, a ~3.8k character answer of tables and links left
+/// the voice silent, twice, and its plain retry too, while plain prose after
+/// the same searches spoke. The voice gets only its prompt and these items,
+/// never the thread's history, so the answer itself must be speakable. The
+/// set stays on the thread: later answers on the call are spoken as well.
+const SPOKEN_FORMAT: &str = "Your final answer to this request will be spoken aloud by a voice, not read. \
+     Write it as plain spoken prose: a few short sentences, at most about 600 characters, with every fact \
+     the user needs. No tables, lists, headings, code, markdown or URLs. If you can show things on the \
+     screen, put the details there, such as a table, a list or links, and say in one sentence that they \
+     are on the screen.";
 const DONE: &str = "The agent has already done the user's typed request above. Tell the user in one short \
      sentence that it is done; do not delegate the request again.";
 const FAILED: &str = "The agent could not finish the user's typed request above. Tell the user so in one \
@@ -144,7 +156,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         if self.agent_first.stage != Stage::Held {
             return Ok(false);
         }
-        let params = json!({"threadId": self.thread, "input": [{"type": "text", "text": text}]});
+        let params = json!({
+            "threadId": self.thread,
+            "input": [{"type": "text", "text": text}],
+            "additionalContext": {"spoken_answer": {"value": SPOKEN_FORMAT, "kind": "application"}},
+        });
         let id = self.io.begin_request("turn/start", &params).map_err(rpc_error)?;
         self.agent_first.pending = Some(id);
         self.agent_first.stage = Stage::Running;
