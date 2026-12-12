@@ -8,6 +8,10 @@ use tokio::{
     time::Instant,
 };
 
+/// Silent frames the world clock owes the bridge: a WebRTC voice keeps
+/// sending RTP between replies (GPT-Live on the Echo), one frame per 20 ms.
+type Silence = std::sync::Arc<std::sync::atomic::AtomicU32>;
+
 pub(super) enum Control {
     Delegate(usize),
     /// Tone payload indices of the current reply; transport identities continue.
@@ -31,6 +35,7 @@ pub(super) struct Provider {
     pub observed: watch::Receiver<Value>,
     commands: mpsc::Sender<Control>,
     ticks: mpsc::Receiver<()>,
+    silence: (Silence, u64),
     task: Option<JoinHandle<Result<Value, String>>>,
 }
 
@@ -52,14 +57,25 @@ impl Provider {
         let (observe, observed) = watch::channel(
             json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"tails":[],"wakes_ignored":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
         );
-        let task = tokio::spawn(owned(process, receiver, ticks, observe));
+        let silence = Silence::default();
+        let task = tokio::spawn(owned(process, receiver, (ticks, silence.clone()), observe));
         Ok(Self {
             origin,
             observed,
             commands,
             ticks: clock,
+            silence: (silence, 0),
             task: Some(task),
         })
+    }
+
+    /// The bridge's clock moved on: the voice owes it that much silent RTP.
+    pub fn advance(&mut self, milliseconds: u64) {
+        let (silence, rest) = &mut self.silence;
+        *rest += milliseconds;
+        let frames = u32::try_from(*rest / 20).unwrap_or(u32::MAX);
+        *rest %= 20;
+        silence.fetch_add(frames, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub async fn control(&self, control: Control) -> Result<(), String> {
@@ -128,7 +144,7 @@ impl Drop for Provider {
 async fn owned(
     mut process: Process,
     mut commands: mpsc::Receiver<Control>,
-    ticks: mpsc::Sender<()>,
+    ticks: (mpsc::Sender<()>, Silence),
     observed: watch::Sender<Value>,
 ) -> Result<Value, String> {
     let mut peer = None;
@@ -146,7 +162,7 @@ async fn owned(
 async fn drive(
     process: &mut Process,
     commands: &mut mpsc::Receiver<Control>,
-    ticks: &mpsc::Sender<()>,
+    ticks: &(mpsc::Sender<()>, Silence),
     observed: &watch::Sender<Value>,
     peer: &mut Option<LivePeer>,
 ) -> Result<Value, String> {
@@ -198,16 +214,13 @@ async fn answer_offer(process: &mut Process, offer: &Value) -> Result<LivePeer, 
 async fn conversation(
     process: &mut Process,
     commands: &mut mpsc::Receiver<Control>,
-    ticks: &mpsc::Sender<()>,
+    (ticks, silence): &(mpsc::Sender<()>, Silence),
     observed: &watch::Sender<Value>,
     peer: &mut LivePeer,
 ) -> Result<(), String> {
     let mut quiesced = false;
     let mut sequence = Sequence::default();
     let mut question = None;
-    // A media tick owes one silent frame: a WebRTC voice keeps sending RTP
-    // between replies, as GPT-Live does on the Echo.
-    let silence = std::sync::atomic::AtomicU32::new(0);
     // Service the remote at the media frame cadence even without UDP traffic.
     let mut clock = tokio::time::interval(std::time::Duration::from_millis(20));
     loop {
@@ -219,7 +232,7 @@ async fn conversation(
             loop {
                 tokio::select! {
                     value = &mut line => break Some(value?),
-                    result = media_step(peer, &mut question, observed, (&mut sequence, &silence)), if !quiesced => {
+                    result = media_step(peer, &mut question, observed, (&mut sequence, silence)), if !quiesced => {
                         if peer.ready() {
                             observed.send_if_modified(|state| {
                                 let ready = state["media_ready"] == true;
@@ -232,10 +245,7 @@ async fn conversation(
                             break None;
                         }
                     },
-                    _ = clock.tick(), if !quiesced => {
-                        silence.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let _ = ticks.try_send(());
-                    },
+                    _ = clock.tick(), if !quiesced => {let _ = ticks.try_send(());},
                     control = commands.recv() => { action = control; break None; },
                 }
             }
@@ -303,8 +313,9 @@ async fn media_step(
     observed: &watch::Sender<Value>,
     (sequence, silence): (&mut Sequence, &std::sync::atomic::AtomicU32),
 ) -> Result<Option<&'static str>, String> {
-    if peer.ready() {
-        for _ in 0..silence.swap(0, std::sync::atomic::Ordering::Relaxed) {
+    let owed = silence.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if peer.ready() && sequence.voiced {
+        for _ in 0..owed {
             sequence.silent(peer).await?;
         }
     }
@@ -388,6 +399,8 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
 #[derive(Default)]
 struct Sequence {
     next: u16,
+    /// The voice has spoken on this peer: silent RTP fills the gaps after.
+    voiced: bool,
 }
 
 impl Sequence {
@@ -395,6 +408,7 @@ impl Sequence {
         if !peer.ready() {
             return Err("session: reply before media readiness".into());
         }
+        self.voiced = true;
         for index in indices {
             let mut frame =
                 crate::lab_run::sim::m2::codex::tone::packet(index).ok_or("session: invalid tone sequence")?;
