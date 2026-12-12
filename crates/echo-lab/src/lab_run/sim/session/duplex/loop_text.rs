@@ -1,5 +1,6 @@
 //! A GPT-Live loop armed by a Port OS text start: no microphone run is open,
-//! so each tick's reply must open one loop capture (dev.58 on the Echo).
+//! so each tick's reply must open one loop capture (dev.58 on the Echo). A
+//! deaf device answers no capture request (dev.59): each tick is still spoken.
 use super::{
     Artifacts, CLOCK_STEP_MS, LABEL, OPENING, Options, Outcome, PERIOD_MS, PROMPT, Trace, World, json, live_tick,
     settle, wake,
@@ -7,10 +8,11 @@ use super::{
 use std::path::Path;
 
 pub const TEXT_START_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_TEXT_LIVE;
+pub const TEXT_DEAF_ID: &str = echo_lab_core::scenario_ids::WAKE_LOOP_TEXT_DEAF;
 const TEXT: &str = "Loop text marker";
 
-pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
-    let ticks = Outcome::TextStart.ticks();
+pub(super) async fn journey(options: &Options, deaf: bool, artifacts: &mut Artifacts) -> Result<Trace, String> {
+    let ticks = Outcome::TextStart { deaf }.ticks();
     let script = json!({"remote_start":{"text":TEXT},"text_loop":true,"loop_marker":PROMPT,"turns":[[
         {"call":"start_loop","arguments":{"label":LABEL,"every_seconds":PERIOD_MS / 1_000,"prompt":PROMPT,"max_fires":ticks}},
         {"say":OPENING}
@@ -19,7 +21,10 @@ pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Res
     let result = tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, async {
         gateway.send(&script).await?;
         gateway.expect("gateway.remote_sent").await?;
-        sequence(&mut world).await
+        if deaf {
+            world.satellite.ignore_capture_requests();
+        }
+        sequence(&mut world, deaf).await
     })
     .await;
     if !matches!(&result, Ok(Ok(()))) {
@@ -33,7 +38,7 @@ pub(super) async fn journey(options: &Options, artifacts: &mut Artifacts) -> Res
     disconnected?;
     wake::save_trace(&trace, &artifacts.root)?;
     artifacts.evidence.push("wake.trace.jsonl".into());
-    verify(&trace, requests, artifacts)?;
+    verify(&trace, requests, deaf, artifacts)?;
     Ok(trace)
 }
 
@@ -47,7 +52,7 @@ fn configure(root: &Path) -> Result<(), String> {
     std::fs::write(path, text).map_err(|_| "text loop: cannot configure session windows".into())
 }
 
-async fn sequence(world: &mut World) -> Result<(), String> {
+async fn sequence(world: &mut World, deaf: bool) -> Result<(), String> {
     world
         .wait("text start arms the loop", |world| world.count("loop.started") == 1, 20)
         .await?;
@@ -64,23 +69,50 @@ async fn sequence(world: &mut World) -> Result<(), String> {
     if world.satellite.capture_requests() != 0 {
         return Err("text loop: capture opened before the first tick".into());
     }
-    let ticks = Outcome::TextStart.ticks();
+    let ticks = Outcome::TextStart { deaf }.ticks();
     for tick in 1..=ticks {
         live_tick(world, tick + 1, tick, CLOCK_STEP_MS).await?;
         // The final tick retires the loop: it opens no capture.
-        let opened = tick.min(ticks - 1);
-        world
-            .wait(
-                "loop capture after a Live tick",
-                |world| world.count("mic.opened") == opened && world.satellite.capture_requests() == opened,
-                20,
-            )
-            .await?;
+        let asked = tick.min(ticks - 1);
+        let (opened, skipped) = if deaf { (0, asked) } else { (asked, 0) };
+        heard_while(world, |world| {
+            world.count("mic.opened") == opened
+                && world.count("mic.loop_skipped") == skipped
+                && world.satellite.capture_requests() == asked
+        })
+        .await?;
     }
     settle(world).await
 }
 
-fn verify(trace: &Trace, requests: usize, artifacts: &mut Artifacts) -> Result<(), String> {
+/// Step until the tick's loop capture settles. All the while the call hears
+/// input: GPT-Live is clocked by it, and after the 2 s hole the Echo left
+/// here it answered no later tick (dev.59).
+async fn heard_while(world: &mut World, done: impl Fn(&World) -> bool) -> Result<(), String> {
+    const QUIET_MS: u64 = 500;
+    let expires = tokio::time::Instant::now() + crate::lab_run::sim::STAGE_LIVENESS;
+    let (mut heard, mut quiet) = (world.provider.received_media().0, 0);
+    while !done(world) {
+        if tokio::time::Instant::now() >= expires {
+            return Err("text loop: loop capture after a Live tick stalled".into());
+        }
+        world
+            .provider
+            .tick()
+            .await
+            .map_err(|error| format!("text loop: {error}"))?;
+        world.step(20).await?;
+        let now = world.provider.received_media().0;
+        quiet = if now == heard { quiet + 20 } else { 0 };
+        heard = now;
+        if quiet >= QUIET_MS {
+            return Err("text loop: the call heard no input while the device's run was awaited".into());
+        }
+    }
+    Ok(())
+}
+
+fn verify(trace: &Trace, requests: usize, deaf: bool, artifacts: &mut Artifacts) -> Result<(), String> {
     let rows = &trace.records;
     let count = |event: &str| rows.iter().filter(|row| row["event"] == event).count();
     let ticks = rows
@@ -91,17 +123,20 @@ fn verify(trace: &Trace, requests: usize, artifacts: &mut Artifacts) -> Result<(
         .iter()
         .filter(|row| row["event"] == "mic.opened" && row["by"] == "loop")
         .count();
-    let expected = Outcome::TextStart.ticks();
+    let expected = Outcome::TextStart { deaf }.ticks();
+    let opened = if deaf { 0 } else { expected - 1 };
     if (ticks, opens, requests, count("loop.stopped"), count("reply.played"))
-        != (expected, expected - 1, expected - 1, 1, expected + 1)
+        != (expected, opened, expected - 1, 1, expected + 1)
     {
         return Err(format!(
             "text loop: expected {expected} spoken ticks, a loop capture after each but the last, and one stop"
         ));
     }
     let evidence = json!({"origin":"portos","deliveries":ticks,"mic_opened":opens,"capture_requests":requests,
-        "replies_played":expected + 1,"stopped_by":"cap"});
+        "replies_played":expected + 1,"stopped_by":"cap","deaf":deaf});
     artifacts.event("sim.text_loop_live", None, Some(&evidence.to_string()))?;
-    artifacts.checks.insert("text_loop_live".into(), true);
+    artifacts
+        .checks
+        .insert(if deaf { "text_loop_deaf" } else { "text_loop_live" }.into(), true);
     Ok(())
 }

@@ -14,7 +14,7 @@ use futures_util::{FutureExt as _, future::FusedFuture};
 use std::{cell::Cell, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::{oneshot, watch};
 use tokio::task::coop::unconstrained;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::sleep_until;
 
 #[cfg(test)]
 #[path = "tests/remote_capture_cases.rs"]
@@ -398,43 +398,4 @@ fn capture_event<R>(
 
 fn no_capture() -> Reply {
     refusal("NOT_READY")
-}
-
-// Text admission and its first reply never wait on capture. Offer one
-// negotiated device run at the point where follow-up becomes eligible.
-pub(super) async fn followup<L: EchoLink>(
-    client: &L,
-    events: &mut L::Events,
-    cancelled: impl Future<Output = ()>,
-    deadline: Instant,
-    mut observe: impl FnMut(&LinkEvent<DeviceRun<L>>) -> Result<(), Error>,
-) -> Result<Option<DeviceRun<L>>, Error> {
-    let request: Arc<str> = echo_mcp_auth::new_request_id().map_err(|_| Error::Unavailable)?.into();
-    let work = async {
-        if client
-            .request_remote_capture(Arc::downgrade(&request), deadline.into_std())
-            .await
-            .is_err()
-        {
-            return Ok(None);
-        }
-        loop {
-            let event = events.recv().await?.ok_or(Error::Wyoming)?;
-            match event {
-                LinkEvent::RemoteCapture { request_id, run } if request_id == request.as_ref() => return Ok(Some(run)),
-                LinkEvent::Mute(true) => {
-                    observe(&event)?;
-                    return Ok(None);
-                }
-                _ => observe(&event)?,
-            }
-        }
-    };
-    tokio::select! {
-        biased;
-        () = cancelled => Err(Error::Control),
-        () = crate::bridge_endpoint::voice::ending() => Ok(None),
-        () = sleep_until(deadline) => Ok(None),
-        result = work => result,
-    }
 }

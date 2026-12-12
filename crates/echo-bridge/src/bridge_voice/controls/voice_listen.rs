@@ -169,7 +169,7 @@ async fn after_reply<L: EchoLink>(
     let followup = capture_after_reply(
         client,
         (events, microphone),
-        source,
+        (&mut *source, &*port, &mut *drain),
         &effective,
         loop_window,
         cancelled.as_mut(),
