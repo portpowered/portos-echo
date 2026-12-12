@@ -43,6 +43,7 @@ pub struct Ledger {
 impl Ledger {
     /// Scenario observations come from native protocol facts. An ordinary stop
     /// or a provider signal alone never establishes an acknowledged cut.
+    #[must_use]
     pub fn observations(&self) -> Vec<serde_json::Value> {
         let mut records = Vec::new();
         let mut record = |event, outcome| {
@@ -137,7 +138,7 @@ impl Ledger {
     }
 }
 
-pub struct Relay {
+pub(crate) struct Relay {
     pub address: SocketAddr,
     pub observed: watch::Sender<Ledger>,
     stop: Option<oneshot::Sender<()>>,
@@ -216,14 +217,14 @@ async fn serve(
     let mut tail = Vec::new();
     tokio::select! {
         result = async {
-            while let Some((bytes, event)) = super::super::m4::wire::frame(&mut host_in).await? {
+            while let Some((bytes, event)) = super::super::wire::frame(&mut host_in).await? {
                 bridge_out.write_all(&bytes).await.map_err(|_| "M3 wire: capture write failed")?;
                 observed.send_modify(|state| capture(state, &event, &marker, &mut tail));
             }
             Ok(())
         } => result,
         result = async {
-            while let Some((bytes, event)) = super::super::m4::wire::frame(&mut bridge_in).await? {
+            while let Some((bytes, event)) = super::super::wire::frame(&mut bridge_in).await? {
                 host_out.write_all(&bytes).await.map_err(|_| "M3 wire: reply write failed")?;
                 let mut result = Ok(());
                 observed.send_modify(|state| result = state.reply(&event));

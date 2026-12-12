@@ -3,7 +3,7 @@
 use std::path::Path;
 use tokio::process::Command;
 
-pub(in crate::lab_run::sim) use echo_lab_sim_kit::codex::config::{Root, embedded_environment};
+pub use echo_lab_sim_kit::codex::config::{Root, embedded_environment};
 
 pub(super) fn configure(
     command: &mut Command,
@@ -13,7 +13,7 @@ pub(super) fn configure(
     trace: &Path,
     ca_file: Option<&Path>,
 ) -> Result<(), String> {
-    let template = include_str!("../../../../../../../examples/bridge.example.toml");
+    let template = include_str!("../../../../../examples/bridge.example.toml");
     let start = template
         .find("[[mcp.server]]")
         .ok_or("m2: missing example MCP section")?;

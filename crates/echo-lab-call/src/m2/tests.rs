@@ -139,7 +139,7 @@ fn m2_codex_oracle_requires_exact_frames_and_measured_audibility() {
     }
 }
 
-pub(super) fn options() -> crate::lab_run::run_options::Options {
+pub(super) fn options() -> crate::run_options::Options {
     let executable = std::env::current_exe().unwrap();
     let binary = executable
         .ancestors()
@@ -147,7 +147,7 @@ pub(super) fn options() -> crate::lab_run::run_options::Options {
         .and_then(std::path::Path::parent)
         .unwrap()
         .join("echo-bridge");
-    crate::lab_run::run_options::parse(&[
+    crate::run_options::parse(&[
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/scenarios/m2-live-connect.yaml")
             .to_string_lossy()

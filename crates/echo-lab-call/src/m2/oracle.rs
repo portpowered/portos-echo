@@ -98,7 +98,7 @@ pub fn check(measured: &Value) -> Result<(), String> {
         trace(measured, &[json!("auth.relink_required"), json!("run.refused")], true)?;
         if measured["runtime"] == "codex" {
             codex_pcm(records)?;
-            super::super::m4::wire::audible_pcm(&measured["reply_pcm"])?;
+            super::super::wire::audible_pcm(&measured["reply_pcm"])?;
         }
     } else {
         rejection(measured, records)?;

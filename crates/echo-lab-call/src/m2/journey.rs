@@ -1,6 +1,6 @@
 use super::super::{controlled, world::World};
 use super::{DEADLINE, auth, oracle};
-use crate::lab_run::run_options::Options;
+use crate::run_options::Options;
 use serde_json::{Value, json};
 use std::{
     path::Path,

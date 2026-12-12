@@ -161,12 +161,12 @@ jobs:
           ECHO_LAB_M2_TRACE_PROCESS=1 target/debug/echo-lab run tests/scenarios/m2-live-connect.yaml --driver sim \
             --bridge "$PWD/target/debug/echo-bridge" --out "$RUNNER_TEMP/codex-embed-m2" || status=$?
           echo "TARGETED_RESULT repeat=1 exit=$status"
-          cargo nextest run --locked -p echo-lab --bin echo-lab \
+          cargo nextest run --locked -p echo-lab-call --lib \
             --run-ignored all --config-file .github/nextest.toml --profile ci --no-tests fail \
             -E 'test(t3_m2_process_observer_counts_a_short_lived_child) | test(count_requires_exec_and_exit_for_every_followed_task)' || status=$?
-          cargo nextest run --locked -p echo-lab --bin echo-lab \
+          cargo nextest run --locked -p echo-lab-call --lib \
             --run-ignored only --config-file .github/nextest.toml --profile ci --no-tests fail --no-fail-fast \
-            -E 'test(/::m2::.*::(codex_lifecycle_|m1_codex_continuous_|m2_codex_owner_|m2_codex_negative_|m2_t3_|t3_m2_configured_ca_|t3_m2_default_config_|t3_mouth_sync_|t3_(native_|configured_)?wake_earcon_)/)' || status=$?
+            -E 'test(/^m2::.*::(codex_lifecycle_|m1_codex_continuous_|m2_codex_owner_|m2_codex_negative_|m2_t3_|t3_m2_configured_ca_|t3_m2_default_config_|t3_mouth_sync_|t3_(native_|configured_)?wake_earcon_)/)' || status=$?
           cargo nextest run --locked -p echo-codex -p echo-codex-embed -p echo-bridge --lib \
             --test codex_s5 --no-fail-fast \
             --config-file .github/nextest.toml --profile ci --no-tests fail --success-output immediate \

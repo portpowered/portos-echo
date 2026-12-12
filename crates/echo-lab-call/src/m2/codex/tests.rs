@@ -99,15 +99,7 @@ pub(super) fn continuous_command(
     origin: &str,
 ) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(binary);
-    crate::lab_run::sim::production::configure_codex(
-        &mut command,
-        root,
-        output,
-        address,
-        origin,
-        "http://127.0.0.1:1/mcp",
-    )
-    .unwrap();
+    crate::production::configure_codex(&mut command, root, output, address, origin, "http://127.0.0.1:1/mcp").unwrap();
     // This component has no tool effects; the native M1 still owns host proof.
     let path = root.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).unwrap();

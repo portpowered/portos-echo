@@ -5961,6 +5961,7 @@ dependencies = [
  "echo-codex",
  "echo-config",
  "echo-contracts",
+ "echo-lab-call",
  "echo-lab-core",
  "echo-lab-device",
  "echo-lab-mcp",
@@ -5971,13 +5972,30 @@ dependencies = [
  "echo-svc-muse",
  "jsonschema",
  "p256 0.14.0",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "serde_norway",
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "echo-lab-call"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "echo-codex",
+ "echo-contracts",
+ "echo-lab-core",
+ "echo-lab-sim-kit",
+ "echo-live",
+ "echo-screen-contract",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

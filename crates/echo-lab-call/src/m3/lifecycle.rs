@@ -164,7 +164,7 @@ fn native_bridge() -> PathBuf {
 }
 
 fn native_case(order: super::super::CutOrder, name: &str) {
-    use crate::lab_run::{Driver, run_options, run_report::Artifacts};
+    use crate::{Driver, run_options, run_report::Artifacts};
     let bridge = native_bridge();
     let scenario = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/scenarios/m3-full-duplex.yaml");
     let root = tempfile::tempdir().unwrap();
@@ -178,7 +178,7 @@ fn native_case(order: super::super::CutOrder, name: &str) {
         root.path().join("artifacts").to_string_lossy().into_owned(),
     ])
     .unwrap();
-    let (_, _, steps) = crate::lab_run::load(&options).unwrap();
+    let steps = native_steps(&options.scenarios[0]);
     let mut artifacts = Artifacts::create(options.out.clone()).unwrap();
     let mut driver = super::super::M3::new(&options).unwrap();
     driver.world.cut_order = Some(order);
@@ -200,6 +200,26 @@ fn native_case(order: super::super::CutOrder, name: &str) {
     let events = std::fs::read_to_string(options.out.join("events.jsonl")).unwrap();
     let rows: Vec<Value> = events.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     native_observations(order, name, &rows, &driver.world.trace.records);
+}
+
+// The steps echo-lab's dispatcher (`lab_run::load`, a layer above) loads for this scenario under the
+// sim driver: each `say` through M3's `utterance`, every other step through the kit's parser, then the
+// budgets. echo-lab's `lab_run::call_tests` checks that the dispatcher loads M3 the same way.
+fn native_steps(scenario: &str) -> Vec<crate::Step> {
+    let value = crate::lab_validate::load(scenario).unwrap();
+    let mut steps: Vec<crate::Step> = value["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| match step["say"].as_str() {
+            Some(say) => super::super::utterance(say).unwrap(),
+            None => echo_lab_sim_kit::parse_step(step, scenario).unwrap(),
+        })
+        .collect();
+    for (name, ceiling) in value["budgets"].as_object().unwrap() {
+        steps.push(crate::Step::Budget(name.clone(), ceiling.as_f64().unwrap()));
+    }
+    steps
 }
 
 fn native_failure_trace(root: &Path, name: &str) {
@@ -262,7 +282,7 @@ async fn t3_m3_model_mismatch_reports_failure_without_starting_pending_work() {
     let mut command = tokio::process::Command::new("python3");
     command
         .arg("-u")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/m3/provider.py"));
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/m3/provider.py"));
     let mut provider = Process::start(&mut command).unwrap();
     let ready = provider.expect("provider.ready").await.unwrap();
     let response = reqwest::Client::builder()
@@ -291,7 +311,7 @@ async fn t3_m3_model_boundary_holds_completion_until_explicit_release() {
     let mut command = tokio::process::Command::new("python3");
     command
         .arg("-u")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/m3/provider.py"));
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/m3/provider.py"));
     let mut provider = Process::start(&mut command).unwrap();
     let ready = provider.expect("provider.ready").await.unwrap();
     let url = format!("{}/v1/responses", ready["origin"].as_str().unwrap());

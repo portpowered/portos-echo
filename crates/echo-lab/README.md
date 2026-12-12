@@ -29,12 +29,15 @@ vocabulary and driver trait, run options, the report, child control, oracles,
 the scenario schema and the firmware gate), `echo-lab-sim-kit`, the sim's
 building blocks (step parsing and the default sim driver, child processes, trace
 selectors and observers, the M1 production world, the shared Codex fixture and
-the Wyoming wire relay), and `echo-lab-device`, the device layer (the configured
+the Wyoming wire relay), `echo-lab-device`, the device layer (the configured
 device journey with its wake clip and on-device bridge, the Ring bench driver,
-`probe` and `calibrate`). The sim's Python host (`src/lab_run/sim/host.py`) and its
-tests stay in this crate; the kit names them there. The probe's schema and pinned
-digests stay in `data/`, and the calibration tests still run in `tests/probe_cli.rs`
-against this crate's fake adb.
+`probe` and `calibrate`), and `echo-lab-call`, the M2 Live connect and M3
+full-duplex milestones. The sim's Python host (`src/lab_run/sim/host.py`), the
+helpers it loads beside it (`sim/m2/host_playback.py`, `sim/m3/host_input.py`) and
+its tests stay in this crate; the kit names them there. The probe's schema and pinned digests stay in
+`data/`, and the calibration tests still run in `tests/probe_cli.rs` against this
+crate's fake adb. The M2 and M3 tests run in `echo-lab-call`'s lib target
+(`cargo test -p echo-lab-call --lib`, T3 cases with `-- --ignored`).
 
 ## Sim test bridge
 

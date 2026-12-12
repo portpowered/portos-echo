@@ -1,19 +1,19 @@
 //! Continuous M3 scenario, using the delivered bridge and native host only.
-pub(super) mod live;
+pub mod live;
 mod oracle;
-pub(super) mod wire;
+pub mod wire;
 mod world;
 use super::{controlled, selectors};
-use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
+use crate::{Driver, Step, run_options::Options, run_report::Artifacts};
 use serde_json::Value;
-pub(in crate::lab_run::sim) use world::{configure, fixture};
+pub use world::{configure, fixture};
 
 pub const FIRST: &str = "Computer, what time is it?";
 pub const SECOND: &str = "Computer, what day is it?";
 
 /// Fixture-local control ordering; never a bridge or scenario configuration.
 #[derive(Clone, Copy)]
-pub(super) enum CutOrder {
+pub enum CutOrder {
     DoneFirst,
     #[cfg(test)]
     TranscriptFirst,
@@ -98,6 +98,8 @@ impl CutOrder {
     }
 }
 
+/// # Errors
+/// Returns the failure as text for an utterance other than M3's two synthetic questions.
 pub fn utterance(value: &str) -> Result<Step, String> {
     if !matches!(value, FIRST | SECOND) {
         return Err("M3: no synthetic marker for this utterance".into());
@@ -117,6 +119,8 @@ pub struct M3<'a> {
 }
 
 impl<'a> M3<'a> {
+    /// # Errors
+    /// Returns the failure as text when the scenario's budgets are not M3's or the runtime cannot start.
     pub fn new(options: &'a Options) -> Result<Self, String> {
         let scenario = crate::lab_validate::load(&options.scenarios[0])?;
         if scenario["budgets"] != serde_json::json!({"reply_send_window_ms":200,"barge_in_cut_ms":600}) {
@@ -163,7 +167,7 @@ impl<'a> M3<'a> {
             }
             Step::Speech(phrases) => {
                 let live = world.live.as_ref().ok_or("M3: missing Live")?.observed.borrow();
-                crate::lab_run::run_oracles::speech(
+                crate::run_oracles::speech(
                     live.transcript
                         .as_deref()
                         .ok_or("M3: missing sent transcript")?

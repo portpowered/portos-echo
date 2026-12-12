@@ -1,5 +1,5 @@
 //! Pinned-server M2 success path; the provider and its media endpoint are local.
-pub(in crate::lab_run::sim) mod config;
+pub mod config;
 #[cfg(test)]
 mod lifecycle;
 pub(super) mod rejection;
@@ -12,21 +12,19 @@ mod wake;
 
 // The shared Codex fixture (provider, tone, playout collection) is echo-lab-sim-kit's (ADR 0057);
 // these names keep the milestones' paths.
-pub(in crate::lab_run::sim) use echo_lab_sim_kit::codex::{collect_playout, collect_run_playout, provider, tone};
+pub use echo_lab_sim_kit::codex::{collect_playout, collect_run_playout, provider, tone};
 
 use super::{
     DEADLINE, oracle,
     oracle::connected,
     process_trace::{self, ProcessTrace},
 };
-use crate::lab_run::{
+use crate::{
+    controlled,
+    process::{self, Process},
+    production::Screen,
     run_options::Options,
-    sim::{
-        controlled,
-        process::{self, Process},
-        production::Screen,
-        trace::Trace,
-    },
+    trace::Trace,
 };
 use serde_json::{Value, json};
 use std::{
@@ -44,7 +42,7 @@ struct Case {
     earcon: bool,
     fixture: Option<Vec<u8>>,
     host: Option<Process>,
-    relay: Option<crate::lab_run::sim::m4::wire::Relay>,
+    relay: Option<crate::wire::Relay>,
     playback: Value,
     clock: Value,
     bridge: Option<Process>,
@@ -92,9 +90,9 @@ impl Case {
         self.process_trace = trace;
         let address = ([127, 0, 0, 1], port).into();
         let relay = if let Some(fixture) = self.fixture.clone() {
-            crate::lab_run::sim::m4::wire::Relay::bind_fixture(address, fixture).await?
+            crate::wire::Relay::bind_fixture(address, fixture).await?
         } else {
-            crate::lab_run::sim::m4::wire::Relay::bind_reply(address).await?
+            crate::wire::Relay::bind_reply(address).await?
         };
         let port = relay.address.port();
         self.relay = Some(relay);

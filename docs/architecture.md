@@ -486,7 +486,8 @@ options, report, child control and oracles) is [echo-lab-core](../crates/echo-la
 building blocks (step parsing and the default sim driver, child processes, trace selectors, the M1 production world,
 the shared Codex fixture and the Wyoming wire relay) are [echo-lab-sim-kit](../crates/echo-lab-sim-kit/src/lib.rs).
 The device layer (the configured device journey, the Ring bench driver, `probe` and `calibrate`) is
-[echo-lab-device](../crates/echo-lab-device/src/lib.rs).
+[echo-lab-device](../crates/echo-lab-device/src/lib.rs), and the M2 Live connect and M3 full-duplex milestones are
+[echo-lab-call](../crates/echo-lab-call/src/lib.rs).
 `hassmic-host` is the pinned fork's C file-audio build, reached as a Linux child process. Scripts consume prebuilt
 artifacts; no Echo, Ring or real account is part of these tests.
 
@@ -886,6 +887,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-device-sys | [Vendored hassmic C build and protocol callbacks](../crates/echo-device-sys/src/lib.rs) | [0034](adr/0034-vendored-device-satellite.md) | device role |
 | echo-lab | [Scenario, probe and calibration CLI and fakes](../crates/echo-lab/src/main.rs) | [0003](adr/0003-echo-lab-schema-validation.md), [0057](adr/0057-echo-lab-library-crates.md) | workstation and CI (binary) |
 | echo-lab-core | [Lab run layer: steps, driver trait, options, report, child control, oracles, scenario schema](../crates/echo-lab-core/src/lib.rs) | [0003](adr/0003-echo-lab-schema-validation.md), [0057](adr/0057-echo-lab-library-crates.md) | workstation and CI (linked into echo-lab) |
+| echo-lab-call | [Lab call milestones: M2 Live connect credential cases, M3 full-duplex journey, controlled Live peer and wire ledger](../crates/echo-lab-call/src/lib.rs) | [0057](adr/0057-echo-lab-library-crates.md) | workstation and CI (linked into echo-lab) |
 | echo-lab-device | [Lab device layer: configured device journey, wake clip playback, on-device bridge, Ring bench driver, probe, calibration](../crates/echo-lab-device/src/lib.rs) | [0057](adr/0057-echo-lab-library-crates.md) | workstation and operator bench (linked into echo-lab) |
 | echo-lab-sim-kit | [Lab sim building blocks: step parsing, default sim driver, processes, selectors, M1 world, Codex fixture, wire relay](../crates/echo-lab-sim-kit/src/lib.rs) | [0057](adr/0057-echo-lab-library-crates.md) | workstation and CI (linked into echo-lab) |
 | echo-lab-mcp | [Strict Port OS authorization fake for M5 and the bridge's grant tests](../crates/echo-lab-mcp/src/lib.rs) | [0057](adr/0057-echo-lab-library-crates.md) | tests and CI |
