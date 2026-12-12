@@ -359,6 +359,7 @@ async fn listen<E: LinkEvents>(
             return Ok(false);
         }
         let wake_ready = port.wake_ready();
+        let looping = loop_hold.is_some() || port.wake_pending();
         let wake = tokio::select! {
             biased;
             () = cancelled.as_mut() => return Err(Error::Control),
@@ -371,7 +372,7 @@ async fn listen<E: LinkEvents>(
             // turn still owns this reply; finish it before admitting cleanup.
             () = crate::bridge_settings::settings_restart::requested(), if !source.controller.dispatch_in_flight() => return Ok(false),
             () = until(deadline) => {
-                if let Some(expiry) = super::voice_wait::listen_lapsed(source, deadline, expiry) { return expiry; }
+                if let Some(expiry) = super::voice_wait::listen_lapsed(source, deadline, expiry, looping) { return expiry; }
                 false
             },
             result = listening_step((events, microphone), port, source, &mut turn_started, observe) => {

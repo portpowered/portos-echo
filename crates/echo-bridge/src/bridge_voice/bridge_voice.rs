@@ -292,12 +292,13 @@ async fn drive<L: EchoLink>(
             source.reply.mouth_settle();
         }
         let (deadline, on_timeout) = voice_wait::deadline(source, played);
+        let looping = source.controller.loop_hold().is_some() || port.wake_pending();
         tokio::select! {
             // Timeouts cannot be starved by a continuously ready peer.
             biased;
             () = crate::bridge_endpoint::voice::ending() => return voice_listen::remote_cut(port, source),
             duration = earcon::completed() => observe(Notice::EarconPlayed(duration))?,
-            () = voice_listen::until(deadline) => voice_wait::expired(source, deadline, on_timeout)?,
+            () = voice_listen::until(deadline) => voice_wait::expired(source, deadline, on_timeout, looping)?,
             _ = loop_hold_changed.changed() => {},
             () = voice_listen::until(barge) => source.interrupt(port)?,
             () = voice_listen::until(source.reply.mouth_due()) => {

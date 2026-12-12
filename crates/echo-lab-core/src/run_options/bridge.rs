@@ -31,6 +31,7 @@ pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
                         | scenario_ids::WAKE_TIMER_DURABLE
                         | scenario_ids::WAKE_LOOP_CAPPED
                         | scenario_ids::WAKE_LOOP_ALARM
+                        | scenario_ids::WAKE_LOOP_HANDBACK
                         | scenario_ids::WAKE_LOOP_VOICE_STOP
                         | scenario_ids::WAKE_WATCH_FILE
                         | scenario_ids::WAKE_PARKED_FILE

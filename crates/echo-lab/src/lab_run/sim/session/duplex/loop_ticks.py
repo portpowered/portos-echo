@@ -27,8 +27,37 @@ def realtime_delegate(connection, delegation, frame):
     frame(connection, {'type': 'response.done', 'response': {'id': 'alarm-handoff'}})
 
 
-def accept_loop(marker, connection, value, observed, frame, emit):
-    content = value.get('content', [])
+# The bridge's request to speak a delegated answer the voice left unspoken.
+HANDED_BACK = 'The agent has finished the request the user just made.'
+
+
+def delegate_tick(script, connection, observed, frame, emit):
+    """As GPT-Live on the Echo (dev.57): the tick's voice delegates instead of replying."""
+    value = script.begin(len(observed['delegations']))
+    frame(connection, value)
+    emit({'event': 'provider.delegation', 'delegation_id': value['item']['id'],
+          'request': value['item']['content'][0]['text']})
+
+
+def handback(script, connection, value, observed, frame, emit):
+    """The voice never speaks a handed-back answer by itself; asked once more, it
+    speaks it ('speak') or stays silent ('ignore'), as the tick's turn says."""
+    turn = script.turn()
+    answer = script.turns[turn][-1]
+    assert observed['appends'][-1] == f'session-turn-{turn}', 'handback speech before the handback'
+    assert value['content'][0]['text'].endswith(answer['say']), 'handback speech without the answer'
+    emit({'event': 'provider.handback', 'mode': answer['handback']})
+    if answer['handback'] == 'speak':
+        reply = f'Loop check {turn} completed.'
+        frame(connection, {'type': 'output_transcript.added', 'item': {'text': reply}})
+        emit({'event': 'provider.wake_response', 'transcript': reply})
+
+
+def accept_loop(script, connection, value, observed, frame, emit):
+    content, marker = value.get('content', []), script.loop_marker
+    if value.get('channel') == 'speakable' and content and content[0].get('text', '').startswith(HANDED_BACK):
+        handback(script, connection, value, observed, frame, emit)
+        return True
     text = next((item['text'] for item in content if marker in item.get('text', '')), None)
     if text is None:
         return False
@@ -43,6 +72,9 @@ def accept_loop(marker, connection, value, observed, frame, emit):
         assert count == requested + 1, 'loop speech without one new tick'
         assert text.endswith(f'{marker} (tick {count})'), 'wrong loop tick speech request'
         observed['wake_speech_requests'] = count
+        if count < len(script.turns):
+            delegate_tick(script, connection, observed, frame, emit)
+            return True
         reply = f'Loop check {count} completed.'
         frame(connection, {'type': 'output_transcript.added', 'item': {'text': reply}})
         emit({'event': 'provider.wake_response', 'transcript': reply})
@@ -60,7 +92,7 @@ def accept_live_wake(script, connection, value, observed, frame, emit):
     if value.get('type') != 'session.context.append':
         return False
     if script.loop_marker:
-        return accept_loop(script.loop_marker, connection, value, observed, frame, emit)
+        return accept_loop(script, connection, value, observed, frame, emit)
     content = value.get('content')
     if value.get('channel') is None and any(part['text'].startswith(script.wake['text']) for part in content):
         assert content == [{'type': 'input_text', 'text': script.wake_input()}], 'wrong live wake input'

@@ -57,7 +57,7 @@ impl Provider {
         let (commands, receiver) = mpsc::channel(2);
         let (ticks, clock) = mpsc::channel(1);
         let (observe, observed) = watch::channel(
-            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"tails":[],"wakes_ignored":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
+            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[],"tails":[],"wakes_ignored":[],"handbacks":[],"media_ready":false,"realtime_tool_outputs":[],"realtime_inputs":[],"realtime_responses":[]}),
         );
         let silence = Silence::default();
         let task = tokio::spawn(owned(process, receiver, (ticks, silence.clone()), observe));
@@ -398,6 +398,7 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
         Some("provider.model") => ("models", json!({"turn":value["turn"],"outputs":value["outputs"]})),
         Some("provider.transcripts" | "provider.heard") => return Ok(()),
         Some("provider.wake_ignored") => ("wakes_ignored", value["text"].clone()),
+        Some("provider.handback") => ("handbacks", value["mode"].clone()),
         Some("provider.events_sent") => ("events_sent", value["tag"].clone()),
         Some("provider.waiting") => ("waiting", value["turn"].clone()),
         Some("provider.time_turn") => ("time_turns", value.clone()),

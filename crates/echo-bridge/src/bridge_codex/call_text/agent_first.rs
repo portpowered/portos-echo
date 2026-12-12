@@ -79,6 +79,12 @@ enum Stage {
 }
 
 impl AgentFirst {
+    /// No text start's agent turn is running or starting its voice: a
+    /// delegated answer is the open voice's to speak (`live_wake`).
+    pub(super) fn voice_owns_answers(&self) -> bool {
+        matches!(self.stage, Stage::Off | Stage::Live)
+    }
+
     pub(in crate::bridge_codex) fn pending(&self) -> Option<RequestId> {
         self.pending.clone()
     }
@@ -292,7 +298,7 @@ fn millis(age: Duration) -> u64 {
     u64::try_from(age.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn bounded(answer: &str) -> &str {
+pub(super) fn bounded(answer: &str) -> &str {
     let mut end = answer.len().min(ANSWER_MAX_BYTES);
     while !answer.is_char_boundary(end) {
         end -= 1;

@@ -136,7 +136,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     /// The connections owner's request and awaited login (`call_text/owned.rs`).
     owned: call_text::Owned,
     handoffs: std::collections::HashSet<String>,
-    answered: Option<String>,
+    answered: Option<(String, String)>,
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
     setup_trace: Option<crate::bridge_trace::Trace>,
     first_text: Option<String>,

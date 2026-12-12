@@ -192,6 +192,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 images.turn = Some(turn.clone());
             }
             self.agent_turn_started(&turn);
+            // A wake's voice that delegates has answered it; the answer is
+            // owed when the turn completes (`handback_owed`).
+            self.agent_first.live_wake.voiced();
             Event::TurnStarted { thread, turn }
         } else {
             if let Some(images) = &mut self.images
@@ -200,11 +203,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 images.turn = None;
             }
             self.agent_turn_completed(&turn, params["turn"]["status"].as_str().unwrap_or(""))?;
-            let answered = self.answered.as_ref() == Some(&turn);
-            if answered {
-                self.answered = None;
+            let answer = self.answered.take_if(|(answered, _)| *answered == turn);
+            if let Some((_, text)) = &answer {
+                self.handback_owed(text);
             }
-            Event::TurnCompleted { thread, turn, answered }
+            Event::TurnCompleted {
+                thread,
+                turn,
+                answered: answer.is_some(),
+            }
         })
     }
 
@@ -216,8 +223,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             && item["text"].as_str().is_some_and(|text| !text.trim().is_empty())
             && let Some(turn) = params["turnId"].as_str()
         {
-            self.agent_answer(turn, item["text"].as_str().unwrap_or_default());
-            self.answered = Some(turn.into());
+            let text = item["text"].as_str().unwrap_or_default();
+            self.agent_answer(turn, text);
+            self.answered = Some((turn.into(), text.into()));
         }
     }
 
