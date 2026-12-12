@@ -44,14 +44,9 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     assert_eq!(sdp.as_deref(), Some("fixture-answer"));
     assert_eq!(turn["method"], "turn/start");
     assert_eq!(turn["params"]["input"], json!([{"type":"text","text":TEXT}]));
-    // The answer is spoken: the turn's own developer context asks for speakable prose.
-    let rule = &turn["params"]["additionalContext"]["spoken_answer"];
-    assert_eq!(rule["kind"], "application");
-    let rule = rule["value"].as_str().unwrap();
     assert!(
-        ["spoken", "plain", "tables", "URLs", "screen"]
-            .iter()
-            .all(|word| rule.contains(word))
+        asks_for_speech(&turn["params"]),
+        "the answer is spoken: the turn asks for speakable prose"
     );
     assert_eq!(start["method"], "thread/realtime/start");
     assert_eq!(
@@ -290,6 +285,14 @@ pub(super) async fn answer_then_start(server: &mut Server) -> (Value, Value) {
     )
     .await;
     (turn, start)
+}
+
+/// The turn's own developer context asks for a plain spoken answer.
+fn asks_for_speech(params: &Value) -> bool {
+    let rule = &params["additionalContext"]["spoken_answer"];
+    let text = rule["value"].as_str().unwrap_or_default();
+    let words = ["spoken", "plain", "tables", "URLs", "screen"];
+    rule["kind"] == "application" && words.iter().all(|word| text.contains(word))
 }
 
 /// The call events of a trace: name, chars and via or status.
