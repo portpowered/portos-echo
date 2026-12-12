@@ -13,6 +13,7 @@ use tokio::{
 enum Receipt {
     Played,
     Opened,
+    Skipped(&'static str),
     Mute(bool),
 }
 
@@ -20,12 +21,16 @@ fn observe(notice: &Notice, receipts: &mpsc::Sender<Receipt>) -> Result<(), Erro
     let receipt = match notice {
         Notice::Device(LinkEvent::Played) => Receipt::Played,
         Notice::LoopMicOpened => Receipt::Opened,
+        Notice::LoopMicSkipped(reason) => Receipt::Skipped(reason),
         Notice::Device(LinkEvent::Mute(muted)) => Receipt::Mute(*muted),
         _ => return Ok(()),
     };
     receipts.try_send(receipt).map_err(|_| Error::Unavailable)
 }
 
+/// Retiring a loop mic ends its device run on the wire (hassmic-end), so the
+/// device's microphone stops and the next loop's tick can ask for its own:
+/// on dev.63 the run stayed open and hassmic refused every later request.
 #[tokio::test(start_paused = true)]
 async fn t3_wake_loop_listen_releases_wyoming_run_before_later_capture() {
     crate::bridge_runtime::bridge_clock::drive(Box::pin(retired_wyoming_run())).await;
@@ -126,6 +131,8 @@ async fn mute_after_retirement(peer: &mut Peer, observed: &mut mpsc::Receiver<Re
     tokio::task::yield_now().await;
     advance(Duration::from_millis(1)).await;
     wait_for_uplink(seen, &seen.silence, silence + 1).await;
+    // Dropping the retired capture ended its device run: the microphone stops.
+    peer.expect("hassmic-end").await;
     peer.mute(true, observed).await;
     peer.pcm().await;
     peer.mute(false, observed).await;

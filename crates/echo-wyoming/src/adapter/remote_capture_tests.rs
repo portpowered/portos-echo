@@ -116,3 +116,74 @@ async fn dropping_remote_capture_reservation_discards_an_in_window_response() {
     })
     .await;
 }
+
+/// hassmic refuses a client run while its own is open: the bridge answers
+/// `Busy` without writing the request, and asks again once it ended the run.
+#[tokio::test(start_paused = true)]
+async fn remote_capture_is_refused_while_the_device_run_is_open() {
+    let (client, mut events, mut peer) = setup().await;
+    pipeline(&mut peer, None).await;
+    let Some(LinkEvent::Wake(run)) = events.recv().await.unwrap() else {
+        unreachable!()
+    };
+    drop(run);
+    let id: Arc<str> = FIRST.into();
+    let deadline = (Instant::now() + WINDOW).into_std();
+    let refused = EchoLink::request_remote_capture(&client, Arc::downgrade(&id), deadline).await;
+    assert_eq!(refused, Err(Error::Busy));
+    EchoLink::end_run(&client).await.unwrap();
+    assert_eq!(receive(&mut peer).await.header.r#type, "hassmic-end");
+    request(&client, &mut peer, &id).await;
+}
+
+/// A requested run's handle dropping is the bridge's listen window ending: the
+/// device is told to end that run, so its microphone stops, and can be asked
+/// again. Dropping a run from the device's own wake ends nothing (above).
+#[tokio::test(start_paused = true)]
+async fn dropping_a_requested_run_ends_the_device_run() {
+    let (client, mut events, mut peer) = setup().await;
+    let id: Arc<str> = FIRST.into();
+    request(&client, &mut peer, &id).await;
+    pipeline(&mut peer, Some(json!(FIRST))).await;
+    let Some(LinkEvent::RemoteCapture { run, .. }) = events.recv().await.unwrap() else {
+        unreachable!()
+    };
+    drop(run);
+    let ended = tokio::time::timeout(WINDOW, receive(&mut peer)).await;
+    assert_eq!(ended.expect("the device run ends").header.r#type, "hassmic-end");
+    request(&client, &mut peer, &id).await;
+}
+
+/// The window can lapse while a reply plays: the run is kept until the next
+/// request, which ends it first, as long as it is still the device's run.
+#[tokio::test(start_paused = true)]
+async fn a_run_dropped_during_a_reply_ends_before_the_next_request() {
+    let (client, mut events, mut peer) = setup().await;
+    let id: Arc<str> = FIRST.into();
+    request(&client, &mut peer, &id).await;
+    pipeline(&mut peer, Some(json!(FIRST))).await;
+    let Some(LinkEvent::RemoteCapture { run, .. }) = events.recv().await.unwrap() else {
+        unreachable!()
+    };
+    let (frames, rx) = tokio::sync::mpsc::channel(1);
+    drop(frames);
+    let format = serde_json::from_value(json!({"rate":24000,"width":2,"channels":1})).unwrap();
+    let device = async {
+        for expected in ["audio-start", "audio-stop"] {
+            assert_eq!(receive(&mut peer).await.header.r#type, expected);
+        }
+        drop(run);
+        let quiet = tokio::time::timeout(Duration::from_millis(1), receive(&mut peer));
+        assert!(quiet.await.is_err(), "a playing reply keeps the run");
+        send(&mut peer, "played", json!(null), vec![]).await;
+    };
+    let (played, ()) = tokio::join!(client.play(format, rx), device);
+    played.unwrap();
+    let deadline = (Instant::now() + WINDOW).into_std();
+    EchoLink::request_remote_capture(&client, Arc::downgrade(&id), deadline)
+        .await
+        .unwrap();
+    for expected in ["hassmic-end", "hassmic-start-run"] {
+        assert_eq!(receive(&mut peer).await.header.r#type, expected);
+    }
+}

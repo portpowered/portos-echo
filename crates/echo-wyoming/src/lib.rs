@@ -120,6 +120,9 @@ impl EventStream {
 pub struct Run {
     pipeline: RunPipelineData,
     queue: Arc<MicQueue>,
+    /// Set for a run the bridge asked for (`hassmic-start-run`): dropping it
+    /// ends the device's run, whose microphone hassmic keeps open until told.
+    release: Option<tokio::sync::mpsc::UnboundedSender<Arc<MicQueue>>>,
 }
 
 impl Run {
@@ -151,5 +154,8 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         self.queue.discard();
+        if let Some(release) = self.release.take() {
+            let _ = release.send(self.queue.clone());
+        }
     }
 }
