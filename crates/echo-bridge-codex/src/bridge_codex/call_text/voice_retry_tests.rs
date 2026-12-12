@@ -190,6 +190,7 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
         voice_rows(&path),
         [
             json!(["call.answer_applied", null]),
+            json!(["call.voice_uplink", null]),
             json!(["call.voice_retry", null]),
             json!(["call.realtime_start_sent", "voice_retry"]),
             json!(["call.answer_received", null]),
