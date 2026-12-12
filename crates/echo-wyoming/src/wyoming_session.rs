@@ -3,7 +3,7 @@ use crate::wyoming_events;
 use crate::{
     ClientOptions, CutStats, Error, PlayOutcome, wyoming_queue::MicQueue, wyoming_route::Router, wyoming_wire,
 };
-use echo_contracts::wyoming::{AudioChunkData, AudioFormat, WyomingEvent};
+use echo_contracts::wyoming::{AudioFormat, WyomingEvent};
 use echo_core_api::{DeviceControl, DeviceEvent, LinkState};
 use serde_json::Value;
 use std::sync::{Arc, Weak};
@@ -128,11 +128,10 @@ async fn generation<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     };
     // A reset is the bridge's own redial; anything else dropped under it.
     if !session.closing && !reset {
-        session.router.dropped(echo_link::LinkDrop {
-            frame: session.failed.unwrap_or("none"),
-            error: kind(result),
-            played_lost: session.play.as_ref().is_some_and(|play| play.stopped),
-        });
+        let played_lost = session.play.as_ref().is_some_and(|play| play.stopped);
+        session
+            .router
+            .dropped(wyoming_reconnect::drop_report(session.failed, result, played_lost));
     }
     *enabled = session.registration.take();
     session.router.end(if session.closing { Ok(()) } else { Err(result) });
@@ -172,7 +171,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                 .map(|play| play.frames.clone());
             let result = tokio::select! {
                 biased;
-                () = cancelled(&mut self.play) => self.cancel_playback().await,
+                () = wyoming_playback::cancelled(&mut self.play) => self.cancel_playback().await,
                 command = commands.recv() => self.command(command).await,
                 frame = incoming.recv() => self.received(frame.unwrap_or(Err(Error::Disconnected))),
                 Some(queue) = released.recv() => {
@@ -482,46 +481,5 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         self.router.end(Ok(()));
         let _ = reply.send(Ok(()));
         Ok(())
-    }
-
-    async fn audio(&mut self, payload: Option<Vec<u8>>) -> Result<(), Error> {
-        let Some(play) = &mut self.play else {
-            return Ok(());
-        };
-        if play.reply.is_closed() {
-            return Err(Error::Closed);
-        }
-        let event = if payload.is_some() {
-            WyomingEvent::AudioChunk(AudioChunkData {
-                rate: play.format.rate,
-                width: play.format.width,
-                channels: play.format.channels,
-                timestamp: None,
-                extra: play.format.extra.clone(),
-            })
-        } else {
-            play.stopped = true;
-            WyomingEvent::AudioStop(Value::Null)
-        };
-        self.send(event, payload.unwrap_or_default()).await
-    }
-}
-
-async fn cancelled(play: &mut Option<Playback>) {
-    match play {
-        Some(play) => play.reply.closed().await,
-        None => std::future::pending().await,
-    }
-}
-
-fn kind(error: Error) -> &'static str {
-    match error {
-        Error::InvalidOptions => "invalid_options",
-        Error::Disconnected => "transport",
-        Error::Protocol => "protocol",
-        Error::Capacity => "capacity",
-        Error::Timeout => "timeout",
-        Error::Busy => "busy",
-        Error::Closed => "closed",
     }
 }

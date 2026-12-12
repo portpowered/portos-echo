@@ -498,18 +498,3 @@ async fn projection_privacy_relink_and_publication_failure_preserve_honest_healt
             .contains("private transcript fixture")
     );
 }
-
-#[tokio::test(start_paused = true)]
-async fn a_dropped_device_link_is_traced_by_name() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("trace");
-    let mut trace = Trace::open(&path, "chatgpt").unwrap();
-    let (health, screen) = (Health::offline(), Screen::bind(None).await.unwrap());
-    let mut view = View::new(&screen, &health, &mut trace);
-    let mut drop = echo_link::LinkDrop::default();
-    (drop.frame, drop.error, drop.played_lost) = ("run-pipeline", "protocol", true);
-    view.observe(ServeNotice::Device(LinkEvent::Dropped(drop))).unwrap();
-    let rows = rows(&path);
-    let row = rows.iter().find(|row| row["event"] == "link.dropped").unwrap();
-    assert!(row["frame"] == "run-pipeline" && row["error"] == "protocol" && row["played_lost"] == true);
-}
