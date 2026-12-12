@@ -22,6 +22,8 @@ use tokio::{
 
 #[path = "agent_first/answer_shape.rs"]
 mod answer_shape;
+#[path = "agent_first/voice_events.rs"]
+mod voice_events;
 #[path = "voice_retry.rs"]
 mod voice_retry;
 pub(in crate::bridge_codex) use voice_retry::{renewal, setup_observer};

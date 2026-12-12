@@ -125,6 +125,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
                 if first.retried {
                     return self.call.voice_silent("retry");
                 }
+                self.note_voice_events();
                 let failed = self.trace_failed.clone();
                 let observer = self.call.setup_trace.clone().map(|trace| setup_observer(trace, failed));
                 let Some(renewal) = self.peer.renew(observer) else {
