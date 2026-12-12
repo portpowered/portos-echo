@@ -356,3 +356,19 @@ pub async fn bounded<T>(future: impl Future<Output = Result<T, Error>>, limit: D
     })
     .await
 }
+
+/// Runs `future` with paused time moving only on explicit controls. While a
+/// blocking task is in flight the current-thread runtime never auto-advances
+/// paused time, so one held blocking task pins the clock and the runtime still
+/// parks on its I/O and wakers, instead of a driver that is always ready and
+/// keeps a core busy.
+pub async fn drive<F: Future>(future: F) -> F::Output {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let pin = tokio::task::spawn_blocking(move || {
+        let _ = released.recv();
+    });
+    let output = future.await;
+    drop(release);
+    let _ = pin.await;
+    output
+}

@@ -1,11 +1,11 @@
 //! Idle supervision and first-wake admission on the authenticated IO borrower.
 use super::{
-    Notice, ServeNotice, SessionNotice, SessionOptions,
+    Notice, ServeNotice, ServeOptions, SessionNotice,
     remote_admission::{self, Admission},
     voice_kill::Gate,
 };
 use crate::{Error, bridge_codex, bridge_endpoint::voice::Voice};
-use echo_codex::{DynamicTool, codex_io::RpcIo, codex_protocol::Message};
+use echo_codex::{codex_io::RpcIo, codex_protocol::Message};
 use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use echo_media::MediaPeer;
 use futures_util::{FutureExt as _, future::FusedFuture};
@@ -23,15 +23,6 @@ type Context<'a, R> = (
     Option<&'a super::voice_kill::Termination>,
     Option<remote_admission::Options<R>>,
 );
-
-#[derive(Clone)]
-pub struct ServeOptions<'a> {
-    pub kill_path: Option<&'a std::path::Path>,
-    pub call: bridge_codex::Options<'a>,
-    pub tools: Vec<DynamicTool>,
-    pub session: SessionOptions,
-    pub connect_timeout: Duration,
-}
 
 /// Serve successive conversations inside `with_device`'s authenticated callback.
 /// Take device events once and keep driving process IO before the first wake
