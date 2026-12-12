@@ -142,26 +142,8 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
         result = client => result,
         never = long_turn(&mut server, &started, &ready) => never,
     };
-    let written = std::fs::read_to_string(&path).unwrap();
-    let rows: Vec<Value> = written
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|row| {
-            [
-                "call.offer_renewing",
-                "call.realtime_start_sent",
-                "call.answer_failed",
-                "call.answer_applied",
-            ]
-            .contains(&row["event"].as_str().unwrap_or_default())
-        })
-        .map(|row| {
-            let reason = row["after"].as_str().or(row["cause"].as_str());
-            json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
-        })
-        .collect();
     assert_eq!(
-        (rows, result),
+        (voice_rows(&path), result),
         (
             vec![
                 json!(["call.offer_renewing", null, 60]),
@@ -171,6 +153,26 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
             Ok(echo_media::PeerState::Connected)
         )
     );
+}
+
+/// The voice start's rows: event, `after` or `cause`, and the offer's age in s.
+fn voice_rows(path: &std::path::Path) -> Vec<Value> {
+    let events = [
+        "call.offer_renewing",
+        "call.realtime_start_sent",
+        "call.answer_failed",
+        "call.answer_applied",
+    ];
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| events.contains(&row["event"].as_str().unwrap_or_default()))
+        .map(|row| {
+            let reason = row["after"].as_str().or(row["cause"].as_str());
+            json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
+        })
+        .collect()
 }
 
 /// The fake app server: a minute-long agent turn, then the voice start's
