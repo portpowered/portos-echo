@@ -1,0 +1,45 @@
+[package]
+name = "echo-bridge-world"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The voice fixtures, test-only constructors and fixed emote art for echo-bridge's own tests.
+fake = []
+
+[dependencies]
+echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-codex = { version = "0.1.0", path = "../echo-codex" }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-delegation = { version = "0.1.0", path = "../echo-delegation" }
+echo-link = { version = "0.1.0", path = "../echo-link" }
+echo-ruby = { version = "0.1.0", path = "../echo-ruby" }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+echo-sub-call = { version = "0.1.0", path = "../echo-sub-call" }
+echo-sub-delegation = { version = "0.1.0", path = "../echo-sub-delegation" }
+echo-sub-device = { version = "0.1.0", path = "../echo-sub-device" }
+echo-sub-pacer = { version = "0.1.0", path = "../echo-sub-pacer" }
+echo-sub-portos = { version = "0.1.0", path = "../echo-sub-portos" }
+echo-sub-session = { version = "0.1.0", path = "../echo-sub-session" }
+echo-sub-timers = { version = "0.1.0", path = "../echo-sub-timers" }
+echo-sub-tools = { version = "0.1.0", path = "../echo-sub-tools" }
+echo-sub-trace = { version = "0.1.0", path = "../echo-sub-trace" }
+echo-svc-trace = { version = "0.1.0", path = "../echo-svc-trace" }
+echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"

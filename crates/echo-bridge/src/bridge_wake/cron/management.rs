@@ -35,33 +35,17 @@ const RUNNER: [Tool; 8] = [
     Tool::Watch,
 ];
 const VOICE: [Tool; 4] = [Tool::Timer, Tool::List, Tool::Cancel, Tool::StopLoop];
-pub(crate) const NAMES: [&str; RUNNER.len()] = [
-    Tool::Timer.name(),
-    Tool::Schedule.name(),
-    Tool::Update.name(),
-    Tool::List.name(),
-    Tool::Cancel.name(),
-    Tool::Loop.name(),
-    Tool::StopLoop.name(),
-    Tool::Watch.name(),
-];
+/// The names live with the trace, which keeps only the structure of these tools' rows.
+pub(crate) const NAMES: [&str; RUNNER.len()] = crate::bridge_trace::CRON_NAMES;
 
 pub(crate) fn runner_specs() -> [ToolSpec; RUNNER.len()] {
     RUNNER.map(Tool::spec)
 }
 
 impl Tool {
+    /// The variants run in `RUNNER` order, the order of `NAMES`.
     const fn name(self) -> &'static str {
-        match self {
-            Self::Timer => "set_timer",
-            Self::Schedule => "set_schedule",
-            Self::Update => "update_wake",
-            Self::List => "list_wakes",
-            Self::Cancel => "cancel_wake",
-            Self::Loop => "start_loop",
-            Self::StopLoop => "stop_loop",
-            Self::Watch => "watch",
-        }
+        NAMES[self as usize]
     }
 
     fn spec(self) -> ToolSpec {

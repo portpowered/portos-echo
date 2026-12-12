@@ -302,7 +302,7 @@ async fn agent_home_private_directories_existing_modes_and_reserved_settings() {
 #[tokio::test(start_paused = true)]
 async fn agent_home_trace_failure_cannot_claim_default_or_reload() {
     let root = tempfile::tempdir().unwrap();
-    let mut trace = Some(Trace::blocked_for_test(&root.path().join("trace")));
+    let mut trace = Some(Trace::blocked_for_test(&root.path().join("trace")).unwrap());
     scope(Some(root.path()), async {
         assert_eq!(publish(trace.as_mut().unwrap()), Err(Error::Trace));
         assert_eq!(snapshot("unused", "unused", &mut trace), Err(Error::Trace));

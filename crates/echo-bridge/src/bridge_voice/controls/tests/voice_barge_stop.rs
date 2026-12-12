@@ -1,7 +1,7 @@
 //! T1, the device's barge-in: the owner talked over a long reply and it
 //! played on, then the run died with no reply rows in the trace.
 use super::{yield_cases::stream, *};
-use crate::bridge_runtime::bridge_pacing::BARGE_WINDOW;
+use echo_bridge_world::bridge_pacing::BARGE_WINDOW;
 use std::cell::{Cell, RefCell};
 
 const FRAME: Duration = Duration::from_millis(20);

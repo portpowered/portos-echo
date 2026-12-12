@@ -91,7 +91,7 @@ impl<H: ToolHost + Send + Sync> ToolHost for Policy<H> {
         });
         let result = result?;
         if let Some((state, deadline)) =
-            crate::bridge_runtime::bridge_screen::emotion::decode(name, &result.content, result.is_error)
+            echo_bridge_world::bridge_screen::emotion::decode(name, &result.content, result.is_error)
         {
             this.presentation
                 .emotion(state, deadline)

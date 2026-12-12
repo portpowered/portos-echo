@@ -1,9 +1,9 @@
 //! The bridge owns screen lifetime and publishes bounded activity updates.
 use crate::bridge_mcp::bridge_presentation::Presentation;
-use crate::bridge_runtime::bridge_pacing::reply_lips::Lips;
-use crate::bridge_runtime::bridge_pacing::spoken::Spoken;
 use crate::bridge_settings::openai_account::Account;
 use crate::{Error, bridge_a2ui::A2ui, bridge_input::loopback, bridge_trace::Trace};
+use echo_bridge_world::bridge_pacing::reply_lips::Lips;
+use echo_bridge_world::bridge_pacing::spoken::Spoken;
 use echo_config::ScreenConfig;
 use echo_contracts::secret::Secret;
 use echo_screen_contract::{UiAction, UiState};
@@ -12,9 +12,8 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 pub(crate) mod approval;
-pub(crate) mod caption_strip;
-pub(crate) mod captions;
-pub(crate) mod emotion;
+pub(crate) use echo_bridge_world::bridge_presentation::failure_state;
+pub(crate) use echo_bridge_world::bridge_screen::captions;
 mod mute;
 mod setup_actions;
 mod voice_screen;
@@ -62,6 +61,23 @@ impl Screen {
     /// Which emotes the served screen's active pack draws; none without a screen.
     pub(crate) fn emote_art(&self) -> Option<echo_screen_server::EmoteArt> {
         Some(self.server.as_ref()?.emotes())
+    }
+
+    /// The faces this screen's pack draws; a headless bridge is offered none.
+    pub(crate) fn faces(&self, trace: &Trace) -> Option<echo_bridge_world::faces::Faces> {
+        let art = echo_bridge_world::faces::Art::Pack(self.emote_art()?);
+        Some(echo_bridge_world::faces::Faces::new(
+            self.presentation.clone(),
+            trace.clone(),
+            art,
+        ))
+    }
+
+    /// Captions of her speech on this screen; none with no screen or with captions off.
+    pub(crate) fn captions(&self, config: Option<&ScreenConfig>, trace: &Trace) -> Option<captions::CaptionTask> {
+        let config = config.filter(|config| config.captions)?;
+        let sink = self.server.as_ref()?.captions();
+        Some(captions::for_screen(sink, config, self.presentation.faces(), trace))
     }
 
     /// Lips that follow reply audio onto this screen; none without a screen.
@@ -435,18 +451,6 @@ fn recovery_action(
         (UiAction::Relink, _) => presentation.refresh(),
         (UiAction::Dismiss, _) if !muted => presentation.dismiss(),
         _ => Ok(()),
-    }
-}
-
-pub(crate) fn failure_state(relink: bool) -> UiState {
-    UiState::Error {
-        message: if relink {
-            "Run echo-bridge signin with your config, then restart the bridge."
-        } else {
-            "Conversation unavailable. Try another wake."
-        }
-        .into(),
-        relink,
     }
 }
 

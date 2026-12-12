@@ -111,7 +111,7 @@ async fn cut(
     tx.send(MediaEvent::control(Event::SpeechStarted)).await.unwrap();
     poll(work.as_mut()).await;
     assert_eq!(cuts(observer), 0);
-    tokio::time::advance(crate::bridge_runtime::bridge_pacing::BARGE_QUIET).await;
+    tokio::time::advance(echo_bridge_world::bridge_pacing::BARGE_QUIET).await;
     poll(work.as_mut()).await;
     assert_eq!(cuts(observer), 1);
     assert_eq!(receipts.get(), 1);

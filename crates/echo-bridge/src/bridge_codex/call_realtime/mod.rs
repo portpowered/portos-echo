@@ -21,7 +21,7 @@
 //! cancelled, ends nothing, and another reply end that comes while one is
 //! held waits with it. A v3 call has no reader here.
 use super::Event;
-use crate::bridge_runtime::bridge_pacing::QUIET;
+use echo_bridge_world::bridge_pacing::QUIET;
 use echo_media::{EventChannel, EventRecv, PcmFrame};
 use std::{collections::VecDeque, sync::Arc, task::Poll, time::Duration};
 use tokio::time::Instant;

@@ -1,7 +1,7 @@
 //! T1: reply generations retired by a truncated done or a user barge, and
 //! a reply whose audio stalls in mid-speech.
 use super::{cases::Stalled, *};
-use crate::bridge_runtime::bridge_pacing::BARGE_QUIET;
+use echo_bridge_world::bridge_pacing::BARGE_QUIET;
 
 #[path = "controls/tests/voice_barge_stop.rs"]
 mod stop_cases;

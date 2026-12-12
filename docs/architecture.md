@@ -103,8 +103,10 @@ command from its first argument:
 The `boot`, `install` and `exec` roles and the embedded screen APK live in the
 [echo-bridge-install](../crates/echo-bridge-install/src/lib.rs) library crate, linked into the same binary
 ([ADR 0056](adr/0056-echo-bridge-library-crates.md)). The bridge's bottom layer, its error type, the clock the
-models are told, the health listener, owner-only state files, Wi-Fi setup and local media, lives in the
-[echo-bridge-core](../crates/echo-bridge-core/src/lib.rs) library crate.
+models are told, the health listener, owner-only state files, the kill marker, Wi-Fi setup and local media,
+lives in the [echo-bridge-core](../crates/echo-bridge-core/src/lib.rs) library crate. The session World, the
+trace, the screen model (presentation, captions, reply pacing and lip sync) and the face catalog live in the
+[echo-bridge-world](../crates/echo-bridge-world/src/lib.rs) library crate.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -437,7 +439,7 @@ The bridge owns the list, the source choice, the screen state, the callback fron
 sessions; ChatGPT owns its connectors' links and tokens. Tool text and trace rows carry names and states, never an
 install link, an authorization URL, its `state`, a code or a token. A connection's tool calls and `screen_render`
 leave content-free `delegation.tool` rows whatever `trace.payloads` says
-([delegation_payload.rs](../crates/echo-bridge/src/bridge_trace/delegation_payload.rs)), and `screen_render`
+([delegation_payload.rs](../crates/echo-bridge-world/src/bridge_trace/delegation_payload.rs)), and `screen_render`
 refuses an image URL that came back in a connection result this runner turn. The phone reaches the Echo only on
 port 8765 while a device sign-in waits; nothing listens there otherwise.
 
@@ -667,7 +669,7 @@ daily caps cannot undo that work.
 #### Delegation trace
 
 Delegation diagnostics use the private bridge trace. The native observer
-([native_delegation.rs](../crates/echo-bridge/src/bridge_trace/native_delegation.rs)) records each observed
+([native_delegation.rs](../crates/echo-bridge-world/src/bridge_trace/native_delegation.rs)) records each observed
 handoff as `delegation.created`, each observed tool completion as `delegation.tool` (search, dynamic tools, MCP,
 commands, functions, `apply_patch`, `view_image` and subagent operations, each with a `kind`), and one
 `delegation.resolved` per delegation with outcome `completed`, `failed`, `timed_out` or `cancelled`. Turn completion,
@@ -852,8 +854,9 @@ otherwise; `xtask` is outside `crates/`.
 | echo-audio | [PCM conversion, Opus, queues](../crates/echo-audio/src/lib.rs) | [0008](adr/0008-echo-audio.md) | core |
 | echo-boot | [Slot selection, stop handshake, restart timing, firewall and Alexa policy](../crates/echo-boot/src/lib.rs) | [0039](adr/0039-a2-boot-supervision.md) | boot roles |
 | echo-bridge | [The executable: roles, orchestration, install](../crates/echo-bridge/src/lib.rs) | [0024](adr/0024-echo-bridge.md) | Echo (binary) |
-| echo-bridge-core | [The bridge's error type, clock, health listener, private files, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
+| echo-bridge-core | [The bridge's error type, clock, health listener, private files, kill marker, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
+| echo-bridge-world | [The session World, the trace, the screen model and the face catalog](../crates/echo-bridge-world/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-camera | [Camera shutter observation](../crates/echo-camera/src/lib.rs) | [0033](adr/0033-native-camera-shutter.md) | core |
 | echo-codex | [Codex app-server JSON-RPC client and generation supervisor](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-codex/src/lib.rs), from portos-rs; [re-exports and Echo's exec environment id](../crates/echo-codex/src/lib.rs) | [0026](adr/0026-codex-client.md) | core |
 | echo-codex-embed | [In-process Codex app server, exec-server and declarations](../crates/echo-codex-embed/src/lib.rs) | [0043](adr/0043-embedded-codex.md) | core, exec role |

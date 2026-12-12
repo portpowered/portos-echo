@@ -1,6 +1,6 @@
 //! Execute the session reducer's barge and latch observations at the media fences.
 use super::{Error, Source, VoicePort};
-use crate::bridge_runtime::bridge_pacing::Cut;
+use echo_bridge_world::bridge_pacing::Cut;
 #[cfg(test)]
 use echo_core_api::BargeTrigger;
 use echo_core_api::{SessionCommand, SessionOutcome, SessionTurnEvent};

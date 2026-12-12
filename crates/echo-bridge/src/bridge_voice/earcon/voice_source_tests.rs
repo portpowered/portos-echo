@@ -172,7 +172,7 @@ async fn acknowledgement_playout_returns_directly_to_screen_thinking() {
 #[tokio::test(start_paused = true)]
 async fn first_audio_is_timed_from_the_user_transcript_or_the_delegated_turn() {
     use crate::bridge_codex::{Event, MediaEvent};
-    use crate::bridge_runtime::bridge_pacing::{Endpoint, FirstAudio};
+    use echo_bridge_world::bridge_pacing::{Endpoint, FirstAudio};
     let user = Event::Transcript {
         role: "user".into(),
         text: "fixture".into(),
@@ -199,8 +199,8 @@ async fn first_audio_is_timed_from_the_user_transcript_or_the_delegated_turn() {
 }
 
 /// The session heard "Stop."; the Echo played 160 ms more; the model yielded.
-fn stopped() -> crate::bridge_runtime::bridge_pacing::Cut {
-    crate::bridge_runtime::bridge_pacing::Cut {
+fn stopped() -> echo_bridge_world::bridge_pacing::Cut {
+    echo_bridge_world::bridge_pacing::Cut {
         text: "Stop.".into(),
         silent_ms: 160,
         yield_ms: 900,
@@ -210,8 +210,8 @@ fn stopped() -> crate::bridge_runtime::bridge_pacing::Cut {
 /// The view writes one `timing` record per settled reply that has a sample.
 #[tokio::test(start_paused = true)]
 async fn settled_reply_with_a_first_audio_sample_records_one_timing_row() {
-    use crate::bridge_runtime::bridge_pacing::{Endpoint, FirstAudio};
     use crate::bridge_voice::{ServeNotice, SessionNotice, voice_view::View};
+    use echo_bridge_world::bridge_pacing::{Endpoint, FirstAudio};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
     let mut trace = crate::bridge_trace::Trace::open(&path, "chatgpt").unwrap();

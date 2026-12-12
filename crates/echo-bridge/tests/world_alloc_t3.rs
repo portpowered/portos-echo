@@ -11,11 +11,11 @@ mod device;
 mod media;
 #[path = "../src/bridge_voice/mic/mod.rs"]
 mod mic;
-#[path = "../src/bridge_runtime/bridge_pacing/reply_lips.rs"]
+#[path = "../../echo-bridge-world/src/bridge_pacing/reply_lips.rs"]
 mod reply_lips;
 #[path = "world_alloc_t3/screen.rs"]
 mod screen;
-#[path = "../src/bridge_voice/controls/world/voice_reducers.rs"]
+#[path = "../../echo-bridge-world/src/bridge_world/voice_reducers.rs"]
 mod voice_reducers;
 
 use crate::core::Witness;

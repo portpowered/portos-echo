@@ -148,6 +148,18 @@ fn reply_converter() -> Result<Converter, Error> {
     Converter::new(crate::bridge_audio::format(16_000), 24_000)
 }
 
+/// The World a reply paces on outside a voice scope. Standalone component fixtures script their arrivals against
+/// the voice fixture's floor; the bridge and its integration tests use a fresh World.
+#[cfg(test)]
+fn standalone_world() -> std::sync::Arc<crate::bridge_world::Controller> {
+    crate::bridge_world::Controller::for_voice_fixture()
+}
+
+#[cfg(not(test))]
+fn standalone_world() -> std::sync::Arc<crate::bridge_world::Controller> {
+    crate::bridge_world::Controller::new()
+}
+
 impl ReplyAudio {
     /// # Errors
     /// Reports PCM converter initialization failure.
@@ -159,7 +171,7 @@ impl ReplyAudio {
     fn with_pacing(lead_ms: u16, adaptive: bool) -> Result<Self, Error> {
         Ok(Self {
             converter: reply_converter()?,
-            port: PacerPort::open(lead_ms, adaptive),
+            port: PacerPort::open(lead_ms, adaptive, standalone_world),
             scratch: Some(Box::new([0; 960])),
             partial: 0,
             microphone: PacerEvent::MicrophoneFrame(Box::new([0; 320])),

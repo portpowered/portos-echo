@@ -151,7 +151,8 @@ async fn drive_deadline(session: &mut Session<'_, '_>, server: &mut Server, mout
     tokio::time::advance(Duration::from_millis(1)).await;
     if let Some(world) = mouth_world {
         crate::bridge_world::scope(world, None, async {
-            let pacer = crate::bridge_world::PacerPort::open(0, false);
+            let pacer =
+                crate::bridge_world::PacerPort::open(0, false, crate::bridge_world::Controller::for_voice_fixture);
             assert_eq!(pacer.mouth_change(), None);
             session.flush_session_answer().await.unwrap();
         })
