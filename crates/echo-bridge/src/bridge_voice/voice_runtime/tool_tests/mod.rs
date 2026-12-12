@@ -63,7 +63,9 @@ async fn generation(
     let closed = Arc::new(AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();
     let path = fixture.directory.path().join("tool-trace");
-    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let work = fixture.launch(prepared.execute(
         FakeConnector::new(observer.clone()),
         async || Ok(media(&closed)),
@@ -220,7 +222,8 @@ async fn codex_configured_tools_exhausted_call_admission_never_opens_media_or_mo
         fixture.directory.path().join("trace"),
         ([127, 0, 0, 1], 0).into(),
     )
-    .unwrap();
+    .unwrap()
+    .with_launch(crate::bridge_voice::fixture_launch());
     let (stop, stopping) = tokio::sync::oneshot::channel();
     let work = fixture.launch(prepared.execute(
         FakeConnector::new(observer.clone()),

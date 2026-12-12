@@ -26,6 +26,7 @@ pub struct Configured {
     settings_restart_allowed: bool,
     time_servers: Vec<String>,
     world: Option<std::sync::Arc<crate::bridge_world::Controller>>,
+    launch: Option<crate::bridge_operator::codex_host::Launch>,
 }
 
 impl Configured {
@@ -60,6 +61,7 @@ impl Configured {
             startup: None,
             settings_restart_allowed: true,
             world: None,
+            launch: None,
             utc_day: std::sync::Arc::new(|| {
                 crate::bridge_time::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -92,6 +94,13 @@ impl Configured {
     #[must_use]
     pub fn with_clock(mut self, utc_day: std::sync::Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
         self.utc_day = utc_day;
+        self
+    }
+
+    /// Start each generation with this launch instead of the embedded Codex; a test injects its fake.
+    #[must_use]
+    pub fn with_launch(mut self, launch: crate::bridge_operator::codex_host::Launch) -> Self {
+        self.launch = Some(launch);
         self
     }
 
@@ -314,7 +323,7 @@ impl Configured {
                 routes: self.routes.as_ref(),
                 api_key,
                 deadline: Instant::now() + Duration::from_secs(30),
-                launch: crate::bridge_voice::launch(),
+                launch: self.launch,
             },
             voice: ServeOptions {
                 kill_path: Some(&self.kill_path),

@@ -69,13 +69,7 @@ pub async fn execute_controlled(
         return Err(Error::Authorization);
     }
     let live = &config.live;
-    let supervisor = codex_host::routed_supervisor(
-        &config.codex,
-        live.mode,
-        Some(&live.credential_file),
-        None,
-        crate::bridge_voice::launch(),
-    )?;
+    let supervisor = codex_host::routed_supervisor(&config.codex, live.mode, Some(&live.credential_file), None, None)?;
     execute_with_supervisor(
         (config, operation),
         supervisor,

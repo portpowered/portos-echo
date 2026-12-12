@@ -293,7 +293,8 @@ async fn exercise(reply: Reply, generations: usize, inspect: impl AsyncFnOnce(&F
         fixture.trace.clone(),
         (Ipv4Addr::LOCALHOST, 0).into(),
     )
-    .unwrap();
+    .unwrap()
+    .with_launch(crate::bridge_voice::fixture_launch());
     let (stop, stopping) = oneshot::channel();
     let work = fixture.backend.scope(prepared.execute(
         FakeConnector::new(fixture.observer.clone()),

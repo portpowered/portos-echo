@@ -150,7 +150,8 @@ async fn journey(reply: Reply, inspect: impl AsyncFnOnce(&Fixture)) {
         fixture.trace.clone(),
         (Ipv4Addr::LOCALHOST, 0).into(),
     )
-    .unwrap();
+    .unwrap()
+    .with_launch(crate::bridge_voice::fixture_launch());
     let result = drive(prepared, &fixture, inspect).await;
     assert_eq!(result, Ok(()));
     fixture.stayed_up();

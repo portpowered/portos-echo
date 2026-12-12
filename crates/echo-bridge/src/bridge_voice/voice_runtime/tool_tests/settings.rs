@@ -27,7 +27,9 @@ async fn t3_voice_overlay_stored_is_ignored_and_no_voice_is_sent() {
     startup.overlay = echo_config::SettingsOverlay::from_toml_str(raw).unwrap();
     startup.config = startup.overlay.apply_to(&startup.base).unwrap();
     let path = fixture.directory.path().join("voice-trace");
-    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let observer = Observer::default();
     let closed = Arc::new(AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();
@@ -77,7 +79,9 @@ async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanu
         .unwrap();
     let startup = settings_startup(&fixture, Some(spoof.url()));
     let path = fixture.directory.path().join("active-settings-trace");
-    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let observer = Observer::default();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let work = fixture.launch(owner.execute_with_settings(
@@ -205,7 +209,9 @@ async fn t3_settings_configured_saved_prompts_reach_next_call_without_restart() 
     startup.base.voice.session_listen_enabled = false;
     startup.config.voice.session_listen_enabled = false;
     let path = fixture.directory.path().join("prompt-settings-trace");
-    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let observer = Observer::default();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();

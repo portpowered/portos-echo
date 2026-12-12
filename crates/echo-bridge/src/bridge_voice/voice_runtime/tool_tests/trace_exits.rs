@@ -40,7 +40,8 @@ async fn journey(cause: &'static str) {
         fixture.directory.path().join("tool-trace"),
         ([127, 0, 0, 1], 0).into(),
     )
-    .unwrap();
+    .unwrap()
+    .with_launch(crate::bridge_voice::fixture_launch());
     let (stop, stopping) = tokio::sync::oneshot::channel();
     let work = fixture.launch(prepared.execute(
         FakeConnector::new(observer.clone()),

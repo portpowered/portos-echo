@@ -272,7 +272,7 @@ fn options(config: &CodexConfig) -> HostOptions<'_> {
         mode: LiveMode::Chatgpt,
         api_key: None,
         deadline: Instant::now() + OBSERVATION_TIMEOUT,
-        launch: crate::bridge_voice::launch(),
+        launch: Some(crate::bridge_voice::fixture_launch()),
     }
 }
 
