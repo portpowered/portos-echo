@@ -4,7 +4,7 @@ use super::{
     super::super::super::{
         MediaCall,
         call_tests::{Server, deadline, fixture, notification, options, read, write},
-        fixture::voice,
+        fixture::{Received, voice},
     },
     super::tests::answer_then_start,
     VOICE_WAIT,
@@ -12,7 +12,10 @@ use super::{
 use crate::bridge_trace::Trace;
 use echo_media::MediaPeer;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::time::{Instant, timeout, timeout_at};
 
 #[path = "voice_retry_tests/live_wake.rs"]
@@ -29,7 +32,13 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     let path = directory.path().join("trace");
     let (mut io, mut server) = fixture();
     let (spare, speaks) = voice(None);
-    let (first, _silent) = voice(Some(spare));
+    let (mut first, _silent) = voice(Some(spare));
+    // The silent voice acted on the request instead: only its data channel shows it.
+    let acted = [
+        r#"{"type":"response.created"}"#,
+        r#"{"type":"tool.call","text":"private"}"#,
+    ];
+    first.events = Some(Arc::new(Received(Mutex::new(acted.map(String::from).into()))));
     // Read only once the fresh peer's media connects.
     speaks.try_send([4096; 320]).unwrap();
     let client = async {
@@ -55,29 +64,14 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     assert_eq!(stop["method"], "thread/realtime/stop");
     assert_eq!(stop["params"], json!({"threadId":"thread-1"}));
     assert_eq!(retry["method"], "thread/realtime/start");
-    // The retry differs from the silent start only in the answer, which it
-    // speaks as plain sentences: no markdown, no link targets.
-    let (first, again) = (
-        start["params"]["initialItems"].as_array().unwrap(),
-        retry["params"]["initialItems"].as_array().unwrap(),
-    );
-    assert_eq!((first.len(), &first[..2]), (again.len(), &again[..2]));
-    let answered = first[2]["text"].as_str().unwrap();
-    assert!(answered.ends_with(super::super::tests::ANSWER));
-    let spoken = again[2]["text"].as_str().unwrap();
-    assert_ne!(first[2], again[2]);
-    assert!(
-        ["#", "**", "|", "- ", "://", "```"]
-            .iter()
-            .all(|marker| !spoken.contains(marker)),
-        "{spoken}"
-    );
+    assert_answer_only(&start["params"]["initialItems"], &retry["params"]["initialItems"]);
     assert_eq!(start["params"]["transport"]["sdp"], "fixture-offer");
     assert_eq!(retry["params"]["transport"]["sdp"], "retry-offer");
     assert_eq!(
         voice_rows(&path),
         [
             json!(["call.answer_applied", null]),
+            json!(["call.voice_events", null]),
             json!(["call.voice_retry", null]),
             json!(["call.realtime_start_sent", "voice_retry"]),
             json!(["call.answer_received", null]),
@@ -85,8 +79,36 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
             json!(["call.voice_first_audio", null]),
         ]
     );
+    let events = rows(&path, "call.voice_events");
+    assert_eq!(
+        events,
+        [json!({"attempt":1,"types":{"response.created":1,"tool.call":1}})]
+    );
     // The retry's first sound, timed from the answer.
     assert_eq!(first_audio(&path), [(json!(2), json!(VOICE_WAIT.as_millis()))]);
+}
+
+/// The retry keeps the prompt and drops the user's request, which the silent
+/// voice may have acted on; it speaks the answer only, as plain sentences: no
+/// markdown, no link targets.
+fn assert_answer_only(first: &Value, again: &Value) {
+    let (first, again) = (first.as_array().unwrap(), again.as_array().unwrap());
+    assert_eq!((first.len(), &first[1]["role"]), (3, &json!("user")));
+    assert!(again.iter().all(|item| item["role"] != "user"), "{again:?}");
+    assert_eq!((again.len(), &again[0]), (2, &first[0]));
+    assert!(
+        first[2]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(super::super::tests::ANSWER)
+    );
+    let spoken = again[1]["text"].as_str().unwrap();
+    assert!(
+        spoken.contains("do not search, delegate or call a function"),
+        "{spoken}"
+    );
+    let markers = ["#", "**", "|", "- ", "://", "```"];
+    assert!(markers.iter().all(|marker| !spoken.contains(marker)), "{spoken}");
 }
 
 /// A voice whose first sound comes inside its wait is played, not started
@@ -174,6 +196,15 @@ async fn stop_then_start(server: &mut Server) -> (Value, Value) {
     let sdp = json!({"threadId":"thread-1","sdp":"retry-answer"});
     notification(server, "thread/realtime/sdp", sdp).await;
     (stop, retry)
+}
+
+/// The trace's `event` rows, with only their attempt and types.
+fn rows(path: &std::path::Path, event: &str) -> Vec<Value> {
+    let written = std::fs::read_to_string(path).unwrap();
+    let rows = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    rows.filter(|row| row["event"] == event)
+        .map(|row| json!({"attempt": row["attempt"], "types": row["types"]}))
+        .collect()
 }
 
 /// Each `call.voice_first_audio` row's attempt and time after the answer.

@@ -22,6 +22,8 @@ use tokio::{
 
 #[path = "agent_first/answer_shape.rs"]
 mod answer_shape;
+#[path = "agent_first/voice_events.rs"]
+mod voice_events;
 #[path = "voice_retry.rs"]
 mod voice_retry;
 pub(in crate::bridge_codex) use voice_retry::{renewal, setup_observer};
@@ -36,9 +38,10 @@ const OFFER_FRESH: Duration = Duration::from_secs(5);
 const ANSWER_MAX_BYTES: usize = 16_384;
 const ANSWERED: &str = "The agent has already done the user's typed request above. Speak its answer to the \
      user now as your reply, briefly; do not delegate the request again. The agent's answer: ";
-/// A retry's answer item: the same answer as plain sentences.
-const SPOKEN: &str = "The agent has already done the user's typed request above. Say its answer to the user \
-     now in a few plain spoken sentences; do not delegate the request again. The agent's answer: ";
+/// A retry's answer item: only the answer, as plain sentences, to speak. The
+/// retry has no user request item to act on (`voice_retry::answer_only`).
+const SPOKEN: &str = "The user's request is already done. Speak this answer to the user now as your reply, in a \
+     few plain spoken sentences; do not search, delegate or call a function. The answer: ";
 /// The agent turn's own developer context (`turn/start.additionalContext`):
 /// its answer is spoken, not read. Measured on the Echo (dev.69, 2026-12-12):
 /// after a tool-heavy turn, a ~3.8k character answer of tables and links left

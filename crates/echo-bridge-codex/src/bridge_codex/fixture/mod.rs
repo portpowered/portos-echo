@@ -4,7 +4,7 @@
 mod peers;
 mod tools;
 
-pub use peers::{Controlled, State, Voice, peer, voice};
+pub use peers::{Controlled, Received, State, Voice, peer, voice};
 pub use tools::{Host, HostState, budget, catalog, catalog_with_local, done, tool, turn};
 
 use super::{MediaCall, Options};

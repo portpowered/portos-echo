@@ -1,6 +1,7 @@
 //! Media peers the tests steer. A poisoned lock is a media `State` error, never a panic.
 use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
 use std::{
+    collections::VecDeque,
     future::Future,
     sync::{
         Arc, Mutex,
@@ -155,6 +156,25 @@ pub struct Voice {
     spare: Mutex<Option<Box<Voice>>>,
     /// Notified instead of connecting when the answer is applied.
     pub held_answer: Option<Arc<Notify>>,
+    /// The voice's data channel, when the test gives it one.
+    pub events: Option<Arc<Received>>,
+}
+
+/// A data channel holding the events the server sent, taken in order.
+#[derive(Default)]
+pub struct Received(pub Mutex<VecDeque<String>>);
+
+impl echo_media::EventChannel for Received {
+    fn max_message(&self) -> usize {
+        echo_media::DEFAULT_MAX_MESSAGE
+    }
+    fn send_event(&self, _: String) -> echo_media::EventFuture {
+        Box::pin(std::future::ready(Ok(true)))
+    }
+    fn recv_event(&self) -> echo_media::EventRecv {
+        let event = self.0.lock().ok().and_then(|mut events| events.pop_front());
+        Box::pin(std::future::ready(event))
+    }
 }
 
 /// A [`Voice`] that renews into `spare`, and the sender of its frames.
@@ -169,12 +189,18 @@ pub fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
             audio,
             spare,
             held_answer: None,
+            events: None,
         },
         frames,
     )
 }
 
 impl MediaPeer for Voice {
+    fn events(&self) -> Option<Arc<dyn echo_media::EventChannel>> {
+        self.events
+            .clone()
+            .map(|events| events as Arc<dyn echo_media::EventChannel>)
+    }
     fn create(_: PeerConfig) -> impl Future<Output = Result<Self, echo_media::Error>> {
         std::future::ready(Err(echo_media::Error::InvalidConfig))
     }

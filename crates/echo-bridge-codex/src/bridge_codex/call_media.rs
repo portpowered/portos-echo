@@ -478,7 +478,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         if view.phase == CallPhase::Closed {
             return Ok(());
         }
-        let _ = self.call.rx_levels();
+        self.voice_ended();
         self.early.clear();
         let (action, _) = self.state.send(|call| CallEvent::CloseRequested { call }).into_parts();
         let (control, media) =

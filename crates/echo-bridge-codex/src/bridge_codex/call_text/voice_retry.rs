@@ -8,8 +8,10 @@
 //! its start (dev.70). So when neither audio nor a voice event
 //! follows within [`VOICE_WAIT`] of the media connecting, the bridge stops that
 //! voice and starts it once more on a fresh peer. The history is the same but
-//! for the answer, which the retry gets as plain sentences (`answer_shape`):
-//! on dev.59 a retry with identical items stayed silent too. A second
+//! for the user's request, which the retry drops, and the answer, which it
+//! gets as plain sentences to speak (`answer_only`): on dev.59 a retry with
+//! identical items stayed silent too, and on dev.72 a retry that still had
+//! the request stayed silent after a 47 s agent turn. A second
 //! silence is left to the run's response wait, which the answer sets to
 //! [`VOICE_OWED`] so the retry has its [`RETRY_WINDOW`]. Codex refuses a start
 //! while a voice is active, so the start waits for the stop's closure.
@@ -49,6 +51,18 @@ pub(in crate::bridge_codex) const RETRY_WINDOW: Duration = Duration::from_secs(2
 /// (`Event::TurnCompleted::voice_owed`), not from the text.
 pub(in crate::bridge_codex) const VOICE_OWED: Duration =
     Duration::from_secs(VOICE_WAIT.as_secs() + RETRY_WINDOW.as_secs() + 5);
+
+/// The retry's items: the same items spoke nothing, so the retry drops the
+/// user's request, which the voice might act on (search, delegate) instead of
+/// speaking, and keeps only the answer, as plain sentences to speak. The first
+/// voice keeps the request, so each mute run shows both what the first voice
+/// did (`call.voice_events`) and whether an answer-only voice speaks.
+fn answer_only(items: &mut Vec<serde_json::Value>, plain: &str) {
+    items.retain(|item| item["role"] != "user");
+    if let Some(answer) = items.last_mut() {
+        answer["text"] = format!("{SPOKEN}{plain}").into();
+    }
+}
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
@@ -92,13 +106,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         let Some(offer) = first.offer.take() else {
             return Ok(());
         };
-        // The same items spoke nothing; the retry says the answer plainly.
-        let item = first
+        let items = first
             .last
             .as_mut()
-            .and_then(|params| params["initialItems"].as_array_mut()?.last_mut());
-        if let (Some(item), Some(plain)) = (item, first.plain.take()) {
-            item["text"] = format!("{SPOKEN}{plain}").into();
+            .and_then(|params| params["initialItems"].as_array_mut());
+        if let (Some(items), Some(plain)) = (items, first.plain.take()) {
+            answer_only(items, &plain);
         }
         self.start_voice(Some(offer), "voice_retry")
     }
@@ -125,6 +138,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
                 if first.retried {
                     return self.call.voice_silent("retry");
                 }
+                self.note_voice_events();
                 let failed = self.trace_failed.clone();
                 let observer = self.call.setup_trace.clone().map(|trace| setup_observer(trace, failed));
                 let Some(renewal) = self.peer.renew(observer) else {
