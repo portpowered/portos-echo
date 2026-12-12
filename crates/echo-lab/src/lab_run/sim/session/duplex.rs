@@ -212,8 +212,8 @@ impl World {
     }
 
     pub async fn step(&mut self, milliseconds: u64) -> Result<(), String> {
-        // The voice's silent RTP fills only the gaps between replies: inside
-        // one, the stepped bridge clock would take it for late reply audio.
+        // Silent RTP only fills a gap between replies: inside one, the stepped
+        // bridge clock would take it for late reply audio.
         let open = {
             let observed = self.satellite.observed.borrow();
             observed.reply_frames().len() > observed.replies_played()

@@ -10,6 +10,8 @@ use tokio::{
 
 /// Silent frames the world clock owes the bridge: a WebRTC voice keeps
 /// sending RTP between replies (GPT-Live on the Echo), one frame per 20 ms.
+/// A journey turns it on only between a played reply and the provider's next
+/// response, where nothing else is in flight on the stepped clock.
 type Silence = std::sync::Arc<std::sync::atomic::AtomicU32>;
 
 pub(super) enum Control {
@@ -35,7 +37,7 @@ pub(super) struct Provider {
     pub observed: watch::Receiver<Value>,
     commands: mpsc::Sender<Control>,
     ticks: mpsc::Receiver<()>,
-    silence: (Silence, u64),
+    silence: (Silence, u64, bool),
     task: Option<JoinHandle<Result<Value, String>>>,
 }
 
@@ -64,14 +66,26 @@ impl Provider {
             observed,
             commands,
             ticks: clock,
-            silence: (silence, 0),
+            silence: (silence, 0, false),
             task: Some(task),
         })
     }
 
+    /// Send silent RTP from now on, or stop; stopping drops what is owed.
+    pub fn silent_rtp(&mut self, on: bool) {
+        let (silence, rest, sending) = &mut self.silence;
+        (*rest, *sending) = (0, on);
+        if !on {
+            silence.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// The bridge's clock moved on: the voice owes it that much silent RTP.
     pub fn advance(&mut self, milliseconds: u64) {
-        let (silence, rest) = &mut self.silence;
+        let (silence, rest, sending) = &mut self.silence;
+        if !*sending {
+            return;
+        }
         *rest += milliseconds;
         let frames = u32::try_from(*rest / 20).unwrap_or(u32::MAX);
         *rest %= 20;
@@ -314,7 +328,7 @@ async fn media_step(
     (sequence, silence): (&mut Sequence, &std::sync::atomic::AtomicU32),
 ) -> Result<Option<&'static str>, String> {
     let owed = silence.swap(0, std::sync::atomic::Ordering::Relaxed);
-    if peer.ready() && sequence.voiced {
+    if peer.ready() {
         for _ in 0..owed {
             sequence.silent(peer).await?;
         }
@@ -399,8 +413,6 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
 #[derive(Default)]
 struct Sequence {
     next: u16,
-    /// The voice has spoken on this peer: silent RTP fills the gaps after.
-    voiced: bool,
 }
 
 impl Sequence {
@@ -408,7 +420,6 @@ impl Sequence {
         if !peer.ready() {
             return Err("session: reply before media readiness".into());
         }
-        self.voiced = true;
         for index in indices {
             let mut frame =
                 crate::lab_run::sim::m2::codex::tone::packet(index).ok_or("session: invalid tone sequence")?;
