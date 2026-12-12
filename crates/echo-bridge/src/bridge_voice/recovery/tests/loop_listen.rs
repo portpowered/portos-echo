@@ -177,8 +177,8 @@ fn run<'a>(
     (start, session): (Run, crate::bridge_world::SessionPort),
     seen: &'a Seen,
 ) -> Pin<Box<impl Future<Output = Result<crate::bridge_voice::Stats, Error>> + 'a>> {
-    Box::pin(
-        start
+    Box::pin(async move {
+        let (result, settlement) = start
             .with_loop_listen(Some(WINDOW))
             .scope(crate::bridge_voice::run_opened(
                 link,
@@ -193,8 +193,11 @@ fn run<'a>(
                     }
                     Ok(())
                 },
-            )),
-    )
+            ))
+            .await;
+        assert!(settlement.is_none());
+        result
+    })
 }
 
 struct Satellite {
