@@ -334,7 +334,7 @@ mod settings_admission;
 
 #[tokio::test(start_paused = true)]
 async fn t3_portos_own_snapshot_is_served_locally_and_other_targets_reach_portos() {
-    use crate::bridge_endpoint::own_tests::{COMPACT, FRAME, FULL, OTHER, own_camera};
+    use crate::bridge_camera::own_tests::{COMPACT, FRAME, FULL, OTHER, own_camera};
     drive(async {
         let peer = TlsPeer::with_scopes(false, echo_config::McpConfig::default().scopes).await;
         let screen = Screen::bind(None).await.unwrap();
@@ -376,7 +376,7 @@ async fn t3_portos_own_snapshot_is_served_locally_and_other_targets_reach_portos
 /// bytes; the trace keeps the size and never the frame.
 #[tokio::test(start_paused = true)]
 async fn own_snapshot_output_carries_the_image() {
-    use crate::bridge_endpoint::own_tests::{COMPACT, FULL, JPEG, own_camera};
+    use crate::bridge_camera::own_tests::{COMPACT, FULL, JPEG, own_camera};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use echo_delegation::codex_dispatch::{Catalog, Dispatcher};
     use std::{io::Write, os::unix::fs::PermissionsExt, path::Path};
@@ -434,7 +434,7 @@ async fn own_snapshot_output_carries_the_image() {
 }
 
 fn assert_snapshot_receipts(path: &std::path::Path) {
-    use crate::bridge_endpoint::own_tests::{FRAME, JPEG};
+    use crate::bridge_camera::own_tests::{FRAME, JPEG};
     let raw = std::fs::read_to_string(path).unwrap();
     assert!(!raw.contains(FRAME) && !raw.contains("base64,"));
     let saves: Vec<Value> = raw

@@ -2,11 +2,9 @@
 #[cfg(not(feature = "codex-embed"))]
 compile_error!("echo-bridge requires its codex-embed feature");
 
-mod bridge_a2ui;
 pub use echo_bridge_core::bridge_audio;
 #[path = "bridge_codex/bridge_codex.rs"]
 pub mod bridge_codex;
-mod bridge_endpoint;
 pub mod bridge_health;
 use echo_bridge_core::bridge_private;
 pub use echo_bridge_host::{bridge_input, bridge_operator, bridge_settings};
@@ -16,7 +14,6 @@ pub use echo_bridge_state::bridge_state;
 #[path = "bridge_time/bridge_time.rs"]
 pub mod bridge_time;
 pub use echo_bridge_world::bridge_trace;
-mod bridge_vision;
 #[path = "bridge_voice/bridge_voice.rs"]
 pub mod bridge_voice;
 #[doc(hidden)]
@@ -26,6 +23,7 @@ pub use echo_bridge_core::Error;
 #[doc(hidden)]
 pub use echo_bridge_core::device_wifi;
 use echo_bridge_core::media;
+use echo_bridge_endpoint::{bridge_a2ui, bridge_endpoint, bridge_vision};
 use echo_bridge_state::bridge_connections;
 #[doc(hidden)]
 pub use echo_bridge_state::bridge_connections::witness as connections_witness;

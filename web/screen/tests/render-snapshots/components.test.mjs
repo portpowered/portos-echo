@@ -27,7 +27,7 @@ const PACK = {
 // The skill's Top items recipe, as the runner reads it.
 const skill = await readFile(
     new URL(
-        "../../../../crates/echo-bridge/src/bridge_a2ui/skill.rs",
+        "../../../../crates/echo-bridge-endpoint/src/bridge_a2ui/skill.rs",
         import.meta.url,
     ),
     "utf8",

@@ -49,7 +49,7 @@ export const SIDE_PACK = {
 // (synchronously: a top-level await lets the shared browser close first).
 const skill = readFileSync(
     new URL(
-        "../../../../crates/echo-bridge/src/bridge_a2ui/skill.rs",
+        "../../../../crates/echo-bridge-endpoint/src/bridge_a2ui/skill.rs",
         import.meta.url,
     ),
     "utf8",

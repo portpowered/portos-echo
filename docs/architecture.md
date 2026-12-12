@@ -114,6 +114,8 @@ in the [echo-bridge-host](../crates/echo-bridge-host/src/lib.rs) library crate; 
 commands ([operator.rs](../crates/echo-bridge/src/bridge_runtime/operator.rs)). The session admission and parking
 hub, the wakes and timers, the camera and its frame bus, the bridge's speaker, the prompt tools and the Codex Cloud
 tools live in the [echo-bridge-wake](../crates/echo-bridge-wake/src/lib.rs) library crate.
+The Port OS endpoint and the settings service that drives it, A2UI and the camera view live in the
+[echo-bridge-endpoint](../crates/echo-bridge-endpoint/src/lib.rs) library crate.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -348,7 +350,7 @@ the cloud model nor Codex holds the grant; "connect Port OS" starts this owner's
 Port OS also reaches the Echo as a device. Under the same link, the bridge registers a named endpoint with its own
 OAuth client and a DPoP-bound refresh token, and keeps one authenticated WSS connection to the Port OS endpoint
 gateway ([ADR 0032](adr/0032-portos-endpoint-websocket.md),
-[bridge_endpoint](../crates/echo-bridge/src/bridge_endpoint/mod.rs)).
+[bridge_endpoint](../crates/echo-bridge-endpoint/src/bridge_endpoint/mod.rs)).
 The endpoint bearer is separate from the MCP grant and never enters MCP requests.
 
 The Echo is a generic endpoint: its route's profile is `device` and its type `VOICE_ASSISTANT`. After pairing, the
@@ -871,6 +873,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-boot | [Slot selection, stop handshake, restart timing, firewall and Alexa policy](../crates/echo-boot/src/lib.rs) | [0039](adr/0039-a2-boot-supervision.md) | boot roles |
 | echo-bridge | [The executable: roles, orchestration, install](../crates/echo-bridge/src/lib.rs) | [0024](adr/0024-echo-bridge.md) | Echo (binary) |
 | echo-bridge-core | [The bridge's error type, clock, health listener, private files, kill marker, Wi-Fi setup and media](../crates/echo-bridge-core/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, device role |
+| echo-bridge-endpoint | [The Port OS endpoint and its settings service, A2UI and the camera view](../crates/echo-bridge-endpoint/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-host | [The settings host, the operator commands and Codex host configuration, the command-line input, runner skills and prompts](../crates/echo-bridge-host/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, operator commands |
 | echo-bridge-state | [The last-good boot state, connections, the Port OS grant and the Muse link](../crates/echo-bridge-state/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |

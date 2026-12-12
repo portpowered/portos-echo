@@ -1,7 +1,7 @@
 // The connections design's new screens (section 4.9) at 960x600, in the
 // default pack and the Companion: the sign-in states, and an email list, one
 // email, a page and an agenda drawn from the echo-screen skill's own recipes
-// (crates/echo-bridge/src/bridge_a2ui/skill.rs) with the synthetic fixtures
+// (crates/echo-bridge-endpoint/src/bridge_a2ui/skill.rs) with the synthetic fixtures
 // of fixtures/connections/ in their data models. Every render passes the look
 // check with no finding, and each content type's renders are compared, as one
 // contact sheet (the default pack's renders, then the Companion's), with references/connections-<type>.png.
@@ -33,7 +33,7 @@ const PACKS = [
 // fenced JSON block of RECIPES, keyed by its surface id.
 const skill = await readFile(
     new URL(
-        "../../../../crates/echo-bridge/src/bridge_a2ui/skill.rs",
+        "../../../../crates/echo-bridge-endpoint/src/bridge_a2ui/skill.rs",
         import.meta.url,
     ),
     "utf8",

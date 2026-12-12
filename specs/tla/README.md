@@ -63,12 +63,12 @@ Planned owners refer to the
 
 | Model | Rust path | Role |
 | --- | --- | --- |
-| `WakeWord`, `StartSession`, `EndSession` | `echo-bridge/src/bridge_endpoint/{voice.rs,remote_start.rs}` | Current admission and end requests |
+| `WakeWord`, `StartSession`, `EndSession` | `echo-bridge-endpoint/src/bridge_endpoint/{voice.rs,remote_start.rs}`, `echo-bridge-wake/src/bridge_wake/admission/**` | Current admission and end requests |
 | `OpenCall`, `CloseTo` | `echo-bridge-world/src/bridge_world/session.rs`, `echo-sub-call/src/**` | Current call effects and lifecycle reducer |
 | `DeliverWake`, `InjectWhileActive` | `echo-bridge/src/bridge_codex/call_text/**`, `echo-bridge-wake/src/bridge_wake/**` | Current text delivery and planned wake inbox (Task 3) |
 | `Tick`, `TimerDue`, `LoopTick`, `WatchFires`, `Arm`, `Cancel` | `portos-rs:portos-timers/src/**`, `echo-sub-timers/src/**`, `portos-rs:portos-cron/src/**`, `echo-svc-cron/src/**`, `echo-config/src/config_wakes/**` | Current timer events and reducer, planned cron and wake limits (Tasks 5–7) |
 | `GoIdle`, `Park`, `ParkCap`, `EndSession` | `portos-rs:portos-session/src/{model,reducer}.rs`, `portos-rs:portos-session/src/reducer/**`, `echo-bridge-wake/src/bridge_wake/**`, `echo-config/src/config_wakes/**` | Session events and idle rules, planned park transitions and cap (Task 18) |
-| `cameraOn`, presence `WatchFires` | `echo-bridge/src/bridge_endpoint/snapshot/**`, `portos-rs:portos-cron/src/presence.rs`, `echo-bridge-wake/src/bridge_wake/**` | Current camera stream and planned presence hold (Task 19) |
+| `cameraOn`, presence `WatchFires` | `echo-bridge-wake/src/bridge_camera/**`, `portos-rs:portos-cron/src/presence.rs`, `echo-bridge-wake/src/bridge_wake/**` | Current camera stream and planned presence hold (Task 19) |
 | Wake and session trace observations | `echo-bridge-world/src/bridge_trace.rs` | Bridge trace writer |
 
 ## Run Reply
@@ -189,10 +189,10 @@ exercises a three-second setup. This scenario exercises mic admission.
 
 | Model action | Rust owner |
 | --- | --- |
-| Start and end jobs, reply deadlines and outcomes | `crates/echo-bridge/src/bridge_endpoint/voice.rs`, `remote_start.rs` |
+| Start and end jobs, reply deadlines and outcomes | `crates/echo-bridge-endpoint/src/bridge_endpoint/voice.rs`, `remote_start.rs` |
 | Capture reservation, deadline and refusal cleanup | `crates/echo-bridge/src/bridge_voice/recovery/remote_admission.rs` |
 | Correlated pipeline admission | `crates/echo-wyoming/src/wyoming_route.rs` |
-| Lifecycle and command audit | `crates/echo-bridge/src/bridge_voice/voice_view.rs`, `crates/echo-bridge/src/bridge_endpoint/commands.rs` |
+| Lifecycle and command audit | `crates/echo-bridge/src/bridge_voice/voice_view.rs`, `crates/echo-bridge-endpoint/src/bridge_endpoint/commands.rs` |
 
 ### Admission trace replay
 

@@ -84,6 +84,12 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   beside that layer: the vision view on the camera's frame bus (`bridge_vision`), the speaker's reply mix measured
   by the reply's lip sync (`bridge_runtime`'s reply lips tests), and the upload tool's T3 cases through the voice
   tools (`bridge_voice`).
+- **Layer 4, `echo-bridge-endpoint`.** The Port OS endpoint (`bridge_endpoint`) with the settings service that
+  drives it (`SettingsService`), A2UI (`bridge_a2ui`) and the camera view (`bridge_vision`) move to
+  `echo-bridge-endpoint`. No production reference from them reached above layer 4, so the move needed no new port;
+  only tests did. The endpoint hub's tests, which run the voice runtime's endpoint fixture
+  (`bridge_voice::endpoint_fixture`), stay in `echo-bridge` beside it (`bridge_voice::endpoint_tests`). Its two
+  configuration tests, which need no voice, move down with the endpoint (`bridge_endpoint::config_tests`).
 
 ## Target layers
 
@@ -100,7 +106,7 @@ first; each crate stays within ADR 0055's 20,000-line cap:
 | 2 | `echo-bridge-state` | state, connections, Port OS endpoint grant (`bridge_mcp`), Muse, Codex credential layout | 9k |
 | 2 | `echo-bridge-host` | settings, operator, command-line input, Codex host configuration, runner skills, prompts | 11k |
 | 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 14k |
-| 4 | `echo-bridge-endpoint` | Port OS endpoint, A2UI, vision | 19k |
+| 4 | `echo-bridge-endpoint` | Port OS endpoint and its settings service, A2UI, vision | 12k |
 | 5 | `echo-bridge-codex` | the realtime and text call engine | 13k |
 | 6 | `echo-bridge-voice` (two crates) | the voice session owner, its tools, earcons and recovery | 26k |
 | 7 | `echo-bridge` | `main`, wiring, the simulated-clock driver | 2k |
@@ -128,7 +134,7 @@ How each upward reference is broken:
 | connections → codex: `CURATED_APPS`, `config_edits` | Move: the connections' Codex config edits move to `bridge_connections::config_edits`, which the call host reads |
 | settings, operator → codex: `HostOptions`; operator → settings: `prepare_codex_env` | Move: the Codex host configuration joins `bridge_operator::codex_host` in layer 2 |
 | endpoint, vision → codex: `MediaCall`, `Options`, `HeldReply` | Move and split: the held reply request (`HeldReply`) is what the camera view sends, so it moves to `bridge_vision` and the call builds it (`MediaCall::held_reply`). The view's call wiring splits: `bridge_vision::{prepare, start}` take the call's parts (its event channel and held reply) and the call drives them (`MediaCall::{prepare_vision, start_vision}`). Opening a remote start's call with its first text reads only the admission below and the call, so it moves to the call (`MediaCall::start_with_opening`); the endpoint's `remote_start` keeps re-exporting the admission's paths |
-| endpoint → A2UI: `bridge_a2ui`, `A2ui` | Reorder: A2UI reached the endpoint only through the admission hub's re-exported paths (`bridge_endpoint::voice::{Voice, ParkChanges}`). It reads them from `bridge_wake::admission`, so A2UI is the layer below the endpoint in `module-layers.toml` and the endpoint's screen commands drive it downward, with no new upward reference |
+| endpoint → A2UI: `bridge_a2ui`, `A2ui` | Reorder: A2UI reached the endpoint only through the admission hub's re-exported paths (`bridge_endpoint::voice::{Voice, ParkChanges}`). It reads them from `bridge_wake::admission`, so A2UI is the layer below the endpoint and the endpoint's screen commands drive it downward, with no new upward reference |
 | wake → codex: `ClientTool` | Move: the voice's own function tool is data the timers and the voice build; it goes to `bridge_wake::ClientTool`, and the call engine reads it through `name`, `spec` and `runner` |
 | state → connections: `credentials::{adopt_legacy, file}` | Move: the credential file layout goes to state |
 | trace → wake, A2UI, endpoint: `cron::NAMES`, `upload::NAME`, `Seen`, `remote_start::remote` | Move to the trace: tool names, the seen-render hashes and the remote-start marker are what it records |
@@ -143,6 +149,9 @@ How each upward reference is broken:
 | runner skills → A2UI: `ScreenSkill` | Move: the screen skill's type goes with the runner skills; A2UI builds it |
 | prompts, runner skills → notes: `notes_files` | Move: the owner-only home files go to layer 2 |
 | camera, speaker, upload tests → vision, lips, voice: `vision_uses_bus`, `lips_measure_reply_only`, the upload tool's T3 cases | Move: each test goes up beside the layer it goes through (`bridge_vision::bus_tests`, `bridge_pacing`'s reply lips tests, `bridge_voice::controls`' upload tests); the camera and speaker fixtures they use are `fake` items (`own_tests`, `Speaker::clip_fixture`) |
+| endpoint tests → voice: `bridge_voice::endpoint_fixture` | Move: the hub's command, pairing, setup, snapshot, speaker and voice tests go up beside the fixture (`bridge_voice::endpoint_tests`); the endpoint's loopback runtime they build is a `fake` item (`Runtime::loopback`), which takes the link's exchange so the feature needs no mock dependency |
+| endpoint, A2UI tests → voice: `Art`, `ServeNotice`; → runtime: `bridge_presentation` | Move: the tests read them where they live, in layer 1 (`echo_bridge_world::{faces::Art, bridge_presentation}`) and the admission module (`bridge_wake::admission::ServeNotice`) |
+| endpoint TLS tests → binary tests: `bridge_tls_peer::certificate` | Move: the test certificate goes down to a `fake` item (`bridge_endpoint::fixture::certificate`), which returns an error instead of panicking; the bridge's local HTTPS peer calls it |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -176,11 +185,18 @@ A pull request that finds an edge this table misses follows the same order of pr
   run, the agent's own camera over a fake source (`bridge_camera::own_tests`), the frame feed's test constructor,
   the upload tool's extra CA and a mixed speaker clip. It only adds items. Fixtures it compiles outside `cfg(test)`
   return `None` or an error instead of panicking; the tests unwrap them.
+- `echo-bridge-endpoint`'s `fake` feature gives `echo-bridge`'s tests the endpoint's loopback runtime
+  (`Runtime::loopback`), the test certificate (`bridge_endpoint::fixture::certificate`), the route report's refresh
+  interval (`REPORT_REFRESH`), the settings service's endpoint (`SettingsService::with_endpoint`), a covered A2UI
+  surface (`A2ui::cover`) and the camera view's current look (`bridge_vision::look`). It only adds items, and
+  `Runtime::loopback` returns `None` instead of panicking. The items `echo-bridge` uses from the moved modules are
+  `pub` instead of `pub(crate)`; `echo-bridge` still imports the modules privately.
 
 ## Packages covered
 
 - `echo-bridge`
 - `echo-bridge-core`
+- `echo-bridge-endpoint`
 - `echo-bridge-host`
 - `echo-bridge-install`
 - `echo-bridge-state`

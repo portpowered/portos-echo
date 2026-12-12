@@ -5598,6 +5598,7 @@ dependencies = [
  "echo-agent-api",
  "echo-audio",
  "echo-bridge-core",
+ "echo-bridge-endpoint",
  "echo-bridge-host",
  "echo-bridge-install",
  "echo-bridge-state",
@@ -5676,6 +5677,37 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "echo-bridge-endpoint"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.0",
+ "echo-agent-api",
+ "echo-bridge-core",
+ "echo-bridge-host",
+ "echo-bridge-state",
+ "echo-bridge-wake",
+ "echo-bridge-world",
+ "echo-config",
+ "echo-contracts",
+ "echo-core-api",
+ "echo-mcp-auth",
+ "echo-mcp-client",
+ "echo-media",
+ "echo-screen-contract",
+ "echo-screen-server",
+ "echo-svc-muse",
+ "futures-util",
+ "hex",
+ "portos-device",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
  "tokio",
 ]
 

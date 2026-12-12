@@ -25,7 +25,7 @@ impl TlsPeer {
         use tokio::io::AsyncBufReadExt;
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        certificate(root, wrong_hostname);
+        crate::bridge_endpoint::fixture::certificate(root, wrong_hostname).unwrap();
         let mut child = tokio::process::Command::new("python3")
             .args([
                 "-u",
@@ -91,42 +91,6 @@ impl TlsPeer {
             .await
             .unwrap();
     }
-}
-
-pub(crate) fn certificate(root: &std::path::Path, wrong_hostname: bool) {
-    let san = if wrong_hostname {
-        "DNS:unrelated.invalid"
-    } else {
-        "IP:127.0.0.1"
-    };
-    let cert = std::process::Command::new("openssl")
-        .current_dir(root)
-        .args([
-            "req",
-            "-x509",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:P-256",
-            "-nodes",
-            "-days",
-            "1",
-            "-subj",
-            "/CN=synthetic",
-            "-addext",
-            &format!("subjectAltName={san}"),
-            "-addext",
-            "basicConstraints=critical,CA:FALSE",
-            "-addext",
-            "extendedKeyUsage=serverAuth",
-            "-keyout",
-            "key.pem",
-            "-out",
-            "ca.pem",
-        ])
-        .output()
-        .unwrap();
-    assert!(cert.status.success(), "{}", String::from_utf8_lossy(&cert.stderr));
 }
 
 const TLS_PEER: &str = include_str!("bridge_tls_peer/tls_peer.py");

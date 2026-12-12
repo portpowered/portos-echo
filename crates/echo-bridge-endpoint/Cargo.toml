@@ -1,0 +1,47 @@
+[package]
+name = "echo-bridge-endpoint"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The endpoint, A2UI and vision fixtures for echo-bridge's own tests. It only adds items.
+fake = []
+
+[dependencies]
+base64 = "0.23"
+echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
+echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake" }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+echo-mcp-client = { version = "0.1.0", path = "../echo-mcp-client" }
+echo-media = { version = "0.1.0", path = "../echo-media" }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+hex = "0.4"
+portos-device.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+
+[dev-dependencies]
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }
+echo-bridge-wake = { version = "0.1.0", path = "../echo-bridge-wake", features = ["fake"] }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
+tempfile = "3"
