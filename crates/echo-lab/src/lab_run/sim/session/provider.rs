@@ -80,16 +80,21 @@ impl Provider {
         }
     }
 
-    /// The bridge's clock moved on: the voice owes it that much silent RTP.
+    /// The bridge's clock moved on by at least one 20 ms frame: the voice
+    /// owes it one silent frame. A long world step owes one, not a burst: a
+    /// frame per step (at most 500 ms) keeps the voice's output from ever
+    /// going quiet for the bridge's second, and a burst of hundreds would
+    /// queue the tick's reply behind it on a slow runner.
     pub fn advance(&mut self, milliseconds: u64) {
         let (silence, rest, sending) = &mut self.silence;
         if !*sending {
             return;
         }
         *rest += milliseconds;
-        let frames = u32::try_from(*rest / 20).unwrap_or(u32::MAX);
-        *rest %= 20;
-        silence.fetch_add(frames, std::sync::atomic::Ordering::Relaxed);
+        if *rest >= 20 {
+            *rest = 0;
+            silence.store(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub async fn control(&self, control: Control) -> Result<(), String> {
