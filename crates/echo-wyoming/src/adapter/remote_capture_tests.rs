@@ -154,10 +154,10 @@ async fn dropping_a_requested_run_ends_the_device_run() {
     request(&client, &mut peer, &id).await;
 }
 
-/// The window can lapse while a reply plays: the run is kept until the next
-/// request, which ends it first, as long as it is still the device's run.
+/// The window can lapse while a reply plays: hassmic-end would abort that
+/// reply (`core_duplex_end`), so the run ends as soon as the reply settles.
 #[tokio::test(start_paused = true)]
-async fn a_run_dropped_during_a_reply_ends_before_the_next_request() {
+async fn a_run_dropped_during_a_reply_ends_when_it_settles() {
     let (client, mut events, mut peer) = setup().await;
     let id: Arc<str> = FIRST.into();
     request(&client, &mut peer, &id).await;
@@ -191,11 +191,6 @@ async fn a_run_dropped_during_a_reply_ends_before_the_next_request() {
         }
     }
     assert_eq!(lost, 1);
-    let deadline = (Instant::now() + WINDOW).into_std();
-    EchoLink::request_remote_capture(&client, Arc::downgrade(&id), deadline)
-        .await
-        .unwrap();
-    for expected in ["hassmic-end", "hassmic-start-run"] {
-        assert_eq!(receive(&mut peer).await.header.r#type, expected);
-    }
+    assert_eq!(receive(&mut peer).await.header.r#type, "hassmic-end");
+    request(&client, &mut peer, &id).await;
 }

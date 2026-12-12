@@ -46,8 +46,7 @@ struct Session<W> {
     router: Router,
     describe: Option<Reply<WyomingEvent>>,
     play: Option<Playback>,
-    /// A requested run whose handle dropped while a reply played: ended
-    /// before the next request if it is still the device's run.
+    /// A requested run whose handle dropped: ended once nothing plays.
     released: Option<Weak<MicQueue>>,
     // The last complete registration frame can be replayed on a new socket.
     registration: Option<Value>,
@@ -165,13 +164,16 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                 () = cancelled(&mut self.play) => self.cancel_playback().await,
                 command = commands.recv() => self.command(command).await,
                 frame = incoming.recv() => self.received(frame.unwrap_or(Err(Error::Disconnected))),
-                Some(queue) = released.recv() => self.release(&queue).await,
+                Some(queue) = released.recv() => {
+                    self.release(&queue);
+                    Ok(())
+                }
                 frame = async { match frames { Some(queue) => queue.recv().await, None => std::future::pending().await } } => match frame {
                     Ok(frame) => self.audio(frame).await,
                     Err(error) => Err(error),
                 },
             };
-            if let Err(error) = result {
+            if let Err(error) = self.end_released(result).await {
                 return error;
             }
         }
@@ -300,11 +302,6 @@ impl<W: AsyncWrite + Unpin> Session<W> {
             return Ok(());
         }
         let request_id = id.upgrade().filter(|_| Instant::now() < deadline);
-        let released = self.released.take().and_then(|queue| queue.upgrade());
-        if self.play.is_none() && released.is_some_and(|queue| self.is_current(&queue)) {
-            self.end_device().await?;
-            self.router.end(Ok(()));
-        }
         let view = self.router.device.view();
         match request_id.filter(|_| view.link == LinkState::Registered && !view.privacy.mic_muted) {
             // hassmic refuses a client run while its own is open, and under -D
@@ -411,16 +408,24 @@ impl<W: AsyncWrite + Unpin> Session<W> {
     }
 
     /// A requested run's handle was dropped: the bridge's listen window ended.
-    /// Under -D hassmic keeps that run, and its microphone, open until told, so
-    /// end it now. A playing reply keeps it until the next request (below).
-    async fn release(&mut self, queue: &Arc<MicQueue>) -> Result<(), Error> {
+    /// Under -D hassmic keeps that run, and its microphone, open until told.
+    /// It is ended once nothing plays: hassmic-end aborts a playing reply.
+    fn release(&mut self, queue: &Arc<MicQueue>) {
         if self.is_current(queue) && self.router.device.view().run_open {
-            if self.play.is_some() {
-                self.released = Some(Arc::downgrade(queue));
-            } else {
-                self.end_device().await?;
-                self.router.end(Ok(()));
-            }
+            self.released = Some(Arc::downgrade(queue));
+        }
+    }
+
+    /// After each step: end a released run once nothing plays.
+    async fn end_released(&mut self, step: Result<(), Error>) -> Result<(), Error> {
+        step?;
+        if self.play.is_some() {
+            return Ok(());
+        }
+        let released = self.released.take().and_then(|queue| queue.upgrade());
+        if released.is_some_and(|queue| self.is_current(&queue)) && self.router.device.view().run_open {
+            self.end_device().await?;
+            self.router.end(Ok(()));
         }
         Ok(())
     }
