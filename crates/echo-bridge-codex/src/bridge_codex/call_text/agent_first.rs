@@ -77,6 +77,10 @@ pub(in crate::bridge_codex) struct AgentFirst {
     due: Option<Instant>,
     heard: bool,
     retried: bool,
+    /// When the agent's answer was handed to the voice, and the last voice
+    /// attempt whose first sound is traced (`call.voice_first_audio`).
+    answered: Option<Instant>,
+    audio_noted: u8,
     /// The retry's stop closed the silent voice; the fresh peer's offer.
     closed: bool,
     offer: Option<String>,
@@ -207,7 +211,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
         items.push(json!({"role": "developer", "text": item}));
         (fields["items"], fields["status"]) = (items.len().into(), status.into());
-        self.agent_first.last = Some(params);
+        (self.agent_first.last, self.agent_first.answered) = (Some(params), Some(Instant::now()));
         self.note("call.agent_answered", fields)?;
         let age = self.agent_first.offered.map(|at| at.elapsed());
         if age.is_some_and(|age| age >= OFFER_FRESH) {

@@ -90,6 +90,53 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     );
 }
 
+/// dev.70 on the Echo: after a 40 s agent turn a voice spoke about 10 s after
+/// it started. A voice whose first sound comes 10 s after its media connects
+/// is played, not stopped and started again, and its first audio is traced.
+#[tokio::test(start_paused = true)]
+async fn a_live_voice_first_heard_after_ten_seconds_is_played_not_restarted() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (mut io, mut server) = fixture();
+    let (spare, _spare) = voice(None);
+    let (first, slow) = voice(Some(spare));
+    let client = async {
+        let mut call = MediaCall::new(&mut io, first);
+        call.call.setup_trace = Some(Trace::open(&path, "api_key").unwrap());
+        call.open_with_text("synthetic typed request");
+        call.start(&options(), vec![], deadline()).await?;
+        call.text_turn_opened().await?;
+        let (opened, end) = (Instant::now(), Instant::now() + Duration::from_secs(30));
+        while let Ok(event) = timeout_at(end, call.next()).await {
+            if let (_, Some(frame)) = event?.into_parts() {
+                return Ok::<_, crate::Error>(Some((frame, Instant::now() - opened)));
+            }
+        }
+        Ok(None)
+    };
+    let speak = async {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        // A restarted voice's peer is gone: its late frame goes nowhere.
+        let _ = slow.send([4096; 320]).await;
+    };
+    let remote = async {
+        answer_then_start(&mut server).await;
+        // The old 6 s wait stopped the voice here, before it spoke.
+        timeout(Duration::from_millis(9_500), read(&mut server)).await.is_err()
+    };
+    let (result, (), quiet) = tokio::join!(client, speak, remote);
+    assert!(quiet, "the slow voice was stopped and started again");
+    assert_eq!(result.unwrap(), Some(([4096; 320], Duration::from_secs(10))));
+    let written = std::fs::read_to_string(&path).unwrap();
+    let audio = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let audio: Vec<Value> = audio.filter(|row| row["event"] == "call.voice_first_audio").collect();
+    assert_eq!(audio.len(), 1);
+    assert_eq!(
+        (&audio[0]["attempt"], &audio[0]["ms_after_answer"]),
+        (&json!(1), &json!(10_000))
+    );
+}
+
 /// A voice silent again after its retry is not retried twice: the call stays
 /// up, silent, for the run's response wait to end it (`no_response`).
 #[tokio::test(start_paused = true)]
@@ -105,7 +152,7 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
         call.open_with_text("synthetic typed request");
         call.start(&options(), vec![], deadline()).await?;
         call.text_turn_opened().await?;
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + Duration::from_secs(90);
         while let Ok(event) = timeout_at(end, call.next()).await {
             assert!(event?.into_parts().1.is_none());
         }
