@@ -144,29 +144,23 @@ async fn t3_a_voice_after_a_long_agent_turn_connects_on_a_fresh_offer() {
     let rows: Vec<Value> = written
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|row| {
-            [
-                "call.offer_renewing",
-                "call.realtime_start_sent",
-                "call.answer_failed",
-                "call.answer_applied",
-            ]
-            .contains(&row["event"].as_str().unwrap_or_default())
-        })
+        .filter(|row| row["event"].as_str().is_some_and(|event| event.starts_with("call.")))
         .map(|row| {
             let reason = row["after"].as_str().or(row["cause"].as_str());
             json!([row["event"], reason, row["offer_age_ms"].as_u64().map(|ms| ms / 1000)])
         })
         .collect();
     assert_eq!(
-        rows,
-        [
-            json!(["call.offer_renewing", null, 60]),
-            json!(["call.realtime_start_sent", "offer_renewed", null]),
-            json!(["call.answer_applied", null, null]),
-        ]
+        (rows, result),
+        (
+            vec![
+                json!(["call.offer_renewing", null, 60]),
+                json!(["call.realtime_start_sent", "offer_renewed", null]),
+                json!(["call.answer_applied", null, null]),
+            ],
+            Ok(echo_media::PeerState::Connected)
+        )
     );
-    assert_eq!(result, Ok(echo_media::PeerState::Connected));
 }
 
 /// The fake app server: a minute-long agent turn, then the voice start's
@@ -196,13 +190,14 @@ async fn long_turn(server: &mut Server, ready: &tokio::sync::Notify) -> ! {
         .answer(start["params"]["transport"]["sdp"].as_str().unwrap())
         .await
         .unwrap();
-    write(server, json!({"id":start["id"],"result":{}})).await;
-    notification(
-        server,
-        "thread/realtime/sdp",
-        json!({"threadId":"thread-1","sdp":answer}),
-    )
-    .await;
+    let sdp = json!({"method":"thread/realtime/sdp","params":{"threadId":"thread-1","sdp":answer}});
+    for reply in [json!({"id":start["id"],"result":{}}), sdp] {
+        let line = format!(
+            "{reply}
+"
+        );
+        let _ = tokio::io::AsyncWriteExt::write_all(server.get_mut(), line.as_bytes()).await;
+    }
     loop {
         if fake.ready() {
             ready.notify_one();
