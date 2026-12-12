@@ -50,7 +50,9 @@ pub(in crate::bridge_codex) struct LiveWake {
     /// A delivered speaking wake's or handed-back answer's speech, when its
     /// reply is due, and which of the two it is (`call.wake_retry`).
     awaiting: Option<(String, Instant, &'static str)>,
-    /// The turn the voice started while a speaking wake's reply was due.
+    /// A speaking wake went to the voice, which has sent no sound since.
+    answering: bool,
+    /// The agent turn the voice started instead of speaking that wake.
     owed: Option<String>,
     /// Received frames by peak level ([`PEAK_BOUNDS`]), numbers only.
     peaks: [u32; PEAK_BOUNDS.len()],
@@ -68,6 +70,7 @@ impl LiveWake {
 
     pub(in crate::bridge_codex) fn audio(&mut self, now: Instant) {
         self.last_audio = Some(now);
+        self.answering = false;
     }
 
     /// Audio or a voice event: the voice answered.
@@ -75,10 +78,11 @@ impl LiveWake {
         self.awaiting = None;
     }
 
-    /// The voice started an agent turn: it answered the wake it was due
-    /// to answer, if any, and that turn's answer is then owed back.
+    /// An agent turn started. When the voice delegated a speaking wake
+    /// without a sound (its tool call comes first, so the wake's wait is
+    /// already over), that turn's answer is owed back.
     pub(in crate::bridge_codex) fn delegated(&mut self, turn: &str) {
-        if self.awaiting.take().is_some_and(|(_, _, kind)| kind == "wake") {
+        if std::mem::take(&mut self.answering) {
             self.owed = Some(turn.to_owned());
         }
     }
@@ -96,7 +100,9 @@ impl LiveWake {
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// A speaking wake went to the voice: its reply is now due.
     pub(super) fn wake_spoken(&mut self, speech: &str) {
-        self.agent_first.live_wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT, "wake"));
+        let wake = &mut self.agent_first.live_wake;
+        wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT, "wake"));
+        wake.answering = true;
     }
 
     /// A delegated turn handed its final text back to a Live voice: the
