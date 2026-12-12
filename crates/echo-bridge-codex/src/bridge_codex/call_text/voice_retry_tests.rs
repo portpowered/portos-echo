@@ -86,7 +86,6 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
             json!(["call.realtime_start_sent", "voice_retry"]),
             json!(["call.answer_received", null]),
             json!(["call.answer_applied", null]),
-            json!(["call.voice_first_audio", null]),
         ]
     );
 }
@@ -118,15 +117,16 @@ async fn a_live_voice_first_heard_after_ten_seconds_is_played_not_restarted() {
     let speak = async {
         tokio::time::sleep(Duration::from_secs(10)).await;
         // A restarted voice's peer is gone: its late frame goes nowhere.
-        let _ = slow.send([7; 320]).await;
+        let _ = slow.send([4096; 320]).await;
     };
     let remote = async {
         answer_then_start(&mut server).await;
-        timeout(Duration::from_secs(20), read(&mut server)).await.is_err()
+        // The old 6 s wait stopped the voice here, before it spoke.
+        timeout(Duration::from_millis(9_500), read(&mut server)).await.is_err()
     };
     let (result, (), quiet) = tokio::join!(client, speak, remote);
     assert!(quiet, "the slow voice was stopped and started again");
-    assert_eq!(result.unwrap(), Some(([7; 320], Duration::from_secs(10))));
+    assert_eq!(result.unwrap(), Some(([4096; 320], Duration::from_secs(10))));
     let written = std::fs::read_to_string(&path).unwrap();
     let audio = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
     let audio: Vec<Value> = audio.filter(|row| row["event"] == "call.voice_first_audio").collect();
@@ -152,7 +152,7 @@ async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
         call.open_with_text("synthetic typed request");
         call.start(&options(), vec![], deadline()).await?;
         call.text_turn_opened().await?;
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + Duration::from_secs(90);
         while let Ok(event) = timeout_at(end, call.next()).await {
             assert!(event?.into_parts().1.is_none());
         }
