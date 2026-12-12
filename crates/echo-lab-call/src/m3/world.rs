@@ -169,13 +169,13 @@ impl World {
             let screen = self.screen.as_mut().ok_or("M3: missing screen")?;
             let mut bridge = self.bridge.as_mut();
             let speaking = screen.expect(&expected);
-            let deadline = tokio::time::sleep(std::time::Duration::from_secs(5));
+            let deadline = tokio::time::sleep(echo_lab_sim_kit::process::STAGE_LIVENESS);
             tokio::pin!(speaking, deadline);
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
             loop {
                 tokio::select! {
                     result = &mut speaking => break result?,
-                    () = &mut deadline => return Err("M3 first reply: missing Speaking before 5000 ms deadline".into()),
+                    () = &mut deadline => return Err("M3 first reply: missing Speaking at the stage liveness deadline".into()),
                     _ = tick.tick(), if bridge.is_some() => {
                         if let Some(bridge) = bridge.as_deref_mut() {
                             let result = super::super::m2::codex::collect_playout(bridge, &mut self.clock, 20).await?;
@@ -266,7 +266,7 @@ impl World {
     }
 
     pub async fn wait(&mut self, phase: &str, property: impl Fn(&Ledger) -> bool) -> Result<Ledger, String> {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + echo_lab_sim_kit::process::STAGE_LIVENESS;
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
         loop {
             self.read_trace()?;
@@ -288,7 +288,7 @@ impl World {
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(format!(
-                    "M3 {phase}: missing observation before 5000 ms deadline; capture_chunks={} Live_frames={} capture_tail_bytes={} flushes={} provider_phase={} reply_bytes={:?} starts={} stops={} Played={}",
+                    "M3 {phase}: missing observation at the stage liveness deadline; capture_chunks={} Live_frames={} capture_tail_bytes={} flushes={} provider_phase={} reply_bytes={:?} starts={} stops={} Played={}",
                     state.capture_frames,
                     self.live.as_ref().ok_or("M3: missing Live")?.observed.borrow().frames,
                     state.tail_bytes,

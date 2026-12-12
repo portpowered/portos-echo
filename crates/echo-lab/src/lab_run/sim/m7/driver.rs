@@ -2,7 +2,6 @@ use super::super::{controlled, observers, selectors};
 use super::world::World;
 use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 pub struct M7<'a> {
     options: &'a Options,
@@ -44,7 +43,7 @@ impl<'a> M7<'a> {
                 self.world.speak(self.negative).await
             },
             self.options.cancel.as_deref(),
-            tokio::time::Instant::now() + Duration::from_secs(30),
+            tokio::time::Instant::now() + super::super::RUN_LIVENESS,
         ));
         let cleanup = self.runtime.block_on(self.world.close());
         // Keep only production's identity-only trace, including partial failures.

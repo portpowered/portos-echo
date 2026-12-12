@@ -13,10 +13,7 @@ use crate::lab_run::{
 };
 pub(super) use satellite::Satellite;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 use tokio::time::Instant;
 
 pub(super) struct World {
@@ -248,8 +245,10 @@ impl World {
         Ok(())
     }
 
+    /// Step until `done`. The phase's own timing is the stepped clock's; the wall-clock bound is
+    /// only the stage liveness guard that names a phase whose processes stopped making progress.
     pub async fn wait(&mut self, phase: &str, done: impl Fn(&Self) -> bool, milliseconds: u64) -> Result<(), String> {
-        let expires = Instant::now() + Duration::from_secs(8);
+        let expires = Instant::now() + crate::lab_run::sim::STAGE_LIVENESS;
         while !done(self) {
             if Instant::now() >= expires {
                 let events: Vec<_> = self.trace.records.iter().map(|row| &row["event"]).collect();

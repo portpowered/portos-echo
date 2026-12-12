@@ -46,7 +46,7 @@ impl Driver for RemoteLive<'_> {
     fn execute(&mut self, step: &Step, _: usize, _: Option<&Step>, artifacts: &mut Artifacts) -> Result<(), String> {
         let result = self.runtime.block_on(async {
             timeout(
-                wake::PHASE_CEILING,
+                crate::lab_run::sim::RUN_LIVENESS,
                 execute(self.options, &mut self.live, &mut self.outcome, step, artifacts),
             )
             .await

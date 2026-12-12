@@ -116,7 +116,7 @@ impl Live {
             .send(Request::Quiesce(reply))
             .await
             .map_err(|_| "M3: media owner ended")?;
-        tokio::time::timeout(Duration::from_secs(2), received)
+        tokio::time::timeout(echo_lab_sim_kit::process::STAGE_LIVENESS, received)
             .await
             .map_err(|_| "M3: media quiesce deadline")?
             .map_err(|_| "M3: media did not quiesce".into())
@@ -129,7 +129,7 @@ impl Live {
             .send(Request::Snapshot(reply))
             .await
             .map_err(|_| "M3 mute: Live observer ended")?;
-        let state = tokio::time::timeout(Duration::from_secs(2), received)
+        let state = tokio::time::timeout(echo_lab_sim_kit::process::STAGE_LIVENESS, received)
             .await
             .map_err(|_| "M3 mute: Live snapshot deadline")?
             .map_err(|_| "M3 mute: Live observer ended")?;
@@ -186,7 +186,7 @@ async fn replay(
     mut requests: mpsc::Receiver<Request>,
     order: super::CutOrder,
 ) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + echo_lab_sim_kit::process::RUN_LIVENESS;
     let mut frames = 0;
     let mut phase = 0;
     let mut quiesced = false;

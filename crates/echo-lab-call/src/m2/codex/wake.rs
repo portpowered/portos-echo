@@ -99,8 +99,10 @@ async fn exercise(enabled: bool) -> Value {
 fn observe_wire(timing: &crate::wire::Timing, enabled: bool) -> Value {
     let wire = timing.wake_observation();
     assert_eq!(wire["earcon_bytes"], if enabled { 7680 } else { 0 });
+    // The relay's wake-to-earcon time is the runner's wall time: evidence only.
+    // `report` holds the 100 ms budget on the bridge's own stepped clock.
     if enabled {
-        assert!(wire["wake_to_earcon_ms"].as_u64().unwrap() <= 100, "{wire}");
+        assert!(wire["wake_to_earcon_ms"].as_u64().is_some(), "{wire}");
     } else {
         assert!(wire["wake_to_earcon_ms"].is_null());
     }
@@ -127,6 +129,14 @@ fn report(state: &Case, reply_bytes: usize, enabled: bool) -> Value {
             .unwrap()
     };
     let connection_offset = elapsed("call.live_connected") - elapsed("run.started");
+    // Wake to first earcon PCM on the bridge's stepped clock: the trace and the
+    // clock receipt share its epoch, so host load cannot move it. T5 holds the
+    // same 100 ms on the device's real clock.
+    let earcon_offset = pcm.first().map(|frame| {
+        let offset = frame["epoch_ms"].as_u64().unwrap().checked_sub(elapsed("run.started"));
+        offset.expect("earcon PCM precedes the wake")
+    });
+    assert!(earcon_offset.is_none_or(|offset| offset <= 100), "{earcon_offset:?}");
     if enabled {
         assert!(pcm[0]["epoch_ms"].as_u64().unwrap() < elapsed("call.live_connected"));
         let connected = state.clock["states"]
@@ -146,7 +156,7 @@ fn report(state: &Case, reply_bytes: usize, enabled: bool) -> Value {
         .find(|row| row["event"] == "mic.completed")
         .unwrap();
     json!({"enabled":enabled,"earcon_frames":pcm.len(),"reply_bytes":reply_bytes,
-        "wake_to_connected_logical_ms":connection_offset,
+        "wake_to_connected_logical_ms":connection_offset,"wake_to_earcon_logical_ms":earcon_offset,
         "microphone":{"count":microphone["count"],"dropped_chunks":microphone["dropped_chunks"],
             "tail_samples":microphone["tail_samples"]},"clock":state.clock})
 }

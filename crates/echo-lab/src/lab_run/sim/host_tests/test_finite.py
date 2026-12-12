@@ -7,6 +7,7 @@ from unittest import mock
 import test_controls as controls
 
 CONTROLLER = controls.CONTROLLER
+LIVENESS = CONTROLLER._m3["STAGE_LIVENESS_S"]
 
 
 class FiniteControls(unittest.TestCase):
@@ -100,7 +101,7 @@ class FiniteControls(unittest.TestCase):
         self.host.log = bytearray(record[:-1])
         with mock.patch.object(CONTROLLER, "emit") as emit:
             def delivery(predicate, timeout):
-                self.assertEqual(timeout, 5)
+                self.assertEqual(timeout, LIVENESS)
                 self.assertFalse(predicate())
                 emit.assert_not_called()
                 path.write_bytes(chime + reply)
@@ -137,7 +138,7 @@ class FiniteControls(unittest.TestCase):
             self.host.muted = True
             original = self.host.fed
             def consumed(predicate, timeout):
-                self.assertEqual(timeout, 20)
+                self.assertEqual(timeout, LIVENESS)
                 self.assertFalse(predicate())
                 self.assertEqual(self.host.pending, bytes(pcm) + bytes(8192))
                 emit.assert_not_called()
@@ -170,7 +171,7 @@ class FiniteControls(unittest.TestCase):
         record = b"duplex flush: receipt_ms=100 closed_ms=119 before=960 written=1920 discarded=9600\n"
         with mock.patch.object(CONTROLLER, "emit") as emit:
             def delivery(predicate, timeout):
-                self.assertEqual(timeout, 5)
+                self.assertEqual(timeout, LIVENESS)
                 self.assertFalse(predicate())
                 for fragment in [record[:7], record[7:-1]]:
                     self.host.log.extend(fragment)
@@ -207,7 +208,7 @@ class FiniteControls(unittest.TestCase):
                 self.host.error = False
                 self.host.cancelled.clear()
                 def delivery(predicate, timeout):
-                    self.assertEqual(timeout, 5)
+                    self.assertEqual(timeout, LIVENESS)
                     self.assertFalse(predicate())
                     self.host.log.extend({"partial": record[:-1], "duplicate": record * 2,
                                           "malformed": b"duplex flush: malformed\n"}.get(failure, b""))

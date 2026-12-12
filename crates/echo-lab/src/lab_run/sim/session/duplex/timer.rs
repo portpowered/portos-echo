@@ -48,7 +48,7 @@ impl Driver for DurableTimer<'_> {
                 self.armed = Some(
                     self.runtime
                         .block_on(async {
-                            tokio::time::timeout(wake::PHASE_CEILING, arm(self.options, artifacts)).await
+                            tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, arm(self.options, artifacts)).await
                         })
                         .map_err(|_| "durable timer: arm timed out")??,
                 );
@@ -61,8 +61,11 @@ impl Driver for DurableTimer<'_> {
                 self.trace = Some(
                     self.runtime
                         .block_on(async {
-                            tokio::time::timeout(wake::PHASE_CEILING, restart(world, armed_at, self.options, artifacts))
-                                .await
+                            tokio::time::timeout(
+                                crate::lab_run::sim::RUN_LIVENESS,
+                                restart(world, armed_at, self.options, artifacts),
+                            )
+                            .await
                         })
                         .map_err(|_| "durable timer: restart or delivery timed out")??,
                 );
