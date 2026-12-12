@@ -28,7 +28,7 @@ fn observe(notice: &Notice, receipts: &mpsc::Sender<Receipt>) -> Result<(), Erro
 
 #[tokio::test(start_paused = true)]
 async fn t3_wake_loop_listen_releases_wyoming_run_before_later_capture() {
-    crate::bridge_mcp::bridge_clock::drive(Box::pin(retired_wyoming_run())).await;
+    crate::bridge_runtime::bridge_clock::drive(Box::pin(retired_wyoming_run())).await;
 }
 
 async fn retired_wyoming_run() {
