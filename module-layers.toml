@@ -16,8 +16,4 @@ layers = [
     # 7 binary wiring
     ["bridge_runtime"],
 ]
-upward = [
-    "bridge_voice -> bridge_runtime::Control",
-    "bridge_voice -> bridge_runtime::owner_runtime",
-    "bridge_voice -> bridge_runtime::publish",
-]
+upward = []

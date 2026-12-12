@@ -4,10 +4,28 @@ use crate::bridge_settings::{
     SettingsHost,
     settings_process::{self, ProcessImage, ReplacementGate},
 };
-use crate::{Error, bridge_input::Settings, bridge_runtime::Control};
+use crate::{Error, bridge_input::Settings};
 use echo_link::LinkConnector;
 use echo_media::{MediaPeer, Peer, PeerConfig};
 use std::cell::Cell;
+use tokio::sync::oneshot;
+
+/// Host clock and shutdown boundary. The binary uses real UTC and stdin EOF.
+pub struct Control {
+    pub utc_day: std::sync::Arc<dyn Fn() -> u64 + Send + Sync>,
+    pub shutdown: oneshot::Receiver<bool>,
+}
+
+/// Build the threaded runtime used by the voice and operator entry points.
+/// # Errors
+/// Returns a fixed diagnostic if the runtime cannot start.
+pub fn owner_runtime() -> Result<tokio::runtime::Runtime, Error> {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.worker_threads(2).enable_all();
+    // Embedded Codex startup exceeds Tokio's default worker stack in debug builds.
+    builder.thread_stack_size(8 * 1024 * 1024);
+    builder.build().map_err(|_| Error::Unavailable)
+}
 
 /// Own runtime destruction and process replacement for the configured CLI.
 /// The original active owner and accepted pending edits survive a failed exec.
@@ -62,7 +80,7 @@ fn process_generation(
     retained: Option<Box<SettingsHost>>,
     local: bool,
 ) -> Result<super::RuntimeCompletion, Error> {
-    let runtime = crate::bridge_runtime::owner_runtime()?;
+    let runtime = owner_runtime()?;
     runtime.block_on(async {
         let shutdown = settings_process::shutdown()?;
         let clean_stop = Cell::new(true);

@@ -341,7 +341,7 @@ async fn work<C: LinkConnector, P: MediaPeer>(
 fn awaiting_signin(view: &View<'_>) -> Result<(), Error> {
     let mut trace = view.setup_trace();
     trace.record("bridge.awaiting_signin", None, serde_json::json!({}))?;
-    crate::bridge_runtime::publish("bridge.awaiting_signin", None)
+    super::bridge_events::publish("bridge.awaiting_signin", None)
 }
 
 async fn settled(view: &mut View<'_>, result: &Result<(), Error>, requested: bool) -> Result<(), Error> {
