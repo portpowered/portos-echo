@@ -257,10 +257,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             self.io.cancel(&old);
         }
         self.agent_first.stage = Stage::Starting;
+        let shape = answer_shape::start_shape(&params);
         self.agent_first.last = Some(params);
         self.note(
             "call.realtime_start_sent",
-            json!({"voice_source": "account", "after": after}),
+            json!({"voice_source": "account", "after": after, "shape": shape}),
         )
     }
 
