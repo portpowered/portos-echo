@@ -23,7 +23,15 @@
 //! [`WAKE_REPLY_WAIT`] after the turn completes, then asked for once. A
 //! delegation no wake waited on, such as a screen action, hands nothing back:
 //! the voice already handled it.
-use super::{super::MediaCall, Call, Error};
+//!
+//! What the voice sent after each speaking wake is one numbers-only row
+//! (`call.wake_heard`), written at the next speaking wake or as the call
+//! closes: a wake answered silently has replies but no audible frames, one
+//! never answered has neither (dev.60: tick 3's run ended with no reply row).
+use super::{
+    super::{Event, MediaCall},
+    Call, Error,
+};
 use echo_bridge_world::bridge_pacing::QUIET;
 use echo_config::LiveProtocol;
 use serde_json::json;
@@ -57,6 +65,22 @@ pub(in crate::bridge_codex) struct LiveWake {
     owed: Option<String>,
     /// Received frames by peak level ([`PEAK_BOUNDS`]), numbers only.
     peaks: [u32; PEAK_BOUNDS.len()],
+    /// What the voice sent since the last speaking wake, and when it went.
+    heard: Option<(Instant, Heard)>,
+}
+
+/// Counts of the voice's frames and events after one speaking wake.
+#[derive(Default)]
+struct Heard {
+    frames: u32,
+    audible: u32,
+    first_audible_ms: Option<u64>,
+    deltas: u32,
+    replies: u32,
+    chars: usize,
+    turns_started: u32,
+    turns_completed: u32,
+    handoffs: u32,
 }
 
 impl LiveWake {
@@ -66,7 +90,32 @@ impl LiveWake {
         if let Some(bucket) = PEAK_BOUNDS.iter().position(|bound| peak <= *bound) {
             self.peaks[bucket] = self.peaks[bucket].saturating_add(1);
         }
+        if let Some((spoken, heard)) = &mut self.heard {
+            heard.frames = heard.frames.saturating_add(1);
+            if peak > QUIET {
+                heard.audible = heard.audible.saturating_add(1);
+                heard
+                    .first_audible_ms
+                    .get_or_insert_with(|| millis(Instant::now() - *spoken));
+            }
+        }
         peak > QUIET
+    }
+
+    /// One of the voice's events after a speaking wake, counted.
+    pub(in crate::bridge_codex) fn event(&mut self, event: &Event) {
+        let Some((_, heard)) = &mut self.heard else { return };
+        match event {
+            Event::Transcript { role, done: false, .. } if role == "assistant" => heard.deltas += 1,
+            Event::ReplyDone { text } => {
+                heard.replies += 1;
+                heard.chars += text.chars().count();
+            }
+            Event::TurnStarted { .. } => heard.turns_started += 1,
+            Event::TurnCompleted { .. } => heard.turns_completed += 1,
+            Event::ReplyHandoff(_) | Event::Tool { .. } => heard.handoffs += 1,
+            _ => {}
+        }
     }
 
     pub(in crate::bridge_codex) fn audio(&mut self, now: Instant) {
@@ -102,6 +151,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// A speaking wake went to the voice: its reply is now due.
     pub(super) fn wake_spoken(&mut self, speech: &str) {
         let wake = &mut self.agent_first.live_wake;
+        wake.heard = Some((Instant::now(), Heard::default()));
         wake.awaiting = Some((speech.to_owned(), Instant::now() + WAKE_REPLY_WAIT, "wake"));
         wake.answering = Some(Instant::now() + WAKE_REPLY_WAIT * 2);
     }
@@ -117,8 +167,21 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.agent_first.live_wake.awaiting = Some((speech, Instant::now() + WAKE_REPLY_WAIT, "handback"));
     }
 
+    /// What the voice sent since the last speaking wake, once (`call.wake_heard`).
+    pub(super) fn wake_heard(&mut self) -> Result<(), Error> {
+        let Some((spoken, heard)) = self.agent_first.live_wake.heard.take() else {
+            return Ok(());
+        };
+        let fields = json!({"ms":millis(Instant::now() - spoken), "frames":heard.frames, "audible_frames":heard.audible,
+            "first_audible_ms":heard.first_audible_ms, "transcript_deltas":heard.deltas, "replies_done":heard.replies,
+            "reply_chars":heard.chars, "turns_started":heard.turns_started, "turns_completed":heard.turns_completed,
+            "handoffs":heard.handoffs});
+        self.note_turn("call.wake_heard", fields)
+    }
+
     /// The call's received frames by peak level, once, as it closes.
     pub(in crate::bridge_codex) fn rx_levels(&mut self) -> Result<(), Error> {
+        self.wake_heard()?;
         let peaks = std::mem::take(&mut self.agent_first.live_wake.peaks);
         if peaks.iter().all(|count| *count == 0) {
             return Ok(());
@@ -155,8 +218,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Medi
             .call
             .queue_request("thread/realtime/appendSpeech", &params, now + WAKE_REPLY_WAIT)
             .is_ok();
-        let wait_ms = u64::try_from(WAKE_REPLY_WAIT.as_millis()).unwrap_or(u64::MAX);
+        let wait_ms = millis(WAKE_REPLY_WAIT);
         self.call
             .note_turn("call.wake_retry", json!({"wait_ms":wait_ms, "sent":sent, "for":kind}))
     }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

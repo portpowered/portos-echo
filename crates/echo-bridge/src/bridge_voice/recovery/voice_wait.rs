@@ -1,5 +1,5 @@
 //! Schedule World-selected waits at the existing biased voice-owner fences.
-use super::{Error, Source};
+use super::{Error, Notice, Source};
 use echo_core_api::{SessionOutcome, SessionWait};
 use tokio::time::Instant;
 #[path = "run_marks.rs"]
@@ -57,11 +57,14 @@ fn handback_lost(source: &Source, wait: SessionWait, looping: bool) -> bool {
     true
 }
 
+/// A lapse that ends the run is traced with what the reply had by then
+/// (`run.wait_expired`): whether the voice answered at all, and whether that
+/// answer finished without the device's played receipt.
 pub(super) fn expired(
     source: &mut Source,
-    due: Option<Instant>,
-    wait: SessionWait,
+    (due, wait): (Option<Instant>, SessionWait),
     looping: bool,
+    (received, observe): (u64, &mut impl FnMut(Notice) -> Result<(), Error>),
 ) -> Result<(), Error> {
     if handback_lost(source, wait, looping) {
         // The tick's reply ends with nothing said; the run goes on listening.
@@ -73,8 +76,24 @@ pub(super) fn expired(
     {
         SessionOutcome::Applied => Ok(()),
         SessionOutcome::Unanswered => source.reply.finish(),
-        SessionOutcome::WaitExpired => Err(error(wait)),
+        SessionOutcome::WaitExpired => {
+            observe(Notice::WaitExpired {
+                wait: name(wait),
+                received: source.stats.reply_received.saturating_sub(received),
+                finished: source.reply.finished(),
+            })?;
+            Err(error(wait))
+        }
         _ => Err(Error::Control),
+    }
+}
+
+fn name(wait: SessionWait) -> &'static str {
+    match wait {
+        SessionWait::Playback => "playback",
+        SessionWait::Listen => "listen",
+        SessionWait::Response => "response",
+        SessionWait::Ceiling => "ceiling",
     }
 }
 

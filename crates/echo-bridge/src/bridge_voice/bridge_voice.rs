@@ -208,6 +208,7 @@ async fn drive<L: EchoLink>(
     let mut pending = None;
     let mut bed_due = Instant::now();
     let mut played = None;
+    let received = source.stats.reply_received;
     let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
         source.retire_expired_loop_capture(microphone);
@@ -230,7 +231,7 @@ async fn drive<L: EchoLink>(
             biased;
             () = crate::bridge_endpoint::voice::ending() => return voice_listen::remote_cut(port, source),
             duration = earcon::completed() => observe(Notice::EarconPlayed(duration))?,
-            () = voice_listen::until(deadline) => voice_wait::expired(source, deadline, on_timeout, looping)?,
+            () = voice_listen::until(deadline) => voice_wait::expired(source, (deadline, on_timeout), looping, (received, observe))?,
             _ = loop_hold_changed.changed() => {},
             () = voice_listen::until(barge) => source.interrupt(port)?,
             () = voice_listen::until(source.reply.mouth_due()) => {

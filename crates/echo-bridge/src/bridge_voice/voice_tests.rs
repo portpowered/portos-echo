@@ -134,6 +134,7 @@ async fn voice_transcript_drains_accepted_pcm_paces_then_requires_actual_played(
                 Notice::SessionTool(_) => "session_tool",
                 Notice::Mark(_) => "mark",
                 Notice::LoopMicOpened | Notice::LoopMicSkipped(_) => "loop_mic",
+                Notice::WaitExpired { .. } => "expired",
             });
             Ok(())
         },

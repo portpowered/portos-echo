@@ -28,6 +28,7 @@ fn echo_windows() -> Options {
 struct Seen {
     played: Cell<usize>,
     marks: RefCell<Vec<Mark>>,
+    expired: RefCell<Vec<(&'static str, u64, bool)>>,
 }
 
 impl Seen {
@@ -35,6 +36,13 @@ impl Seen {
         match notice {
             Notice::ReplyPlayed => self.played.set(self.played.get() + 1),
             Notice::Mark(mark) => self.marks.borrow_mut().push(*mark),
+            Notice::WaitExpired {
+                wait,
+                received,
+                finished,
+            } => {
+                self.expired.borrow_mut().push((wait, *received, *finished));
+            }
             _ => (),
         }
     }
@@ -219,4 +227,41 @@ fn handoff(started: bool) -> Event {
             answered: true,
         }
     }
+}
+
+/// An answer with no audio whose played receipt never comes ends the run at
+/// its playback wait, and the trace says so: the wait, no frames, finished.
+#[tokio::test(start_paused = true)]
+async fn voice_listen_unplayed_empty_answer_traces_its_expired_wait() {
+    let observer = Observer::default();
+    let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
+    let mut events = client.events().unwrap();
+    observer.wake("Computer", vec![]);
+    let Some(LinkEvent::Wake(microphone)) = events.recv().await.unwrap() else {
+        unreachable!()
+    };
+    let (tx, rx) = mpsc::channel(1);
+    let mut port = Port(rx, std::rc::Rc::default());
+    let seen = Seen::default();
+    let mut work = Box::pin(crate::bridge_voice::run(
+        &client,
+        &mut events,
+        microphone,
+        &mut port,
+        echo_windows(),
+        std::future::pending(),
+        |notice| {
+            seen.record(&notice);
+            Ok(())
+        },
+    ));
+    tx.send(MediaEvent::control(Event::ReplyDone { text: String::new() }))
+        .await
+        .unwrap();
+    poll(work.as_mut()).await;
+    assert!(seen.expired.borrow().is_empty());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    observer.finish(Ok(()));
+    assert_eq!(work.await.unwrap_err(), Error::Deadline);
+    assert_eq!(*seen.expired.borrow(), [("playback", 0, true)]);
 }
