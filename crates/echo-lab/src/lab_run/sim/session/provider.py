@@ -156,7 +156,9 @@ class Script:
             assert heard.wait(20), 'sideband did not deliver the overlapping speech'
         # The snapshot tallies model receipts after each exact catalog check.
         observed['model_receipts'] += 1
-        emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
+        if not self.text_loop:
+            # A text start's agent turn runs before its call's SDP offer.
+            emit({'event': 'provider.model', 'turn': turn, 'outputs': [item['output'] for item in mine]})
         return response_events(f'response-{turn}-{self.step}', item)
 
     def wake_input(self):
