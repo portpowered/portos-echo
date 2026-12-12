@@ -8,7 +8,7 @@ use crate::{Error, bridge_codex, bridge_endpoint::voice::Voice};
 use echo_codex::{DynamicTool, codex_io::RpcIo, codex_protocol::Message};
 use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use echo_media::MediaPeer;
-use futures_util::{FutureExt as _, future::FusedFuture as _};
+use futures_util::{FutureExt as _, future::FusedFuture};
 use std::{future::Future, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -162,14 +162,7 @@ where
     P: MediaPeer,
 {
     let (mut tools, trace, _, termination, remote) = context;
-    let wake_failure = super::earcon::failed();
-    let cancelled = async {
-        tokio::select! {
-            () = cancelled => (),
-            () = wake_failure => (),
-        }
-    }
-    .fuse();
+    let cancelled = service_cancellation(cancelled);
     tokio::pin!(cancelled);
     let mut gate = Gate::new(options.kill_path);
     loop {
@@ -202,18 +195,8 @@ where
             (tools.as_deref_mut(), trace.clone()),
         ))
         .await;
-        if let Some(settled) = settlement {
-            // Keep Cron alive to commit the decision, while allowing shutdown
-            // to leave the in-flight claim on disk for recovery.
-            tokio::select! {
-                biased;
-                () = async {
-                    if !cancelled.is_terminated() {
-                        cancelled.as_mut().await;
-                    }
-                } => return result,
-                _ = settled => {}
-            }
+        if !remote_admission::wait_for_timer_settlement(settlement, cancelled.as_mut()).await {
+            return result;
         }
         if killed.get()
             && let Some(termination) = termination
@@ -231,6 +214,17 @@ where
         )
         .await?;
     }
+}
+
+fn service_cancellation(cancelled: impl Future<Output = ()>) -> impl FusedFuture<Output = ()> {
+    let wake_failure = super::earcon::failed();
+    async move {
+        tokio::select! {
+            () = cancelled => (),
+            () = wake_failure => (),
+        }
+    }
+    .fuse()
 }
 
 async fn serve_admitted<L, R, W, P>(
