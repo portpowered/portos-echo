@@ -74,9 +74,7 @@ async fn clock_until<F: Future>(process: &mut Process, phase: &str, event: F) ->
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_trace_idle_volume() {
-    tokio::time::timeout(Duration::from_secs(25), idle_volume())
-        .await
-        .unwrap();
+    tokio::time::timeout(RUN_LIVENESS, idle_volume()).await.unwrap();
 }
 
 async fn idle_volume() {
@@ -150,9 +148,7 @@ async fn idle_probe_step(
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn idle_probe_configured_timeout_reports_once_per_outage() {
-    tokio::time::timeout(Duration::from_secs(25), configured_outages())
-        .await
-        .unwrap();
+    tokio::time::timeout(RUN_LIVENESS, configured_outages()).await.unwrap();
 }
 
 async fn configured_outages() {
@@ -218,7 +214,7 @@ async fn restart_peer(
     advance(process, delay + 1).await;
     // The retry delay is simulated. Leave the replacement generation's
     // startup timeout untouched while it authenticates.
-    let replacement = tokio::time::timeout(Duration::from_secs(4), ready(listener, process)).await;
+    let replacement = tokio::time::timeout(STAGE_LIVENESS, ready(listener, process)).await;
     assert!(
         replacement.is_ok(),
         "retry {attempt} did not reach ready: {:?}",

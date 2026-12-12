@@ -8,7 +8,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand};
 async fn t3_settings_binary_active_saves_exec_once_after_played_and_cleanup() {
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
     super::super::add_binary_home(fixture.root());
-    tokio::time::timeout(Duration::from_secs(23), replace_after_playback(&fixture, false))
+    tokio::time::timeout(RUN_LIVENESS, replace_after_playback(&fixture, false))
         .await
         .map_err(|_| format!("active settings replacement stalled: {:?}", fixture.trace_events()))
         .unwrap();
@@ -102,7 +102,7 @@ async fn t3_settings_binary_followup_off_settles_delegation_before_one_exec() {
         text.replace("[voice]", "[voice]\nsession_listen_enabled = false"),
     )
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(23), replace_after_playback(&fixture, true))
+    tokio::time::timeout(RUN_LIVENESS, replace_after_playback(&fixture, true))
         .await
         .map_err(|_| format!("delegated settings replacement stalled: {:?}", fixture.trace_events()))
         .unwrap();
@@ -123,7 +123,7 @@ async fn t3_settings_binary_kill_during_pending_restart_prevents_exec() {
 async fn cancel_pending_restart(finish: Finish) {
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
     super::super::add_binary_home(fixture.root());
-    tokio::time::timeout(Duration::from_secs(23), cancelled(&fixture, finish))
+    tokio::time::timeout(RUN_LIVENESS, cancelled(&fixture, finish))
         .await
         .map_err(|_| format!("pending settings cancellation stalled: {:?}", fixture.trace_events()))
         .unwrap();
@@ -209,7 +209,7 @@ async fn exercise_voice(overlay: &str) {
         format!("[codex]\nvoice = '{overlay}'\n[voice]\nsession_listen_enabled = false\n"),
     )
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(23), observe_voice(&fixture, overlay))
+    tokio::time::timeout(RUN_LIVENESS, observe_voice(&fixture, overlay))
         .await
         .map_err(|_| format!("voice overlay stalled: {:?}", fixture.trace_events()))
         .unwrap();

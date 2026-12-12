@@ -57,7 +57,7 @@ impl Peer {
             .unwrap();
         let mut readiness = BufReader::new(process.stdout.take().unwrap());
         let mut port = String::new();
-        tokio::time::timeout(ISSUER_TIMEOUT, readiness.read_line(&mut port))
+        tokio::time::timeout(STAGE_LIVENESS, readiness.read_line(&mut port))
             .await
             .unwrap()
             .unwrap();
@@ -73,7 +73,7 @@ impl Peer {
     pub(super) async fn close(mut self) {
         drop(self.process.stdin.take());
         assert!(
-            tokio::time::timeout(ISSUER_TIMEOUT, self.process.wait())
+            tokio::time::timeout(STAGE_LIVENESS, self.process.wait())
                 .await
                 .unwrap()
                 .unwrap()

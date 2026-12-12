@@ -16,6 +16,17 @@ use fixture::screen_address;
 use fixture::signin_screen;
 use std::net::SocketAddr;
 
+/// Wall-clock liveness for these journeys. Each one runs a real echo-bridge with its embedded
+/// Codex generation beside local fakes, and takes every timing verdict on the bridge's sim clock
+/// or on event order. Wall time only names a process, socket or fake that stopped making
+/// progress: a loaded runner stretches every stage, and a slow stage is never a failure.
+/// One wait on the bridge or a fake: startup to the satellite dial, a handshake, an operator
+/// event or an issuer request. The same bound as every other `bridge_t3` observation.
+const STAGE_LIVENESS: Duration = OBSERVATION_TIMEOUT;
+/// A whole journey, process starts included. `.github/nextest.toml` ends a `codex_operator` case
+/// above this bound, so a stalled journey fails with its own message.
+const RUN_LIVENESS: Duration = Duration::from_secs(60);
+
 async fn assert_cli(command: &mut Command, code: i32, stdout: &str, stderr: &str) {
     let output = tokio::time::timeout(OBSERVATION_TIMEOUT, command.output())
         .await

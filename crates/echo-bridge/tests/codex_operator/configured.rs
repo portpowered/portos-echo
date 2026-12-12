@@ -36,13 +36,13 @@ async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     let path = fixture.root().join("trace");
     let mut process = Process::spawn(fixture.command().arg("--sim-clock"));
     let mut refused = fixture.ready_socket(&mut process).await;
-    tokio::time::timeout(Duration::from_secs(5), refuse_registration(&mut refused))
+    tokio::time::timeout(STAGE_LIVENESS, refuse_registration(&mut refused))
         .await
         .expect("first Wyoming registration did not arrive");
     drop(refused);
     let address = screen_address(&path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
-    tokio::time::timeout(Duration::from_secs(5), assert_device_refused(&mut screen))
+    tokio::time::timeout(STAGE_LIVENESS, assert_device_refused(&mut screen))
         .await
         .map_err(|_| format!("device refusal did not reach the screen: {:?}", fixture.trace_events()))
         .unwrap();

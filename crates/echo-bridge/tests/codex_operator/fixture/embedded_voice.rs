@@ -241,7 +241,7 @@ impl EmbeddedVoice {
     }
 
     pub async fn ready_socket(&self, process: &mut Process) -> tokio::net::TcpStream {
-        let accepted = tokio::time::timeout(Duration::from_secs(10), async {
+        let accepted = tokio::time::timeout(STAGE_LIVENESS, async {
             tokio::select! {
                 accepted = self.satellite.accept() => accepted.map(|(stream, _)| stream).map_err(|error| error.to_string()),
                 status = process.child.wait() => Err(format!("bridge exited before device admission: {status:?}; {}", process.stderr().await)),
