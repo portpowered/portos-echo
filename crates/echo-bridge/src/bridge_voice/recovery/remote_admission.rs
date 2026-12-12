@@ -10,9 +10,9 @@ use crate::{
 };
 use echo_contracts::endpoint::{AssistantState, Reply};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, MicrophoneRun};
-use futures_util::FutureExt as _;
-use std::{cell::Cell, future::Future, sync::Arc, time::Duration};
-use tokio::sync::watch;
+use futures_util::{FutureExt as _, future::FusedFuture};
+use std::{cell::Cell, future::Future, pin::Pin, sync::Arc, time::Duration};
+use tokio::sync::{oneshot, watch};
 use tokio::task::coop::unconstrained;
 use tokio::time::{Instant, sleep_until};
 
@@ -74,6 +74,25 @@ pub(super) async fn stop(
         }
     } else {
         cancelled.await;
+    }
+}
+
+/// Keep Cron alive to commit the decision. On shutdown, return false and
+/// leave the in-flight claim on disk for recovery.
+pub(super) async fn wait_for_timer_settlement(
+    settlement: Option<oneshot::Receiver<()>>,
+    cancelled: Pin<&mut impl FusedFuture<Output = ()>>,
+) -> bool {
+    let Some(settled) = settlement else {
+        return true;
+    };
+    if cancelled.is_terminated() {
+        return false;
+    }
+    tokio::select! {
+        biased;
+        () = cancelled => false,
+        _ = settled => true,
     }
 }
 
