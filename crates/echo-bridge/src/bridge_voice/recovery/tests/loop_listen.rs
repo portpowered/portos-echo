@@ -237,7 +237,8 @@ struct Seen {
     delivered: RefCell<Vec<String>>,
     opened: Cell<usize>,
     audible: Cell<usize>,
-    audible_ready: tokio::sync::Notify,
+    silence: Cell<usize>,
+    uplink_ready: tokio::sync::Notify,
     stop: RefCell<Option<String>>,
 }
 
@@ -273,8 +274,10 @@ impl<'a> VoicePort for TestVoice<'a> {
     fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
         if frame.iter().any(|sample| sample.unsigned_abs() > 1000) {
             self.seen.audible.set(self.seen.audible.get() + 1);
-            self.seen.audible_ready.notify_one();
+        } else if frame.iter().all(|&sample| sample == 0) {
+            self.seen.silence.set(self.seen.silence.get() + 1);
         }
+        self.seen.uplink_ready.notify_one();
         Ok(())
     }
     async fn next(&mut self) -> Result<MediaEvent, Error> {

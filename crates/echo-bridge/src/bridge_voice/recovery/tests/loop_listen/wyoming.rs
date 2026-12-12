@@ -76,7 +76,7 @@ async fn retired_wyoming_run() {
             exercise(&mut peer, &input, &mut observed, &seen, &alarm).await;
             Ok(())
         };
-        let (stats, ()) = tokio::try_join!(Box::pin(work), script).unwrap();
+        let (stats, ()) = tokio::try_join!(biased; Box::pin(work), script).unwrap();
         assert_eq!(
             (stats.received_chunks, stats.microphone_chunks, stats.microphone_frames),
             (2, 2, 2)
@@ -115,10 +115,14 @@ async fn exercise(
     peer.open().await;
     assert_eq!(observed.recv().await, Some(Receipt::Opened));
     peer.pcm().await;
-    seen.audible_ready.notified().await;
-    assert_eq!(seen.audible.get(), 1);
+    wait_for_uplink(seen, &seen.audible, 1).await;
 
+    let silence = seen.silence.get();
     retire(&alarm.timers, &alarm.token, &alarm.first).await;
+    // Paced silence proves the bridge has retired capture before mute can end the wire run.
+    tokio::task::yield_now().await;
+    advance(Duration::from_millis(1)).await;
+    wait_for_uplink(seen, &seen.silence, silence + 1).await;
     peer.send("hassmic-mute", json!({"muted":true}), vec![]).await;
     assert_eq!(observed.recv().await, Some(Receipt::Mute(true)));
     peer.pcm().await;
@@ -126,16 +130,22 @@ async fn exercise(
     assert_eq!(observed.recv().await, Some(Receipt::Mute(false)));
     assert_eq!(seen.audible.get(), 1);
 
-    advance(Duration::from_secs(3)).await;
+    advance(WINDOW - Duration::from_millis(1)).await;
     cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
     peer.reply(input, observed).await;
     peer.open().await;
     assert_eq!(observed.recv().await, Some(Receipt::Opened));
     peer.pcm().await;
-    seen.audible_ready.notified().await;
-    assert_eq!(seen.audible.get(), 2);
+    wait_for_uplink(seen, &seen.audible, 2).await;
     retire(&alarm.timers, &alarm.token, &alarm.second).await;
     peer.expect("hassmic-end").await;
+}
+
+async fn wait_for_uplink(seen: &Seen, counter: &Cell<usize>, expected: usize) {
+    while counter.get() < expected {
+        seen.uplink_ready.notified().await;
+    }
+    assert_eq!(counter.get(), expected);
 }
 
 struct Peer(TcpStream, Decoder, VecDeque<Frame>);
