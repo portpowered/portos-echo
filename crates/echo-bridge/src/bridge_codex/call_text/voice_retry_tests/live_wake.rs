@@ -74,6 +74,51 @@ async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
     assert!(!written.contains("Wake marker"));
 }
 
+/// Each speaking wake's `call.wake_heard` row counts what the voice sent
+/// until the next speaking wake or the call's close, numbers only: a wake
+/// answered silently has replies but no audible frame (dev.60's tick 3 left
+/// no row to tell). WebRTC silence counts as a frame, never as audible.
+#[tokio::test(start_paused = true)]
+async fn each_speaking_wake_traces_what_the_voice_sent_after_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (mut io, _server) = fixture();
+    let mut call = MediaCall::new(&mut io, voice(None).0);
+    call.call.setup_trace = Some(Trace::open(&path, "api_key").unwrap());
+    call.call.wake_spoken("Wake marker");
+    call.call.agent_first.live_wake.frame(&[0; 320]);
+    tokio::time::advance(Duration::from_millis(2_200)).await;
+    call.call.agent_first.live_wake.frame(&[8_000; 320]);
+    let done = crate::bridge_codex::Event::ReplyDone {
+        text: "Tick one".into(),
+    };
+    call.call.agent_first.live_wake.event(&done);
+    call.call.wake_heard().unwrap();
+    call.call.wake_spoken("Wake marker");
+    tokio::time::advance(WAKE_REPLY_WAIT).await;
+    call.call.rx_levels().unwrap();
+    let fields = [
+        "ms",
+        "frames",
+        "audible_frames",
+        "first_audible_ms",
+        "replies_done",
+        "reply_chars",
+    ];
+    let written = std::fs::read_to_string(&path).unwrap();
+    let heard: Vec<Value> = written
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == "call.wake_heard")
+        .map(|row| fields.iter().map(|field| row[*field].clone()).collect())
+        .collect();
+    assert_eq!(
+        heard,
+        [json!([2_200, 2, 1, 2_200, 1, 8]), json!([10_000, 0, 0, null, 0, 0])]
+    );
+    assert!(!written.contains("Wake marker") && !written.contains("Tick one"));
+}
+
 /// dev.57: only a turn the voice starts after a speaking wake and before
 /// any sound (a loop tick it delegated; its tool call already ended the
 /// wake's wait) owes its answer back. A delegation no wake waited on, such

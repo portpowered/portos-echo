@@ -167,6 +167,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         if event.audio.is_some() {
             return self.frame_heard(event.audio.as_ref());
         }
+        if let Some(event) = event.control_event() {
+            self.call.agent_first.live_wake.event(event);
+        }
         let voiced = match event.control_event() {
             Some(Event::Transcript { role, .. }) => role == "assistant",
             Some(Event::ReplyDone { .. } | Event::Tool { .. } | Event::TurnStarted { .. } | Event::ReplyHandoff(_)) => {
