@@ -5922,6 +5922,7 @@ dependencies = [
  "echo-contracts",
  "echo-lab-core",
  "echo-lab-mcp",
+ "echo-lab-sim-kit",
  "echo-live",
  "echo-screen-contract",
  "echo-spoof-mcp",
@@ -5968,6 +5969,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "echo-lab-sim-kit"
+version = "0.1.0"
+dependencies = [
+ "echo-contracts",
+ "echo-lab-core",
+ "echo-live",
+ "echo-screen-contract",
+ "echo-spoof-mcp",
+ "serde_json",
+ "serde_norway",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

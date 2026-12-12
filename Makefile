@@ -198,6 +198,7 @@ test-sim-components: sim-prereqs
 
 test-sim-host: sim-prereqs
 	cargo nextest run --locked --workspace --test sim_host --bin echo-lab --run-ignored only $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --test-threads num-cpus --success-output immediate $(NEXTEST_SHARD)
+	cargo nextest run --locked -p echo-lab-sim-kit --lib --run-ignored only --config-file .github/nextest.toml --profile ci --test-threads num-cpus --success-output immediate $(NEXTEST_SHARD)
 
 .PHONY: hassmic-host capture-wyoming measure-barge-in
 hassmic-host:
@@ -231,6 +232,7 @@ coverage: hassmic-host
 	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --test sim_host --locked --branch --no-report -- --ignored --nocapture --test-threads=2
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --bin echo-lab --locked --branch --no-report -- --ignored --nocapture
+	cargo +nightly-2026-11-05 llvm-cov -p echo-lab-sim-kit --lib --locked --branch --no-report -- --ignored --nocapture
 	python tests/test_windows_profraw.py --writer target/llvm-cov-target/debug/echo-lab-fake-adb
 	python tests/coverage_children.py
 	python scripts/coverage_profiles.py

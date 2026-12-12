@@ -1,5 +1,5 @@
 use super::*;
-use crate::lab_run::sim::m4::wire::{Timing, frame};
+use crate::wire::{Timing, frame};
 use echo_contracts::wyoming::{Header, encode};
 use tokio::{io::AsyncWriteExt, net::TcpListener};
 
@@ -132,7 +132,7 @@ async fn t3_session_wire_observes_only_forwarded_commands() {
 async fn socket_journey() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let relay = crate::lab_run::sim::m4::wire::Relay::bind_reply(address).await.unwrap();
+    let relay = crate::wire::Relay::bind_reply(address).await.unwrap();
     let mut bridge = tokio::net::TcpStream::connect(relay.address).await.unwrap();
     let mut host = listener.accept().await.unwrap().0;
     exchange_run(&mut bridge, &mut host, &relay).await;
@@ -152,7 +152,7 @@ async fn socket_journey() {
 async fn exchange_run(
     bridge: &mut tokio::net::TcpStream,
     host: &mut tokio::net::TcpStream,
-    relay: &crate::lab_run::sim::m4::wire::Relay,
+    relay: &crate::wire::Relay,
 ) {
     let wake = event("run-pipeline", 0);
     host.write_all(&encode(&wake)).await.unwrap();
@@ -199,11 +199,10 @@ async fn session_failed_forward_cannot_fabricate_end_or_played() {
     let bytes = encode(&event("hassmic-end", 0));
     let (mut output, dropped) = tokio::io::duplex(64);
     drop(dropped);
-    let result =
-        crate::lab_run::sim::m4::wire::forward(&mut bytes.as_slice(), &mut output, &observe, |state, value| {
-            state.playback(value, at(100))
-        })
-        .await;
+    let result = crate::wire::forward(&mut bytes.as_slice(), &mut output, &observe, |state, value| {
+        state.playback(value, at(100))
+    })
+    .await;
     assert_eq!(result, Err("wire: forwarding failed".into()));
     assert_eq!(observed.borrow().session.observation()["explicit_end_us"], json!([]));
     assert_eq!(observed.borrow().session.observation()["streams"], json!([]));

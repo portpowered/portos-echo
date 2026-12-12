@@ -19,8 +19,8 @@ pub struct World {
     pub bridge: Option<Process>,
     spoof: Option<Spoof>,
     live: Option<FakeLive>,
-    canonical: Option<super::m2::codex::provider::Provider>,
-    private: Option<super::m2::codex::config::Root>,
+    canonical: Option<super::codex::provider::Provider>,
+    private: Option<super::codex::config::Root>,
     pub trace: Trace,
     trace_path: PathBuf,
     pub ui_path: PathBuf,
@@ -39,6 +39,8 @@ pub struct World {
 }
 
 impl World {
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub async fn start(&mut self, python: &str, bridge: &Path, root: &Path) -> Result<(), String> {
         self.start_with(
             python,
@@ -65,7 +67,7 @@ impl World {
     ) -> Result<(), String> {
         if super::production::selected(bridge) {
             let path = self.wifi.as_ref().map(super::production::wifi::Device::fixture);
-            self.canonical = Some(super::m2::codex::provider::Provider::start_m1(python, path.as_deref()).await?);
+            self.canonical = Some(super::codex::provider::Provider::start_m1(python, path.as_deref()).await?);
         }
         self.start_owned(&mut process::host(python), bridge, root, live, process::connect)
             .await
@@ -128,7 +130,7 @@ impl World {
             command.env("ECHO_LAB_WIFI_SOCKET", wifi.socket());
         }
         if super::production::selected(bridge) {
-            self.private = Some(super::m2::codex::config::Root::new()?);
+            self.private = Some(super::codex::config::Root::new()?);
             let private = &self.private.as_ref().ok_or("m1: missing private root")?.0;
             let trace_root = self.trace_path.parent().unwrap_or(root);
             super::production::configure_codex(
@@ -228,6 +230,8 @@ impl World {
         }
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `m2: missing provider`.
     pub fn live_observer(&self) -> Result<echo_live::fake::FakeObserver, String> {
         self.live
             .as_ref()
@@ -235,6 +239,8 @@ impl World {
             .ok_or("m2: missing provider".into())
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `host: not started`.
     pub async fn control(&mut self, value: &Value) -> Result<(), String> {
         let host = self.host.as_mut().ok_or("host: not started")?;
         host.send(value).await?;
@@ -242,6 +248,8 @@ impl World {
         Ok(())
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `bridge: not started`; `bridge: unexpected completion observation`.
     pub async fn complete_run(&mut self) -> Result<(), String> {
         let value = loop {
             let value = self.bridge.as_mut().ok_or("bridge: not started")?.line().await?;
@@ -261,6 +269,8 @@ impl World {
         self.observe().await
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `trace: bridge not started`.
     pub async fn observe(&mut self) -> Result<(), String> {
         loop {
             self.refresh().await?;
@@ -292,6 +302,8 @@ impl World {
         )
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `trace: missing bridge trace`; `trace: cannot stat trace`.
     pub async fn refresh(&mut self) -> Result<(), String> {
         let mut file = tokio::fs::File::open(&self.trace_path)
             .await
@@ -322,6 +334,8 @@ impl World {
         Ok(())
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `cleanup: spoof shutdown failed`; `cleanup: host failed to close`.
     pub async fn close(&mut self) -> Result<(), String> {
         self.screen.take();
         let mut failures = self.close_bridge().await;

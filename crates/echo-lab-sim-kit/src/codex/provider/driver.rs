@@ -2,7 +2,7 @@
 use super::Control;
 use tokio::sync::mpsc;
 
-pub(in crate::lab_run::sim::m2::codex) async fn advance(
+pub(super) async fn advance(
     work: impl std::future::Future<Output = Result<usize, String>>,
     commands: &mut mpsc::Receiver<Control>,
     capture: &mut Option<usize>,
@@ -10,13 +10,11 @@ pub(in crate::lab_run::sim::m2::codex) async fn advance(
     retained: bool,
 ) -> Result<Option<bool>, String> {
     tokio::pin!(work);
-    #[cfg(test)]
     let mut maintenance = None;
     loop {
         tokio::select! {
             received = &mut work, if *servicing => {
                 let received = received?;
-                #[cfg(test)]
                 if let Some(done) = maintenance.take() {
                     let _: Result<(), ()> = tokio::sync::oneshot::Sender::send(done, ());
                 }
@@ -35,21 +33,13 @@ pub(in crate::lab_run::sim::m2::codex) async fn advance(
             command = commands.recv() => match command {
                 Some(Control::Quiesce(done)) => { *capture = None; *servicing = false; let _ = done.send(()); },
                 Some(Control::Close) | None => return Ok(None),
-                #[cfg(test)]
                 Some(Control::NextCapture) => { *capture = Some(0); *servicing = true; },
-                #[cfg(test)]
                 Some(Control::Maintenance(done)) => maintenance = Some(done),
                 Some(Control::Transcripts | Control::Tail | Control::Reply) =>
                     return Err("m1: automatic transcript ownership".into()),
             },
         }
     }
-}
-
-#[cfg(test)]
-pub(in crate::lab_run::sim::m2::codex) fn report(message: std::fmt::Arguments<'_>) {
-    use std::io::Write;
-    writeln!(std::io::stdout(), "{message}").unwrap();
 }
 
 #[cfg(test)]
@@ -60,6 +50,11 @@ mod tests {
         task::Poll,
     };
     use tokio::sync::oneshot;
+
+    fn report(message: std::fmt::Arguments<'_>) {
+        use std::io::Write;
+        writeln!(std::io::stdout(), "{message}").unwrap();
+    }
 
     async fn pending_once(future: std::pin::Pin<&mut impl Future>) {
         let mut future = future;

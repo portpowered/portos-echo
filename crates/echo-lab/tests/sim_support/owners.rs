@@ -1,5 +1,5 @@
 mod host {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sim_support/host_owner.rs"));
+    include!("host_owner.rs");
 }
 pub use host::Host;
 

@@ -2,19 +2,21 @@
 pub(in crate::lab_run::sim) mod config;
 #[cfg(test)]
 mod lifecycle;
-pub(in crate::lab_run::sim) mod provider;
 pub(super) mod rejection;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timing;
-pub(in crate::lab_run::sim) mod tone;
 #[cfg(test)]
 mod wake;
 
+// The shared Codex fixture (provider, tone, playout collection) is echo-lab-sim-kit's (ADR 0057);
+// these names keep the milestones' paths.
+pub(in crate::lab_run::sim) use echo_lab_sim_kit::codex::{collect_playout, collect_run_playout, provider, tone};
+
 use super::{
     DEADLINE, oracle,
-    oracle::{collect_observations, connected},
+    oracle::connected,
     process_trace::{self, ProcessTrace},
 };
 use crate::lab_run::{
@@ -440,58 +442,6 @@ async fn advance(bridge: &mut Process, milliseconds: u64) -> Result<bool, String
             Some("bridge.clock_advanced") if row["milliseconds"] == milliseconds => return Ok(completed),
             Some("bridge.run_completed") if row["run_id"] == "run-1" => completed = true,
             _ => return Err("m2: unexpected bridge observation while advancing clock".into()),
-        }
-    }
-}
-
-/// Hold fake time while collecting a bounded reply from external processes.
-/// Process scheduling latency must not manufacture a gap in simulated audio.
-pub(in crate::lab_run::sim) async fn collect_playout(
-    bridge: &mut Process,
-    clock: &mut Value,
-    milliseconds: u64,
-) -> Result<Option<Value>, String> {
-    collect_playout_for(bridge, clock, milliseconds, "run-1").await
-}
-
-pub(in crate::lab_run::sim) async fn collect_playout_for(
-    bridge: &mut Process,
-    clock: &mut Value,
-    milliseconds: u64,
-    run_id: &str,
-) -> Result<Option<Value>, String> {
-    collect_run_playout(bridge, clock, milliseconds, run_id, false).await
-}
-
-pub(in crate::lab_run::sim) async fn collect_run_playout(
-    bridge: &mut Process,
-    clock: &mut Value,
-    milliseconds: u64,
-    run_id: &str,
-    allow_ready: bool,
-) -> Result<Option<Value>, String> {
-    bridge
-        .send(&json!({"action":"advance_playout","milliseconds":milliseconds}))
-        .await?;
-    let mut completed = None;
-    loop {
-        let row = bridge.line().await?;
-        match row["event"].as_str() {
-            Some("bridge.run_completed") if row["run_id"] == run_id => completed = Some(row),
-            Some("bridge.ready") if allow_ready => (),
-            Some("bridge.clock_advanced") if row["milliseconds"] == milliseconds => {
-                let previous = clock["epoch_ms"].as_u64().unwrap_or(0);
-                if row["epoch_ms"].as_u64() != previous.checked_add(milliseconds) {
-                    return Err("playout: clock receipt epoch mismatch".into());
-                }
-                if clock.is_null() {
-                    *clock = json!({"pcm":[],"states":[]});
-                }
-                clock["epoch_ms"] = row["epoch_ms"].clone();
-                collect_observations(clock, &row)?;
-                return Ok(completed);
-            }
-            event => return Err(format!("playout: unexpected bridge clock observation {event:?}")),
         }
     }
 }

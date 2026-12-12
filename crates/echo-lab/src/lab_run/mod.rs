@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 pub use echo_lab_core::{Driver, EndpointAction, McpAction, Step, combine, dispatch};
 use echo_lab_core::{run_command, run_jpeg, run_lease, run_options, run_oracles, run_report};
 use run_options::Options;
-use run_report::Artifacts;
+use run_report::{Artifacts, completed};
 
 fn say(value: &str, scenario: &str, options: &Options) -> Result<Step, String> {
     device::pcm::persistent_input(value, scenario, options)?.map_or_else(|| ordinary_say(value, scenario, options), Ok)
@@ -164,18 +164,6 @@ fn sim_setup(scenario: &serde_json::Value) -> Result<(), String> {
         return Err("sim: unsupported negative injection".into());
     }
     Ok(())
-}
-
-fn completed(result: Result<(), String>, artifacts: &Artifacts, scenario: Option<&str>) -> Result<(), String> {
-    result
-        .and_then(|()| {
-            if artifacts.blocked.is_empty() {
-                Ok(())
-            } else {
-                Err("M1: mute evidence blocked; see report limitations".into())
-            }
-        })
-        .map_err(|e| scenario.map_or_else(|| e.clone(), |path| format!("{path}: {e}")))
 }
 
 fn execute(args: &[String], output: &mut impl Write) -> Result<(), String> {

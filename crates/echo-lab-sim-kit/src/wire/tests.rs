@@ -127,7 +127,7 @@ fn earcon_flush_settles_chime_without_counting_it_as_reply() {
 
 #[test]
 fn finite_waveform_endpoint_ignores_silence_and_matches_gain_across_frames() {
-    let fixture = super::super::world::fixture();
+    let fixture = super::fixture();
     let mut endpoint = Endpoint::Fixture {
         bytes: signs(&fixture),
         tail: vec![],
@@ -189,7 +189,7 @@ fn capture_finds_earcon_samples_across_chunks_without_counting_speaker_data() {
 
 #[test]
 fn corrupted_or_incomplete_waveform_never_supplies_an_endpoint_and_retention_is_bounded() {
-    let fixture = super::super::world::fixture();
+    let fixture = super::fixture();
     let mut endpoint = Endpoint::Fixture {
         bytes: signs(&fixture),
         tail: vec![],

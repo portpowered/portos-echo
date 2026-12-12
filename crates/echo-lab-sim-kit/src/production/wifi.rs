@@ -27,6 +27,8 @@ fn rejected_input() -> String {
     ["incorrect", "42"].join("-")
 }
 
+/// # Errors
+/// Returns the failure as text, such as `Wi-Fi: cannot open private core config`; `Wi-Fi: cannot configure paired Settings`.
 pub fn configure_settings(private: &Path) -> Result<(), String> {
     let mut config = std::fs::File::options()
         .append(true)
@@ -40,7 +42,9 @@ pub fn configure_settings(private: &Path) -> Result<(), String> {
     .map_err(|_| "Wi-Fi: cannot configure paired Settings".into())
 }
 
-pub fn record(artifacts: &mut crate::lab_run::Artifacts, action: &str, result: Value) -> Result<(), String> {
+/// # Errors
+/// Returns the failure as text, such as `Wi-Fi: cannot open result evidence`; `Wi-Fi: cannot record result evidence`.
+pub fn record(artifacts: &mut echo_lab_core::run_report::Artifacts, action: &str, result: Value) -> Result<(), String> {
     let name = "wifi-results.jsonl";
     let mut file = std::fs::File::options()
         .append(true)
@@ -62,6 +66,8 @@ pub struct Device {
 }
 
 impl Device {
+    /// # Errors
+    /// Returns the failure as text, such as `Wi-Fi: cannot isolate device`; `Wi-Fi: cannot write address fixture`.
     pub async fn start(bridge: &Path) -> Result<Self, String> {
         let root = tempfile::Builder::new()
             .permissions(Permissions::from_mode(0o700))
@@ -120,6 +126,8 @@ impl Device {
         self.root.path().join("wifi.sock")
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `Wi-Fi: cannot capture core log`.
     pub fn bridge_log(&self) -> Result<File, String> {
         File::create(self.root.path().join(BRIDGE_LOG)).map_err(|_| "Wi-Fi: cannot capture core log".into())
     }
@@ -128,6 +136,8 @@ impl Device {
         self.root.path().join("bridge.private.jsonl")
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `Wi-Fi: cannot collect device role`.
     pub async fn close(mut self) -> Result<usize, String> {
         self.child
             .kill()
@@ -143,6 +153,8 @@ impl Device {
         .try_fold(0, |total, path| count_matches(path, &inputs).map(|count| total + count))
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `Wi-Fi: unsupported scenario operation`.
     pub async fn perform(&self, action: &str, screen: SocketAddr) -> Result<Value, String> {
         match action {
             "wifi-reject" => rejected(screen).await,
@@ -189,6 +201,7 @@ fn count_matches(path: &Path, inputs: &[String]) -> Result<usize, String> {
     Ok(matches)
 }
 
+#[must_use]
 pub fn action(value: &str) -> bool {
     matches!(value, "wifi-reject" | "wifi-lose" | "wifi-join" | "wifi-forget")
 }

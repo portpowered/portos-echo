@@ -18,7 +18,7 @@ impl Host {
         let root = repo.join(".cache").join(&directory);
         std::fs::create_dir_all(root.parent().unwrap()).unwrap();
         std::fs::create_dir(&root).unwrap();
-        let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/host_tests/owner.py");
+        let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../echo-lab/src/lab_run/sim/host_tests/owner.py");
         let python = root.join("python");
         let script = {
             format!(

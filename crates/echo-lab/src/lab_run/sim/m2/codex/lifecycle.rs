@@ -1,30 +1,16 @@
 //! T3: prebuilt bridge, real pin/media, controlled Wyoming and provider boundaries.
 use super::*;
-
-#[test]
-fn playout_receipts_keep_earcon_separate_and_reject_unknown_or_missing_sources() {
-    let mut clock = json!({"pcm":[],"states":[]});
-    let row = json!({"pcm":[{"source":"earcon","pcm_bytes":960},
-        {"source":"reply","pcm_bytes":960}],"states":[{"state":{"state":"listening"}}]});
-    collect_observations(&mut clock, &row).unwrap();
-    assert_eq!(clock["pcm"], json!([{"source":"reply","pcm_bytes":960}]));
-    assert_eq!(clock["earcon_pcm"], json!([{"source":"earcon","pcm_bytes":960}]));
-    assert_eq!(clock["states"], row["states"]);
-    for source in [Value::Null, json!("unknown")] {
-        let mut wrong = row.clone();
-        wrong["pcm"][0]["source"] = source;
-        assert_eq!(
-            collect_observations(&mut clock, &wrong),
-            Err("playout: unknown PCM source".into())
-        );
-    }
-}
 use tokio::{net::TcpListener, sync::mpsc};
 mod overlap;
 mod peer;
 mod termination;
 mod validation;
 use peer::satellite;
+
+fn report(message: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    writeln!(std::io::stdout(), "{message}").unwrap();
+}
 
 pub(super) struct Owner {
     root: config::Root,
@@ -90,7 +76,7 @@ impl Owner {
     pub(super) async fn run(&mut self, index: usize) {
         self.wake.send(()).await.unwrap();
         if index > 1 {
-            self.provider.next_capture().await;
+            self.provider.next_capture().await.unwrap();
         }
         let completed = self.bridge.expect("bridge.run_completed").await;
         if let Err(error) = &completed {

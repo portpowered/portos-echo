@@ -1,5 +1,6 @@
 //! Missing mute observations block privacy proof, never independent recovery.
-use super::super::{Step, world::World};
+use crate::world::World;
+use echo_lab_core::Step;
 use std::time::Duration;
 
 pub const LIMITATION: &str = "PIN-1: live hassmic mute observation unavailable; native latch acknowledged but Muted was not observed within 2 seconds; no privacy counts claimed";
@@ -11,6 +12,7 @@ pub struct Probe {
 }
 
 impl Probe {
+    #[must_use]
     pub fn skipped(&self, step: &Step) -> bool {
         self.blocked
             && (self.latched
@@ -24,6 +26,8 @@ impl Probe {
         }
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `M1: missing production screen observer`.
     pub async fn observe(&mut self, world: &mut World, step: &Step) -> Result<bool, String> {
         let Step::Ui(expected) = step else { return Ok(false) };
         if !self.latched || expected["state"] != "muted" {
@@ -45,7 +49,7 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lab_run::{Artifacts, Driver};
+    use echo_lab_core::{Driver, run_report::Artifacts};
     use serde_json::json;
 
     // T3 local controlled SSE peer: absence blocks; cancellation retains a
@@ -146,7 +150,7 @@ mod tests {
 
     #[test]
     fn blocked_dispatch_retains_independent_checks_and_publishes_nonpassing_report() {
-        use crate::lab_run::{completed, dispatch};
+        use echo_lab_core::{dispatch, run_report::completed};
         let root = std::env::temp_dir().join(format!("lab-blocked-dispatch-{}", std::process::id()));
         let mut artifacts = Artifacts::create(root.clone()).unwrap();
         let mut driver = Controlled {

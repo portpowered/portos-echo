@@ -9,6 +9,8 @@ pub struct Selector {
 }
 
 impl Selector {
+    /// # Errors
+    /// Returns the failure as text, such as `trace selector: invalid event name`; `trace selector: expected flow mapping`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let (name, mapping) = text
             .trim()
@@ -78,6 +80,8 @@ impl Selector {
     }
 }
 
+/// # Errors
+/// Returns the failure as text, such as `trace expectation: empty selectors`; `trace selector: expected string`.
 pub fn parse(values: &[Value]) -> Result<Vec<Selector>, String> {
     if values.is_empty() {
         return Err("trace expectation: empty selectors".into());
@@ -90,6 +94,9 @@ pub fn parse(values: &[Value]) -> Result<Vec<Selector>, String> {
 
 /// One run must satisfy the entire ordered sequence. Finalization rechecks all
 /// occurrences so a late duplicate cannot be hidden behind an early match.
+///
+/// # Errors
+/// Returns the failure as text, such as `trace expectation: empty selectors`.
 pub fn check(records: &[Value], selectors: &[Selector], run: Option<&str>) -> Result<(), String> {
     if selectors.is_empty() {
         return Err("trace expectation: empty selectors".into());

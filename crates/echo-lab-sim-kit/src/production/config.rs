@@ -2,10 +2,14 @@
 use std::{net::SocketAddr, path::Path};
 use tokio::process::Command;
 
+/// # Errors
+/// Returns the failure of the step it delegates to.
 pub fn configure(command: &mut Command, root: &Path, address: SocketAddr, live: &str, mcp: &str) -> Result<(), String> {
     configure_at(command, root, root, address, live, mcp)
 }
 
+/// # Errors
+/// Returns the failure as text, such as `m1: cannot read private config`; `m1: cannot write private config`.
 pub fn configure_codex(
     command: &mut Command,
     private: &Path,
@@ -34,7 +38,7 @@ fn configure_at(
 ) -> Result<(), String> {
     let directory = private.join("configured.private");
     std::fs::create_dir_all(&directory).map_err(|_| "launch: cannot create private configuration")?;
-    let template = include_str!("../../../../../../examples/bridge.example.toml")
+    let template = include_str!("../../../../examples/bridge.example.toml")
         // Shared legacy fixtures assert reply-only playback. The M2 configured
         // journey separately exercises the production default-on wake sound.
         .replace("wake_earcon = true", "wake_earcon = false")
@@ -58,7 +62,7 @@ fn configure_at(
         std::fs::write(directory.join(name), contents).map_err(|_| "launch: cannot write private configuration")?;
     }
     let origin = live.trim_end_matches('/');
-    super::super::m2::codex::config::embedded_environment(command, origin);
+    crate::codex::config::embedded_environment(command, origin);
     command.current_dir(directory).args([
         "--config",
         "bridge.toml",

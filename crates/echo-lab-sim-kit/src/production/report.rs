@@ -15,6 +15,7 @@ pub struct Restarts {
 impl Restarts {
     /// The cycles the sim driver runs for the scenario's `restart` steps
     /// (`super::restart::sim_cycles`); the scenario file keeps the device count.
+    #[must_use]
     pub fn sim(scenario: &Value) -> Self {
         let mut restarts = Self::default();
         for step in scenario["steps"].as_array().into_iter().flatten() {
@@ -61,6 +62,8 @@ pub fn collect(world: &World) -> Value {
     result
 }
 
+/// # Errors
+/// Returns the failure as text, such as `M1: missing streamed wakes`; `M1: invalid generation`.
 pub fn check(world: &World, measured: &Value, expected: Restarts) -> Result<(), String> {
     if measured["ready_before_first_wake"] != 1
         || measured["bridge_restarts"] != expected.bridge
@@ -119,7 +122,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/scenarios/m1-hassmic-bridge.yaml"
         );
-        let scenario = crate::lab_validate::load(path).unwrap();
+        let scenario = echo_lab_core::lab_validate::load(path).unwrap();
         let declared: Vec<_> = scenario["steps"]
             .as_array()
             .unwrap()

@@ -4,6 +4,9 @@ use std::{net::SocketAddr, time::Duration};
 mod earcon;
 mod reconnect;
 mod session;
+mod utterance;
+
+pub use utterance::fixture;
 
 use echo_contracts::wyoming::{Decoder, Event, Header, WyomingEvent};
 use tokio::{
@@ -35,31 +38,31 @@ pub struct Timing {
 }
 
 impl Timing {
-    pub(in crate::lab_run::sim) fn allow_idle_audio(&mut self) {
+    pub fn allow_idle_audio(&mut self) {
         self.allow_idle_audio = true;
     }
 
+    #[must_use]
     pub fn capture_observation(&self) -> serde_json::Value {
         serde_json::json!({"bytes":self.captured,"chunks":self.captured_chunks,
             "endpoint_sample":self.endpoint_sample,"earcon_first_frame_present":self.earcon_in_capture})
     }
 
+    #[must_use]
     pub fn endpoint_seen(&self) -> bool {
         self.endpoint.is_some()
     }
 
+    #[must_use]
     pub fn wake_observation(&self) -> serde_json::Value {
         serde_json::json!({"earcon_bytes":self.earcon.bytes,
             "wake_to_earcon_ms":self.earcon.first.zip(self.wake)
                 .and_then(|(first, wake)| first.checked_sub(wake)).map(|time| time.as_millis())})
     }
 
-    pub(in crate::lab_run::sim) fn capture(
-        &mut self,
-        event: &Event,
-        target: usize,
-        now: Duration,
-    ) -> Result<(), String> {
+    /// # Errors
+    /// Returns the failure as text, such as `wire: multiple runs in one world`; `wire: invalid capture PCM`.
+    pub fn capture(&mut self, event: &Event, target: usize, now: Duration) -> Result<(), String> {
         self.session.capture(event, now);
         match event.header.r#type.as_str() {
             "run-pipeline" if matches!(event.typed(), Ok(WyomingEvent::RunPipeline(run)) if run.extra.contains_key("requestId")) =>
@@ -101,7 +104,9 @@ impl Timing {
         Ok(())
     }
 
-    pub(in crate::lab_run::sim) fn playback(&mut self, event: &Event, now: Duration) -> Result<(), String> {
+    /// # Errors
+    /// Returns the failure as text, such as `wire: invalid reply PCM`; `wire: playback overflow`.
+    pub fn playback(&mut self, event: &Event, now: Duration) -> Result<(), String> {
         let earcon = self.earcon.observe(event, now)?;
         self.session.playback(event, now, earcon);
         if event.header.r#type == "hassmic-end" {
@@ -128,6 +133,8 @@ impl Timing {
         Ok(())
     }
 
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub fn audible_reply(&self, host: &serde_json::Value) -> Result<serde_json::Value, String> {
         let measured = serde_json::json!({"pcm_bytes":self.played,
             "nonzero_samples":self.nonzero_samples,"audible_samples":self.audible_samples,
@@ -142,6 +149,8 @@ impl Timing {
         Ok(measured)
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `wire: missing finite utterance endpoint`; `wire: missing reply PCM`.
     pub fn sample(&self) -> Result<Duration, String> {
         if let Some(error) = &self.failure {
             return Err(error.clone());
@@ -156,6 +165,9 @@ impl Timing {
 
 /// Validate retained observations too: missing counters never count as silence
 /// or success, and byte-level host evidence cannot substitute for signed PCM.
+///
+/// # Errors
+/// Returns the failure of the step it delegates to.
 pub fn audible_measurement(measured: &serde_json::Value) -> Result<(), String> {
     audible_pcm(measured)?;
     let host = &measured["host"];
@@ -168,6 +180,9 @@ pub fn audible_measurement(measured: &serde_json::Value) -> Result<(), String> {
 }
 
 /// Validate signed samples at the emitted reply boundary, independently of the sink.
+///
+/// # Errors
+/// Returns the failure of the step it delegates to.
 pub fn audible_pcm(measured: &serde_json::Value) -> Result<(), String> {
     let nonzero = measured["nonzero_samples"].as_u64();
     let audible = measured["audible_samples"].as_u64();
@@ -191,6 +206,9 @@ fn pcm(event: &Event, rate: u32) -> bool {
 }
 
 /// Nearest-rank p95 of actual current-case samples; never invent a missing one.
+///
+/// # Errors
+/// Returns the failure as text, such as `wire: no latency samples`.
 pub fn p95(samples: &[Duration]) -> Result<Duration, String> {
     if samples.is_empty() {
         return Err("wire: no latency samples".into());
@@ -212,6 +230,8 @@ pub struct Relay {
 impl Relay {
     // capture_bytes is the known finite fixture endpoint including its lead-in.
     // The fixture owner must supply it; this observer never infers speech/VAD.
+    /// # Errors
+    /// Returns the failure as text, such as `wire: host must be bound on 127.0.0.1`.
     #[cfg(test)]
     pub async fn bind(host: SocketAddr, capture_bytes: usize) -> Result<Self, String> {
         if host.ip() != std::net::Ipv4Addr::LOCALHOST || host.port() == 0 {
@@ -223,10 +243,14 @@ impl Relay {
         Self::start(host, Endpoint::Count(capture_bytes), false).await
     }
 
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub async fn bind_fixture(host: SocketAddr, fixture: Vec<u8>) -> Result<Self, String> {
         Self::bind_session(host, fixture, false).await
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `wire: host must be bound on 127.0.0.1`; `wire: invalid finite fixture`.
     pub async fn bind_session(host: SocketAddr, fixture: Vec<u8>, reconnect: bool) -> Result<Self, String> {
         if host.ip() != std::net::Ipv4Addr::LOCALHOST || host.port() == 0 {
             return Err("wire: host must be bound on 127.0.0.1".into());
@@ -245,6 +269,8 @@ impl Relay {
         .await
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `wire: host must be bound on 127.0.0.1`.
     pub async fn bind_reply(host: SocketAddr) -> Result<Self, String> {
         if host.ip() != std::net::Ipv4Addr::LOCALHOST || host.port() == 0 {
             return Err("wire: host must be bound on 127.0.0.1".into());
@@ -279,11 +305,13 @@ impl Relay {
         })
     }
 
+    #[must_use]
     pub fn timing(&self) -> Timing {
         self.observed.borrow().clone()
     }
 
-    #[cfg(test)]
+    /// # Errors
+    /// Returns the failure as text, such as `wire: observer ended before PCM`.
     pub async fn wait_for_pcm(&self, minimum: usize) -> Result<(), String> {
         let mut observed = self.observed.clone();
         loop {
@@ -301,6 +329,8 @@ impl Relay {
         }
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `cleanup: wire task failed`.
     pub async fn close(mut self) -> Result<Timing, String> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -404,9 +434,9 @@ async fn forward(
     Ok(())
 }
 
-pub(in crate::lab_run::sim) async fn frame(
-    input: &mut (impl AsyncRead + Unpin),
-) -> Result<Option<(Vec<u8>, Event)>, String> {
+/// # Errors
+/// Returns the failure as text, such as `wire: incomplete header`; `wire: oversized header`.
+pub async fn frame(input: &mut (impl AsyncRead + Unpin)) -> Result<Option<(Vec<u8>, Event)>, String> {
     let mut bytes = Vec::new();
     loop {
         let mut byte = [0];

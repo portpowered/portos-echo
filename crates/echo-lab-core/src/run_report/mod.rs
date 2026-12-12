@@ -188,6 +188,22 @@ impl Artifacts {
     }
 }
 
+/// A run's result once its report is written: blocked mute evidence fails the run, and a sim run's
+/// error names its scenario.
+/// # Errors
+/// The run failed, or its report holds a blocked limitation.
+pub fn completed(result: Result<(), String>, artifacts: &Artifacts, scenario: Option<&str>) -> Result<(), String> {
+    result
+        .and_then(|()| {
+            if artifacts.blocked.is_empty() {
+                Ok(())
+            } else {
+                Err("M1: mute evidence blocked; see report limitations".into())
+            }
+        })
+        .map_err(|e| scenario.map_or_else(|| e.clone(), |path| format!("{path}: {e}")))
+}
+
 fn build_commit() -> String {
     let result = std::process::Command::new("git")
         .args(["rev-parse", "HEAD"])

@@ -167,19 +167,22 @@ impl Session {
 }
 
 impl super::Timing {
-    pub(in crate::lab_run::sim) fn active_stream(&self) -> Option<usize> {
+    #[must_use]
+    pub fn active_stream(&self) -> Option<usize> {
         self.session.active
     }
 
     /// Count complete frames with samples of both signs on this wire stream.
-    pub(in crate::lab_run::sim) fn signed_frames(&self, stream: usize) -> usize {
+    #[must_use]
+    pub fn signed_frames(&self, stream: usize) -> usize {
         self.session
             .streams
             .get(stream)
             .map_or(0, |stream| stream.signed_frames)
     }
 
-    pub(in crate::lab_run::sim) fn reply_frames(&self) -> Vec<&[(usize, usize, usize)]> {
+    #[must_use]
+    pub fn reply_frames(&self) -> Vec<&[(usize, usize, usize)]> {
         self.session
             .streams
             .iter()
@@ -189,18 +192,21 @@ impl super::Timing {
     }
 
     /// Forwarded run, reply and capture boundaries for persistent journeys.
+    #[must_use]
     pub fn session_observation(&self) -> Value {
         self.session.observation()
     }
 
     /// Replies the device reported Played. Until then its playout runs on the
     /// wall clock, so a journey must not race the bridge's clock past it.
+    #[must_use]
     pub fn replies_played(&self) -> usize {
         self.session.played()
     }
 
     /// Run failures the device has read. The bridge ends an expired run with
     /// hassmic-end frames and then this error, so it is the run's last frame.
+    #[must_use]
     pub fn run_errors(&self) -> usize {
         self.session.errors
     }
@@ -210,6 +216,9 @@ impl super::Relay {
     /// Wait for forwarded device receipts, independently of bridge projections.
     /// An early end or an extra reply fails rather than satisfying a stale gate.
     /// The journey owner supplies its existing cancellation/deadline ceiling.
+    ///
+    /// # Errors
+    /// Returns the failure as text, such as `wire: observer ended before session boundary`.
     pub async fn wait_session(&self, replies: usize, ends: usize) -> Result<Value, String> {
         let mut observed = self.observed.clone();
         loop {

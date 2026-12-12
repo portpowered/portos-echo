@@ -12,6 +12,7 @@ use tokio::{
     net::TcpStream,
 };
 
+#[must_use]
 pub fn selected(bridge: &Path) -> bool {
     bridge.file_stem().is_some_and(|name| name == "echo-bridge")
 }
@@ -26,14 +27,20 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// # Errors
+    /// Returns the failure as text, such as `screen: invalid frame`.
     pub fn current(&self) -> Result<Value, String> {
         serde_json::to_value(&self.current).map_err(|_| "screen: invalid frame".into())
     }
 
+    /// # Errors
+    /// Returns the failure of the step it delegates to.
     pub async fn next(&mut self) -> Result<Value, String> {
         self.current = frame(&mut self.socket, &mut self.pending).await?;
         self.current()
     }
+    /// # Errors
+    /// Returns the failure as text, such as `screen: connection failed`; `screen: request failed`.
     pub async fn connect(address: SocketAddr, initial: bool) -> Result<Self, String> {
         let mut socket = TcpStream::connect(address)
             .await
@@ -71,6 +78,8 @@ impl Screen {
         self.current.state == echo_screen_contract::UiState::Muted
     }
 
+    /// # Errors
+    /// Returns the failure as text, such as `screen: invalid state`; `screen: stale presentation`.
     pub async fn expect(&mut self, expected: &Value) -> Result<(), String> {
         loop {
             let bytes = serde_json::to_vec(&self.current.state).map_err(|_| "screen: invalid state")?;

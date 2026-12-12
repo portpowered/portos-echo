@@ -24,9 +24,13 @@ uses no network. `--help` prints the command grammar.
 
 The one `echo-lab` binary links library crates
 ([ADR 0057](../../docs/adr/0057-echo-lab-library-crates.md)): `echo-lab-mcp`, the
-Port OS authorization fake, and `echo-lab-core`, the shared run layer (the step
+Port OS authorization fake, `echo-lab-core`, the shared run layer (the step
 vocabulary and driver trait, run options, the report, child control, oracles,
-the scenario schema and the firmware gate).
+the scenario schema and the firmware gate), and `echo-lab-sim-kit`, the sim's
+building blocks (step parsing and the default sim driver, child processes, trace
+selectors and observers, the M1 production world, the shared Codex fixture and
+the Wyoming wire relay). The sim's Python host (`src/lab_run/sim/host.py`) and its
+tests stay in this crate; the kit names them there.
 
 ## Sim test bridge
 
