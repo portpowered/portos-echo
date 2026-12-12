@@ -57,7 +57,12 @@ fn handback_lost(source: &Source, wait: SessionWait, looping: bool) -> bool {
     true
 }
 
-pub(super) fn expired(source: &mut Source, due: Option<Instant>, wait: SessionWait, looping: bool) -> Result<(), Error> {
+pub(super) fn expired(
+    source: &mut Source,
+    due: Option<Instant>,
+    wait: SessionWait,
+    looping: bool,
+) -> Result<(), Error> {
     if handback_lost(source, wait, looping) {
         // The tick's reply ends with nothing said; the run goes on listening.
         return source.reply.finish();
