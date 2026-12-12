@@ -23,7 +23,8 @@ pub(in crate::lab_run::sim::session) struct Satellite {
     pub address: SocketAddr,
     pub observed: watch::Receiver<Timing>,
     capture_requests: Arc<AtomicUsize>,
-    /// Count `hassmic-start-run` but open no run, as the Echo did on dev.58.
+    /// Count `hassmic-start-run` but open no run, and from then on play no
+    /// reply (no `played`), as the Echo did on dev.59 to dev.61.
     deaf: Arc<AtomicBool>,
     inputs: mpsc::Sender<Input>,
     task: JoinHandle<Result<(), String>>,
@@ -70,7 +71,8 @@ impl Satellite {
         self.input(true, None).await
     }
 
-    /// From now on, answer no capture request.
+    /// From now on, answer no capture request; one unanswered request stops
+    /// every later reply from playing.
     pub fn ignore_capture_requests(&self) {
         self.deaf.store(true, Ordering::Relaxed);
     }
@@ -137,6 +139,8 @@ async fn serve(
         timing.allow_idle_audio();
     }
     let mut playing = false;
+    // A capture request went unanswered: the Echo played nothing after it.
+    let mut stalled = false;
     let started = Instant::now();
     loop {
         let next = frame(&mut read);
@@ -163,6 +167,7 @@ async fn serve(
             }
             "audio-start" if playing => return Err("duplex: concurrent speaker streams".into()),
             "audio-start" => playing = true,
+            "audio-stop" | "hassmic-flush" if playing && stalled => playing = false,
             "audio-stop" | "hassmic-flush" if playing => {
                 let played = send(&mut write, "played", json!({}), vec![]).await?;
                 timing.capture(&played, usize::MAX, started.elapsed())?;
@@ -172,7 +177,9 @@ async fn serve(
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
             }
             "hassmic-start-run" => {
-                if !deaf.load(Ordering::Relaxed) {
+                if deaf.load(Ordering::Relaxed) {
+                    stalled = true;
+                } else {
                     open_remote(&mut write, &mut timing, started, &event).await?;
                 }
                 requests.fetch_add(1, Ordering::Relaxed);
