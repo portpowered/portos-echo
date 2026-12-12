@@ -7,8 +7,9 @@
 //! So the bridge holds the realtime start, runs the text as an ordinary Codex
 //! turn on the call's thread (tools served as on any call), and then starts
 //! the voice with the text and the agent's answer, which it speaks as the
-//! one reply. The trace counts characters and never holds the text. A voice
-//! that stays silent is started once more (`voice_retry`).
+//! one reply. The trace counts the answer's characters and shape and never
+//! holds the text. A voice that stays silent is started once more
+//! (`voice_retry`).
 use super::super::{Call, Options, Phase, rpc_error};
 use crate::Error;
 use echo_codex::{codex_protocol::RequestId, codex_rpc::RpcError};
@@ -19,6 +20,8 @@ use tokio::{
     time::Instant,
 };
 
+#[path = "agent_first/answer_shape.rs"]
+mod answer_shape;
 #[path = "voice_retry.rs"]
 mod voice_retry;
 pub(in crate::bridge_codex) use voice_retry::{renewal, setup_observer};
@@ -33,6 +36,9 @@ const OFFER_FRESH: Duration = Duration::from_secs(5);
 const ANSWER_MAX_BYTES: usize = 16_384;
 const ANSWERED: &str = "The agent has already done the user's typed request above. Speak its answer to the \
      user now as your reply, briefly; do not delegate the request again. The agent's answer: ";
+/// A retry's answer item: the same answer as plain sentences.
+const SPOKEN: &str = "The agent has already done the user's typed request above. Say its answer to the user \
+     now in a few plain spoken sentences; do not delegate the request again. The agent's answer: ";
 const DONE: &str = "The agent has already done the user's typed request above. Tell the user in one short \
      sentence that it is done; do not delegate the request again.";
 const FAILED: &str = "The agent could not finish the user's typed request above. Tell the user so in one \
@@ -53,6 +59,8 @@ pub(in crate::bridge_codex) struct AgentFirst {
     offered: Option<Instant>,
     /// The voice start as sent, for a retry (`voice_retry`).
     last: Option<Value>,
+    /// The answer as plain sentences, which a retry speaks instead.
+    plain: Option<String>,
     /// When a connected voice that has not spoken is retried or given up.
     due: Option<Instant>,
     heard: bool,
@@ -168,18 +176,23 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         }
         let mut params = first.params.take().ok_or(Error::Input)?;
         let answer = first.answer.take();
-        let (item, chars) = match (status, answer) {
+        let mut fields = json!({"chars": 0});
+        let item = match (status, answer) {
             ("completed", Some(answer)) => {
-                let answer = bounded(&answer);
-                (format!("{ANSWERED}{answer}"), answer.chars().count())
+                let bound = bounded(&answer);
+                fields = answer_shape::shape(bound, bound.len() < answer.len());
+                fields["chars"] = bound.chars().count().into();
+                self.agent_first.plain = Some(answer_shape::plain(bound));
+                format!("{ANSWERED}{bound}")
             }
-            ("completed", None) => (DONE.to_owned(), 0),
-            _ => (FAILED.to_owned(), 0),
+            ("completed", None) => DONE.to_owned(),
+            _ => FAILED.to_owned(),
         };
         let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
         items.push(json!({"role": "developer", "text": item}));
+        (fields["items"], fields["status"]) = (items.len().into(), status.into());
         self.agent_first.last = Some(params);
-        self.note("call.agent_answered", json!({"chars": chars, "status": status}))?;
+        self.note("call.agent_answered", fields)?;
         let age = self.agent_first.offered.map(|at| at.elapsed());
         if age.is_some_and(|age| age >= OFFER_FRESH) {
             self.agent_first.stage = Stage::Offering;
@@ -299,11 +312,15 @@ fn millis(age: Duration) -> u64 {
 }
 
 pub(super) fn bounded(answer: &str) -> &str {
-    let mut end = answer.len().min(ANSWER_MAX_BYTES);
-    while !answer.is_char_boundary(end) {
+    bounded_to(answer, ANSWER_MAX_BYTES)
+}
+
+fn bounded_to(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
-    &answer[..end]
+    &text[..end]
 }
 
 #[cfg(test)]

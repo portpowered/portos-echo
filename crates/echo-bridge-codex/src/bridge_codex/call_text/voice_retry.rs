@@ -5,12 +5,14 @@
 //! the run ends `no_response`. In good runs the first reply audio comes 1.4 to
 //! 2.2 s after the data channel opens. So when neither audio nor a voice event
 //! follows within [`VOICE_WAIT`] of the media connecting, the bridge stops that
-//! voice and starts it once more with the same history on a fresh peer. A
-//! second silence is left to the run's response wait. Codex refuses a start
+//! voice and starts it once more on a fresh peer. The history is the same but
+//! for the answer, which the retry gets as plain sentences (`answer_shape`):
+//! on dev.59 a retry with identical items stayed silent too. A second
+//! silence is left to the run's response wait. Codex refuses a start
 //! while a voice is active, so the start waits for the stop's closure.
 use super::{
     super::super::{Call, Event, MediaCall, MediaEvent, rpc_error},
-    AgentFirst, Stage,
+    AgentFirst, SPOKEN, Stage,
 };
 use crate::Error;
 use echo_media::{MediaPeer, PeerState, Renewal, SetupObserver, SetupStage};
@@ -50,7 +52,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         }
         let first = &mut self.agent_first;
         (first.stage, first.retried, first.closed, first.offer) = (Stage::Renewing, true, false, None);
-        self.note("call.voice_retry", json!({"wait_ms": wait_ms()}))
+        let plain = self.agent_first.plain.as_ref().map(|plain| plain.chars().count());
+        self.note("call.voice_retry", json!({"wait_ms": wait_ms(), "plain_chars": plain}))
     }
 
     /// Codex closed a voice: true when it is the one the retry stopped.
@@ -71,6 +74,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         let Some(offer) = first.offer.take() else {
             return Ok(());
         };
+        // The same items spoke nothing; the retry says the answer plainly.
+        let item = first
+            .last
+            .as_mut()
+            .and_then(|params| params["initialItems"].as_array_mut()?.last_mut());
+        if let (Some(item), Some(plain)) = (item, first.plain.take()) {
+            item["text"] = format!("{SPOKEN}{plain}").into();
+        }
         self.start_voice(Some(offer), "voice_retry")
     }
 

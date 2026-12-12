@@ -21,8 +21,8 @@ mod live_wake;
 mod silent_frames;
 
 /// The voice stays silent for the wait after its media connects; the bridge
-/// stops it and starts it once more, with the same history on a fresh peer,
-/// and that voice speaks.
+/// stops it and starts it once more on a fresh peer, with the answer as plain
+/// sentences, and that voice speaks.
 #[tokio::test(start_paused = true)]
 async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     let directory = tempfile::tempdir().unwrap();
@@ -55,7 +55,27 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     assert_eq!(stop["method"], "thread/realtime/stop");
     assert_eq!(stop["params"], json!({"threadId":"thread-1"}));
     assert_eq!(retry["method"], "thread/realtime/start");
-    assert_eq!(retry["params"]["initialItems"], start["params"]["initialItems"]);
+    // The retry differs from the silent start only in the answer, which it
+    // speaks as plain sentences: no markdown, no link targets.
+    let (first, again) = (
+        start["params"]["initialItems"].as_array().unwrap(),
+        retry["params"]["initialItems"].as_array().unwrap(),
+    );
+    assert_eq!((first.len(), &first[..2]), (again.len(), &again[..2]));
+    assert!(
+        first[2]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(super::super::tests::ANSWER)
+    );
+    let spoken = again[2]["text"].as_str().unwrap();
+    assert_ne!(first[2], again[2]);
+    assert!(
+        ["#", "**", "|", "- ", "://", "```"]
+            .iter()
+            .all(|marker| !spoken.contains(marker)),
+        "{spoken}"
+    );
     assert_eq!(start["params"]["transport"]["sdp"], "fixture-offer");
     assert_eq!(retry["params"]["transport"]["sdp"], "retry-offer");
     assert_eq!(

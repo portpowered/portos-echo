@@ -7,7 +7,9 @@ use super::ANSWERED;
 use serde_json::{Value, json};
 
 const TEXT: &str = "synthetic typed request";
-const ANSWER: &str = "synthetic agent answer";
+/// Markdown, as the agent writes it: the first voice gets it as written.
+pub(super) const ANSWER: &str =
+    "## Synthetic\n- agent **answer** at https://example.invalid/a\n| a | b |\n|---|---|\n| 1 | 2 |"; // lint-rules: allow-literal inert answer text, never dialed
 
 /// The text runs as the agent's turn first; the voice starts after it with
 /// the text and the answer closing its history. Nothing typed reaches the trace.
@@ -53,12 +55,16 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     );
     let written = std::fs::read_to_string(&path).unwrap();
     assert!(!written.contains(TEXT) && !written.contains(ANSWER));
+    let mut rows = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let answered = rows.find(|row| row["event"] == "call.agent_answered").unwrap();
+    let shape = ["headings", "list_items", "table_rows", "urls", "items"].map(|key| answered[key].as_u64().unwrap());
+    assert_eq!((shape, &answered["truncated"]), ([1, 1, 3, 1, 3], &json!(false)));
     assert_eq!(
         call_rows(&written),
         [
             json!(["call.realtime_start_held", null, null]),
             json!(["call.text_sent", 23, "agent_turn"]),
-            json!(["call.agent_answered", 22, "completed"]),
+            json!(["call.agent_answered", 90, "completed"]),
             json!(["call.realtime_start_sent", null, null]),
             json!(["call.response_requested", null, "agent_answer"]),
             json!(["call.answer_received", null, null]),
