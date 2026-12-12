@@ -21,6 +21,13 @@ pub enum Notice {
     LoopMicOpened,
     /// A loop tick's reply settled and its capture did not open, and why.
     LoopMicSkipped(&'static str),
+    /// A reply's wait lapsed and ends the run: which wait, the reply audio
+    /// frames received since the reply began, and whether it had finished.
+    WaitExpired {
+        wait: &'static str,
+        received: u64,
+        finished: bool,
+    },
     /// Per-reply counters while a persistent run retains capture.
     ReplySettled(Stats),
     SessionTool(Receipt),

@@ -251,9 +251,9 @@ impl<'a> View<'a> {
                 self.screen.publish(UiState::Speaking)
             }
             SessionNotice::Run(Notice::ReplyPaused) => self.reply_paused(),
-            SessionNotice::Run(notice @ (Notice::LoopMicOpened | Notice::LoopMicSkipped(_))) => {
-                super::voice_listen::capture::trace(self.trace, self.run.as_deref(), &notice)
-            }
+            SessionNotice::Run(
+                notice @ (Notice::LoopMicOpened | Notice::LoopMicSkipped(_) | Notice::WaitExpired { .. }),
+            ) => super::voice_listen::capture::trace(self.trace, self.run.as_deref(), &notice),
             SessionNotice::Run(Notice::SessionTool(receipt)) => {
                 let mut fields = json!({"tool":receipt.tool,"outcome":receipt.outcome});
                 if let (Some(deadline), Some(capped)) = (receipt.deadline_ms, receipt.capped) {

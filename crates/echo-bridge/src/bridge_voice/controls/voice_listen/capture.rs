@@ -152,7 +152,8 @@ fn skip(
     Ok(false)
 }
 
-/// Trace a loop tick's capture: opened, or why it stayed closed.
+/// Trace a loop tick's capture (opened, or why it stayed closed), or the
+/// wait that ended the run (`run.wait_expired`).
 pub(in crate::bridge_voice) fn trace(
     trace: &mut crate::bridge_trace::Trace,
     run: Option<&str>,
@@ -160,6 +161,15 @@ pub(in crate::bridge_voice) fn trace(
 ) -> Result<(), crate::Error> {
     match notice {
         Notice::LoopMicSkipped(reason) => trace.record("mic.loop_skipped", run, serde_json::json!({"reason":reason})),
+        Notice::WaitExpired {
+            wait,
+            received,
+            finished,
+        } => trace.record(
+            "run.wait_expired",
+            run,
+            serde_json::json!({"wait":wait, "received_frames":received, "finished":finished}),
+        ),
         _ => trace.record("mic.opened", run, serde_json::json!({"by":"loop"})),
     }
 }

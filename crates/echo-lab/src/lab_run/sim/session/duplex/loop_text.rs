@@ -17,6 +17,7 @@ pub(super) async fn journey(options: &Options, deaf: bool, artifacts: &mut Artif
         {"call":"start_loop","arguments":{"label":LABEL,"every_seconds":PERIOD_MS / 1_000,"prompt":PROMPT,"max_fires":ticks}},
         {"say":OPENING}
     ]]});
+    let configure: fn(&Path) -> Result<(), String> = if deaf { echo_window } else { short_window };
     let (mut world, mut gateway) = wake::paired_with(options, artifacts, &script, true, configure).await?;
     let result = tokio::time::timeout(crate::lab_run::sim::RUN_LIVENESS, async {
         gateway.send(&script).await?;
@@ -42,12 +43,26 @@ pub(super) async fn journey(options: &Options, deaf: bool, artifacts: &mut Artif
     Ok(trace)
 }
 
-/// The Echo's own settings: no `remote_mic`, a short listen window.
-fn configure(root: &Path) -> Result<(), String> {
+/// No `remote_mic` and a listen window shorter than the tick period: each
+/// tick's listen lapses and parks the run before the next tick.
+fn short_window(root: &Path) -> Result<(), String> {
+    configure(root, 3)
+}
+
+/// The Echo's own window, 18 s, longer than the 15 s tick period: the next
+/// tick enters while the run still listens after the last one.
+fn echo_window(root: &Path) -> Result<(), String> {
+    configure(root, 18)
+}
+
+fn configure(root: &Path, window: u32) -> Result<(), String> {
     let path = root.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| "text loop: missing fixture config")?;
     let text = text
-        .replace("session_listen_seconds = 15 ", "session_listen_seconds = 3 ")
+        .replace(
+            "session_listen_seconds = 15 ",
+            &format!("session_listen_seconds = {window} "),
+        )
         .replace("remote_mic=true", "remote_mic=false");
     std::fs::write(path, text).map_err(|_| "text loop: cannot configure session windows".into())
 }
