@@ -1,6 +1,6 @@
 use super::{Error, VoicePort, session_controller::Controller};
 use crate::bridge_codex::{CaptureAudio, ReplyAudio};
-use crate::bridge_runtime::bridge_pacing::{Cut, Discard, QUIET, ReplyMeter, ReplyQuality};
+use echo_bridge_world::bridge_pacing::{Cut, Discard, QUIET, ReplyMeter, ReplyQuality};
 use echo_core_api::{CallCommand, CallCommands, SessionOutcome, SessionTurnEvent, UplinkEvent, UplinkReceipt};
 use echo_link::MicFrame;
 use echo_media::PcmFrame;
@@ -143,7 +143,7 @@ impl Source {
     /// A dispatch that finished while listening gives its answer a fresh
     /// listen window, since the hold on idle ends with it.
     pub fn dispatch_completed(&self) {
-        self.controller.dispatch_completed(false, true);
+        let _ = self.controller.dispatch_completed(false, true);
     }
 
     #[cfg(test)]
@@ -280,7 +280,7 @@ impl Source {
     /// Mute withholds everything not yet handed to the media sender.
     pub fn mute_uplink(&mut self) {
         self.microphone = None;
-        self.controller.uplink(UplinkEvent::DropBacklog);
+        let _ = self.controller.uplink(UplinkEvent::DropBacklog);
     }
 
     /// Continuous RTP received after a completed reply belongs to the retired
@@ -354,7 +354,7 @@ fn send_uplink(controller: &Controller, offer: CallCommands, port: &impl VoicePo
         Ok(false) => UplinkReceipt::Full,
         Err(_) => UplinkReceipt::Failed,
     };
-    controller.uplink(UplinkEvent::Result { attempt, receipt });
+    let _ = controller.uplink(UplinkEvent::Result { attempt, receipt });
     result
 }
 

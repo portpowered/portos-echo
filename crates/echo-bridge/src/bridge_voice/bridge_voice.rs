@@ -68,8 +68,8 @@ mod voice_tests;
 
 use crate::Error;
 use crate::bridge_codex::{Event, MediaEvent};
-pub use crate::bridge_runtime::bridge_pacing::{BargeTrigger, Endpoint, FirstAudio, Heard, ReplyQuality};
 use crate::bridge_speaker::{self, Speaker};
+pub use echo_bridge_world::bridge_pacing::{BargeTrigger, Endpoint, FirstAudio, Heard, ReplyQuality};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, PlayOutcome, ReplySink};
 use echo_media::PcmFrame;
 use std::{future::Future, time::Duration};

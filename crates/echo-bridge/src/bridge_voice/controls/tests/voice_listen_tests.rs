@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge_runtime::bridge_pacing::reply_lips::{LipSink, Lips};
+use echo_bridge_world::bridge_pacing::reply_lips::{LipSink, Lips};
 use echo_link::{
     LinkConnector,
     fake::{Command, FakeConnector, Observer},

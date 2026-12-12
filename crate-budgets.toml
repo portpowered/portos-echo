@@ -12,7 +12,7 @@ tests = 20000
 # once the crate is within the cap. A feature or fix may raise an entry by its own net lines, with the
 # delta and the reason in its PR body (ADR 0055).
 [ratchet.echo-bridge]
-src = 102306
+src = 91146
 tests = 20191
 
 [ratchet.echo-lab]

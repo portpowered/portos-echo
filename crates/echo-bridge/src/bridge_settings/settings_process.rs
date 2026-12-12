@@ -29,7 +29,7 @@ impl Input {
             Stop::Waiting => (),
         }
         if kill_path
-            .map(crate::bridge_runtime::bridge_kill::inspect)
+            .map(echo_bridge_core::bridge_kill::inspect)
             .transpose()?
             .unwrap_or(false)
         {

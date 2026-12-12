@@ -168,7 +168,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         }
     };
     // Boxed before the caption scope wraps it: the voice future is large.
-    let work = crate::bridge_runtime::bridge_screen::captions::scope(captions, Box::pin(work));
+    let work = echo_bridge_world::bridge_screen::captions::scope(captions, Box::pin(work));
     let work = Box::pin(crate::bridge_world::scope(world, lips, work));
     let (result, settings) = if let Some((service, account)) = service.zip(account) {
         let (result, completion) = Box::pin(service.with_account(account).scope_with_grant(

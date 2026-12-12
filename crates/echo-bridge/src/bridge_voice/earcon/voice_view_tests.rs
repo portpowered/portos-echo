@@ -469,12 +469,12 @@ async fn projection_privacy_relink_and_publication_failure_preserve_honest_healt
     view.observe(ServeNotice::Device(LinkEvent::Mute(false))).unwrap();
     assert_eq!(
         receive.try_recv().unwrap(),
-        crate::bridge_runtime::bridge_screen::failure_state(true)
+        echo_bridge_world::bridge_presentation::failure_state(true)
     );
     view.failed(&Error::Authorization).await.unwrap();
     assert_eq!(
         receive.try_recv().unwrap(),
-        crate::bridge_runtime::bridge_screen::failure_state(true)
+        echo_bridge_world::bridge_presentation::failure_state(true)
     );
     let windows: Vec<_> = rows(&path)
         .into_iter()

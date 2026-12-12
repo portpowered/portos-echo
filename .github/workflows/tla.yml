@@ -7,8 +7,8 @@ on:
       - 'crates/echo-bridge/src/bridge_endpoint/voice.rs'
       - 'crates/echo-bridge/src/bridge_endpoint/remote_start.rs'
       - 'crates/echo-bridge/src/bridge_codex/call_text/**'
-      - 'crates/echo-bridge/src/bridge_voice/controls/world/session.rs'
-      - 'crates/echo-bridge/src/bridge_trace.rs'
+      - 'crates/echo-bridge-world/src/bridge_world/session.rs'
+      - 'crates/echo-bridge-world/src/bridge_trace.rs'
       - 'crates/echo-bridge/src/bridge_endpoint/snapshot/**'
       # The session model, the session and timers reducers and the cron service come from
       # portos-rs at the rev the root Cargo.toml pins (ADR 0046).

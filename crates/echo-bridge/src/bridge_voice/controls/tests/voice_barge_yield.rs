@@ -1,6 +1,6 @@
 //! T1: user speech during a reply holds it and cuts it only once the model has yielded.
 use super::*;
-use crate::bridge_runtime::bridge_pacing::BARGE_WINDOW;
+use echo_bridge_world::bridge_pacing::BARGE_WINDOW;
 
 const FRAME: Duration = Duration::from_millis(20);
 

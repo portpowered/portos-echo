@@ -18,7 +18,7 @@
 //! `muse_clock {unix_seconds: u64}` sets the Muse task clock, which moves only
 //! on this control, and emits `bridge.muse_clock {unix_seconds, previous}`.
 mod proxy;
-pub(crate) mod receipt;
+pub(crate) use echo_bridge_world::clock_receipt as receipt;
 #[cfg(test)]
 #[path = "bridge_clock/tests.rs"]
 mod receipt_tests;

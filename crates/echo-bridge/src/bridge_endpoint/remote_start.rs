@@ -146,12 +146,13 @@ tokio::task_local! { static INITIAL: Run; }
 
 impl Run {
     pub(crate) async fn scope<T>(self, work: impl Future<Output = T>) -> T {
-        INITIAL.scope(self, work).await
+        INITIAL.scope(self, crate::bridge_trace::remote_scope(work)).await
     }
 }
 
+/// The trace owns the marker, which [`Run::scope`] sets with `INITIAL`.
 pub(crate) fn remote() -> bool {
-    INITIAL.try_with(|_| ()).is_ok()
+    crate::bridge_trace::remote()
 }
 
 pub(crate) fn reason() -> Option<&'static str> {

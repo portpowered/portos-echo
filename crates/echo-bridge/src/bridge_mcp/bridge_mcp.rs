@@ -6,7 +6,7 @@ mod bridge_control;
 mod bridge_events;
 mod bridge_http;
 pub(crate) mod bridge_operations;
-pub(crate) mod bridge_presentation;
+pub(crate) use echo_bridge_world::bridge_presentation;
 mod bridge_settings;
 mod bridge_token;
 

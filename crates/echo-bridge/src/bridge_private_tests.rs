@@ -1,5 +1,6 @@
 //! The bridge's kill marker and trace are created owner-only through echo-bridge-core's `bridge_private`.
-use crate::{bridge_runtime::bridge_kill, bridge_trace::Trace};
+use crate::bridge_trace::Trace;
+use echo_bridge_core::bridge_kill;
 use std::os::unix::fs::PermissionsExt;
 
 fn mode(path: &std::path::Path) -> u32 {

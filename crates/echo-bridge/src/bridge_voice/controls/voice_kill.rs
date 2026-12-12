@@ -1,6 +1,7 @@
 //! Reuse the operator kill marker; never acquire or mutate credentials here.
 use super::{ServeNotice, remote_admission};
-use crate::{Error, bridge_runtime::bridge_kill::inspect};
+use crate::Error;
+use echo_bridge_core::bridge_kill::inspect;
 use std::{cell::Cell, path::Path, time::Duration};
 
 /// The terminating run keeps its cause even if EOF arrives during cleanup or

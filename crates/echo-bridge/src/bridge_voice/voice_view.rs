@@ -123,7 +123,7 @@ impl<'a> View<'a> {
         } else {
             self.screen
                 .presentation
-                .overlay(Some(crate::bridge_runtime::bridge_screen::failure_state(true)))
+                .overlay(Some(echo_bridge_world::bridge_presentation::failure_state(true)))
         }
     }
 
@@ -451,7 +451,7 @@ impl<'a> View<'a> {
             self.show_relink()?;
         } else if !relink {
             self.screen
-                .publish(crate::bridge_runtime::bridge_screen::failure_state(false))?;
+                .publish(echo_bridge_world::bridge_presentation::failure_state(false))?;
         }
         if self.idle_probe != IdleProbe::RepeatedFailure {
             self.trace.record(
@@ -476,7 +476,7 @@ impl<'a> View<'a> {
             self.screen.flush().await?;
         } else {
             self.screen
-                .publish_confirmed(crate::bridge_runtime::bridge_screen::failure_state(false))
+                .publish_confirmed(echo_bridge_world::bridge_presentation::failure_state(false))
                 .await?;
         }
         self.trace.record(

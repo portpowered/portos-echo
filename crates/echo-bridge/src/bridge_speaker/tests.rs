@@ -181,7 +181,7 @@ fn barge_drops_reply_keeps_clip() {
 }
 
 use crate::bridge_codex::ReplyAudio;
-use crate::bridge_runtime::bridge_pacing::reply_lips::{LipSink, Lips};
+use echo_bridge_world::bridge_pacing::reply_lips::{LipSink, Lips};
 use echo_core_api::ReplyFrame;
 use echo_link::{
     LinkConnector, PlayOutcome, ReplySink,

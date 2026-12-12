@@ -5600,6 +5600,7 @@ dependencies = [
  "echo-boot",
  "echo-bridge-core",
  "echo-bridge-install",
+ "echo-bridge-world",
  "echo-camera",
  "echo-codex",
  "echo-codex-embed",
@@ -5700,6 +5701,39 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 0.9.11+spec-1.1.0",
+]
+
+[[package]]
+name = "echo-bridge-world"
+version = "0.1.0"
+dependencies = [
+ "echo-agent-api",
+ "echo-bridge-core",
+ "echo-codex",
+ "echo-config",
+ "echo-contracts",
+ "echo-core-api",
+ "echo-delegation",
+ "echo-link",
+ "echo-ruby",
+ "echo-screen-contract",
+ "echo-screen-server",
+ "echo-sub-call",
+ "echo-sub-delegation",
+ "echo-sub-device",
+ "echo-sub-pacer",
+ "echo-sub-portos",
+ "echo-sub-session",
+ "echo-sub-timers",
+ "echo-sub-tools",
+ "echo-sub-trace",
+ "echo-svc-trace",
+ "echo-wyoming",
+ "rustix",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

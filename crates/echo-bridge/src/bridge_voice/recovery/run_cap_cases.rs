@@ -3,7 +3,7 @@
 //! the speech-start expiry. The pinned V3 session forwards no speech-stopped.
 //! Memory-only ports, paused time, the Echo's own windows.
 use super::*;
-use crate::bridge_runtime::bridge_pacing::BARGE_QUIET;
+use echo_bridge_world::bridge_pacing::BARGE_QUIET;
 // Polls the run without asserting that it is still pending.
 use crate::bridge_voice::quiescence::settle;
 use std::cell::RefCell;

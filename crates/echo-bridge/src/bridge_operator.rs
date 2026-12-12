@@ -172,7 +172,7 @@ pub async fn execute_controlled(
     cancelled: impl std::future::Future<Output = ()>,
 ) -> Result<(), Error> {
     if let OperatorCommand::KillSwitch { enabled } = command.operation {
-        crate::bridge_runtime::bridge_kill::mutate(&command.config.audit.log_dir.join("bridge-kill"), enabled)?;
+        echo_bridge_core::bridge_kill::mutate(&command.config.audit.log_dir.join("bridge-kill"), enabled)?;
         let label = if enabled { "on" } else { "off" };
         return writeln!(writer, "kill-switch: {label}")
             .and_then(|()| writer.flush())

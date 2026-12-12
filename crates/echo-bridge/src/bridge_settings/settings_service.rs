@@ -89,7 +89,7 @@ impl SettingsService {
         trace: &crate::bridge_trace::Trace,
     ) -> Self {
         if let Some((runtime, _)) = self.endpoint.as_mut() {
-            let faces = crate::bridge_voice::Faces::offered(screen, trace);
+            let faces = screen.faces(trace);
             runtime.bind_screen(bridge_endpoint::ScreenCommands::new(screen.a2ui(), faces));
         }
         self

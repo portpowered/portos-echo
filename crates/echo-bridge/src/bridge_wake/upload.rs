@@ -10,7 +10,7 @@ use reqwest::{Client, multipart::Form};
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 
-pub(crate) const NAME: &str = "upload_file";
+pub(crate) const NAME: &str = crate::bridge_trace::UPLOAD_NAME;
 pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
 
 pub(crate) fn spec() -> ToolSpec {

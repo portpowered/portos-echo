@@ -28,13 +28,11 @@ mod bridge_speaker;
 pub mod bridge_state;
 #[path = "bridge_time/bridge_time.rs"]
 pub mod bridge_time;
-pub mod bridge_trace;
+pub use echo_bridge_world::bridge_trace;
 mod bridge_vision;
 #[path = "bridge_voice/bridge_voice.rs"]
 pub mod bridge_voice;
 mod bridge_wake;
-#[path = "bridge_voice/controls/world/mod.rs"]
-mod bridge_world;
 #[doc(hidden)]
 pub use bridge_connections::witness as connections_witness;
 #[doc(hidden)]
@@ -44,6 +42,7 @@ pub use echo_bridge_core::Error;
 #[doc(hidden)]
 pub use echo_bridge_core::device_wifi;
 use echo_bridge_core::media;
+use echo_bridge_world::bridge_world;
 
 #[cfg(test)]
 #[cfg(unix)]

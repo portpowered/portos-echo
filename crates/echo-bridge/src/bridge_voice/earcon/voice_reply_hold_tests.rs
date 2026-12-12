@@ -181,7 +181,7 @@ async fn thinking_preserves_prompt_and_relink_then_resets_for_a_direct_reply() {
         .unwrap();
     assert_eq!(
         receive.try_recv().unwrap(),
-        crate::bridge_runtime::bridge_screen::failure_state(true)
+        echo_bridge_world::bridge_presentation::failure_state(true)
     );
     view.observe(ServeNotice::Ready).unwrap();
     let ready = UiState::Ready {

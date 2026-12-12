@@ -133,7 +133,7 @@ mod tests {
     fn agent_tools_prompt_trace_failure_refuses_before_any_effect() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
-        let notes = provider(&home, Trace::blocked_for_test(&root.path().join("trace")));
+        let notes = provider(&home, Trace::blocked_for_test(&root.path().join("trace")).unwrap());
         assert!(matches!(
             notes.call(
                 "prompt_write",

@@ -87,7 +87,7 @@ async fn a_show_emotion_face_wins_over_thinking_which_resumes_after_it() {
     screen.thinking().unwrap();
     assert_eq!(receive.recv().await.unwrap(), UiState::Listening);
     assert_eq!(receive.recv().await.unwrap(), UiState::Thinking);
-    let face = crate::bridge_runtime::bridge_screen::emotion::face("wink").unwrap();
+    let face = echo_bridge_world::bridge_screen::emotion::face("wink").unwrap();
     let deadline = Instant::now() + std::time::Duration::from_millis(2_400);
     assert!(screen.show_emotion(face.clone(), deadline).unwrap());
     assert_eq!(receive.recv().await.unwrap(), face);
@@ -146,7 +146,7 @@ async fn a_face_asked_for_mid_reply_holds_through_thinking_and_speaking_until_it
     tokio::time::advance(Duration::from_millis(2_403)).await;
     // 540720 item/tool/call show_emotion, 540723 emotion.shown angry.
     assert!(!faces.call(&json!({"name":"angry","duration_ms":8000})).await.is_error);
-    let face = crate::bridge_runtime::bridge_screen::emotion::face("angry").unwrap();
+    let face = echo_bridge_world::bridge_screen::emotion::face("angry").unwrap();
     assert_eq!(drain(&mut receive), [Listening, Thinking, Speaking, Thinking, face]);
     // 2 s in (delegation.resolved 542359); 543518 thinking off as the reply
     // speaks; 545666 reply.played as it pauses, completes and the turn ends;

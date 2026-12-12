@@ -47,6 +47,15 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   `McpGrant` trait, which the bridge's grant service implements. The trace, the SNTP measurement that reports to it
   and the Codex Cloud tools stay in `echo-bridge` for now: the trace owns the session World
   (`bridge_world::Controller`), which sits above this layer.
+- **Layer 1, `echo-bridge-world`.** The session World (`bridge_world`), the trace (`bridge_trace`), the screen
+  model and the face catalog move to `echo-bridge-world`. The screen model is the presentation
+  (`bridge_presentation`), captions and the caption strip, the emotion clips and the reply pacing with its lip
+  sync (`bridge_pacing`). The simulated clock's receipt (`clock_receipt`) moves with them: the presentation,
+  the pacer and the call write to it, and its driver stays in `echo-bridge`. The kill marker (`bridge_kill`)
+  moves to `echo-bridge-core`. The `Screen` handle stays in `echo-bridge`: it owns the screen server, A2UI and
+  the camera, which sit above this layer. It builds the catalog (`Screen::faces`) and the caption task
+  (`Screen::captions`) from the parts that moved. The Codex Cloud tools stay too: they need the embedded Codex
+  (`echo-codex-embed`), which belongs in layer 3.
 
 ## Target layers
 
@@ -59,7 +68,7 @@ first; each crate stays within ADR 0055's 20,000-line cap:
 | Layer | Crate | Modules | About |
 | --- | --- | --- | --- |
 | 0 | `echo-bridge-core` | `Error`, time and UTC format, owner-only files, audio, Wi-Fi, media files, health, kill marker | 2k |
-| 1 | `echo-bridge-world` | session World, trace, screen model (the `Screen` handle, captions, reply lips), face catalog | 8k |
+| 1 | `echo-bridge-world` | session World, trace, screen model (presentation, captions, reply pacing and lips), face catalog, simulated-clock receipt | 11k |
 | 2 | `echo-bridge-state` | state, connections, Port OS endpoint grant (`bridge_mcp`), Muse | 11k |
 | 2 | `echo-bridge-host` | settings, operator, command-line input, Codex host configuration, runner skills, prompts | 11k |
 | 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 13k |
@@ -80,6 +89,10 @@ How each upward reference is broken:
 | endpoint, A2UI, media → voice: `endpoint_timestamp`; codex → voice: `wake_time_context` | Move to core's `utc` (the first done in `echo-bridge-core`) |
 | world, operator, settings → runtime: `bridge_screen::{Screen, captions, caption_strip}`, `bridge_pacing::reply_lips::Lips` | Split: the screen model moves to layer 1; the screen server, which needs A2UI, Codex and the endpoint, stays above |
 | operator, settings, private → runtime: `bridge_kill` | Move to core |
+| world, screen model, face catalog → mcp: `bridge_presentation::{Presentation, Face, failure_state}` | Move: the presentation is the screen model and goes to layer 1 |
+| presentation → mcp: `bridge_clock::receipt::Context` | Move: the simulated clock's receipt goes to layer 1, below the presentation, pacer and call that write it; its driver goes to the binary |
+| face catalog → runtime, voice: `Screen`, `Tools` (`Faces::offered`, the catalog's `impl Tools`) | Split: the catalog moves; `Screen::faces` builds it, and the voice tools' face methods stay with `Tools` |
+| captions → runtime: `impl Screen { fn captions }` | Split: `captions::for_screen` builds the caption task from the server's sink; `Screen::captions` stays with the screen |
 | muse → runtime: `bridge_muse_work::UNAVAILABLE` | Move to Muse |
 | codex → voice: `VoicePort` | Move: the port goes to Codex, which calls it; voice implements it |
 | codex, input, operator, notes → voice: `normalize_skill_arguments`, `RunnerSkills`, `default_session_catalog`, `prompts` | Move to layer 2 (host) |
@@ -107,9 +120,14 @@ A pull request that finds an edge this table misses follows the same order of pr
   request moves its modules' entries out with them, and a crate split from `echo-bridge` keeps no list.
 - `echo-bridge-core`'s `fake` feature gives `echo-bridge`'s tests the offline health listener. The bridge's own
   tests of its kill marker and trace file modes stay in `echo-bridge`, beside the code they cover.
+- `echo-bridge-world`'s `fake` feature gives `echo-bridge`'s tests the World's and session's test constructors,
+  the clock receipt's voice-test seam and drawn emote art. Tests that need a layer above stay in `echo-bridge`:
+  the reply playout and lip sync tests (they use the call's `ReplyAudio`) and the face tests that go through
+  the voice tools or a served screen.
 
 ## Packages covered
 
 - `echo-bridge`
 - `echo-bridge-core`
 - `echo-bridge-install`
+- `echo-bridge-world`
