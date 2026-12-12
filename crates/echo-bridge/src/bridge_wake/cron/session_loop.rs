@@ -217,6 +217,8 @@ impl Timers {
             return;
         }
         let last = due.last_tick;
+        #[cfg(test)]
+        eprintln!("loop poll last={last} capture={}", entry.capture.is_some());
         // The final tick gets the same turn-boundary admission as any other
         // tick. Its receipt releases the hold after delivery or refusal.
         let Some(wake) = self.loop_wake(due) else { return };

@@ -26,6 +26,8 @@ pub(in crate::bridge_voice) fn forward_frame(
 }
 
 pub(in crate::bridge_voice) fn loop_window(source: &Source, options: &Options) -> Option<Duration> {
+    #[cfg(test)]
+    eprintln!("loop window base={:?} capture={:?} config={:?}", options.listen_timeout, source.loop_reply.as_ref().map(LoopCapture::active), crate::bridge_endpoint::remote_start::loop_listen());
     (options.listen_timeout.is_none() && source.loop_reply.as_ref().is_some_and(LoopCapture::active))
         .then(crate::bridge_endpoint::remote_start::loop_listen)
         .flatten()
@@ -45,6 +47,8 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     };
     let mut owner = source.loop_reply.take().filter(|_| loop_window.is_some());
     let for_loop = owner.is_some();
+    #[cfg(test)]
+    eprintln!("loop capture owner={for_loop} wait={} mic={} budget={}", source.controller.dispatch_waiting(), source.controller.microphone_finished(), tokio::task::coop::has_budget_remaining());
     if source.controller.dispatch_waiting() {
         return Ok(!for_loop);
     }

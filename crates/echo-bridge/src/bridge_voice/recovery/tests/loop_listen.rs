@@ -47,6 +47,7 @@ async fn quiet_loop(origin: WakeOrigin) {
             assert_eq!(fixture.link.requests(), 0);
         });
         assert_eq!((fixture.link.requests(), seen.opened.get()), (1, 0));
+        eprintln!("delivered {}", seen.delivered.borrow().len());
         let speech = open_mic(&fixture.link, &fixture.tx);
         pump(work.as_mut());
         assert_eq!(seen.opened.get(), 1);
