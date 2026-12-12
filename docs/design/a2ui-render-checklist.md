@@ -86,7 +86,7 @@ test's references.
 
 ## Recipes
 
-The echo-screen skill's recipes (`crates/echo-bridge/src/bridge_a2ui/skill.rs`), local render and on the device.
+The echo-screen skill's recipes (`crates/echo-bridge-endpoint/src/bridge_a2ui/skill.rs`), local render and on the device.
 
 | Recipe | Placement | Local render | Device |
 | --- | --- | --- | --- |

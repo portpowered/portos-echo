@@ -56,7 +56,8 @@ pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatc
     voice_tools::session_catalog(Vec::new(), &[])
 }
 #[cfg(test)]
-pub(crate) use voice_tools::Art;
+#[path = "endpoint_tests/endpoint_tests.rs"]
+mod endpoint_tests;
 #[cfg(test)]
 #[path = "recovery/tests/quiescence.rs"]
 pub(crate) mod quiescence;

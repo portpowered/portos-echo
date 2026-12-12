@@ -22,8 +22,6 @@ use std::{sync::Arc, time::Duration};
 mod connections;
 #[path = "voice_tools/emotion.rs"]
 pub(super) mod emotion;
-#[cfg(test)]
-pub(crate) use emotion::Art;
 #[path = "voice_tools/muse.rs"]
 mod muse;
 use echo_bridge_host::runner_skills;

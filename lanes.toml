@@ -40,6 +40,11 @@ path = "crates/echo-bridge-wake"
 kind = "lib"
 
 [[crate]]
+name = "echo-bridge-endpoint"
+path = "crates/echo-bridge-endpoint"
+kind = "lib"
+
+[[crate]]
 name = "echo-mcp-auth"
 path = "crates/echo-mcp-auth"
 kind = "lib"

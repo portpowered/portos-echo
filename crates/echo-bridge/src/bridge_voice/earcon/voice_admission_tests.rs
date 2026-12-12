@@ -471,7 +471,7 @@ pub(crate) async fn timer_generation_fixture<R: AsyncRead + Unpin, W: AsyncWrite
 /// told to hand a request to look to the runner; unpaired adds neither.
 #[test]
 fn admitted_instructions_name_the_own_endpoint_only_while_paired() {
-    use crate::bridge_endpoint::own_tests::{COMPACT, FULL, own_camera};
+    use crate::bridge_camera::own_tests::{COMPACT, FULL, own_camera};
     let text = include_str!("../../../../../examples/bridge.example.toml");
     let config = echo_config::BridgeConfig::from_toml_str(text).unwrap();
     let options = options();
