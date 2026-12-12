@@ -113,11 +113,9 @@ tokio::task_local! {
     pub(crate) static TEST_WAKE_TIME: std::cell::Cell<std::time::SystemTime>;
 }
 
-/// The time a wake tells the model; a test pins it with `TEST_WAKE_TIME`.
-pub(crate) fn wake_time() -> std::time::SystemTime {
-    #[cfg(test)]
-    if let Ok(now) = TEST_WAKE_TIME.try_with(std::cell::Cell::get) {
-        return now;
-    }
-    now()
+/// The wake clock the bridge's tests inject (`bridge_codex::Options::wake_time`): the time a
+/// `TEST_WAKE_TIME` scope pins, else [`now`].
+#[cfg(test)]
+pub(crate) fn fixture_wake_time() -> std::time::SystemTime {
+    TEST_WAKE_TIME.try_with(std::cell::Cell::get).unwrap_or_else(|_| now())
 }

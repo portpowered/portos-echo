@@ -93,7 +93,7 @@ pub struct Options<'a> {
     pub effort: Option<&'a str>,
     pub speed: echo_config::DelegateSpeed,
     pub time_zone: Option<&'a str>,
-    /// The clock a wake's time context reads: the bridge's `bridge_time::wake_time`, which its tests pin.
+    /// The clock a wake's time context reads: the bridge's `bridge_time::now`, which its tests replace.
     pub wake_time: fn() -> std::time::SystemTime,
     pub web_search: echo_config::WebSearch,
     /// The exec role's workspace: Codex's shell and file tools run there. `None` keeps them off.

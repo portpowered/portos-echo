@@ -137,7 +137,7 @@ where
         instructions: &base,
         prompt: &prompt,
         time_zone: zone,
-        wake_time: crate::bridge_time::wake_time,
+        wake_time: crate::bridge_time::fixture_wake_time,
         ..options()
     };
     call.start(&options, vec![], deadline()).await.unwrap();
@@ -193,7 +193,7 @@ async fn failed(failure: Failure) {
     let client = async {
         let mut call = MediaCall::new(&mut io, peer);
         let options = crate::bridge_codex::Options {
-            wake_time: crate::bridge_time::wake_time,
+            wake_time: crate::bridge_time::fixture_wake_time,
             ..options()
         };
         call.start(&options, vec![], deadline()).await.unwrap();

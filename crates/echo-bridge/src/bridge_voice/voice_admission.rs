@@ -236,6 +236,7 @@ where
     if admission.remote.is_some() {
         options.session.idle = Duration::ZERO;
     }
+    let clock = options.call.wake_time;
     let work = Box::pin(admitted(
         (client, events, admission.microphone),
         io,
@@ -243,7 +244,7 @@ where
         peer,
         cancelled,
         observe,
-        (tools, crate::bridge_time::wake_time, trace),
+        (tools, clock, trace),
     ));
     let result = match admission.remote {
         Some(run) => run.with_loop_listen(listen).scope(work).await,
