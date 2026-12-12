@@ -22,13 +22,27 @@ use tokio::{
     time::Instant,
 };
 
+/// The zone and clock a wake's time context reads: the call's `Options::{time_zone, wake_time}`.
+pub(super) struct WakeClock(pub(super) Option<String>, pub(super) fn() -> std::time::SystemTime);
+
+impl WakeClock {
+    /// The quiet time snapshot a wake appends for the model (core's `utc::time_context`).
+    fn context(&self) -> Result<String, Error> {
+        let Self(zone, now) = self;
+        let context = echo_bridge_core::utc::time_context("Wake-time", now(), zone.as_deref())?;
+        Ok(format!(
+            "{context}\nUse this newer time snapshot for time answers. This is quiet context. Do not read it aloud or reply to it."
+        ))
+    }
+}
+
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     pub(super) async fn refresh_wake_time(
         &mut self,
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let text = crate::bridge_time::wake_time_context(self.time_zone.as_deref())?;
+        let text = self.wake_clock.context()?;
         self.append_text("developer", &text, deadline, cancelled).await
     }
 
@@ -404,7 +418,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let mut text = crate::bridge_time::wake_time_context(self.call.time_zone.as_deref())?;
+        let mut text = self.call.wake_clock.context()?;
         if let Some(screen) = screen {
             text.push_str("\nScreen now: ");
             text.push_str(screen);

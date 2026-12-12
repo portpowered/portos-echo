@@ -53,6 +53,7 @@ impl<'o> super::ServeOptions<'o> {
                 effort: self.call.effort,
                 speed: self.call.speed,
                 time_zone: self.call.time_zone,
+                wake_time: self.call.wake_time,
                 web_search: self.call.web_search,
                 exec_cwd: self.call.exec_cwd,
                 connections: self.call.connections,

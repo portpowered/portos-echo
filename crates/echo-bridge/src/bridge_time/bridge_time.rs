@@ -121,11 +121,3 @@ pub(crate) fn wake_time() -> std::time::SystemTime {
     }
     now()
 }
-
-/// The quiet time snapshot a wake appends for the model (core's `utc::time_context`).
-pub(crate) fn wake_time_context(zone: Option<&str>) -> Result<String, crate::Error> {
-    let context = echo_bridge_core::utc::time_context("Wake-time", wake_time(), zone)?;
-    Ok(format!(
-        "{context}\nUse this newer time snapshot for time answers. This is quiet context. Do not read it aloud or reply to it."
-    ))
-}

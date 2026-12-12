@@ -312,6 +312,7 @@ async fn client(
                     effort: None,
                     speed: echo_config::DelegateSpeed::Standard,
                     time_zone: None,
+                    wake_time: echo_bridge::bridge_time::now,
                     web_search: config.web_search,
                     exec_cwd: config.exec.as_ref().and_then(|exec| exec.workspace.to_str()),
                     connections: None,

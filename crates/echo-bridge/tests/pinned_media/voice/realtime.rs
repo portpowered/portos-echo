@@ -146,6 +146,7 @@ async fn client(
             effort: None,
             speed: echo_config::DelegateSpeed::Standard,
             time_zone: None,
+            wake_time: echo_bridge::bridge_time::now,
             web_search: echo_config::WebSearch::Disabled,
             exec_cwd: None,
             connections: Some(bridge),

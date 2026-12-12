@@ -26,6 +26,7 @@ pub(super) fn options() -> Options<'static> {
         effort: None,
         speed: echo_config::DelegateSpeed::Standard,
         time_zone: None,
+        wake_time: echo_bridge_core::bridge_time::now,
         web_search: echo_config::WebSearch::default(),
         exec_cwd: None,
         connections: None,

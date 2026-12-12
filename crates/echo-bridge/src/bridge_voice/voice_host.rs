@@ -11,6 +11,34 @@ use tokio::{
 
 pub use crate::bridge_codex::HostOptions;
 
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(crate) static TEST_LAUNCHER: Box<
+        dyn Fn(
+                echo_codex::codex_supervisor::SupervisorConfig,
+            ) -> Result<echo_codex::codex_supervisor::Supervisor, echo_codex::codex_supervisor::ProcessError>
+            + Send
+            + Sync,
+    >;
+}
+
+/// The generation launch for `HostOptions`: the bridge's own tests start the fake
+/// `TEST_LAUNCHER` scopes; everything else starts the embedded Codex.
+#[cfg_attr(
+    all(test, target_os = "linux"),
+    expect(clippy::unnecessary_wraps, reason = "production builds answer None")
+)]
+pub(crate) fn launch() -> Option<crate::bridge_operator::codex_host::Launch> {
+    #[cfg(all(test, target_os = "linux"))]
+    {
+        Some(|config| TEST_LAUNCHER.try_with(|launch| launch(config)).ok())
+    }
+    #[cfg(not(all(test, target_os = "linux")))]
+    {
+        None
+    }
+}
+
 /// Initialize and authenticate one generation before connecting the device. Capture
 /// and probe must succeed before invoking the session; Connected still requires
 /// the session's successful media negotiation. No legacy call path is invoked.

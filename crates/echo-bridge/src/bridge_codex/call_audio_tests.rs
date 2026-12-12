@@ -124,7 +124,7 @@ fn capture_maximum_chunks_and_finish_reuse_scratch_at_every_supported_format() {
 
 #[tokio::test(start_paused = true)]
 async fn reply_flush_retains_exact_pcm_duration_and_never_implies_played() {
-    let mut reply = ReplyAudio::new(200).unwrap();
+    let mut reply = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     assert!(!reply.drained());
     for _ in 0..4 {
         reply.push(&[0; 320]).unwrap();
@@ -145,7 +145,7 @@ async fn reply_flush_retains_exact_pcm_duration_and_never_implies_played() {
 
 #[tokio::test(start_paused = true)]
 async fn reply_paces_ten_frames_then_twenty_ms_and_restarts_the_lead_after_the_device_ran_dry() {
-    let mut reply = ReplyAudio::new(200).unwrap();
+    let mut reply = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     for _ in 0..14 {
         reply.push(&[0; 320]).unwrap();
     }
@@ -168,7 +168,7 @@ async fn reply_paces_ten_frames_then_twenty_ms_and_restarts_the_lead_after_the_d
 
 #[tokio::test(start_paused = true)]
 async fn real_time_reply_primes_the_echo_once_then_goes_out_on_arrival() {
-    let mut reply = ReplyAudio::new(200).unwrap();
+    let mut reply = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     let start = Instant::now();
     let mut sent = Vec::new();
     for _ in 0..60 {
@@ -195,7 +195,7 @@ async fn real_time_reply_primes_the_echo_once_then_goes_out_on_arrival() {
 
 #[tokio::test(start_paused = true)]
 async fn a_burst_after_a_stall_is_sent_at_most_the_lead_ahead_of_the_clock() {
-    let mut reply = ReplyAudio::new(200).unwrap();
+    let mut reply = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     for _ in 0..31 {
         reply.push(&[0; 320]).unwrap();
     }
@@ -215,7 +215,7 @@ async fn a_burst_after_a_stall_is_sent_at_most_the_lead_ahead_of_the_clock() {
 
 #[tokio::test(start_paused = true)]
 async fn late_wakeups_catch_up_on_the_audio_clock_instead_of_stretching_frames() {
-    let mut reply = ReplyAudio::new(200).unwrap();
+    let mut reply = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     for _ in 0..61 {
         reply.push(&[0; 320]).unwrap();
     }
@@ -240,7 +240,7 @@ async fn late_wakeups_catch_up_on_the_audio_clock_instead_of_stretching_frames()
 
 #[tokio::test(start_paused = true)]
 async fn reply_cancelled_wait_keeps_frame_and_underflow_never_renews_credit() {
-    let mut reply = ReplyAudio::new(20).unwrap();
+    let mut reply = ReplyAudio::new(20, Controller::for_voice_fixture).unwrap();
     reply.push(&[0; 320]).unwrap();
     reply.push(&[0; 320]).unwrap();
     reply.push(&[0; 320]).unwrap();
@@ -267,8 +267,8 @@ async fn reply_cancelled_wait_keeps_frame_and_underflow_never_renews_credit() {
 
 #[tokio::test(start_paused = true)]
 async fn reply_overload_evicts_exact_oldest_frames_and_preserves_retained_order() {
-    let mut overloaded = ReplyAudio::new(200).unwrap();
-    let mut reference = ReplyAudio::new(200).unwrap();
+    let mut overloaded = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
+    let mut reference = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     let mut expected = Vec::new();
     for index in 0..140_i16 {
         let input = [index * 100; 320];
@@ -296,7 +296,7 @@ async fn reply_overload_evicts_exact_oldest_frames_and_preserves_retained_order(
 
 #[tokio::test(start_paused = true)]
 async fn zero_reply_lead_waits_before_every_frame() {
-    let mut reply = ReplyAudio::new(0).unwrap();
+    let mut reply = ReplyAudio::new(0, Controller::for_voice_fixture).unwrap();
     reply.push(&[0; 320]).unwrap();
     reply.push(&[0; 320]).unwrap();
     reply.finish().unwrap();
@@ -310,14 +310,14 @@ async fn zero_reply_lead_waits_before_every_frame() {
 
 #[tokio::test(start_paused = true)]
 async fn empty_reply_and_new_owner_have_no_old_pcm_or_lead_state() {
-    let mut reply = ReplyAudio::new(0).unwrap();
+    let mut reply = ReplyAudio::new(0, Controller::for_voice_fixture).unwrap();
     reply.push(&[12_000; 320]).unwrap();
     drop(reply);
-    let mut empty = ReplyAudio::new(200).unwrap();
+    let mut empty = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     empty.finish().unwrap();
     assert_eq!(empty.next_frame().await, None);
     assert!(empty.drained());
-    let mut fresh = ReplyAudio::new(200).unwrap();
+    let mut fresh = ReplyAudio::new(200, Controller::for_voice_fixture).unwrap();
     fresh.push(&[0; 320]).unwrap();
     fresh.finish().unwrap();
     let start = Instant::now();

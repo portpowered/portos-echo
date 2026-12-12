@@ -105,7 +105,7 @@ async fn reply(pacer: &mut ReplyAudio, meter: &mut ReplyMeter, script: &[(u64, i
 }
 
 fn paced() -> ReplyAudio {
-    ReplyAudio::new(200).unwrap()
+    ReplyAudio::new(200, crate::bridge_world::Controller::for_voice_fixture).unwrap()
 }
 
 async fn native_pacer() -> ReplyAudio {

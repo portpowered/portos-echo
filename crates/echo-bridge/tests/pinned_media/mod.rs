@@ -184,6 +184,7 @@ async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Send
                 effort: None,
                 speed: echo_config::DelegateSpeed::Standard,
                 time_zone: None,
+                wake_time: echo_bridge::bridge_time::now,
                 web_search: echo_config::WebSearch::default(),
                 exec_cwd: None,
                 connections: None,

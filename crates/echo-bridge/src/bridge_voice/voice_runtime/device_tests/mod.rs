@@ -73,6 +73,7 @@ fn runtime_options<'a>(
                 effort: None,
                 speed: echo_config::DelegateSpeed::Standard,
                 time_zone: None,
+                wake_time: crate::bridge_time::wake_time,
                 web_search: echo_config::WebSearch::default(),
                 exec_cwd: None,
                 connections: None,
@@ -271,7 +272,7 @@ fn options(config: &CodexConfig) -> HostOptions<'_> {
         mode: LiveMode::Chatgpt,
         api_key: None,
         deadline: Instant::now() + OBSERVATION_TIMEOUT,
-        launch: crate::bridge_codex::launch(),
+        launch: crate::bridge_voice::launch(),
     }
 }
 

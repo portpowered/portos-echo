@@ -314,7 +314,7 @@ impl Configured {
                 routes: self.routes.as_ref(),
                 api_key,
                 deadline: Instant::now() + Duration::from_secs(30),
-                launch: crate::bridge_codex::launch(),
+                launch: crate::bridge_voice::launch(),
             },
             voice: ServeOptions {
                 kill_path: Some(&self.kill_path),
@@ -325,6 +325,7 @@ impl Configured {
                     effort: self.config.codex.delegate_effort.as_deref(),
                     speed: self.config.codex.delegate_speed,
                     time_zone: self.config.codex.time_zone.as_deref(),
+                    wake_time: crate::bridge_time::wake_time,
                     web_search: self.config.codex.web_search,
                     exec_cwd: self.config.codex.exec.as_ref().and_then(|exec| exec.workspace.to_str()),
                     connections: Some(&self.config),

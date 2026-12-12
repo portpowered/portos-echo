@@ -353,6 +353,7 @@ async fn call_profile_fields_are_independent_and_unset_request_is_unchanged() {
                     model,
                     effort,
                     time_zone: Some("Europe/Berlin"),
+                    wake_time: echo_bridge_core::bridge_time::now,
                     web_search,
                     ..options()
                 };

@@ -5,7 +5,7 @@ mod session_parts;
 mod work;
 pub(crate) use muse::MuseTool;
 #[cfg(test)]
-pub(super) use muse::tests::{BACKEND as MUSE_BACKEND, HeldMuse};
+pub(super) use muse::tests::HeldMuse;
 pub(crate) use session_parts::SessionWiring;
 pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
