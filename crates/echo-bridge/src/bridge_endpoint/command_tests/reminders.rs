@@ -164,6 +164,7 @@ fn seed(owner: &Owner, kind: Kind, scope: Scope, label: &str) -> WakeId {
             label: Some(label.into()),
         },
     )
+    .unwrap()
 }
 
 fn schedule(owner: &Owner) -> WakeId {
@@ -360,7 +361,7 @@ async fn update_schedule_due_now_preserves_the_next_occurrence() {
 }
 
 async fn assert_wake(owner: &mut Owner, origin: &str, id: &str, at: &str, text: &str) {
-    let pending = owner.inbox.recv().await;
+    let pending = owner.inbox.recv().await.unwrap();
     assert_eq!(pending.wake.origin.name(), origin);
     let mut lines = pending.wake.text.lines();
     assert!(lines.next().unwrap().starts_with(&format!("[Wake {id} · {origin}")));

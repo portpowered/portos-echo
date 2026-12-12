@@ -83,7 +83,8 @@ async fn retired_wyoming_run() {
         assert!(delivered[0].starts_with("[Loop w_1 "));
         assert!(delivered[1].starts_with("[Loop w_2 "));
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(
         stops,
         [("w_1".into(), "delegate".into()), ("w_2".into(), "delegate".into())]
@@ -107,11 +108,11 @@ async fn exercise(
 ) {
     peer.reply(input, observed).await;
     advance(Duration::from_secs(15)).await;
-    cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
+    let _ = cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
     peer.capture(input, observed, seen, 1).await;
     mute_after_retirement(peer, observed, seen, alarm).await;
     advance(WINDOW.saturating_sub(Duration::from_millis(1))).await;
-    cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
+    let _ = cron::poll_loop_fixture(&alarm.timers, &alarm.voice);
     peer.capture(input, observed, seen, 2).await;
     retire(&alarm.timers, &alarm.token, &alarm.second).await;
     peer.expect("hassmic-end").await;

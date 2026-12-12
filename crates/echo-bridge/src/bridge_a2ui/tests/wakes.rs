@@ -76,7 +76,7 @@ async fn screen_stop_action_stops_loop() {
         }
         assert_eq!(tiles(&world.served_replay().await), projected);
         tokio::time::advance(std::time::Duration::from_secs(15)).await;
-        crate::bridge_wake::cron::poll_loop_fixture(&timers, &voice);
+        let _ = crate::bridge_wake::cron::poll_loop_fixture(&timers, &voice);
         world.a2ui.sync_timers(Some(&mut watch)).await;
         assert_eq!(tiles(&world.served_replay().await), projected);
         world.a2ui.received(stop("pandas", loop_id)).await;
@@ -93,6 +93,7 @@ async fn screen_stop_action_stops_loop() {
         assert!(inbox.take().is_none());
         assert_routes(&world);
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(stops, [("w_1".into(), "screen".into())]);
 }

@@ -382,7 +382,7 @@ async fn an_action_goes_to_a_bound_call_and_is_refused_with_no_call_or_voice() {
         .a2ui
         .received(action("next_step", "recipe", &json!({"from":1})))
         .await;
-    let taken = inbox.recv().await;
+    let taken = inbox.recv().await.unwrap();
     assert_eq!(
         taken.wake.text,
         r#"Screen action next_step on surface recipe. Context: {"from":1}. Screen data: {"title":"Red pandas"}"#
@@ -475,7 +475,7 @@ async fn a_refused_embed_reaches_only_the_running_call() {
     inbox.bind(true);
     world.a2ui.received(refused("other")).await;
     world.a2ui.received(refused("video")).await;
-    let note = inbox.recv().await;
+    let note = inbox.recv().await.unwrap();
     let prefix = "Screen note EMBED_REFUSED on surface video:";
     assert!(note.wake.text.starts_with(prefix));
     note.settle(crate::bridge_wake::Settlement::Delivered);

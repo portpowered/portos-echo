@@ -154,7 +154,8 @@ async fn voice_stop_loop_client_tool() {
         );
         assert_eq!(port.loop_hold(), None);
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(stops, [("w_1".into(), "voice".into())]);
 }
 

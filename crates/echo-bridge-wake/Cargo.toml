@@ -1,0 +1,58 @@
+[package]
+name = "echo-bridge-wake"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The timer, camera and admission fixtures for echo-bridge's own tests. It only adds items.
+fake = []
+
+[dependencies]
+base64 = "0.23"
+echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
+echo-audio = { version = "0.1.0", path = "../echo-audio" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
+echo-bridge-host = { version = "0.1.0", path = "../echo-bridge-host" }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state" }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world" }
+echo-camera = { version = "0.1.0", path = "../echo-camera" }
+# The Codex Cloud tools run through the embedded Codex (ADR 0024: no child binary).
+echo-codex-embed = { version = "0.1.0", path = "../echo-codex-embed", features = ["embedded"] }
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
+echo-link = { version = "0.1.0", path = "../echo-link" }
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
+echo-svc-cron = { version = "0.1.0", path = "../echo-svc-cron" }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+hex = "0.4"
+jiff = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+symphonia = { version = "=0.6.0", default-features = false, features = ["wav", "pcm", "mp3"] }
+tempfile = "3"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros", "io-util", "signal", "test-util", "process", "fs"] }
+zune-jpeg = "=0.5.12"
+
+[dev-dependencies]
+allocation-counter = "0.8"
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
+echo-bridge-state = { version = "0.1.0", path = "../echo-bridge-state", features = ["fake"] }
+echo-bridge-world = { version = "0.1.0", path = "../echo-bridge-world", features = ["fake"] }
+echo-link = { version = "0.1.0", path = "../echo-link", features = ["fake"] }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+# The speaker's local HTTPS origin for its TLS tests.
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+toml = "0.9"

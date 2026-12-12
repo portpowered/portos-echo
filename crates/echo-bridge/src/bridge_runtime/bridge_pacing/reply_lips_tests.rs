@@ -2,7 +2,7 @@
 //! clock. The screen is a recording sink: taking, stalled, busy or absent.
 use crate::{bridge_codex::ReplyAudio, bridge_world::Controller};
 use echo_bridge_world::bridge_pacing::reply_lips::{LipSink, Lips};
-use echo_screen_contract::mouth::{MouthBatch, MouthSample};
+use echo_screen_contract::mouth::{MouthBatch, MouthSample, MouthVowel};
 use echo_sub_pacer::LipStats;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -226,4 +226,71 @@ async fn nothing_is_analysed_or_sent_for_a_screen_that_did_not_ask() {
     let mut mouth = ReplyAudio::mouth_fixture();
     speak(&mut mouth, &[8000; 20]).await;
     assert_eq!(mouth.settle().lip_stats, LipStats::default());
+}
+
+/// The speaker's sink: the bytes it wrote to the device.
+#[derive(Default)]
+struct Wire(Mutex<Vec<Vec<u8>>>);
+
+impl echo_link::ReplySink for Wire {
+    fn send(&self, frame: Vec<u8>) -> impl Future<Output = Result<(), echo_link::Error>> + Send {
+        self.0.lock().unwrap().push(frame);
+        std::future::ready(Ok(()))
+    }
+}
+
+/// A screen that takes every sample it is sent.
+struct Samples(Arc<Mutex<Vec<MouthSample>>>);
+
+impl LipSink for Samples {
+    fn wanted(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    fn send(&self, _: u64, samples: &[MouthSample]) -> usize {
+        self.0.lock().unwrap().extend_from_slice(samples);
+        1
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lips_measure_reply_only() {
+    const SAMPLES: usize = 480;
+    let screen = Arc::new(Mutex::new(Vec::new()));
+    let lips = Lips::new(Box::new(Samples(screen.clone())), Duration::ZERO);
+    Box::pin(scope(Some(lips), async {
+        let speaker = crate::bridge_speaker::Speaker::default();
+        let sink = Wire::default();
+        speaker.clip_fixture(&[8000; 2 * SAMPLES], 1.0);
+        let mut mouth = ReplyAudio::mouth_fixture();
+        let clean: echo_core_api::ReplyFrame = (0..SAMPLES)
+            .flat_map(|sample| {
+                if (sample / 27).is_multiple_of(2) {
+                    1500_i16
+                } else {
+                    -1500
+                }
+                .to_le_bytes()
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        mouth.push_pcm(&clean);
+        let pending = mouth.stage(false).await.unwrap();
+        assert!(speaker.write_reply(&sink, &pending).await.unwrap());
+        mouth.handed();
+
+        assert_eq!(pending, clean);
+        let wire = sink.0.lock().unwrap();
+        assert_eq!(wire.len(), 1);
+        let mixed = wire[0].as_chunks::<2>().0;
+        assert_eq!(
+            (mixed.len(), i16::from_le_bytes(mixed[0]), i16::from_le_bytes(mixed[27])),
+            (480, 7503, 4503)
+        );
+        let samples = screen.lock().unwrap();
+        assert_eq!(samples.len(), 1);
+        assert_eq!((samples[0].open, samples[0].vowel), (35, MouthVowel::None));
+    }))
+    .await;
 }

@@ -75,6 +75,15 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   `codex tools --json`, whose declarations read the voice's session catalog. The settings service
   (`SettingsService`), which drives the Port OS endpoint runtime beside the settings inbox, moves up to the
   endpoint and takes the screen's camera exchange and screen commands instead of the `Screen`.
+- **Layer 3, `echo-bridge-wake`.** The wakes (`bridge_wake`) with the session admission and parking hub
+  (`bridge_wake::admission`), the timers and loops (`bridge_wake::cron`) and the file upload tool
+  (`bridge_wake::upload`), the camera and its frame bus (`bridge_camera`), the bridge's speaker
+  (`bridge_speaker`), the prompt tools (`bridge_notes`) and the Codex Cloud tools (`bridge_cloud`) move to
+  `echo-bridge-wake`. No production reference from them reached above layer 3 once the wake layer's upward edges
+  were broken, so the move needed no new port. Three tests that go through a layer above stay in `echo-bridge`,
+  beside that layer: the vision view on the camera's frame bus (`bridge_vision`), the speaker's reply mix measured
+  by the reply's lip sync (`bridge_runtime`'s reply lips tests), and the upload tool's T3 cases through the voice
+  tools (`bridge_voice`).
 
 ## Target layers
 
@@ -90,7 +99,7 @@ first; each crate stays within ADR 0055's 20,000-line cap:
 | 1 | `echo-bridge-world` | session World, trace, screen model (presentation, captions, reply pacing and lips), face catalog, simulated-clock receipt | 11k |
 | 2 | `echo-bridge-state` | state, connections, Port OS endpoint grant (`bridge_mcp`), Muse, Codex credential layout | 9k |
 | 2 | `echo-bridge-host` | settings, operator, command-line input, Codex host configuration, runner skills, prompts | 11k |
-| 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 13k |
+| 3 | `echo-bridge-wake` | session admission and parking, camera frame bus, wakes, speaker, notes, Codex Cloud | 14k |
 | 4 | `echo-bridge-endpoint` | Port OS endpoint, A2UI, vision | 19k |
 | 5 | `echo-bridge-codex` | the realtime and text call engine | 13k |
 | 6 | `echo-bridge-voice` (two crates) | the voice session owner, its tools, earcons and recovery | 26k |
@@ -132,6 +141,7 @@ How each upward reference is broken:
 | operator → voice: `default_session_catalog` | Split: `codex tools --json` and its declarations are the binary's wiring (`bridge_runtime::operator`); parsing and preparation stay in the host |
 | runner skills → A2UI: `ScreenSkill` | Move: the screen skill's type goes with the runner skills; A2UI builds it |
 | prompts, runner skills → notes: `notes_files` | Move: the owner-only home files go to layer 2 |
+| camera, speaker, upload tests → vision, lips, voice: `vision_uses_bus`, `lips_measure_reply_only`, the upload tool's T3 cases | Move: each test goes up beside the layer it goes through (`bridge_vision::bus_tests`, `bridge_pacing`'s reply lips tests, `bridge_voice::controls`' upload tests); the camera and speaker fixtures they use are `fake` items (`own_tests`, `Speaker::clip_fixture`) |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -160,6 +170,11 @@ A pull request that finds an edge this table misses follows the same order of pr
   which `echo-bridge` sets only under its own `cfg(test)`, and the prompt admission test serves Settings over HTTP
   from its own fixture. Two `echo_bridge` paths changed: `bridge_settings::SettingsService` is
   `bridge_voice::SettingsService`, and `bridge_operator::{execute, codex_tools}` is `bridge_runtime::operator`.
+- `echo-bridge-wake`'s `fake` feature gives `echo-bridge`'s tests the timer fixtures (`bridge_wake::cron::fixture`:
+  a timer owner on a fixed clock, a live remote call that runs loops), the reminders' test owner, the text start's
+  run, the agent's own camera over a fake source (`bridge_camera::own_tests`), the frame feed's test constructor,
+  the upload tool's extra CA and a mixed speaker clip. It only adds items. Fixtures it compiles outside `cfg(test)`
+  return `None` or an error instead of panicking; the tests unwrap them.
 
 ## Packages covered
 
@@ -168,4 +183,5 @@ A pull request that finds an edge this table misses follows the same order of pr
 - `echo-bridge-host`
 - `echo-bridge-install`
 - `echo-bridge-state`
+- `echo-bridge-wake`
 - `echo-bridge-world`
