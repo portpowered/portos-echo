@@ -9,7 +9,6 @@ pub mod session;
 pub mod suite;
 
 pub use echo_lab_call::{m2, m3};
-use echo_lab_sim_kit::world;
 pub use echo_lab_sim_kit::{Sim, controlled, fixture, observers, parse, parse_step, production, selectors, trace};
 
 pub(super) mod process {

@@ -11,7 +11,7 @@ import struct
 import sys
 import threading
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'echo-lab' / 'src' / 'lab_run' / 'sim' / 'm4' / 'codex'))
 from tools_provider import read_frame
 
 answers = queue.Queue()

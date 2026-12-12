@@ -121,7 +121,7 @@ How each upward reference is broken:
 | M3 native tests → `lab_run`: `load` | Split (step 6): the three native M3 T3 tests loaded their steps with the dispatcher. They now build them from the scenario as the dispatcher's sim path does (each `say` through M3's `utterance`, every other step through the kit's `parse_step`, then the budgets), and `echo-lab`'s `lab_run::call_tests` checks that `load` gives the same steps. One test is added. The tests keep `CutOrder`'s `#[cfg(test)]` orders, which a test in `echo-lab` could not name |
 | M2, M3 → M4: `wire::{Relay, Timing, frame, audible_pcm}` | None upward (step 6): `m4` only re-exported the kit's wire relay, so the call crate names the kit's |
 | M2, M3 → `lab_run`, `sim`: `Driver`, `Step`, `run_options`, `run_report`, `run_oracles`, `lab_validate`, `controlled`, `observers`, `parse`, `process`, `production`, `selectors`, `trace`, `world` | None upward (step 6): these were core's and the kit's items. The call crate's root imports them at the same names, so the milestones' `super::super::` paths still resolve, and its `process` includes the shared test owners by path, as the kit's does |
-| `host.py` → M2, M3: `host_playback.py`, `host_input.py` | Path (step 6): they are the Python host's helpers, which it loads from beside itself, so they stay in `crates/echo-lab` with it. M3's `provider.py`, which `m3::live` starts, moves with it |
+| `host.py` → M2, M3: `host_playback.py`, `host_input.py` | Path (step 6): they are the Python host's helpers, which it loads from beside itself, so they stay in `crates/echo-lab` with it. M3's `provider.py`, which `m3::live` starts, moves with it and reads frames with M4's `tools_provider.py` from `crates/echo-lab` by path |
 | session, admission, M4, M5 → M2, M3: `m3::{live, wire::Ledger, CutOrder, configure, fixture, FIRST, SECOND}`, `m2::codex::{config, tone, provider, collect_playout, collect_run_playout}` | Downward (step 6): `sim` re-exports `echo_lab_call::{m2, m3}`, so the paths hold. The `m2::codex` names are the kit's, which it keeps re-exporting; step 7 names them from the kit, so `echo-lab-agent` does not depend on `echo-lab-call` |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
@@ -158,9 +158,9 @@ One open pull request at a time, each rebased onto main before it merges:
 6. `echo-lab-call` (done), with the rows marked step 6: `echo-lab` goes from 22,474 to 15,917 `src` lines,
    within the cap, so its `[ratchet.echo-lab]` entry in `crate-budgets.toml` goes, as ADR 0055 asks (the lint
    fails on an entry within the cap); `echo-lab-call` has 6,656. `sim` re-exports `m2` and `m3` from it. M3's
-   `provider.py` moves with `m3::live`; the Python host's helpers stay beside `host.py`. `make test-sim-host`,
-   the coverage recipe and `targeted.yml`'s M2 witnesses run the call crate's lib target, whose test paths now
-   start at `m2::`.
+   `provider.py` moves with `m3::live` and imports M4's `tools_provider.py` from `crates/echo-lab` by path; the
+   Python host's helpers stay beside `host.py`. `make test-sim-host`, the coverage recipe and `targeted.yml`'s M2
+   witnesses run the call crate's lib target, whose test paths now start at `m2::`.
 7. `echo-lab-agent`.
 
 ## Consequences
