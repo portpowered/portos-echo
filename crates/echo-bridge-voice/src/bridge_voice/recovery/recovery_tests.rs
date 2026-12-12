@@ -220,10 +220,16 @@ async fn a_requested_stop_during_a_retry_delay_is_a_clean_stop() {
 }
 
 // #729: a failure on the same poll as a requested stop is that stop, never
-// the exit; a startup configuration failure keeps its own.
+// the exit; a startup configuration failure keeps its own, and so does the
+// `control` of a mute or cut the stop ended.
 #[tokio::test(start_paused = true)]
 async fn a_failure_racing_a_requested_stop_exits_as_the_stop() {
-    for (error, exit) in [(Error::Wyoming, Ok(())), (Error::Input, Err(Error::Input))] {
+    let cases = [
+        (Error::Wyoming, Ok(())),
+        (Error::Input, Err(Error::Input)),
+        (Error::Control, Err(Error::Control)),
+    ];
+    for (error, exit) in cases {
         let (_observer, link) = link();
         let requested = std::rc::Rc::<std::cell::Cell<bool>>::default();
         let mut stage = Script::new(vec![failed(error)], {

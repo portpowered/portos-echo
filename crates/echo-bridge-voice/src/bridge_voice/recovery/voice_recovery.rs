@@ -68,7 +68,9 @@ pub(super) fn terminal(error: &Error, ever_ready: bool) -> bool {
 }
 
 /// The round's failure to retry, or how the owner exits. A failure that would
-/// be retried, on the same poll as a requested stop, is that stop (#729).
+/// be retried, on the same poll as a requested stop, is that stop (#729),
+/// except `control`: a configured shutdown keeps the outcome of the mute or
+/// cut it ended.
 fn outcome(
     result: Result<(), Error>,
     ever_ready: bool,
@@ -77,6 +79,7 @@ fn outcome(
 ) -> ControlFlow<Result<(), Error>, Error> {
     match result {
         Err(error) if killed || terminal(&error, ever_ready) => ControlFlow::Break(Err(error)),
+        Err(Error::Control) if requested => ControlFlow::Break(Err(Error::Control)),
         Err(_) if requested => ControlFlow::Break(Ok(())),
         Err(error) => ControlFlow::Continue(error),
         Ok(()) => ControlFlow::Break(Ok(())),
