@@ -215,7 +215,9 @@ pub(super) async fn complete_turn(
     port: &mut impl VoicePort,
     source: &mut Source,
 ) -> Result<(), Error> {
-    let _ = voice_owed;
+    if let Some(owed) = voice_owed {
+        source.controller.set_response_due(Instant::now() + owed);
+    }
     let completion = source.controller.dispatch_completed(answered, false);
     if completion.outcome == Some(Ok(SessionOutcome::FinishReply)) {
         close_reply(port, source).await?;
