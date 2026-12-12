@@ -104,6 +104,18 @@ fn skip(
     Ok(false)
 }
 
+/// Trace a loop tick's capture: opened, or why it stayed closed.
+pub(in crate::bridge_voice) fn trace(
+    trace: &mut crate::bridge_trace::Trace,
+    run: Option<&str>,
+    notice: &Notice,
+) -> Result<(), crate::Error> {
+    match notice {
+        Notice::LoopMicSkipped(reason) => trace.record("mic.loop_skipped", run, serde_json::json!({"reason":reason})),
+        _ => trace.record("mic.opened", run, serde_json::json!({"by":"loop"})),
+    }
+}
+
 /// A wake word in a Port OS or timer run, which the device sends as a fresh
 /// run (`run-pipeline` without a request id): it opens capture for one loop
 /// window when the run's loop is armed and nothing is captured now. Otherwise

@@ -459,3 +459,39 @@ class PortosDelegation(McpDelegation):
         assert value['delegation_item_id'] == 'm5-home', 'Port OS append identity mismatch'
         assert value['content'] == [{'type': 'input_text', 'text': self.reply}], 'Port OS append content mismatch'
         self.appends.append('m5-home')
+
+
+def session_tools(declared):
+    """The bridge's exact catalog. Only a world with a home (the seeded V1
+    settings) is offered the connection tools, so their presence picks which
+    exact catalog the declarations must equal."""
+    homed = any(tool.get('name') == 'list_connections' for tool in declared)
+    return homed_tools([]) if homed else function_tools([])
+
+
+def native_tools(body):
+    """The session catalog a code-mode-only model can call without `exec`.
+
+    The Echo has no code-mode host, so a tool that is only an `exec`
+    callable cannot be called there. Responses Lite carries declarations
+    as one input block of namespaces. With search on, the app server's
+    `web.run` is declared directly too: it is the only search path there.
+    The backend refuses one that declares `literature_search_query`
+    (HTTP 400), so the embedded source leaves that field out of it.
+
+    No release is pinned, so the app server's own tools are not compared:
+    the T3 native-extras witness shows they do nothing in a bridge thread.
+    Every tool the bridge declares must be a direct declaration, in order."""
+    assert 'tools' not in body, 'unexpected conventional tools field'
+    blocks = [item['tools'] for item in body['input'] if 'tools' in item]
+    assert len(blocks) == 1, 'missing or repeated native tool block'
+    names = [namespace['name'] + '.' + tool['name'] for namespace in blocks[0] for tool in namespace['tools']]
+    functions = [{'name': tool['name']} for namespace in blocks[0] if namespace['name'] == 'functions'
+                 for tool in namespace['tools']]
+    expected = session_tools(functions)
+    declared = [tool['name'] for tool in expected[:-1]]
+    direct = [tool for namespace in blocks[0] if namespace['name'] == 'functions'
+              for tool in namespace['tools'] if tool['name'] in declared]
+    assert [tool['name'] for tool in direct] == declared and 'web.run' in names, \
+        'bridge tools are not direct declarations: ' + json.dumps(names)
+    return direct + expected[-1:]

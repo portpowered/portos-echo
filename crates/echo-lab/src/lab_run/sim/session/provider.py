@@ -20,7 +20,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
-from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
+from tools_provider import bridge_tools, native_tools, read_frame, session_tools
 from duplex.loop_ticks import accept_live_wake, live_tail, realtime_delegate, realtime_offer
 from photo_edit import provider as photo_edit
 
@@ -48,13 +48,6 @@ def frame(connection, value):
     data = json.dumps(value).encode()
     header = bytes([129, len(data)]) if len(data) < 126 else bytes([129, 126]) + struct.pack('!H', len(data))
     connection.sendall(header + data)
-
-def session_tools(declared):
-    """The bridge's exact catalog. Only a world with a home (the seeded V1
-    settings) is offered the connection tools, so their presence picks which
-    exact catalog the declarations must equal."""
-    homed = any(tool.get('name') == 'list_connections' for tool in declared)
-    return homed_tools([]) if homed else function_tools([])
 
 class Script:
     """Turn i answers with turns[i]: [{'call': name, 'arguments': {...}}..., {'say': text}].
@@ -96,7 +89,7 @@ class Script:
         steps = self.turns[turn]
         native = steps[0].get('model', 'gpt-5.4') != 'gpt-5.4'
         assert body['model'] == steps[0].get('model', 'gpt-5.4'), 'wrong delegated model'
-        tools = self.native_tools(body) if native else bridge_tools(body['tools'])
+        tools = native_tools(body) if native else bridge_tools(body['tools'])
         if self.text_loop:
             # A paired world also declares the endpoint's MCP tools; wake
             # tools are what this journey needs.
@@ -186,34 +179,6 @@ class Script:
         if not self.text_loop:
             observed['wake_items'] = observed.get('wake_items', 0) + 1
         return answers[0]
-
-    @staticmethod
-    def native_tools(body):
-        """The session catalog a code-mode-only model can call without `exec`.
-
-        The Echo has no code-mode host, so a tool that is only an `exec`
-        callable cannot be called there. Responses Lite carries declarations
-        as one input block of namespaces. With search on, the app server's
-        `web.run` is declared directly too: it is the only search path there.
-        The backend refuses one that declares `literature_search_query`
-        (HTTP 400), so the embedded source leaves that field out of it.
-
-        No release is pinned, so the app server's own tools are not compared:
-        the T3 native-extras witness shows they do nothing in a bridge thread.
-        Every tool the bridge declares must be a direct declaration, in order."""
-        assert 'tools' not in body, 'unexpected conventional tools field'
-        blocks = [item['tools'] for item in body['input'] if 'tools' in item]
-        assert len(blocks) == 1, 'missing or repeated native tool block'
-        names = [namespace['name'] + '.' + tool['name'] for namespace in blocks[0] for tool in namespace['tools']]
-        functions = [{'name': tool['name']} for namespace in blocks[0] if namespace['name'] == 'functions'
-                     for tool in namespace['tools']]
-        expected = session_tools(functions)
-        declared = [tool['name'] for tool in expected[:-1]]
-        direct = [tool for namespace in blocks[0] if namespace['name'] == 'functions'
-                  for tool in namespace['tools'] if tool['name'] in declared]
-        assert [tool['name'] for tool in direct] == declared and 'web.run' in names, \
-            'bridge tools are not direct declarations: ' + json.dumps(names)
-        return direct + expected[-1:]
 
     def begin(self, turn, request=None):
         assert turn == len(observed['delegations']), 'unexpected delegation identity'

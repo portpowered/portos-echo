@@ -251,8 +251,9 @@ impl<'a> View<'a> {
                 self.screen.publish(UiState::Speaking)
             }
             SessionNotice::Run(Notice::ReplyPaused) => self.reply_paused(),
-            SessionNotice::Run(Notice::LoopMicOpened) => self.loop_mic(None),
-            SessionNotice::Run(Notice::LoopMicSkipped(reason)) => self.loop_mic(Some(reason)),
+            SessionNotice::Run(notice @ (Notice::LoopMicOpened | Notice::LoopMicSkipped(_))) => {
+                super::voice_listen::capture::trace(self.trace, self.run.as_deref(), &notice)
+            }
             SessionNotice::Run(Notice::SessionTool(receipt)) => {
                 let mut fields = json!({"tool":receipt.tool,"outcome":receipt.outcome});
                 if let (Some(deadline), Some(capped)) = (receipt.deadline_ms, receipt.capped) {
@@ -268,17 +269,6 @@ impl<'a> View<'a> {
             SessionNotice::MicrophoneCompleted(stats) => self.microphone_completed(&stats),
             SessionNotice::ReplyCompleted(stats) => self.reply_completed(&stats),
             SessionNotice::Completed(_) => self.completed(),
-        }
-    }
-    /// A loop tick's capture opened, or the reason it did not.
-    fn loop_mic(&mut self, skipped: Option<&'static str>) -> Result<(), Error> {
-        match skipped {
-            None => self
-                .trace
-                .record("mic.opened", self.run.as_deref(), json!({"by":"loop"})),
-            Some(reason) => self
-                .trace
-                .record("mic.loop_skipped", self.run.as_deref(), json!({"reason":reason})),
         }
     }
     fn device(&mut self, event: &echo_link::LinkEvent<()>) -> Result<(), Error> {
