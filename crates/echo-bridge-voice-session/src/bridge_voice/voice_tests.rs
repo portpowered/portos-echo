@@ -369,7 +369,12 @@ fn turn(started: bool) -> MediaEvent {
     MediaEvent::control(if started {
         Event::TurnStarted { thread, turn }
     } else {
-        Event::TurnCompleted { thread, turn, answered }
+        Event::TurnCompleted {
+            thread,
+            turn,
+            answered,
+            voice_owed: None,
+        }
     })
 }
 

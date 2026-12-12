@@ -3,13 +3,15 @@
 //! Measured on the Echo (#591 follow-up): about one run in six, the voice
 //! started with the agent's answer in its history never takes its turn, and
 //! the run ends `no_response`. In good runs the first reply audio comes 1.4 to
-//! 2.2 s after the data channel opens; after a 35 to 43 s agent turn it can
-//! take about 10 s (dev.70). So when neither audio nor a voice event
+//! 2.2 s after the data channel opens. After a 40 s agent turn the first
+//! voice made no sound in 16 s (dev.71) while a retry spoke about 10 s after
+//! its start (dev.70). So when neither audio nor a voice event
 //! follows within [`VOICE_WAIT`] of the media connecting, the bridge stops that
 //! voice and starts it once more on a fresh peer. The history is the same but
 //! for the answer, which the retry gets as plain sentences (`answer_shape`):
 //! on dev.59 a retry with identical items stayed silent too. A second
-//! silence is left to the run's response wait. Codex refuses a start
+//! silence is left to the run's response wait, which the answer sets to
+//! [`VOICE_OWED`] so the retry has its [`RETRY_WINDOW`]. Codex refuses a start
 //! while a voice is active, so the start waits for the stop's closure.
 use super::{
     super::super::{Call, Event, MediaCall, MediaEvent, rpc_error},
@@ -30,11 +32,23 @@ use tokio::{
     time::Instant,
 };
 
-/// Long enough for a slow first reply: on dev.70 a voice spoke about 10 s
-/// after it started, past the 6 s wait then in force, whose restart threw
-/// away a voice about to speak. Each attempt's first sound is traced
-/// (`call.voice_first_audio`), also one after this wait lapsed.
-pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(15);
+/// The first voice's wait for sound before its retry. On dev.71 a 15 s wait
+/// only held the user in silence: after a long agent turn the first voice
+/// made no sound at all, and the voice that spoke was the retry. Each
+/// attempt's first sound is traced (`call.voice_first_audio`), also one after
+/// this wait lapsed.
+pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(6);
+
+/// Room for the retried voice to start speaking: on dev.70 it spoke about
+/// 10 s after its start.
+pub(in crate::bridge_codex) const RETRY_WINDOW: Duration = Duration::from_secs(20);
+
+/// How long the voice has, from its answer, to start speaking: the first
+/// voice's wait, the retry's window and 5 s of slack for starting both. The
+/// run's response wait counts from the answer by this much
+/// (`Event::TurnCompleted::voice_owed`), not from the text.
+pub(in crate::bridge_codex) const VOICE_OWED: Duration =
+    Duration::from_secs(VOICE_WAIT.as_secs() + RETRY_WINDOW.as_secs() + 5);
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {

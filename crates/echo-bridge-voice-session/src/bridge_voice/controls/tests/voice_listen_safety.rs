@@ -154,6 +154,7 @@ async fn settings_restart_waits_for_delegation_and_beats_ready_followup() {
                     thread: "fixture".into(),
                     turn: "turn".into(),
                     answered: true,
+                    voice_owed: None,
                 }))
                 .await
                 .unwrap();

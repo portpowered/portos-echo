@@ -31,7 +31,7 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
     let (spare, speaks) = voice(None);
     let (first, _silent) = voice(Some(spare));
     // Read only once the fresh peer's media connects.
-    speaks.try_send([7; 320]).unwrap();
+    speaks.try_send([4096; 320]).unwrap();
     let client = async {
         let mut call = MediaCall::new(&mut io, first);
         call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
@@ -51,7 +51,7 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
         (start, stop, retry)
     };
     let (result, (start, stop, retry)) = tokio::join!(client, remote);
-    assert_eq!(result.unwrap(), ([7; 320], VOICE_WAIT));
+    assert_eq!(result.unwrap(), ([4096; 320], VOICE_WAIT));
     assert_eq!(stop["method"], "thread/realtime/stop");
     assert_eq!(stop["params"], json!({"threadId":"thread-1"}));
     assert_eq!(retry["method"], "thread/realtime/start");
@@ -86,15 +86,17 @@ async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
             json!(["call.realtime_start_sent", "voice_retry"]),
             json!(["call.answer_received", null]),
             json!(["call.answer_applied", null]),
+            json!(["call.voice_first_audio", null]),
         ]
     );
+    // The retry's first sound, timed from the answer.
+    assert_eq!(first_audio(&path), [(json!(2), json!(VOICE_WAIT.as_millis()))]);
 }
 
-/// dev.70 on the Echo: after a 40 s agent turn a voice spoke about 10 s after
-/// it started. A voice whose first sound comes 10 s after its media connects
-/// is played, not stopped and started again, and its first audio is traced.
+/// A voice whose first sound comes inside its wait is played, not started
+/// again, and that sound is traced as the first attempt's.
 #[tokio::test(start_paused = true)]
-async fn a_live_voice_first_heard_after_ten_seconds_is_played_not_restarted() {
+async fn a_live_voice_heard_inside_its_wait_is_played_and_traced() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
     let (mut io, mut server) = fixture();
@@ -115,26 +117,12 @@ async fn a_live_voice_first_heard_after_ten_seconds_is_played_not_restarted() {
         Ok(None)
     };
     let speak = async {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        // A restarted voice's peer is gone: its late frame goes nowhere.
-        let _ = slow.send([4096; 320]).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        slow.send([4096; 320]).await.unwrap();
     };
-    let remote = async {
-        answer_then_start(&mut server).await;
-        // The old 6 s wait stopped the voice here, before it spoke.
-        timeout(Duration::from_millis(9_500), read(&mut server)).await.is_err()
-    };
-    let (result, (), quiet) = tokio::join!(client, speak, remote);
-    assert!(quiet, "the slow voice was stopped and started again");
-    assert_eq!(result.unwrap(), Some(([4096; 320], Duration::from_secs(10))));
-    let written = std::fs::read_to_string(&path).unwrap();
-    let audio = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
-    let audio: Vec<Value> = audio.filter(|row| row["event"] == "call.voice_first_audio").collect();
-    assert_eq!(audio.len(), 1);
-    assert_eq!(
-        (&audio[0]["attempt"], &audio[0]["ms_after_answer"]),
-        (&json!(1), &json!(10_000))
-    );
+    let (result, (), _) = tokio::join!(client, speak, answer_then_start(&mut server));
+    assert_eq!(result.unwrap(), Some(([4096; 320], Duration::from_secs(5))));
+    assert_eq!(first_audio(&path), [(json!(1), json!(5_000))]);
 }
 
 /// A voice silent again after its retry is not retried twice: the call stays
@@ -190,6 +178,15 @@ async fn stop_then_start(server: &mut Server) -> (Value, Value) {
     let sdp = json!({"threadId":"thread-1","sdp":"retry-answer"});
     notification(server, "thread/realtime/sdp", sdp).await;
     (stop, retry)
+}
+
+/// Each `call.voice_first_audio` row's attempt and time after the answer.
+fn first_audio(path: &std::path::Path) -> Vec<(Value, Value)> {
+    let written = std::fs::read_to_string(path).unwrap();
+    let rows = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    rows.filter(|row| row["event"] == "call.voice_first_audio")
+        .map(|row| (row["attempt"].clone(), row["ms_after_answer"].clone()))
+        .collect()
 }
 
 /// The trace's voice events from the first applied answer: name and `after`.

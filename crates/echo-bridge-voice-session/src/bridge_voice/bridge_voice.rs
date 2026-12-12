@@ -370,7 +370,12 @@ async fn media(
                 .turn(|session| echo_core_api::SessionTurnEvent::DispatchStarted { session });
             Ok(())
         }
-        (Some(Event::TurnCompleted { answered, .. }), _) => voice_listen::complete_turn(answered, port, source).await,
+        (
+            Some(Event::TurnCompleted {
+                answered, voice_owed, ..
+            }),
+            _,
+        ) => voice_listen::complete_turn((answered, voice_owed), port, source).await,
         (Some(Event::SpeechStarted), _) => {
             source.speech_started();
             Ok(())

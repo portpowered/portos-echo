@@ -30,7 +30,7 @@ async fn call_turn_events_match_thread_and_keep_early_lifecycle_order() {
             matches!(call.next().await.unwrap(), Event::TurnStarted {thread,turn} if thread=="thread-1" && turn=="turn-1")
         );
         assert!(
-            matches!(call.next().await.unwrap(), Event::TurnCompleted {thread,turn,answered:false} if thread=="thread-1" && turn=="turn-1")
+            matches!(call.next().await.unwrap(), Event::TurnCompleted {thread,turn,answered:false,voice_owed:None} if thread=="thread-1" && turn=="turn-1")
         );
         call.stop(deadline()).await.unwrap();
     };

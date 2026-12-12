@@ -220,6 +220,7 @@ fn turn(started: bool) -> MediaEvent {
             thread,
             turn,
             answered: true,
+            voice_owed: None,
         }
     })
 }

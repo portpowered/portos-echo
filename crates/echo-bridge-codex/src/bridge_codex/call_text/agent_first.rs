@@ -189,10 +189,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     }
 
     /// The agent turn ended: start the voice with the text and the answer.
-    pub(in crate::bridge_codex) fn agent_turn_completed(&mut self, turn: &str, status: &str) -> Result<(), Error> {
+    /// The time the voice is owed to speak the answer, when this was the
+    /// agent-first turn and its answer went to the voice.
+    pub(in crate::bridge_codex) fn agent_turn_completed(
+        &mut self,
+        turn: &str,
+        status: &str,
+    ) -> Result<Option<Duration>, Error> {
         let first = &mut self.agent_first;
         if first.stage != Stage::Running || first.turn.as_deref().is_some_and(|own| own != turn) {
-            return Ok(());
+            return Ok(None);
         }
         let mut params = first.params.take().ok_or(Error::Input)?;
         let answer = first.answer.take();
@@ -216,9 +222,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         let age = self.agent_first.offered.map(|at| at.elapsed());
         if age.is_some_and(|age| age >= OFFER_FRESH) {
             self.agent_first.stage = Stage::Offering;
-            return self.note("call.offer_renewing", json!({"offer_age_ms": age.map(millis)}));
+            self.note("call.offer_renewing", json!({"offer_age_ms": age.map(millis)}))?;
+        } else {
+            self.start_answer(None, "agent_turn")?;
         }
-        self.start_answer(None, "agent_turn")
+        Ok(Some(voice_retry::VOICE_OWED))
     }
 
     /// Start the voice with the agent's answer, which it speaks as its reply.

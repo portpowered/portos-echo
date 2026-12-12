@@ -110,6 +110,58 @@ async fn no_answer_long_question_and_slow_handoff_still_play_the_answer() {
     assert_eq!(cuts(&observer), 0);
 }
 
+/// An agent-first turn's answer handed to a voice that is owed 31 s to speak
+/// it, as echo-bridge-codex sets it: the first voice's 6 s wait, the retry's
+/// 20 s window and 5 s of slack.
+fn answered_to_voice() -> MediaEvent {
+    MediaEvent::control(Event::TurnCompleted {
+        thread: "thread-1".into(),
+        turn: "turn-1".into(),
+        answered: true,
+        voice_owed: Some(Duration::from_secs(31)),
+    })
+}
+
+/// dev.71: a 40 s agent turn and a first voice that makes no sound. Its retry
+/// starts 6 s after the answer and speaks 16 s after its own start, 22 s
+/// after the answer. The response wait counts from the answer, so the answer
+/// plays instead of the run ending one grace (20 s) after the turn.
+#[tokio::test(start_paused = true)]
+async fn no_answer_voice_owed_after_a_long_agent_turn_still_plays_a_retried_answer() {
+    let observer = Observer::default();
+    let mut client = FakeConnector::new(observer.clone()).connect().await.unwrap();
+    let mut events = client.events().unwrap();
+    wake(&observer, 0);
+    let mic = microphone(&mut events).await;
+    let (mut port, tx) = port();
+    let played = Cell::new(0);
+    let mut work = Box::pin(run(
+        &client,
+        &mut events,
+        mic,
+        &mut port,
+        guard(None),
+        std::future::pending(),
+        |notice| {
+            played.set(played.get() + usize::from(matches!(notice, Notice::ReplyPlayed)));
+            Ok(())
+        },
+    ));
+    send(&tx, [speech(true)]).await;
+    wait(work.as_mut(), 1).await;
+    send(&tx, [speech(false), turn(true)]).await;
+    wait(work.as_mut(), 40).await;
+    send(&tx, [answered_to_voice()]).await;
+    // Past the window from the speech's end and one grace after the turn.
+    wait(work.as_mut(), 6 + 16).await;
+    assert!(Duration::from_secs(22) > GRACE);
+    send(&tx, answer()).await;
+    play(work.as_mut(), &observer).await;
+    let stats = work.await.unwrap();
+    assert_eq!((stats.reply_received, played.get()), (12, 1));
+    assert_eq!(count(&observer, &Command::EndRun), 1);
+}
+
 /// The guard never fires while the user is still speaking, however long:
 /// transcript text that keeps arriving renews the speech start's latch.
 #[tokio::test(start_paused = true)]

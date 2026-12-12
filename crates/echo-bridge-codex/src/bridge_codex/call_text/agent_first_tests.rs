@@ -32,7 +32,12 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
         while call.agent_first.sdp.is_none() {
             seen.push(match call.next().await? {
                 Event::TurnStarted { turn, .. } => format!("started {turn}"),
-                Event::TurnCompleted { turn, answered, .. } => format!("completed {turn} {answered}"),
+                Event::TurnCompleted {
+                    turn,
+                    answered,
+                    voice_owed,
+                    ..
+                } => format!("completed {turn} {answered} {voice_owed:?}"),
                 _ => "other".into(),
             });
         }
@@ -40,7 +45,11 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     };
     let (result, (turn, start)) = tokio::join!(client, answer_then_start(&mut server));
     let (seen, sdp) = result.unwrap();
-    assert_eq!(seen, ["started turn-1", "other", "completed turn-1 true", "other"]);
+    // The voice has the 6 s wait, the retry's 20 s and 5 s of slack.
+    assert_eq!(
+        seen,
+        ["started turn-1", "other", "completed turn-1 true Some(31s)", "other"]
+    );
     assert_eq!(sdp.as_deref(), Some("fixture-answer"));
     assert_eq!(turn["method"], "turn/start");
     assert_eq!(turn["params"]["input"], json!([{"type":"text","text":TEXT}]));

@@ -190,10 +190,16 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                 thread: call.thread_id.clone(),
                 turn: call.turn_id.clone(),
             },
-            Event::TurnCompleted { thread, turn, answered } if self.is_active(thread, turn) => Event::TurnCompleted {
+            Event::TurnCompleted {
+                thread,
+                turn,
+                answered,
+                voice_owed,
+            } if self.is_active(thread, turn) => Event::TurnCompleted {
                 thread: thread.clone(),
                 turn: turn.clone(),
                 answered: *answered,
+                voice_owed: *voice_owed,
             },
             _ => Event::Other,
         };
