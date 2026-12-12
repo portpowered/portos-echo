@@ -130,5 +130,5 @@ fn receipt(tool: &'static str, outcome: &'static str) -> Receipt {
 #[path = "tests/session_tools_tests.rs"]
 mod tests;
 #[cfg(test)]
-#[path = "../../bridge_wake/upload/tests.rs"]
+#[path = "tests/upload/tests.rs"]
 mod upload_tests;

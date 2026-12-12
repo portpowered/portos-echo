@@ -9,12 +9,6 @@ layers = [
     # 0 core shims
     ["bridge_time"],
     ["bridge_health"],
-    # 3 wake
-    ["bridge_notes"],
-    ["bridge_cloud"],
-    ["bridge_camera"],
-    ["bridge_wake"],
-    ["bridge_speaker"],
     # 4 endpoint
     ["bridge_endpoint"],
     ["bridge_a2ui"],

@@ -3,7 +3,8 @@ on:
   pull_request:
     paths: &model_paths
       - 'specs/tla/**'
-      - 'crates/echo-bridge/src/bridge_wake/**'
+      - 'crates/echo-bridge-wake/src/bridge_wake/**'
+      - 'crates/echo-bridge-wake/src/bridge_camera/**'
       - 'crates/echo-bridge/src/bridge_endpoint/voice.rs'
       - 'crates/echo-bridge/src/bridge_endpoint/remote_start.rs'
       - 'crates/echo-bridge/src/bridge_codex/call_text/**'

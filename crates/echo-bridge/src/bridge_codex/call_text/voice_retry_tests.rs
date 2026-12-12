@@ -203,7 +203,7 @@ impl TimerRetry {
     async fn armed() -> (Self, Timers) {
         let private = tempfile::tempdir().unwrap();
         let trace = Trace::open(&private.path().join("trace"), "api_key").unwrap();
-        let timers = quiet_timer_fixture(&trace, private.path()).await;
+        let timers = quiet_timer_fixture(&trace, private.path()).await.unwrap();
         (
             Self {
                 private,
@@ -229,6 +229,7 @@ impl TimerRetry {
             self.private.path(),
             &self.wall_time(Instant::now()).to_string(),
         )
+        .unwrap()
     }
 
     fn rows(&self) -> Vec<Value> {

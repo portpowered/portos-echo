@@ -453,7 +453,7 @@ async fn idle_step<E: LinkEvents>(
     tokio::select! {
         event = events.recv() => match event?.ok_or(Error::Wyoming)? {
             LinkEvent::Wake(run) if !*muted => return Ok(Some(run)),
-            LinkEvent::Played => { crate::bridge_speaker::Speaker::idle_played(); }
+            LinkEvent::Played => { let _ = crate::bridge_speaker::Speaker::idle_played(); }
             LinkEvent::Wake(_) | LinkEvent::Other => (),
             LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => {
                 observe(SessionNotice::Run(Notice::Device(LinkEvent::StaleRemoteCapture)))?;

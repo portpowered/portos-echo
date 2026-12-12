@@ -111,7 +111,9 @@ device-side connections, the Port OS grant and the Muse link live in the
 [echo-bridge-state](../crates/echo-bridge-state/src/lib.rs) library crate. The screen's settings host, the operator
 commands' parsing and the Codex host configuration, the command-line input, the runner skills and the prompts live
 in the [echo-bridge-host](../crates/echo-bridge-host/src/lib.rs) library crate; the binary runs the operator
-commands ([operator.rs](../crates/echo-bridge/src/bridge_runtime/operator.rs)).
+commands ([operator.rs](../crates/echo-bridge/src/bridge_runtime/operator.rs)). The session admission and parking
+hub, the wakes and timers, the camera and its frame bus, the bridge's speaker, the prompt tools and the Codex Cloud
+tools live in the [echo-bridge-wake](../crates/echo-bridge-wake/src/lib.rs) library crate.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
@@ -869,6 +871,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-bridge-host | [The settings host, the operator commands and Codex host configuration, the command-line input, runner skills and prompts](../crates/echo-bridge-host/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, operator commands |
 | echo-bridge-state | [The last-good boot state, connections, the Port OS grant and the Muse link](../crates/echo-bridge-state/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
+| echo-bridge-wake | [Session admission and parking, wakes and timers, the camera and frame bus, the speaker, prompt tools and Codex Cloud tools](../crates/echo-bridge-wake/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-world | [The session World, the trace, the screen model and the face catalog](../crates/echo-bridge-world/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-camera | [Camera shutter observation](../crates/echo-camera/src/lib.rs) | [0033](adr/0033-native-camera-shutter.md) | core |
 | echo-codex | [Codex app-server JSON-RPC client and generation supervisor](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-codex/src/lib.rs), from portos-rs; [re-exports and Echo's exec environment id](../crates/echo-codex/src/lib.rs) | [0026](adr/0026-codex-client.md) | core |

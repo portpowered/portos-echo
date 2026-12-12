@@ -251,6 +251,8 @@ fn spawn_saving(
 }
 
 #[cfg(test)]
+mod bus_tests;
+#[cfg(test)]
 mod latest_tests;
 #[cfg(test)]
 mod resume_tests;

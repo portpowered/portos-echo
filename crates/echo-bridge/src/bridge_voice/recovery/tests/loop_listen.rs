@@ -42,7 +42,7 @@ async fn quiet_loop(origin: WakeOrigin) {
             assert_eq!(fixture.link.requests(), 0);
         });
         advance(Duration::from_secs(15)).await;
-        cron::poll_loop_fixture(&timers, &voice);
+        let _ = cron::poll_loop_fixture(&timers, &voice);
         settle_reply(&mut work, &input, (&fixture.tx, &fixture.observer), || {
             assert_eq!(fixture.link.requests(), 0);
         });
@@ -56,7 +56,7 @@ async fn quiet_loop(origin: WakeOrigin) {
         assert!(stats.microphone_frames > 0);
         assert_eq!(seen.stop.borrow().as_deref(), Some(r#"{"stopped":["w_1"]}"#));
         advance(Duration::from_secs(15)).await;
-        cron::poll_loop_fixture(&timers, &voice);
+        let _ = cron::poll_loop_fixture(&timers, &voice);
         assert_eq!(
             (
                 fixture.link.requests(),
@@ -66,7 +66,8 @@ async fn quiet_loop(origin: WakeOrigin) {
             (1, 1, 1)
         );
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(stops, [("w_1".into(), "voice".into())]);
 }
 
@@ -98,7 +99,7 @@ async fn wake_loop_listen_retires_only_the_owning_loop() {
             let speaker = (&fixture.tx, &fixture.observer);
             settle_reply(&mut work, &input, speaker, || {});
             advance(Duration::from_secs(15)).await;
-            cron::poll_loop_fixture(&timers, &voice);
+            let _ = cron::poll_loop_fixture(&timers, &voice);
             let reply = start_reply(&mut work, &input, &fixture.observer);
             let first_opened = matches!(at, RetireAt::OpenCapture);
             let speech = match at {
@@ -130,7 +131,8 @@ async fn wake_loop_listen_retires_only_the_owning_loop() {
             retire(&timers, &token, &second).await;
             work.await.unwrap();
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(
             stops,
             [("w_1".into(), "delegate".into()), ("w_2".into(), "delegate".into())]
@@ -158,7 +160,7 @@ async fn check_next_loop(
         (requests, usize::from(first_opened), 0)
     );
     advance(Duration::from_secs(3)).await;
-    cron::poll_loop_fixture(timers, voice);
+    let _ = cron::poll_loop_fixture(timers, voice);
     settle_reply(work, input, speaker, || assert_eq!(link.requests(), requests));
     assert!(seen.delivered.borrow()[1].starts_with("[Loop w_2 "));
     assert_eq!(link.requests(), requests + 1);

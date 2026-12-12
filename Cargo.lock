@@ -5601,6 +5601,7 @@ dependencies = [
  "echo-bridge-host",
  "echo-bridge-install",
  "echo-bridge-state",
+ "echo-bridge-wake",
  "echo-bridge-world",
  "echo-camera",
  "echo-codex",
@@ -5764,6 +5765,46 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "x509-parser 0.18.1",
+]
+
+[[package]]
+name = "echo-bridge-wake"
+version = "0.1.0"
+dependencies = [
+ "allocation-counter",
+ "base64 0.23.0",
+ "echo-agent-api",
+ "echo-audio",
+ "echo-bridge-core",
+ "echo-bridge-host",
+ "echo-bridge-state",
+ "echo-bridge-world",
+ "echo-camera",
+ "echo-codex-embed",
+ "echo-config",
+ "echo-contracts",
+ "echo-core-api",
+ "echo-link",
+ "echo-mcp-auth",
+ "echo-screen-contract",
+ "echo-screen-server",
+ "echo-svc-cron",
+ "futures-util",
+ "hex",
+ "jiff",
+ "rcgen",
+ "reqwest 0.12.28",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "symphonia",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "toml 0.9.11+spec-1.1.0",
+ "zune-jpeg",
 ]
 
 [[package]]
