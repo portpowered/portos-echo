@@ -125,7 +125,7 @@ const RULES: &[Rule] = &[
             "echo-delegation",
             "echo-device",
             "echo-device-sys",
-            "echo-lab",
+            "echo-lab*",
             "echo-live",
             "echo-mcp-auth",
             "echo-mcp-client",

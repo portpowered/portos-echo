@@ -1,0 +1,28 @@
+[package]
+name = "echo-lab-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = "0.8"
+base64 = "0.22"
+p256 = { version = "0.14", features = ["ecdsa"] }
+url = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+echo-config = { version = "0.1.0", path = "../echo-config" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
+tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }
+
+[dev-dependencies]
+echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

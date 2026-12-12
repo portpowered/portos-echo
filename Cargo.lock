@@ -5889,8 +5889,8 @@ dependencies = [
  "echo-codex",
  "echo-config",
  "echo-contracts",
+ "echo-lab-mcp",
  "echo-live",
- "echo-mcp-auth",
  "echo-screen-contract",
  "echo-spoof-mcp",
  "echo-svc-muse",
@@ -5900,6 +5900,26 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "echo-lab-mcp"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "echo-config",
+ "echo-contracts",
+ "echo-mcp-auth",
+ "echo-screen-contract",
+ "echo-spoof-mcp",
+ "p256 0.14.0",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "url",

@@ -474,8 +474,11 @@ flowchart LR
 ```
 
 These are T3 local substitutes, not cloud or acoustic proof. `echo-lab` is our Rust CLI; sim also uses Python
-owners. `hassmic-host` is the pinned fork's C file-audio build, reached as a Linux child process. Scripts consume
-prebuilt artifacts; no Echo, Ring or real account is part of these tests.
+owners. It is being split into library crates linked into the one `echo-lab` binary
+([ADR 0057](adr/0057-echo-lab-library-crates.md)); the OAuth fixture, the Port OS authorization fake, is the
+[echo-lab-mcp](../crates/echo-lab-mcp/src/lib.rs) library crate. `hassmic-host` is the pinned fork's C file-audio
+build, reached as a Linux child process. Scripts consume prebuilt artifacts; no Echo, Ring or real account is part
+of these tests.
 
 ## Key concepts
 
@@ -869,7 +872,8 @@ otherwise; `xtask` is outside `crates/`.
 | echo-delegation | [Codex dynamic-tool dispatcher](../crates/echo-delegation/src/lib.rs) | [0017](adr/0017-echo-delegation.md) | core |
 | echo-device | [Wyoming satellite process and device role](../crates/echo-device/src/lib.rs) | [0034](adr/0034-vendored-device-satellite.md) | device role |
 | echo-device-sys | [Vendored hassmic C build and protocol callbacks](../crates/echo-device-sys/src/lib.rs) | [0034](adr/0034-vendored-device-satellite.md) | device role |
-| echo-lab | [Scenario, probe and calibration CLI and fakes](../crates/echo-lab/src/main.rs) | [0003](adr/0003-echo-lab-schema-validation.md) | workstation and CI (binary) |
+| echo-lab | [Scenario, probe and calibration CLI and fakes](../crates/echo-lab/src/main.rs) | [0003](adr/0003-echo-lab-schema-validation.md), [0057](adr/0057-echo-lab-library-crates.md) | workstation and CI (binary) |
+| echo-lab-mcp | [Strict Port OS authorization fake for M5 and the bridge's grant tests](../crates/echo-lab-mcp/src/lib.rs) | [0057](adr/0057-echo-lab-library-crates.md) | tests and CI |
 | echo-link | [Protocol-neutral capture and playback traits](../crates/echo-link/src/lib.rs) | [0025](adr/0025-echo-link.md) | core |
 | echo-live | [Encoded-Opus peer and provisional call API](../crates/echo-live/src/lib.rs) | [0011](adr/0011-live-call.md) | lab simulator and test fakes only |
 | echo-mcp-auth | [Port OS device grant and rotating store](../crates/echo-mcp-auth/src/lib.rs) | [0010](adr/0010-mcp-auth.md) | core |
