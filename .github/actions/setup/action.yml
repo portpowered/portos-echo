@@ -74,7 +74,8 @@ runs:
     # Each is about 1.8 GB, so only main saves them; a pull request's saves evicted main's.
     # Main saves one entry per commit, so a pull request starts from a build of a recent main.
     # The warm host build skips only a rerun of a commit it already saved. On a pull request it
-    # does nothing: it could not save, so its dependents restore main's entry.
+    # does nothing: it could not save, so the host jobs restore main's entry. No host job waits for
+    # it, on main either: each restores main's newest entry that is already saved.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       if: >-
         inputs.warm == 'true' && inputs.target == 'build-host' && steps.codex.outputs.profile != ''
@@ -84,10 +85,11 @@ runs:
         path: ${{ steps.codex.outputs.paths }}
         key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}-${{ github.sha }}
         lookup-only: true
-    # Every job starts from the newest build with the same inputs, and a branch whose build inputs
-    # changed from main's newest build of the same family; each recompiles only what changed. Main
-    # builds from scratch when its inputs change, which include this file and so the warm commands,
-    # so its caches never carry artifacts that the next build would not replace.
+    # Every job starts from the newest build with the same inputs, and a job whose build inputs
+    # changed from main's newest build of the same family; each recompiles only what changed. Only
+    # main's warm builds, which save, build from scratch when their inputs change, which include this
+    # file and so the warm commands, so the saved caches never carry artifacts that the next build
+    # would not replace. Every other job, main's included, only restores and never saves.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       if: >-
         steps.codex.outputs.profile != '' && steps.embedded-lookup.outputs.cache-hit != 'true'
@@ -98,7 +100,7 @@ runs:
         key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}-${{ github.sha }}
         restore-keys: |
           embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
-          ${{ github.ref != 'refs/heads/main' && format('embedded-build-v1-{0}-{1}-{2}-', runner.os, runner.arch, steps.codex.outputs.family) || '' }}
+          ${{ (inputs.warm != 'true' || github.ref != 'refs/heads/main') && format('embedded-build-v1-{0}-{1}-{2}-', runner.os, runner.arch, steps.codex.outputs.family) || '' }}
     # A checkout gives every source the current time, so Cargo would rebuild every workspace crate
     # that the restored build holds. Sources unchanged since the build's recorded commit get an
     # old time instead; the rest keep a new one.

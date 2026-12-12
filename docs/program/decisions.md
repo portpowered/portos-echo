@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2026, december, 12
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,17 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-12 the coordinator stopped main's host jobs waiting for the warm host build, within the owner's CI
+speed lane. On a push to main, CI took 14.4 min median (17.7 p90) against 5.5 (6.7) on a pull request: the five
+host jobs (`test-unit-rust`, `test-unit-screen`, `build-host-workspace`, `test-sim-suites`, `test-sim-host`)
+waited 4 to 13 min for `warm-embedded-host` and gained under 0.5 min each from it, since each job's own time is
+the same on main and on a pull request. They now need only `changes`, as on a pull request, and restore main's
+newest saved entry. The warm job stays and still saves main's cache. The setup action also kept the
+family-wide restore key off for every job on main, so after a `Cargo.toml` or `Cargo.lock` change main's host
+jobs built from scratch while a pull request's reused the older build. Now only the job that saves
+(`warm: 'true'` on main) skips that key; every other job may use it, and none of them can save. The commands
+and tests each job runs are unchanged.
 
 On 2026-12-11 the owner confirmed that workspace watches and file-based loop conditions use the pinned exec
 metadata fields: file type, size, birth time and modification time, with timestamps in milliseconds. An in-place,
@@ -50,8 +61,8 @@ run, with the same features, and the Make targets stay for local use. A PR run d
 waits for `build-host-workspace` any more, and each merged job no longer pays its own runner start, checkout and
 setup (30 to 60 s each, PR run 48711391816). The required check names in `branch-protection.md` change with it.
 The warm host build now runs only on main, the one branch that saves its cache; on a pull request it only
-idled, and its runner start held up every host job by about 30 s. The host jobs need `changes` and the warm build,
-and run whatever the warm build's result.
+idled, and its runner start held up every host job by about 30 s. Since 2026-12-12 the host jobs need only
+`changes`, on main as on a pull request, and no longer wait for the warm build (see that day's entry).
 The rust-cache groups (`xtask`, `lint-rust`) had one fixed key since 2026-12-04, so main never saved them again
 and lint-rust's clippy rechecked 470 of its 509 crates on every run. Their keys now end with rust-cache's hash of
 the lockfile, manifests and compiler, and a job restores the newest entry of its group.
