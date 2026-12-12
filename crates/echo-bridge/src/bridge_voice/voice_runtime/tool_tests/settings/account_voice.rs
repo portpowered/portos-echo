@@ -17,7 +17,9 @@ async fn t3_account_voice_is_written_only_by_an_explicit_settings_pick() {
     startup.overlay = echo_config::SettingsOverlay::from_toml_str(raw).unwrap();
     startup.config = startup.overlay.apply_to(&startup.base).unwrap();
     let path = fixture.directory.path().join("account-voice-trace");
-    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let observer = Observer::default();
     let closed = Arc::new(AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();

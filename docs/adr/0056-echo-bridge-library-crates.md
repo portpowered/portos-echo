@@ -163,6 +163,7 @@ How each upward reference is broken:
 | codex tests → voice: `conversation`, `tool_conversation`, `serve`, the voice retry's timer fixtures | Move: the tests that run the voice owner go up beside it (`bridge_voice::codex_tests`); the signaling, peer and tool fixtures they share with the call's own tests are `fake` items (`bridge_codex::fixture`) that check the wire and return an error instead of panicking, and each crate's tests call them through shims under the old names |
 | voice → runtime: `bridge_screen::{Screen, approval::Approvals}` | Move: the screen server handle (`bridge_screen`) leaves the binary's wiring for its own module, one layer below the voice and above the health listener it reads. The voice and the operator's command-line sign-in reference it downward; `bridge_runtime` still re-exports `VoiceScreen` |
 | voice → runtime: `Control`, `owner_runtime`, `publish` | Move: the host control boundary and the owner's threaded runtime go to the voice entry that runs them (`bridge_voice::voice_entry`), and the stdout receipts to the voice view's module beside it (`bridge_voice::bridge_events`). `bridge_runtime` re-exports `Control` and `owner_runtime` for the clock driver and `main`. `echo-bridge` has no upward reference left |
+| voice's test switch → its tests: the fake Codex launch (`voice_host::launch`, `Some` only under `cfg(test)`) | Invert: the voice owner takes the launch as a value (`Configured::with_launch`, `None` by default), so production passes `None` and no function body switches on `cfg(test)`. The tests that scope `TEST_LAUNCHER` inject `fixture_launch`, which starts the fake inside the scope and the embedded Codex outside it |
 
 A pull request that finds an edge this table misses follows the same order of preference and adds its row.
 
@@ -192,8 +193,8 @@ A pull request that finds an edge this table misses follows the same order of pr
   (`Runtime::open`), its auth client for approving a mock link and the paused-clock driver (`bridge_mcp::drive`).
   The bridge's MCP trust tests and their local HTTPS peer stay in `echo-bridge`: they go through the voice tools.
 - `echo-bridge-host` has no `fake` feature. The bridge's tests start their fake Codex through `HostOptions::launch`,
-  which `echo-bridge` sets only under its own `cfg(test)`, and the prompt admission test serves Settings over HTTP
-  from its own fixture. Two `echo_bridge` paths changed: `bridge_settings::SettingsService` is
+  which they inject (`Configured::with_launch`, `voice_host::fixture_launch`), and the prompt admission test serves
+  Settings over HTTP from its own fixture. Two `echo_bridge` paths changed: `bridge_settings::SettingsService` is
   `bridge_voice::SettingsService`, and `bridge_operator::{execute, codex_tools}` is `bridge_runtime::operator`.
 - `echo-bridge-wake`'s `fake` feature gives `echo-bridge`'s tests the timer fixtures (`bridge_wake::cron::fixture`:
   a timer owner on a fixed clock, a live remote call that runs loops), the reminders' test owner, the text start's

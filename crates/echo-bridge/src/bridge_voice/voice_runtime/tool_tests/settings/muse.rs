@@ -11,7 +11,9 @@ async fn t3_settings_muse_unpair_withdraws_the_next_catalog() {
     let mut startup = settings_startup(&fixture, None);
     let muse = configure(&fixture, &fake, &mut startup);
     let trace = fixture.directory.path().join("runtime-muse");
-    let mut runtime = Configured::from_effective(startup, trace.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let mut runtime = Configured::from_effective(startup, trace.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let first = catalog_turn(&fixture, &trace, &mut runtime, None, true).await;
     assert!(!first.restart_requested);
     assert!(!muse.state_dir.join(PAIRING).exists());

@@ -9,7 +9,9 @@ async fn t3_settings_configured_recovery_keeps_pending_edits_and_old_active_conf
     let startup = settings_startup(&fixture, None);
     let home = startup.config.home.as_ref().unwrap().dir.clone();
     let path = fixture.directory.path().join("runtime-trace");
-    let mut configured = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let mut configured = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let first = generation(&fixture, &path, &mut configured, None).await;
     assert!(first.restart_requested);
     let mut host = first.settings.unwrap();

@@ -66,7 +66,9 @@ async fn t3_clock_configured_call_tells_the_models_the_measured_time() {
     // real-time runtime it would hold the run three wall seconds.
     config.voice.session_listen_enabled = false;
     let path = fixture.directory.path().join("clock-trace");
-    let owner = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let owner = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let observer = Observer::default();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();

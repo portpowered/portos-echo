@@ -22,21 +22,12 @@ tokio::task_local! {
     >;
 }
 
-/// The generation launch for `HostOptions`: the bridge's own tests start the fake
-/// `TEST_LAUNCHER` scopes; everything else starts the embedded Codex.
-#[cfg_attr(
-    all(test, target_os = "linux"),
-    expect(clippy::unnecessary_wraps, reason = "production builds answer None")
-)]
-pub(crate) fn launch() -> Option<crate::bridge_operator::codex_host::Launch> {
-    #[cfg(all(test, target_os = "linux"))]
-    {
-        Some(|config| TEST_LAUNCHER.try_with(|launch| launch(config)).ok())
-    }
-    #[cfg(not(all(test, target_os = "linux")))]
-    {
-        None
-    }
+/// The fake generation launch the bridge's own tests inject (`Configured::with_launch`,
+/// `HostOptions::launch`): inside a `TEST_LAUNCHER` scope it starts that fake, otherwise
+/// the embedded Codex.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn fixture_launch() -> crate::bridge_operator::codex_host::Launch {
+    |config| TEST_LAUNCHER.try_with(|launch| launch(config)).ok()
 }
 
 /// Initialize and authenticate one generation before connecting the device. Capture

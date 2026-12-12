@@ -16,7 +16,9 @@ async fn t3_portos_unlinked_call_starts_without_server_tools_and_plays_reply() {
     let observer = Observer::default();
     let closed = Arc::new(AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();
-    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_launch(crate::bridge_voice::fixture_launch());
     let work = fixture.launch(prepared.execute(
         FakeConnector::new(observer.clone()),
         async || Ok(media(&closed)),

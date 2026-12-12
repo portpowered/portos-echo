@@ -30,7 +30,8 @@ async fn check_signin(admit: bool) {
         fixture.trace.clone(),
         ([127, 0, 0, 1], 0).into(),
     )
-    .unwrap();
+    .unwrap()
+    .with_launch(crate::bridge_voice::fixture_launch());
     let (stop, stopping) = oneshot::channel();
     let run = owner.execute_with_settings(
         FakeConnector::new(fixture.observer.clone()),
