@@ -7,7 +7,7 @@ use crate::{
     bridge_codex::SessionWiring,
     bridge_connections::{ConnectionWiring, Connections, ConnectionsOptions},
     bridge_presentation::Presentation,
-    bridge_runtime::bridge_screen::Screen,
+    bridge_screen::Screen,
     bridge_trace::Trace,
 };
 use echo_config::BridgeConfig;

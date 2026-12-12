@@ -1,6 +1,5 @@
 //! Shared voice-owner pieces: the host control boundary, the runtime and the screen.
 pub mod bridge_clock;
-pub(crate) mod bridge_screen;
 pub mod operator;
 // The reply pacing's tests with the call's reply audio, which sits above it.
 #[cfg(test)]
@@ -9,7 +8,7 @@ mod pacing_playout_tests;
 #[cfg(test)]
 #[path = "bridge_runtime/bridge_pacing/reply_lips_tests.rs"]
 mod reply_lips_tests;
-pub use bridge_screen::VoiceScreen;
+pub use crate::bridge_screen::VoiceScreen;
 
 use crate::Error;
 use serde_json::json;

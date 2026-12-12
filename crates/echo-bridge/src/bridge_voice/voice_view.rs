@@ -1,7 +1,7 @@
 //! Project only service facts, never transcript bodies or provider payloads.
 use super::{BargeTrigger, Notice, ServeNotice, SessionNotice, Stats, voice_wait::run_marks::MarkFields};
 use crate::bridge_settings::openai_account::Account;
-use crate::{Error, bridge_health::Health, bridge_runtime::bridge_screen::Screen, bridge_trace::Trace};
+use crate::{Error, bridge_health::Health, bridge_screen::Screen, bridge_trace::Trace};
 use echo_screen_contract::UiState;
 use serde_json::json;
 #[path = "view/voice_view_auto.rs"]

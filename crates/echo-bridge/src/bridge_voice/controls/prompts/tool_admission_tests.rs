@@ -1,6 +1,6 @@
 //! T3 production admission, catalog, dispatcher, shared writer and next-call RPC.
 use super::*;
-use crate::{bridge_runtime::bridge_screen::Screen, bridge_voice::voice_tools::Tools};
+use crate::{bridge_screen::Screen, bridge_voice::voice_tools::Tools};
 use echo_agent_api::ToolHost;
 use echo_config::{AgentTools, BridgeConfig, HomeConfig};
 use serde_json::{Value, json};

@@ -37,7 +37,7 @@ fn policy(directory: &Path) -> (Policy<Host>, mpsc::Receiver<UiState>) {
 #[tokio::test(start_paused = true)]
 async fn t3_mcp_receipts_are_absent_for_spoof_catalog_and_tool_returns() {
     use super::super::voice_tools::Tools;
-    use crate::{bridge_runtime::bridge_screen::Screen, bridge_trace::Trace};
+    use crate::{bridge_screen::Screen, bridge_trace::Trace};
     let directory = tempfile::tempdir().unwrap();
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await

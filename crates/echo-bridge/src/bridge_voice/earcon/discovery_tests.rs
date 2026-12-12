@@ -40,17 +40,14 @@ fn frame(value: i16) -> MicFrame {
     }
 }
 
-async fn tools(
-    directory: &tempfile::TempDir,
-    listener: &TcpListener,
-) -> (Tools, crate::bridge_runtime::bridge_screen::Screen) {
+async fn tools(directory: &tempfile::TempDir, listener: &TcpListener) -> (Tools, crate::bridge_screen::Screen) {
     let mut config = echo_config::BridgeConfig::load("../../examples/bridge.example.toml").unwrap();
     config.audit.log_dir = directory.path().join("audit");
     config.mcp.server[0].url = format!("http://{}/mcp", listener.local_addr().unwrap());
     config.mcp.server[0].auth = echo_config::McpAuth::None;
     config.mcp.server[0].bearer_file = None;
     let mut trace = crate::bridge_trace::Trace::open(&directory.path().join("trace"), "api_key").unwrap();
-    let screen = crate::bridge_runtime::bridge_screen::Screen::bind(None).await.unwrap();
+    let screen = crate::bridge_screen::Screen::bind(None).await.unwrap();
     let mut tools = Tools::new(&config, Arc::new(|| 0));
     tools.open(&config, &screen, &mut trace, None).await.unwrap();
     (tools, screen)

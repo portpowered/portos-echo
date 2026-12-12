@@ -11,7 +11,7 @@ use super::{
 };
 use crate::bridge_endpoint::{SettingsCompletion, SettingsService};
 use crate::bridge_settings::{SettingsHost, openai_account::Account, settings_restart::replacement_pending};
-use crate::{Error, bridge_health::Health, bridge_runtime::bridge_screen::Screen, bridge_trace::Trace};
+use crate::{Error, bridge_health::Health, bridge_screen::Screen, bridge_trace::Trace};
 use echo_config::{LiveMode, ScreenConfig};
 use echo_link::LinkConnector;
 use echo_media::MediaPeer;

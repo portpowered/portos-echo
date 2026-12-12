@@ -5,7 +5,7 @@
 use super::tool_ledger::Ledger;
 use crate::{
     bridge_presentation::Presentation,
-    bridge_runtime::bridge_screen::approval::Approvals,
+    bridge_screen::approval::Approvals,
     bridge_world::{Controller, EffectLease},
 };
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};

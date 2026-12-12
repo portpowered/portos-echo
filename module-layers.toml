@@ -9,6 +9,8 @@ layers = [
     # 0 core shims
     ["bridge_time"],
     ["bridge_health"],
+    # the screen server handle
+    ["bridge_screen"],
     # 6 voice
     ["bridge_voice"],
     # 7 binary wiring
@@ -16,8 +18,6 @@ layers = [
 ]
 upward = [
     "bridge_voice -> bridge_runtime::Control",
-    "bridge_voice -> bridge_runtime::bridge_screen::Screen",
-    "bridge_voice -> bridge_runtime::bridge_screen::approval::Approvals",
     "bridge_voice -> bridge_runtime::owner_runtime",
     "bridge_voice -> bridge_runtime::publish",
 ]

@@ -388,7 +388,7 @@ pub(crate) async fn endpoint_fixture(
     .unwrap();
     config.mcp.server.clear();
     config.audit.log_dir = home.join("audit");
-    let screen = crate::bridge_runtime::bridge_screen::Screen::bind(None).await.unwrap();
+    let screen = crate::bridge_screen::Screen::bind(None).await.unwrap();
     let mut trace = crate::bridge_trace::Trace::open(&home.join("voice-trace"), "api_key").unwrap();
     let health = crate::bridge_health::Health::offline();
     let mut presentation_trace = trace.clone();

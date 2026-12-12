@@ -6,7 +6,7 @@ use crate::{
     bridge_codex::ToolBudget,
     bridge_mcp::{self, Token},
     bridge_notes::{Local, Notes},
-    bridge_runtime::bridge_screen::Screen,
+    bridge_screen::Screen,
     bridge_settings::portos_permissions::PortosPermissions,
     bridge_speaker::tools as audio,
     bridge_trace::{PortosReceipts, Trace},
