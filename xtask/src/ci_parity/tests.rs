@@ -121,13 +121,10 @@ fn sim_gates_run_their_whole_make_target_in_one_job() {
         (suites, "-k test-sim-suites", "-k test-sim-suites || true"),
         (suites, "        run: sh scripts/screen-chromium.sh\n", ""),
         (suites, "name: e2e-captions-evidence-", "name: other-evidence-"),
-        (suites, "needs: [changes, warm-embedded-host]", "needs: [changes]"),
-        (suites, "${{ !cancelled() && ", "${{ "),
-        (
-            suites,
-            "    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n",
-            "",
-        ),
+        // Host jobs start with `changes` on main too, never waiting for the warm host build.
+        (suites, "needs: [changes]", "needs: [changes, warm-embedded-host]"),
+        (suites, "    needs: [changes]\n", ""),
+        (suites, "    if: needs.changes.outputs.code != 'false'\n", ""),
         (host, "run: make test-sim-host", "run: make test-sim-host || true"),
         (host, "    timeout-minutes: 20\n", "    timeout-minutes: 15\n"),
     ] {
@@ -471,6 +468,8 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
     code_jobs.extend(["test-sim-suites", "test-sim-host"].map(|gate| shards::single(gate).unwrap()));
     code_jobs.extend(["test-unit-rust", "test-unit-screen", "build-host-workspace"].map(shards::part));
     for block in &code_jobs {
+        // No code job waits for another, so main's host jobs never wait for the warm host build.
+        assert!(block.contains("    needs: [changes]\n"), "{block}");
         assert!(block.contains(skip), "{block}");
         assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
     }
