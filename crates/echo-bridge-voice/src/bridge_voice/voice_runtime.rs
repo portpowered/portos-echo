@@ -12,6 +12,7 @@ use super::{
 use crate::bridge_endpoint::{SettingsCompletion, SettingsService};
 use crate::bridge_settings::{SettingsHost, openai_account::Account, settings_restart::replacement_pending};
 use crate::{Error, bridge_health::Health, bridge_screen::Screen, bridge_trace::Trace};
+use echo_bridge_world::{bridge_screen::captions, faces::transcript};
 use echo_config::{LiveMode, ScreenConfig};
 use echo_link::LinkConnector;
 use echo_media::MediaPeer;
@@ -148,7 +149,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         })?;
         world.configure_voice(&config.audio);
     }
-    let captions = screen.captions(options.screen, &trace);
+    let (caption_task, faces) = screen_tasks(&options, &screen, &trace);
     let mut view = View::new(&screen, &health, &mut trace).with_screen_account(recovery);
     let requested = Cell::new(false);
     let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone(), muse);
@@ -167,7 +168,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         }
     };
     // Boxed before the caption scope wraps it: the voice future is large.
-    let work = echo_bridge_world::bridge_screen::captions::scope(captions, Box::pin(work));
+    let work = transcript::scope(faces, captions::scope(caption_task, Box::pin(work)));
     let work = Box::pin(crate::bridge_world::scope(world, lips, work));
     let (result, settings) = if let Some((service, account)) = service.zip(account) {
         let (result, completion) = Box::pin(service.with_account(account).scope_with_grant(
@@ -182,6 +183,21 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     };
     link.close().await;
     finish(screen, health, trace, result, settings, requested.get()).await
+}
+
+/// Captions of her speech and faces from her words on this run's screen:
+/// faces only for a GPT-Live voice with `[screen] faces_from_transcript`.
+fn screen_tasks(
+    options: &RuntimeOptions<'_>,
+    screen: &Screen,
+    trace: &Trace,
+) -> (Option<captions::CaptionTask>, Option<transcript::TranscriptTask>) {
+    let caption_task = screen.captions(options.screen, trace);
+    let faces = options.delegation.and_then(|config| {
+        let enabled = options.screen.is_some_and(|screen| screen.faces_from_transcript);
+        transcript::for_voice(screen.faces(trace), config.live.protocol, enabled)
+    });
+    (caption_task, faces)
 }
 
 fn configure_screen_services(

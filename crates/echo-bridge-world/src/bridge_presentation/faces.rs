@@ -1,9 +1,19 @@
 //! The `show_emotion` face the presentation holds over ordinary activity
 //! until its deadline, and the deadline that reaps it.
-use super::{Face, Presentation};
+use super::{Face, Presentation, Projection};
 use crate::Error;
 use echo_screen_contract::UiState;
 use tokio::{sync::watch, time::Instant};
+
+/// What became of a face picked from her words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Auto {
+    Shown,
+    /// A face that was asked for is still up.
+    Held,
+    /// Mute, a card or an error covers the face.
+    Covered,
+}
 
 impl Presentation {
     /// # Errors
@@ -18,7 +28,43 @@ impl Presentation {
     /// `Error::Screen` when the presentation's state is poisoned or the screen's state channel is full or closed.
     pub fn show_emotion(&self, state: UiState, deadline: Instant) -> Result<bool, Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        self.put_emotion(&mut current, state, deadline, false)
+    }
+
+    /// A face picked from her words (`faces::transcript`): a face that was
+    /// asked for wins, so one still up keeps the screen.
+    /// # Errors
+    /// `Error::Screen` when the presentation's state is poisoned or the screen's state channel is full or closed.
+    pub fn show_auto_emotion(&self, state: UiState, deadline: Instant) -> Result<Auto, Error> {
+        let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        let now = Instant::now();
+        if !current.emotion_auto && current.emotion.as_ref().is_some_and(|(_, until)| *until > now) {
+            return Ok(Auto::Held);
+        }
+        let shown = self.put_emotion(&mut current, state, deadline, true)?;
+        Ok(if shown { Auto::Shown } else { Auto::Covered })
+    }
+
+    /// End a face picked from her words, if one is up; a face asked for stays.
+    /// # Errors
+    /// `Error::Screen` when the presentation's state is poisoned or the screen's state channel is full or closed.
+    pub fn clear_auto_emotion(&self) -> Result<(), Error> {
+        let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        if current.emotion_auto && current.emotion.take().is_some() {
+            self.send(current.visible())?;
+        }
+        Ok(())
+    }
+
+    fn put_emotion(
+        &self,
+        current: &mut Projection,
+        state: UiState,
+        deadline: Instant,
+        auto: bool,
+    ) -> Result<bool, Error> {
         current.emotion = Some((state, deadline));
+        current.emotion_auto = auto;
         if !current.face_shown() {
             current.emotion = None;
             return Ok(false);

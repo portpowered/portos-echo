@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 12
 status: accepted
 ---
 
@@ -239,6 +239,40 @@ The runner's face guidance (`RUNNER_EMOTION_GUIDANCE`) adds:
 - Do not make near-copies: prefer changing an existing emote to adding a second one that does the same thing.
 
 The Live voice still has no function tools, so a request like "make up a dance" reaches the runner as a hand-off.
+
+## Faces from her words
+
+On the GPT-Live (`live`) protocol the voice cannot call `show_emotion` without a hand-off, which costs seconds. So
+the bridge picks a fitting face from her own output transcript while she speaks (owner, 2026-12-12). There is no model
+call: a small table of English cues maps to built-in faces, and it is conservative, since no face is better than a
+wrong one.
+
+| Cue (`cue` in the trace) | Words | Face |
+| --- | --- | --- |
+| `laugh` | "haha", "hahaha", "hehe" | `laughing` |
+| `delight` | "great", "awesome", "wonderful", "fantastic", "amazing", "excellent", "yay", "hooray", "congratulations", "congrats" | `happy` |
+| `ponder` | "hm", "hmm", "let me think", "let me see", "let me check", "let's see" | `thinking` |
+| `surprise` | "wow", "whoa", "oh!", "really?", "no way!" | `surprised` |
+| `sorrow` | "sorry", "unfortunately", "sadly", "oh no" | `sad` |
+
+- A cue is read only once its last word is whole, and a phrase only within one clause. A word with a capital letter
+  inside a sentence is a name ("Great Britain") and never cues, nor does a word joined to the next by a hyphen
+  ("great-grandmother"), a `delight` or `sorrow` word after a negation ("not great", "isn't sorry"), "Sorry?" or the
+  "hmm" of "mm-hmm". A bare "!" cues nothing.
+- **Timing.** The face shows when the cue's words are heard, not when the text arrives, on the captions' playout clock
+  (the Echo's hand-offs, as for lip sync). The cue's place is its utterance's first audio frame plus the characters
+  before it at 67 ms a character, the captions' default speaking rate. A cue whose words are never heard, such as one
+  past the end of its reply's audio or cut by a barge-in, shows nothing; one heard more than 1 s late is skipped.
+- **Hold.** A face stays 2 s, then the screen returns to what the call is doing; the next auto face comes at least
+  2 s after the last one. A barge-in ends the auto face at once.
+- **Precedence.** A face asked for with `show_emotion` (by the runner or the screen) wins: while it is up no auto face
+  covers it, and it replaces an auto face at once. A face the active pack cannot draw is skipped (`no_art`), as for
+  `show_emotion`.
+- **Setting.** `[screen] faces_from_transcript`, default `true`
+  ([configuration](configuration.md)). It never runs on the `realtime` protocol, whose voice shows faces itself.
+- **Trace.** `emotion.auto` `{name, cue}` for a face shown, and `emotion.auto_skipped` `{name, cue, reason}` with
+  `reason` `rate`, `late`, `no_art`, `explicit` (a face asked for is up) or `screen_busy` (mute or a card covers the
+  face). Her words never reach the trace.
 
 ## Testing it
 

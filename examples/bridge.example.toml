@@ -63,6 +63,8 @@ pairing_token_file = "credentials/screen-pairing.txt"
 # caption_linger_ms = 2500
 # The clock and the date on the screen; false hides them in every state (for recordings).
 # clock = true
+# On the GPT-Live voice, show a fitting face when her words cue one ("haha", "hmm", "sorry").
+# faces_from_transcript = true
 
 # Duplex run listening after activity/reply. This differs from live.session_idle_seconds,
 # which retains the Live call between separate wake runs. Omitted table/keys use these defaults.

@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 /// A reply frame of audio.
-pub(super) const FRAME_MS: u64 = 20;
+pub const FRAME_MS: u64 = 20;
 /// An event may show this long before its audio is estimated to start.
 pub(super) const EARLY_MS: u64 = 300;
 /// The least and most an event stays up.
@@ -178,28 +178,58 @@ impl<S> super::Strip<S> {
         Some(at + Duration::from_millis(due_ms.saturating_sub(sent_ms)))
     }
 
-    /// The frame being heard at `now`: the last hand-off, less what is still
-    /// ahead of the ear. The pacer may hand audio well ahead of its sound.
+    /// The frame being heard at `now`.
     pub(super) fn hearing(&self, now: Instant) -> u64 {
-        let Position { handed, heard_ms, .. } = self.audio.position;
-        handed.saturating_sub(heard_ms.saturating_sub(self.clock(now)) / FRAME_MS)
+        self.audio.hearing(now)
     }
 
     /// When the frame `start` is heard, on the lip-sync clock.
     pub(super) fn heard_ms(&self, start: u64) -> u64 {
-        let Position { handed, heard_ms, .. } = self.audio.position;
+        self.audio.heard_ms(start)
+    }
+
+    /// Now on the lip-sync clock, from the last hand-off.
+    pub(super) fn clock(&self, now: Instant) -> u64 {
+        self.audio.clock(now)
+    }
+}
+
+/// The playout clock captions keep, also read by faces from her words.
+impl super::Audio {
+    /// The frame being heard at `now`: the last hand-off, less what is still
+    /// ahead of the ear. The pacer may hand audio well ahead of its sound.
+    #[must_use]
+    pub fn hearing(&self, now: Instant) -> u64 {
+        let Position { handed, heard_ms, .. } = self.position;
+        handed.saturating_sub(heard_ms.saturating_sub(self.clock(now)) / FRAME_MS)
+    }
+
+    /// When the frame `start` is heard, on the lip-sync clock.
+    #[must_use]
+    pub fn heard_ms(&self, start: u64) -> u64 {
+        let Position { handed, heard_ms, .. } = self.position;
         let ahead = i64::try_from(start).unwrap_or(i64::MAX) - i64::try_from(handed).unwrap_or(i64::MAX);
         let heard = i64::try_from(heard_ms).unwrap_or(i64::MAX);
         u64::try_from(heard.saturating_add(ahead.saturating_mul(FRAME_MS.cast_signed()))).unwrap_or(0)
     }
 
     /// Now on the lip-sync clock, from the last hand-off.
-    pub(super) fn clock(&self, now: Instant) -> u64 {
-        let since = self
-            .audio
-            .at
-            .map_or(0, |at| duration_ms(now.saturating_duration_since(at)));
-        self.audio.position.sent_ms.saturating_add(since)
+    #[must_use]
+    pub fn clock(&self, now: Instant) -> u64 {
+        let since = self.at.map_or(0, |at| duration_ms(now.saturating_duration_since(at)));
+        self.position.sent_ms.saturating_add(since)
+    }
+
+    /// When the frame `start`, already handed, is heard; none before any
+    /// hand-off or while only audio still to come can bring it.
+    #[must_use]
+    pub fn heard_at(&self, start: u64) -> Option<Instant> {
+        let at = self.at?;
+        if start > self.position.handed {
+            return None;
+        }
+        let due_ms = self.heard_ms(start).saturating_sub(self.position.sent_ms);
+        Some(at + Duration::from_millis(due_ms))
     }
 }
 

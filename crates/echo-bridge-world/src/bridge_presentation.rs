@@ -61,6 +61,8 @@ struct Projection {
     openai: Option<UiState>,
     muted: bool,
     emotion: Option<(UiState, Instant)>,
+    /// The face was picked from her words, not asked for (`faces::transcript`).
+    emotion_auto: bool,
     /// A connection's QR code, or its outcome until the instant.
     connect: Option<(UiState, Option<Instant>)>,
 }
@@ -173,6 +175,7 @@ impl Presentation {
                 openai: None,
                 muted: false,
                 emotion: None,
+                emotion_auto: false,
                 connect: None,
             })),
         }
@@ -445,6 +448,7 @@ pub fn failure_state(relink: bool) -> UiState {
 }
 
 mod faces;
+pub use faces::Auto;
 
 #[cfg(test)]
 mod tests;

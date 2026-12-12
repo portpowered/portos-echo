@@ -383,6 +383,9 @@ pub struct ScreenConfig {
     pub surface_idle_seconds: u32,
     /// Show the clock and the date on the screen. Settings changes it live.
     pub clock: bool,
+    /// On a GPT-Live voice, show a fitting face when her words cue one
+    /// (`faces::transcript`); a realtime voice shows faces itself.
+    pub faces_from_transcript: bool,
 }
 
 /// Whether Chinese, Japanese and Korean captions carry ruby readings.

@@ -23,8 +23,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
+mod cues;
 mod library;
 mod sequence;
+pub mod transcript;
 
 pub const TOOL: &str = "show_emotion";
 /// Every face tool, `show_emotion` first.
