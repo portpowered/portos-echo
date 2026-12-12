@@ -53,11 +53,13 @@ pub struct Live {
     closing: Arc<AtomicBool>,
 }
 impl Live {
+    /// # Errors
+    /// Returns the failure as text when the controlled Live peer cannot start or report ready.
     pub async fn bind(python: &str, wire: watch::Sender<Ledger>, order: super::CutOrder) -> Result<Self, String> {
         let mut command = tokio::process::Command::new(python);
         command
             .arg("-u")
-            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/m3/provider.py"));
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/m3/provider.py"));
         let mut process = Process::start(&mut command)?;
         let ready = process.expect("provider.ready").await?;
         let origin = ready["origin"]
@@ -95,6 +97,8 @@ impl Live {
             closing,
         })
     }
+    /// # Errors
+    /// Returns the peer task's failure as text.
     pub async fn close(mut self) -> Result<(), String> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -104,6 +108,8 @@ impl Live {
     pub fn prepare_close(&self) {
         self.closing.store(true, Ordering::Release);
     }
+    /// # Errors
+    /// Returns the failure as text when the media owner ended or did not quiesce in time.
     pub async fn quiesce(&self) -> Result<(), String> {
         let (reply, received) = oneshot::channel();
         self.snapshots
@@ -115,6 +121,8 @@ impl Live {
             .map_err(|_| "M3: media quiesce deadline")?
             .map_err(|_| "M3: media did not quiesce".into())
     }
+    /// # Errors
+    /// Returns the failure as text when the Live observer ended or did not answer in time.
     pub async fn snapshot(&self) -> Result<u64, String> {
         let (reply, received) = oneshot::channel();
         self.snapshots

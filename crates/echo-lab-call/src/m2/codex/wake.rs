@@ -32,7 +32,7 @@ async fn native(enabled: bool) -> Value {
         state.exercise(&utterance).await
     }
     .await;
-    let timing = state.relay.as_ref().map(crate::lab_run::sim::m4::wire::Relay::timing);
+    let timing = state.relay.as_ref().map(crate::wire::Relay::timing);
     let closed = state.close().await;
     assert_eq!(work, Ok(()), "trace={:?}; close={closed:?}", state.trace.records);
     assert!(provider::valid(&closed.unwrap()));
@@ -96,7 +96,7 @@ async fn exercise(enabled: bool) -> Value {
     report
 }
 
-fn observe_wire(timing: &crate::lab_run::sim::m4::wire::Timing, enabled: bool) -> Value {
+fn observe_wire(timing: &crate::wire::Timing, enabled: bool) -> Value {
     let wire = timing.wake_observation();
     assert_eq!(wire["earcon_bytes"], if enabled { 7680 } else { 0 });
     if enabled {

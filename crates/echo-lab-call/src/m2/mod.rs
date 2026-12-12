@@ -1,16 +1,18 @@
 //! M2 owns a fresh production world per credential outcome.
-pub mod auth;
-pub(super) mod codex;
+mod auth;
+pub mod codex;
 mod journey;
 mod oracle;
 mod process_trace;
 #[cfg(test)]
 mod tests;
 
-use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
+use crate::{Driver, Step, run_options::Options, run_report::Artifacts};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+/// # Errors
+/// Returns the failure as text when M2's credential cases are not exactly the invalid and expired ones.
 pub fn negative(scenario: &Value) -> Result<Vec<Step>, String> {
     if scenario["id"] != "m2-live-connect" {
         return Ok(vec![]);
@@ -48,6 +50,8 @@ pub struct M2<'a> {
 }
 
 impl<'a> M2<'a> {
+    /// # Errors
+    /// Returns the failure as text when the driver's runtime cannot start.
     pub fn new(options: &'a Options) -> Result<Self, String> {
         Ok(Self {
             options,

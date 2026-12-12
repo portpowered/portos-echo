@@ -1,10 +1,7 @@
 //! T3 canonical auth rejection: no device is admitted before authentication.
 use super::super::process_trace::ProcessTrace;
 use super::{config, provider, read_trace};
-use crate::lab_run::{
-    run_options::Options,
-    sim::{controlled, production::Screen},
-};
+use crate::{controlled, production::Screen, run_options::Options};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use serde_json::{Value, json};
@@ -45,7 +42,7 @@ impl Case {
         self.process_trace = trace;
         config::configure(&mut command, root, port, origin, &root.join("trace"), None)?;
         provision(root, case, &mut self.auth)?;
-        crate::lab_run::sim::process::witness::attach(&mut command)?;
+        crate::process::witness::attach(&mut command)?;
         self.child = Some(
             command
                 .stdin(Stdio::piped())
@@ -167,7 +164,7 @@ impl Case {
     }
 }
 
-pub(in crate::lab_run::sim::m2) async fn run(options: &Options, case: &str) -> (Value, Result<(), String>) {
+pub(in crate::m2) async fn run(options: &Options, case: &str) -> (Value, Result<(), String>) {
     let mut state = Case::default();
     let work = controlled(
         async {

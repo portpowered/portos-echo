@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod call_tests;
+#[cfg(test)]
 mod device_tests;
 mod sim;
 

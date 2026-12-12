@@ -110,7 +110,7 @@ fn assert_quiet_edges(pcm: &[Value], required: bool) {
     }
 }
 
-fn corroborate(state: &Case, pcm: &[Value], states: &[Value], reply: &crate::lab_run::sim::m4::wire::Timing) {
+fn corroborate(state: &Case, pcm: &[Value], states: &[Value], reply: &crate::wire::Timing) {
     let measured = check(pcm, states);
     assert!(measured.is_ok(), "{measured:?}; pcm={pcm:?}; states={states:?}");
     let measured = measured.unwrap();

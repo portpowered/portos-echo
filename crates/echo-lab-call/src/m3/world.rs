@@ -38,6 +38,7 @@ pub struct World {
 }
 
 // A finite deterministic marker, interpreted only by the synthetic scenario.
+#[must_use]
 pub fn fixture() -> Vec<u8> {
     let mut state = 0x1234_5678_u32;
     (0..1600)
@@ -448,12 +449,9 @@ impl World {
 #[cfg(test)]
 #[path = "lifecycle.rs"]
 mod tests;
-pub(in crate::lab_run::sim) fn configure(
-    command: &mut tokio::process::Command,
-    root: &Path,
-    port: u16,
-    origin: &str,
-) -> Result<(), String> {
+/// # Errors
+/// Returns the failure as text when the production configuration cannot be written or read back.
+pub fn configure(command: &mut tokio::process::Command, root: &Path, port: u16, origin: &str) -> Result<(), String> {
     production::configure(
         command,
         root,

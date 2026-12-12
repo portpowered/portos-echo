@@ -28,6 +28,8 @@ echo-lab-core = { version = "0.1.0", path = "../echo-lab-core" }
 echo-lab-sim-kit = { version = "0.1.0", path = "../echo-lab-sim-kit" }
 # The device drivers, the firmware probe and touch calibration (ADR 0057, layer 3).
 echo-lab-device = { version = "0.1.0", path = "../echo-lab-device" }
+# The M2 Live connect and M3 full-duplex milestones (ADR 0057, layer 3).
+echo-lab-call = { version = "0.1.0", path = "../echo-lab-call" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
 # M7 runs the loopback Muse fake in process; the bridge under test links the real link.
@@ -37,7 +39,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "proces
 tempfile = "3"
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 # tests/probe_cli.rs compiles echo-lab-device's probe and calibration sources, which derive serde traits.
 serde = { version = "1", features = ["derive"] }
 
