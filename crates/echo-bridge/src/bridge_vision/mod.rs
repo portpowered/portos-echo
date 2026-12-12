@@ -25,13 +25,13 @@ mod policy;
 mod view;
 
 use crate::{
-    bridge_codex::{HeldReply, MediaCall},
     bridge_endpoint::{OwnCamera, camera_stream::FrameSource},
     bridge_trace::Trace,
 };
 use echo_config::VisionConfig;
 use echo_media::EventChannel;
 use latest::Latest;
+use serde_json::json;
 use std::{future::Future, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     sync::{oneshot, watch},
@@ -164,40 +164,55 @@ impl Vision {
     }
 }
 
-/// Before the call starts: with a camera view, a realtime text start's reply
-/// request waits for its first frame, and each hand-off carries its newest.
-pub(crate) fn prepare<R, W, P>(own: Option<&OwnCamera>, call: &mut MediaCall<'_, R, W, P>)
-where
-    R: tokio::io::AsyncRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-    P: echo_media::MediaPeer,
-{
+/// Before the call starts: whether a camera view will take a realtime text
+/// start's reply request (so the call holds it until its first frame), and
+/// the newest frame each hand-off carries (`MediaCall::prepare_vision`).
+pub(crate) fn prepare(own: Option<&OwnCamera>) -> (bool, Option<PathBuf>) {
     let viewed = own.is_some_and(|own| own.vision().is_some());
-    call.hold_text_reply(viewed);
-    call.handoff_image(latest::path().filter(|_| viewed).as_deref());
+    (viewed, latest::path().filter(|_| viewed))
 }
 
-/// Start the call's camera view when the camera may stream into it. A text
-/// start's held reply request goes after the view's first frame, or at once
-/// without a view.
-pub(crate) async fn start<R, W, P>(
+/// Start the call's camera view on its `oai-events` channel when the camera
+/// may stream into it. A text start's held reply request goes after the
+/// view's first frame, or at once without a view (`MediaCall::start_vision`).
+pub(crate) async fn start(
     own: Option<&OwnCamera>,
-    call: &mut MediaCall<'_, R, W, P>,
+    events: Option<Arc<dyn EventChannel>>,
+    reply: Option<HeldReply>,
     trace: Option<Trace>,
-) -> Option<Vision>
-where
-    R: tokio::io::AsyncRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-    P: echo_media::MediaPeer,
-{
-    let reply = call.held_reply();
-    let mut vision = camera_view(own, call.events(), trace);
+) -> Option<Vision> {
+    let mut vision = camera_view(own, events, trace);
     match (reply, &mut vision) {
         (Some(reply), Some(vision)) => vision.reply_after_first_frame(reply),
         (Some(reply), None) => reply.send("no_view").await,
         (None, _) => {}
     }
     vision
+}
+
+/// A realtime text start's reply request, held so the camera view's first
+/// frame is in the conversation before the model answers. The call holds it
+/// (`MediaCall::held_reply`); the view sends it.
+pub(crate) struct HeldReply {
+    events: Arc<dyn EventChannel>,
+    trace: Option<Trace>,
+}
+
+impl HeldReply {
+    pub(crate) fn new(events: Arc<dyn EventChannel>, trace: Option<Trace>) -> Self {
+        Self { events, trace }
+    }
+
+    /// Request the reply; the trace says what it waited for. A refused send
+    /// leaves the text unanswered, which the run's response timeout ends.
+    pub(crate) async fn send(self, after: &'static str) {
+        let event = json!({"type": "response.create"}).to_string();
+        let queued = matches!(self.events.send_event(event).await, Ok(true));
+        if let Some(mut trace) = self.trace {
+            let fields = json!({"via": "data_channel", "after": after, "queued": queued});
+            let _ = trace.record("call.response_requested", None, fields);
+        }
+    }
 }
 
 pub(crate) fn camera_view(

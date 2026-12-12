@@ -24,7 +24,6 @@ mod connections;
 pub(super) mod emotion;
 #[cfg(test)]
 pub(crate) use emotion::Art;
-pub(crate) use emotion::Faces;
 #[path = "voice_tools/muse.rs"]
 mod muse;
 use echo_bridge_host::runner_skills;
@@ -418,7 +417,7 @@ where
 {
     let (options, tools, opened) = options;
     let mut call = crate::bridge_codex::MediaCall::new(io, peer).with_client_tools(tools.client_tools());
-    crate::bridge_vision::prepare(tools.own_camera.as_ref(), &mut call);
+    call.prepare_vision(tools.own_camera.as_ref());
     tokio::pin!(cancelled);
     let work = async {
         // Keep discovery and call start under the same supervised capture.
@@ -440,7 +439,7 @@ where
                     () = crate::bridge_endpoint::voice::ending() => return Err(Error::Control),
                     result = crate::bridge_world::open_call(
                         opened, options.session.listen_timeout, options.session.session_max, options.session.response_timeout,
-                        crate::bridge_endpoint::remote_start::open(&mut call, &options.call, catalog.tools().to_vec(), options.deadline),
+                        call.start_with_opening(&options.call, catalog.tools().to_vec(), options.deadline),
                     ) => result?,
                 };
                 Ok((catalog, run))
@@ -449,7 +448,7 @@ where
         )
         .await?;
         observe(super::SessionNotice::Connected)?;
-        let vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
+        let vision = call.start_vision(tools.own_camera.as_ref(), tools.trace.clone()).await;
         let (session, wiring) = tools.session_parts()?;
         // Keep the retained scheduler/run future off the main stack.
         let result = Box::pin(super::voice_session::session_conversation(

@@ -1,7 +1,7 @@
 //! A live view's frames on the Echo: one owner (its pages' posts) keeps the
 //! single newest frame; any number of readers take it independently and each
 //! counts the frames it never saw, as the camera frame bus does
-//! (`bridge_endpoint::snapshot::bus`). The bus starts and paces a native feed;
+//! (`bridge_camera::stream`). The bus starts and paces a native feed;
 //! here the page pushes frames at its own pace, so this is a sibling, not a
 //! `FrameSource`. Frames stay in memory and end with their camera's live view.
 use echo_screen_server::Bytes;

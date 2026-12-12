@@ -2,6 +2,7 @@
 use super::{Context, Sound};
 use crate::{
     Error,
+    bridge_endpoint::{PairedListener, paired_scope},
     bridge_settings::{signin_scope, take_signin},
     bridge_trace::Trace,
     bridge_voice::ServeNotice,
@@ -17,7 +18,8 @@ struct Runtime {
 tokio::task_local! { static RUNTIME: Runtime; }
 
 /// The Settings sign-ins completed inside `work` (`echo_bridge_host::bridge_settings::signin_scope`)
-/// are the ones this runtime's connect earcon takes.
+/// and the endpoint's first pairings (`bridge_endpoint::paired_scope`) are the ones this runtime's
+/// connect earcon takes.
 pub(crate) async fn runtime<T>(trace: Trace, work: impl Future<Output = T>) -> T {
     RUNTIME
         .scope(
@@ -25,9 +27,18 @@ pub(crate) async fn runtime<T>(trace: Trace, work: impl Future<Output = T>) -> T
                 trace,
                 idle: RefCell::default(),
             },
-            signin_scope(work),
+            paired_scope(&Chime, signin_scope(work)),
         )
         .await
+}
+
+/// The connect earcon as the endpoint's pairing listener.
+struct Chime;
+
+impl PairedListener for Chime {
+    fn paired(&self, trace: Option<&Trace>) {
+        paired(trace);
+    }
 }
 
 pub(crate) fn discard_signin() {

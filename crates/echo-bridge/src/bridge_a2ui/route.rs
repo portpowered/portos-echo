@@ -1,8 +1,7 @@
 //! Route screen actions to the current wake queue, or to idle voice admission.
 use super::A2ui;
-use crate::{
-    bridge_endpoint::voice::Voice,
-    bridge_wake::{LiveWakes, PendingWake, Settlement, Via, Wake, WakeInbox, WakeMode, WakeOrigin, WakeRefused},
+use crate::bridge_wake::{
+    LiveWakes, PendingWake, Settlement, Via, Wake, WakeInbox, WakeMode, WakeOrigin, WakeRefused, admission::Voice,
 };
 use echo_screen_contract::a2ui::ActionReport;
 use serde_json::{Map, Value, json};

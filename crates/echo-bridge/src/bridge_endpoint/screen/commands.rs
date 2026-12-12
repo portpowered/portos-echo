@@ -12,11 +12,9 @@
 mod field;
 
 use super::commands::refusal;
-use crate::{
-    bridge_a2ui::{self, A2ui},
-    bridge_voice::Faces,
-};
+use crate::bridge_a2ui::{self, A2ui};
 use echo_agent_api::ToolResult;
+use echo_bridge_world::faces::Faces;
 use echo_contracts::endpoint::{
     FrameHeader, Reply, Report,
     capability::{Configuration, RouteInterface},

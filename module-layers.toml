@@ -10,8 +10,8 @@ layers = [
     ["bridge_time"],
     ["bridge_health"],
     # 4 endpoint
-    ["bridge_endpoint"],
     ["bridge_a2ui"],
+    ["bridge_endpoint"],
     ["bridge_vision"],
     # 5 codex
     ["bridge_codex"],
@@ -23,14 +23,6 @@ layers = [
 upward = [
     "bridge_codex -> bridge_runtime::bridge_muse_work",
     "bridge_codex -> bridge_voice::VoicePort",
-    "bridge_endpoint -> bridge_a2ui",
-    "bridge_endpoint -> bridge_a2ui::A2ui",
-    "bridge_endpoint -> bridge_codex::MediaCall",
-    "bridge_endpoint -> bridge_codex::Options",
-    "bridge_endpoint -> bridge_voice::Faces",
-    "bridge_endpoint -> bridge_voice::connection::paired",
-    "bridge_vision -> bridge_codex::HeldReply",
-    "bridge_vision -> bridge_codex::MediaCall",
     "bridge_voice -> bridge_runtime::Control",
     "bridge_voice -> bridge_runtime::bridge_screen::Screen",
     "bridge_voice -> bridge_runtime::bridge_screen::approval::Approvals",

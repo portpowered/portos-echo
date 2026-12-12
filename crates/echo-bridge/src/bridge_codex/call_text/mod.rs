@@ -2,13 +2,17 @@
 mod agent_first;
 mod live_wake;
 mod owned;
+mod start;
 mod wake;
 pub(super) use agent_first::{AgentFirst, renewal, setup_observer};
 use live_wake::LiveWake;
 pub(super) use owned::Owned;
 
 use super::{Call, Error, Phase, RpcIo, rpc_error};
-use crate::bridge_wake::{PendingWake, Settlement};
+use crate::{
+    bridge_vision::HeldReply,
+    bridge_wake::{PendingWake, Settlement},
+};
 use echo_codex::codex_protocol::RequestId;
 use echo_codex::{codex_protocol::Message, codex_rpc::RpcError};
 use serde_json::json;
@@ -138,34 +142,6 @@ pub(super) enum TextReply {
     Hold,
     /// The text went without it; `MediaCall::held_reply` takes it.
     Held,
-}
-
-/// A realtime text start's reply request, held so the camera view's first
-/// frame is in the conversation before the model answers.
-pub(crate) struct HeldReply {
-    events: std::sync::Arc<dyn echo_media::EventChannel>,
-    trace: Option<crate::bridge_trace::Trace>,
-}
-
-impl HeldReply {
-    #[cfg(test)]
-    pub(crate) fn new(
-        events: std::sync::Arc<dyn echo_media::EventChannel>,
-        trace: Option<crate::bridge_trace::Trace>,
-    ) -> Self {
-        Self { events, trace }
-    }
-
-    /// Request the reply; the trace says what it waited for. A refused send
-    /// leaves the text unanswered, which the run's response timeout ends.
-    pub(crate) async fn send(self, after: &'static str) {
-        let event = json!({"type": "response.create"}).to_string();
-        let queued = matches!(self.events.send_event(event).await, Ok(true));
-        if let Some(mut trace) = self.trace {
-            let fields = json!({"via": "data_channel", "after": after, "queued": queued});
-            let _ = trace.record("call.response_requested", None, fields);
-        }
-    }
 }
 
 /// What the event loop read while a queued text waited for its reply.
@@ -414,7 +390,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         let events = self.events().filter(|_| self.call.text_reply == TextReply::Held)?;
         self.call.text_reply = TextReply::Now;
         let trace = self.call.setup_trace.clone();
-        Some(HeldReply { events, trace })
+        Some(HeldReply::new(events, trace))
     }
 
     /// The wake time and, with a screen, what it shows now: quiet context for
