@@ -29,6 +29,7 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
+#[path = "voice_retry_tests/shutdown.rs"]
 mod shutdown;
 
 /// A voice's media: connects on its answer and yields only queued frames;
