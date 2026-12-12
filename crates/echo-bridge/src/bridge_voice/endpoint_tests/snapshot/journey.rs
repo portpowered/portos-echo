@@ -267,7 +267,7 @@ fn report_count(mock: &Mock, state: &str) -> usize {
         .iter()
         .filter(|request| {
             request.json.as_ref().is_some_and(|body| {
-                let report = crate::bridge_voice::endpoint_tests::projected(body);
+                let report = crate::endpoint_tests::projected(body);
                 body["header"]["name"] == "attribute-report"
                     && body["target"] == json!({"type":"ROUTE","value":DEVICE})
                     && report["assistant"] == json!({ "state": state })

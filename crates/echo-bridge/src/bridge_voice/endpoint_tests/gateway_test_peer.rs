@@ -281,7 +281,7 @@ pub(super) mod projection {
     /// shape (`requestId`, `sampledAtMs`, `speaker`, `assistant`, `expression`,
     /// `sessionEnded` and one reply), so witnesses read one form: the inverse of
     /// `wire::message`. A declaration carries none and projects to `{}`.
-    pub(in crate::bridge_voice) fn projected(body: &Value) -> Value {
+    pub(crate) fn projected(body: &Value) -> Value {
         let mut report = serde_json::Map::new();
         if let Some(token) = body["context"]["correlationToken"].as_str() {
             report.insert("requestId".into(), json!(token));

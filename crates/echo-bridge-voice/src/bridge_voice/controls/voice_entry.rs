@@ -109,7 +109,12 @@ fn process_generation(
     })
 }
 
-pub(crate) async fn execute<C: LinkConnector>(
+/// Runs the configured voice on `connector` until `control`'s shutdown: echo-bridge's simulated clock
+/// drives it with its own World.
+///
+/// # Errors
+/// Configuration admission, the runtime's own failure, or a shutdown that was not clean.
+pub async fn execute<C: LinkConnector>(
     settings: Settings,
     control: Control,
     connector: C,

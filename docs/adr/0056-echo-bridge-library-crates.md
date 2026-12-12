@@ -104,6 +104,13 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
   is mechanical: files move whole, and only paths, visibility and imports change. The session's tests that the
   owner's tests reach (`discovery_tests`, the loop-listen reservation tests) stay with the owner; they reach the
   session's capture source through its `fake` items.
+- **Layer 6's owner half, `echo-bridge-voice`.** The voice owner (`bridge_voice`: admission, configuration, entry,
+  host, runtime, kill, recovery, remote admission, call audio) and the bridge's SNTP clock (`bridge_time`) move to
+  `echo-bridge-voice`, and `echo-bridge` re-exports both as `echo_bridge::{bridge_voice, bridge_time}`. The owner's
+  `bridge_voice` (`voice_owner.rs`) still re-exports the session's whole. The move is mechanical: files move whole,
+  and only paths, visibility and imports change. The call tests that run the owner (`codex_tests`) move with it.
+  The endpoint hub's tests stay in `echo-bridge`, declared at its root (`endpoint_tests`), and serve the voice
+  through the owner's `fake` fixture.
 
 ## Target layers
 
@@ -123,7 +130,7 @@ first; each crate stays within ADR 0055's 20,000-line cap:
 | 4 | `echo-bridge-endpoint` | Port OS endpoint and its settings service, A2UI, vision | 12k |
 | 5 | `echo-bridge-codex` | the realtime and text call engine | 13k |
 | 6 | `echo-bridge-voice-session` | the voice session: run loop, controller, source, listening, earcon, tools and policy, view, screen handle, health | 17k |
-| 6 | `echo-bridge-voice` | the voice owner: admission, configuration, entry, host, runtime, kill, recovery | 19k |
+| 6 | `echo-bridge-voice` | the voice owner: admission, configuration, entry, host, runtime, kill, recovery; SNTP clock | 15k |
 | 7 | `echo-bridge` | `main`, wiring, the simulated-clock driver | 2k |
 
 How each upward reference is broken:
@@ -232,6 +239,11 @@ A pull request that finds an edge this table misses follows the same order of pr
   the screen's action observer (`Screen::release_observer`). It only adds items, and each returns an error instead
   of panicking. The items the voice owner and the binary use are `pub` instead of `pub(crate)`.
   `module-layers.toml` keeps the session's own module order (health, screen, voice).
+- `echo-bridge-voice`'s `fake` feature gives `echo-bridge`'s endpoint tests the owner's admission fixture
+  (`bridge_voice::owner_fixture`: the in-memory media peer, the serving options and the example configuration's
+  admission, re-exported as `bridge_voice::endpoint_fixture`). It only adds items, and the admission returns an
+  error instead of panicking. The entry the simulated clock drives (`voice_entry::execute`) is `pub` instead of
+  `pub(crate)`. `module-layers.toml` keeps the owner's own module order (time, voice).
 
 ## Packages covered
 
@@ -242,6 +254,7 @@ A pull request that finds an edge this table misses follows the same order of pr
 - `echo-bridge-host`
 - `echo-bridge-install`
 - `echo-bridge-state`
+- `echo-bridge-voice`
 - `echo-bridge-voice-session`
 - `echo-bridge-wake`
 - `echo-bridge-world`

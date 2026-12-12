@@ -119,21 +119,23 @@ The Port OS endpoint and the settings service that drives it, A2UI and the camer
 signaling, media call and tool session, lives in the [echo-bridge-codex](../crates/echo-bridge-codex/src/lib.rs)
 library crate. The voice session (the run loop, its controller and capture source, listening, the earcon,
 the session's tools and policy, the voice view, the screen handle and the health endpoint) lives in the
-[echo-bridge-voice-session](../crates/echo-bridge-voice-session/src/lib.rs) library crate; the binary keeps the
-voice owner (admission, configuration, entry, host, runtime, kill and recovery).
+[echo-bridge-voice-session](../crates/echo-bridge-voice-session/src/lib.rs) library crate, and the voice owner
+(admission, configuration, entry, host, runtime, kill and recovery) and the SNTP clock live in the
+[echo-bridge-voice](../crates/echo-bridge-voice/src/lib.rs) library crate that drives it.
 
 The core's libraries run inside one process, not as one service per crate.
 [bridge_runtime.rs](../crates/echo-bridge/src/bridge_runtime.rs) selects the configured Codex voice owner.
-[voice_runtime.rs](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs) owns trace, screen and health
+[voice_runtime.rs](../crates/echo-bridge-voice/src/bridge_voice/voice_runtime.rs) owns trace, screen and health
 listeners for the whole process lifetime and supervises one voice generation after another
-([voice_recovery.rs](../crates/echo-bridge/src/bridge_voice/recovery/voice_recovery.rs)): a generation is one
+([voice_recovery.rs](../crates/echo-bridge-voice/src/bridge_voice/recovery/voice_recovery.rs)): a generation is one
 embedded Codex app server with its sign-in, tools and calls, and a failed one is replaced after a bounded backoff
 (sequence (i)). [retained_link.rs](../crates/echo-bridge-voice-session/src/bridge_voice/recovery/retained_link.rs)
-keeps the device connection across generations. [voice_host.rs](../crates/echo-bridge/src/bridge_voice/voice_host.rs)
-authenticates the generation before enabling Wyoming capture. The Port OS grant owner opens next; MCP catalog
-discovery happens on the first admitted call.
+keeps the device connection across generations.
+[voice_host.rs](../crates/echo-bridge-voice/src/bridge_voice/voice_host.rs) authenticates the generation before
+enabling Wyoming capture. The Port OS grant owner opens next; MCP catalog discovery happens on the first admitted
+call.
 
-[voice_admission.rs](../crates/echo-bridge/src/bridge_voice/voice_admission.rs) waits for wakes and checks mute,
+[voice_admission.rs](../crates/echo-bridge-voice/src/bridge_voice/voice_admission.rs) waits for wakes and checks mute,
 kill and budget admission. A first wake creates a media peer and a call;
 [voice_session.rs](../crates/echo-bridge-voice-session/src/bridge_voice/voice_session.rs) retains that call between
 runs until idle expiry. Run, turn, pacing, delegation, Port OS and timer state live in a synchronous World stepped
@@ -541,7 +543,7 @@ check admits a completed ChatGPT sign-in or a fresh Port OS pairing exchange com
 restored link keep the speaker quiet. Local detection keeps idle room audio on the device.
 
 **Code:** hassmic's `src/hassmic/main.c` and `wake_pryon.c`, [routing](../crates/echo-wyoming/src/wyoming_route.rs),
-[admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs).
+[admission](../crates/echo-bridge-voice/src/bridge_voice/voice_admission.rs).
 
 **Limits:** false wakes can admit unintended speech; missed wakes never reach the core. The recorded
 [Computer-model trials](program/baselines.md#the-device) are not a household miss-rate guarantee, and host tests
@@ -606,7 +608,7 @@ audio.
 | core ↔ Port OS gateway | WSS endpoint commands; HTTPS route and state reports | The endpoint reconnects; voice is unaffected |
 | core ↔ screen app | Loopback HTTP assets, SSE `ScreenFrame`, POST `UiAction` | Page shows lost connection and reconnects; a lost action does not imply approval or stop audio |
 
-**Code:** [voice_host.rs](../crates/echo-bridge/src/bridge_voice/voice_host.rs) owns device and generation
+**Code:** [voice_host.rs](../crates/echo-bridge-voice/src/bridge_voice/voice_host.rs) owns device and generation
 lifetime, [call_media.rs](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs) joins control and media readiness,
 and the [screen server](../crates/echo-screen-server/src/lib.rs) owns presentation transport.
 
@@ -811,7 +813,8 @@ writes the RTC. The core also measures its offset by SNTP against `[clock] serve
 `clock.interval_seconds`. One answer per synchronized server counts; the answers within 1 s of their median must be
 a majority and at least two. While the system clock is more than 2 s off, the call-start time both models are told
 and the UTC day of the daily cap use the measured time. Each measurement is traced as `clock.offset` without names
-or addresses. `clock check` only measures. Code: [measurement](../crates/echo-bridge/src/bridge_time/bridge_time.rs),
+or addresses. `clock check` only measures. Code:
+[measurement](../crates/echo-bridge-voice/src/bridge_time/bridge_time.rs),
 [measured time](../crates/echo-bridge-core/src/bridge_time.rs).
 
 ### Screen and mouth state
@@ -836,8 +839,8 @@ blocks new admission and cancels active work, settling playback and stopping rea
 Neither revokes already completed remote effects.
 
 **Code:** [Wyoming routing](../crates/echo-wyoming/src/wyoming_route.rs),
-[voice admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs) and
-[controls](../crates/echo-bridge/src/bridge_voice/controls/voice_config.rs).
+[voice admission](../crates/echo-bridge-voice/src/bridge_voice/voice_admission.rs) and
+[controls](../crates/echo-bridge-voice/src/bridge_voice/controls/voice_config.rs).
 
 ### Latency budget
 
@@ -884,6 +887,7 @@ otherwise; `xtask` is outside `crates/`.
 | echo-bridge-host | [The settings host, the operator commands and Codex host configuration, the command-line input, runner skills and prompts](../crates/echo-bridge-host/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core, operator commands |
 | echo-bridge-state | [The last-good boot state, connections, the Port OS grant and the Muse link](../crates/echo-bridge-state/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-install | [The boot, install and exec roles and the embedded screen APK](../crates/echo-bridge-install/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | boot, install and exec roles |
+| echo-bridge-voice | [The voice owner: admission, configuration, entry, host, runtime, kill, recovery and the SNTP clock](../crates/echo-bridge-voice/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-voice-session | [The voice session: the run loop, controller and capture source, listening, the earcon, session tools and policy, the voice view, the screen handle and the health endpoint](../crates/echo-bridge-voice-session/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-wake | [Session admission and parking, wakes and timers, the camera and frame bus, the speaker, prompt tools and Codex Cloud tools](../crates/echo-bridge-wake/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
 | echo-bridge-world | [The session World, the trace, the screen model and the face catalog](../crates/echo-bridge-world/src/lib.rs) | [0056](adr/0056-echo-bridge-library-crates.md) | core |
@@ -1236,7 +1240,7 @@ sequenceDiagram
 ```
 
 After the first `bridge.ready`, no failure ends the configured voice owner
-([voice_recovery.rs](../crates/echo-bridge/src/bridge_voice/recovery/voice_recovery.rs)). The core exits in three
+([voice_recovery.rs](../crates/echo-bridge-voice/src/bridge_voice/recovery/voice_recovery.rs)). The core exits in three
 cases only, and the boot supervisor restarts it:
 
 - **A clean stop:** end of input on stdin, as when the supervisor parks. Exit 0.
@@ -1262,15 +1266,15 @@ Echo.
 
 | Sequence | Main files |
 | --- | --- |
-| (a) Boot | [boot roles](../crates/echo-bridge-install/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge/src/bridge_voice/voice_host.rs), [supervisor](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-codex/src/supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
-| (b) Wake | [Wyoming routing](../crates/echo-wyoming/src/wyoming_route.rs), [admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [earcon](../crates/echo-bridge-voice-session/src/bridge_voice/earcon/earcon.rs), [view](../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs) |
+| (a) Boot | [boot roles](../crates/echo-bridge-install/src/boot/mod.rs), [boot policy](../crates/echo-boot/src/lib.rs), [CLI](../crates/echo-bridge/src/main.rs), [voice lifetime](../crates/echo-bridge-voice/src/bridge_voice/voice_runtime.rs), [device admission](../crates/echo-bridge-voice/src/bridge_voice/voice_host.rs), [supervisor](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-codex/src/supervisor/mod.rs), [accounts](../crates/echo-signin/src/signin_codex.rs) |
+| (b) Wake | [Wyoming routing](../crates/echo-wyoming/src/wyoming_route.rs), [admission](../crates/echo-bridge-voice/src/bridge_voice/voice_admission.rs), [earcon](../crates/echo-bridge-voice-session/src/bridge_voice/earcon/earcon.rs), [view](../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs) |
 | (c) Setup | [call RPC](../crates/echo-bridge-codex/src/bridge_codex/bridge_codex.rs), [joint media owner](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs), [peer](../crates/echo-media/src/media_peer.rs), [signaling](../crates/echo-media/src/media_signal.rs) |
 | (d) Reply | [voice loop](../crates/echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs), [source/filler state](../crates/echo-bridge-voice-session/src/bridge_voice/voice_source.rs), [audio conversion](../crates/echo-bridge-codex/src/bridge_codex/call_audio.rs), [Wyoming playback](../crates/echo-wyoming/src/wyoming_session.rs), [page](../web/screen/src/page.ts) |
-| (e) Reuse | [session idle/run loop](../crates/echo-bridge-voice-session/src/bridge_voice/voice_session.rs), [view](../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs), [call-start context](../crates/echo-bridge/src/bridge_voice/controls/voice_config.rs) |
+| (e) Reuse | [session idle/run loop](../crates/echo-bridge-voice-session/src/bridge_voice/voice_session.rs), [view](../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs), [call-start context](../crates/echo-bridge-voice/src/bridge_voice/controls/voice_config.rs) |
 | (f) Barge-in | [barge reducer](https://github.com/portpowered/portos-rs/blob/a40ee856a10308d0a84f9361c45303108fdb15c6/crates/portos-session/src/reducer/barge.rs), [notification projection](../crates/echo-bridge-codex/src/bridge_codex/call_events.rs), [voice loop](../crates/echo-bridge-voice-session/src/bridge_voice/bridge_voice.rs), [cut control](../crates/echo-wyoming/src/wyoming_session.rs) |
 | (g) Tools | [call tools](../crates/echo-bridge-codex/src/bridge_codex/call_tools.rs), [catalog/lifetime](../crates/echo-bridge-voice-session/src/bridge_voice/controls/voice_tools.rs), [policy](../crates/echo-bridge-voice-session/src/bridge_voice/controls/tool_policy.rs), [dispatcher](../crates/echo-delegation/src/codex_dispatch.rs) |
-| (h) Close | [session](../crates/echo-bridge-voice-session/src/bridge_voice/voice_session.rs), [call stop](../crates/echo-bridge-codex/src/bridge_codex/bridge_codex.rs), [media close](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs), [device cleanup](../crates/echo-bridge/src/bridge_voice/voice_host.rs) |
-| (i) Recover | [voice recovery](../crates/echo-bridge/src/bridge_voice/recovery/voice_recovery.rs), [reconnect](../crates/echo-wyoming/src/wyoming_session/wyoming_reconnect.rs), [idle probe owner](../crates/echo-bridge/src/bridge_voice/voice_admission.rs), [failure view](../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs) |
+| (h) Close | [session](../crates/echo-bridge-voice-session/src/bridge_voice/voice_session.rs), [call stop](../crates/echo-bridge-codex/src/bridge_codex/bridge_codex.rs), [media close](../crates/echo-bridge-codex/src/bridge_codex/call_media.rs), [device cleanup](../crates/echo-bridge-voice/src/bridge_voice/voice_host.rs) |
+| (i) Recover | [voice recovery](../crates/echo-bridge-voice/src/bridge_voice/recovery/voice_recovery.rs), [reconnect](../crates/echo-wyoming/src/wyoming_session/wyoming_reconnect.rs), [idle probe owner](../crates/echo-bridge-voice/src/bridge_voice/voice_admission.rs), [failure view](../crates/echo-bridge-voice-session/src/bridge_voice/voice_view.rs) |
 
 ## History
 
