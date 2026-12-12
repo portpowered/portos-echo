@@ -68,6 +68,15 @@ impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
         self.due
     }
+
+    /// The voice attempt now running: the retry once it is started.
+    pub(super) fn attempt(&self) -> u8 {
+        if self.retried && self.stage != Stage::Renewing {
+            2
+        } else {
+            1
+        }
+    }
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
@@ -243,11 +252,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     /// comes after its wait lapsed or from the voice the retry is stopping.
     fn first_audio(&mut self) {
         let first = &mut self.call.agent_first;
-        let attempt = if first.retried && first.stage != Stage::Renewing {
-            2
-        } else {
-            1
-        };
+        let attempt = first.attempt();
         let Some(answered) = first.answered.filter(|_| attempt > first.audio_noted) else {
             return;
         };
@@ -257,6 +262,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         if self.call.note("call.voice_first_audio", fields).is_err() {
             self.trace_failed.store(true, Ordering::Release);
         }
+        self.note_voice_uplink(attempt);
     }
 
     fn voiced(&mut self) {

@@ -50,6 +50,8 @@ pub(super) struct Realtime {
     stopped_at: Option<Instant>,
     held: Option<Held>,
     phase: phase::Phase,
+    /// The uplink's evenness for the agent-first voice attempt (`take_pacing`).
+    pacing: std::sync::Mutex<pacing::Pacing>,
     answer: Answer,
     /// The voice's own tools (`client`), their calls still running, and each
     /// call's response with word of its output sent.
@@ -270,6 +272,7 @@ impl Realtime {
 }
 
 mod client;
+mod pacing;
 mod phase;
 pub(super) use client::Client;
 pub use client::ClientTool;
