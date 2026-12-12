@@ -1,7 +1,8 @@
 //! Follow-up capture at the settled reply boundary.
 use super::{Duration, EchoLink, Error, Future, Instant, LinkEvents, Notice, Options, Source, VoicePort};
-use crate::bridge_wake::LoopCapture;
+use crate::{bridge_wake::LoopCapture, clock_receipt::VoiceDrain};
 use echo_link::{LinkEvent, MicFrame, MicrophoneRun};
+use std::sync::Arc;
 
 pub(in crate::bridge_voice) async fn microphone(
     run: &mut Option<impl MicrophoneRun>,
@@ -34,7 +35,7 @@ pub(in crate::bridge_voice) fn loop_window(source: &Source, options: &Options) -
 pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     client: &L,
     (events, microphone): (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
-    source: &mut Source,
+    (source, port, drain): (&mut Source, &impl VoicePort, &mut Option<VoiceDrain>),
     options: &Options,
     loop_window: Option<Duration>,
     cancelled: impl Future<Output = ()>,
@@ -69,14 +70,15 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
     let deadline =
         (Instant::now() + Duration::from_secs(2)).min(source.controller.run_ceiling().ok_or(Error::Deadline)?);
     let deadline = owner.as_ref().map_or(deadline, |owner| deadline.min(owner.cap));
-    let request = super::super::remote_admission::followup(client, events, cancelled, deadline, |event| {
-        super::super::device(event, true, source, observe)
-    });
-    let next = tokio::select! {
-        biased;
-        () = revoked(owner.as_mut()) => None,
-        result = request => result?,
-    };
+    let next = device_run(
+        client,
+        (events, microphone),
+        (source, port, drain),
+        (deadline, owner.as_mut()),
+        cancelled,
+        observe,
+    )
+    .await?;
     let Some(run) = next.filter(|_| owner.as_ref().is_none_or(|owner| loop_capture_allowed(source, owner))) else {
         let revoked = owner.as_ref().is_some_and(|owner| !loop_capture_allowed(source, owner));
         return skip(for_loop, if revoked { "inactive" } else { "device" }, observe);
@@ -90,6 +92,52 @@ pub(in crate::bridge_voice) async fn capture_after_reply<L: EchoLink>(
         observe(Notice::LoopMicOpened)?;
     }
     Ok(!for_loop)
+}
+
+/// Text admission and its first reply never wait on capture. Offer one
+/// negotiated device run at the point where follow-up becomes eligible, and
+/// wait for it until `deadline`. Meanwhile a text start's call keeps hearing
+/// paced silence: GPT-Live is clocked by its input audio, and after a 2 s
+/// hole it answered no later tick (dev.59). The simulated clock's steps are
+/// acknowledged only after the wait's own deadline, events and silence.
+async fn device_run<L: EchoLink>(
+    client: &L,
+    (events, microphone): (&mut L::Events, &mut Option<<L::Events as LinkEvents>::Run>),
+    (source, port, drain): (&mut Source, &impl VoicePort, &mut Option<VoiceDrain>),
+    (deadline, mut owner): (Instant, Option<&mut LoopCapture>),
+    cancelled: impl Future<Output = ()>,
+    observe: &mut impl FnMut(Notice) -> Result<(), Error>,
+) -> Result<Option<<L::Events as LinkEvents>::Run>, Error> {
+    let request: Arc<str> = echo_mcp_auth::new_request_id().map_err(|_| Error::Unavailable)?.into();
+    let asked = client.request_remote_capture(Arc::downgrade(&request), deadline.into_std());
+    tokio::pin!(asked, cancelled);
+    let mut sent = false;
+    loop {
+        tokio::select! {
+            biased;
+            () = cancelled.as_mut() => return Err(Error::Control),
+            () = crate::bridge_endpoint::voice::ending() => return Ok(None),
+            () = tokio::time::sleep_until(deadline) => return Ok(None),
+            () = revoked(owner.as_deref_mut()) => return Ok(None),
+            result = asked.as_mut(), if !sent => {
+                if result.is_err() {
+                    return Ok(None);
+                }
+                sent = true;
+            }
+            event = events.recv(), if sent => match event?.ok_or(Error::Wyoming)? {
+                LinkEvent::RemoteCapture { request_id, run } if request_id == request.as_ref() => return Ok(Some(run)),
+                event => {
+                    super::super::device(&event, true, source, observe)?;
+                    if matches!(event, LinkEvent::Mute(true)) {
+                        return Ok(None);
+                    }
+                }
+            },
+            () = super::until(source.silence_due()) => source.send_silence(microphone, port)?,
+            () = super::clock_step(drain) => {}
+        }
+    }
 }
 
 /// A loop tick's reply settled and left its capture closed: trace why.

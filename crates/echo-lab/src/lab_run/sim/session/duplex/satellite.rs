@@ -6,7 +6,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 use tokio::{
@@ -23,6 +23,8 @@ pub(in crate::lab_run::sim::session) struct Satellite {
     pub address: SocketAddr,
     pub observed: watch::Receiver<Timing>,
     capture_requests: Arc<AtomicUsize>,
+    /// Count `hassmic-start-run` but open no run, as the Echo did on dev.58.
+    deaf: Arc<AtomicBool>,
     inputs: mpsc::Sender<Input>,
     task: JoinHandle<Result<(), String>>,
 }
@@ -40,7 +42,8 @@ impl Satellite {
         let (observe, observed) = watch::channel(Timing::default());
         let (inputs, receive) = mpsc::channel(1);
         let capture_requests = Arc::new(AtomicUsize::new(0));
-        let requests = capture_requests.clone();
+        let deaf = Arc::new(AtomicBool::new(false));
+        let requests = (capture_requests.clone(), deaf.clone());
         let task = tokio::spawn(async move {
             let (peer, _) = listener.accept().await.map_err(|_| "duplex: Wyoming accept failed")?;
             serve(peer, receive, observe, audio, requests).await
@@ -49,6 +52,7 @@ impl Satellite {
             address,
             observed,
             capture_requests,
+            deaf,
             inputs,
             task,
         })
@@ -64,6 +68,11 @@ impl Satellite {
 
     pub async fn wake(&self) -> Result<(), String> {
         self.input(true, None).await
+    }
+
+    /// From now on, answer no capture request.
+    pub fn ignore_capture_requests(&self) {
+        self.deaf.store(true, Ordering::Relaxed);
     }
 
     pub fn capture_requests(&self) -> usize {
@@ -100,7 +109,7 @@ async fn serve(
     mut inputs: mpsc::Receiver<Input>,
     observed: watch::Sender<Timing>,
     audio: bool,
-    requests: Arc<AtomicUsize>,
+    (requests, deaf): (Arc<AtomicUsize>, Arc<AtomicBool>),
 ) -> Result<(), String> {
     let (mut read, mut write) = peer.into_split();
     let mut timing = Timing::default();
@@ -143,7 +152,9 @@ async fn serve(
                 send(&mut write, "audio-stop", json!({}), vec![]).await?;
             }
             "hassmic-start-run" => {
-                open_remote(&mut write, &mut timing, started, &event).await?;
+                if !deaf.load(Ordering::Relaxed) {
+                    open_remote(&mut write, &mut timing, started, &event).await?;
+                }
                 requests.fetch_add(1, Ordering::Relaxed);
             }
             _ => {}

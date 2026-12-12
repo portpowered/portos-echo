@@ -48,7 +48,8 @@ pub(in crate::lab_run) fn wake_driver<'a>(
         | in_session::ALARM_ID
         | in_session::HANDBACK_ID
         | in_session::VOICE_STOP_ID
-        | in_session::TEXT_START_ID) => {
+        | in_session::TEXT_START_ID
+        | in_session::TEXT_DEAF_ID) => {
             Some(in_session::LoopJourney::new(options, id).map(|driver| Box::new(driver) as _))
         }
         _ => None,
