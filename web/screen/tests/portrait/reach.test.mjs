@@ -2,9 +2,31 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Float32BufferAttribute, Vector3 } from "three";
 import {
+    armFilter,
     blendSocket,
     preserveReach,
 } from "../../dist/lib/vrm/portrait/reach.js";
+
+test("An isolated elbow highlight softens in its own column without crossing the wrist", () => {
+    const rows = Array.from({ length: 13 }, (_, i) => ({
+        ids: [i * 2, i * 2 + 1],
+    }));
+    const normal = new Float32BufferAttribute(26 * 3, 3);
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 1, 0, 0);
+    normal.setXYZ(12, 0, 1, 0);
+    const filter = armFilter(rows);
+    filter(normal);
+    assert.ok(Math.abs(normal.getY(12) - 5 / Math.hypot(20, 5)) < 1e-6);
+    assert.equal(normal.getY(10), normal.getY(14));
+    assert.equal(normal.getY(13), 0);
+    assert.equal(normal.getY(2), 0);
+    normal.setXYZ(0, 0, 0, 1);
+    normal.setXYZ(24, 0, 0, 1);
+    filter(normal);
+    assert.equal(normal.getZ(0), 1);
+    assert.equal(normal.getZ(24), 1);
+    assert.ok(normal.getZ(2) > 0 && normal.getZ(22) > 0);
+});
 
 test("The shoulder light rolls away from the weld without crossing the arm or reaching the paw", () => {
     const rows = Array.from({ length: 60 }, (_, i) => ({
