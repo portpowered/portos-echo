@@ -232,7 +232,7 @@ pub(super) async fn begin_text(
     // agent's answer.
     let start = app_open(app, setup, true).await;
     assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
-    voice_asked(app).await;
+    bridge_wake::voice_asked(app).await;
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
     assert_eq!(reply["delivery"], "STARTED");
@@ -401,18 +401,6 @@ async fn app_open(app: &mut BufReader<DuplexStream>, setup: Duration, text: bool
     .await;
     answer(app, &start, json!({})).await;
     start
-}
-
-/// The text start's voice is asked to speak the agent's answer as its media
-/// connects.
-pub(super) async fn voice_asked(app: &mut BufReader<DuplexStream>) {
-    let speech = rpc(app, "thread/realtime/appendSpeech").await;
-    let asked = speech["params"]["text"].as_str().unwrap();
-    assert!(
-        asked.starts_with("The agent has already done the user's typed request above."),
-        "{asked}"
-    );
-    answer(app, &speech, json!({})).await;
 }
 
 pub(super) async fn app_stop(app: &mut BufReader<DuplexStream>) {

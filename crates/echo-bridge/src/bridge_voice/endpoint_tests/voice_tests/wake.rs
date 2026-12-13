@@ -135,3 +135,15 @@ async fn idle_start_forwards_context_to_live_history() {
         })))
         .await;
 }
+
+/// The text start's voice is asked to speak the agent's answer as its media
+/// connects.
+pub(super) async fn voice_asked(app: &mut BufReader<DuplexStream>) {
+    let speech = rpc(app, "thread/realtime/appendSpeech").await;
+    let asked = speech["params"]["text"].as_str().unwrap();
+    assert!(
+        asked.starts_with("The agent has already done the user's typed request above."),
+        "{asked}"
+    );
+    answer(app, &speech, json!({})).await;
+}
