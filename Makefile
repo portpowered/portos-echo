@@ -119,10 +119,10 @@ test-python-package-screen:
 test-python-camera-t5:
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
-# The A2UI e2e tests reuse the page bundle, bridge and generated packs that `npm test` prepared.
+# `npm test` runs the A2UI e2e tests too, beside the page tests, once its bridge build ends. CI
+# installs the page's packages in a step of its own and passes SCREEN_PROVISIONED=1.
 test-unit-screen:
-	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi
-	$(MAKE) e2e-a2ui-tests
+	if [ -f web/screen/package.json ]; then cd web/screen && $(if $(SCREEN_PROVISIONED),,npm ci &&) npm test; fi
 
 # The standalone Codex app server, for local use only: tests and the Echo use the embedded one.
 .PHONY: codex-app-server
@@ -136,8 +136,8 @@ test-contract:
 # The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
 # echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
 # a fake Live and runner provider. Screenshots of synthetic content land in web/screen/test-results.
-# CI runs e2e-a2ui-tests inside test-unit-screen; the T5 checker tests below also run in
-# lint-self-tests and test-unit-python there.
+# CI runs these e2e tests inside test-unit-screen's `npm test`; the T5 checker tests below also run
+# in lint-self-tests and test-unit-python there.
 .PHONY: e2e-a2ui e2e-a2ui-tests
 e2e-a2ui:
 	cd web/screen && npm ci && npm run build

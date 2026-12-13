@@ -48,23 +48,24 @@ export async function pageFor(
         timezoneId: "UTC",
         ...contextOptions,
     });
-    let page;
-    let coverageStarted = false;
+    let profiler;
     const requests = [];
     t.after(async () => {
         try {
-            if (!coverageStarted) return;
+            if (!profiler) return;
             assert.deepEqual(
                 requests,
                 [],
                 "component must not request any network resource",
             );
-            const coverage = await page.coverage.stopJSCoverage();
+            const { result } = await profiler.send(
+                "Profiler.takePreciseCoverage",
+            );
             await mkdir("test-results/coverage", { recursive: true });
             await writeFile(
                 `test-results/coverage/${randomUUID()}.json`,
                 JSON.stringify(
-                    coverage.filter((item) => item.url === "screen.js"),
+                    result.filter((item) => item.url === "screen.js"),
                 ),
             );
         } finally {
@@ -84,9 +85,19 @@ export async function pageFor(
         requests.push(route.request().url());
         return route.abort();
     });
-    page = await context.newPage();
-    await page.coverage.startJSCoverage({ resetOnNavigation: false });
-    coverageStarted = true;
+    const page = await context.newPage();
+    // V8's block coverage straight from the profiler: what
+    // page.coverage.startJSCoverage collects, without its debugger, which
+    // sent every parsed script's source back, the 1.5 MB bundle included,
+    // and wrote it into every page's coverage file. The gate reads only the
+    // functions (tools/coverage.mjs).
+    const session = await context.newCDPSession(page);
+    await session.send("Profiler.enable");
+    await session.send("Profiler.startPreciseCoverage", {
+        callCount: true,
+        detailed: true,
+    });
+    profiler = session;
     await page.setContent(
         (settings
             ? html.replace(

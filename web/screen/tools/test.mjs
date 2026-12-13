@@ -103,11 +103,14 @@ const processorTime = () =>
     );
 const before = processorTime();
 const counts = ["tests", "pass", "fail", "cancelled", "skipped", "todo"];
-// One file's tests; its output is printed together when it ends.
+// One file's tests; its output is printed together when it ends. The A2UI
+// e2e tests drive the whole bridge and keep their own longer timeout (make
+// e2e-a2ui-tests).
 async function file(env, path) {
     const started = Date.now();
+    const timeout = path.startsWith("tests/e2e/") ? 120000 : 30000;
     const result = await finished(
-        spawn(process.execPath, ["--test", "--test-timeout=30000", path], {
+        spawn(process.execPath, ["--test", `--test-timeout=${timeout}`, path], {
             env,
             stdio: ["ignore", "pipe", "pipe"],
         }),
@@ -143,6 +146,10 @@ try {
         ...process.env,
         ...fixtures,
         SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
+        // The default pack the A2UI e2e bridge installs.
+        E2E_SCREEN_PACK:
+            process.env.E2E_SCREEN_PACK ??
+            join(fixtures.SCREEN_PACK_DEFAULT_FIXTURE, "default@0.3.0"),
     };
     // Each list once, the slowest files first (about 20 to 45 s each on a
     // four-processor runner) so that no long file starts last.
@@ -157,10 +164,15 @@ try {
         "tests/captions/*.test.mjs",
         "tests/vrm/*.test.mjs",
     );
+    // The A2UI e2e tests (make e2e-a2ui-tests) start the same bridge, so they
+    // join the integration tests; the video file, about 30 s, goes first.
     const integration = files(
+        "tests/e2e/catalog/video.test.mjs",
         "tests/integration/pack-gallery/install.test.mjs",
         "tests/integration/companion/*.test.mjs",
         "tests/integration/**/*.test.mjs",
+        "tests/e2e/*.test.mjs",
+        "tests/e2e/catalog/*.test.mjs",
     );
     let built;
     let free = slots - 1;

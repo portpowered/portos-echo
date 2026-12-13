@@ -204,7 +204,7 @@ pub(super) fn part(id: &str) -> String {
         "test-unit-rust" => header(id, id, 20) + &setup(id, false) + NAMESPACE + &step(id, "make test-unit-rust"),
         "test-unit-screen" => {
             // The Python tests, mostly single-threaded ffmpeg, run beside npm test instead of before it.
-            let run = step(id, "make -j2 test-unit-python test-unit-screen");
+            let run = step(id, "make -j2 test-unit-python test-unit-screen SCREEN_PROVISIONED=1");
             let page = [SCREEN, CHROMIUM, SANDBOX, PACKS].concat();
             header(id, id, 20) + &setup(id, false) + &page + &run + EVIDENCE + E2E_EVIDENCE
         }
