@@ -169,6 +169,16 @@ test("960×600 Settings starts with both Accounts, then Presentation", async (t)
         await page.clock.runFor(500);
         await code.waitFor({ state: "hidden" });
         await row.getByText("Linked", { exact: true }).waitFor();
+        // The sign-in popup shows the outcome, then steps aside.
+        const popup = page.getByRole("dialog");
+        await popup
+            .getByText(
+                endpoint === "openai" ? "ChatGPT signed in" : "Port OS linked",
+                { exact: true },
+            )
+            .waitFor();
+        await page.clock.runFor(4000);
+        await popup.waitFor({ state: "hidden" });
         await confirmAccountUnlink(page, row, name, question, endpoint, () =>
             setStatus({
                 link_status: "link_required",

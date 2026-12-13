@@ -434,6 +434,39 @@ main.settings-open {
     margin: var(--space-2) 0;
     font-size: 28px;
 }
+/* A sign-in started from Settings pops up over it as ChatGPT's sign-in card
+   (below): the QR as large as the card leaves it, the code, the address and
+   the countdown under it, and Close. Over its title only, it is the card the
+   main page lays beside the face. */
+.settings-signin {
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-4);
+    background: var(--color-overlay);
+}
+.settings-signin > .signin-card {
+    position: relative;
+    width: min(100%, 440px);
+    height: 100%;
+    max-height: 560px;
+}
+.settings-signin h2 {
+    margin: 0;
+    font-size: 28px;
+    text-align: center;
+}
+/* The outcome alone: a short card, its one line in the title size. */
+.settings-signin > .signin-card:not(:has(.link-qr)) {
+    height: auto;
+}
+.settings-signin .details .connect-result {
+    margin-block: var(--space-4);
+    font-size: 28px;
+}
 .settings-row-wide {
     grid-template-columns: minmax(0, 1fr);
 }

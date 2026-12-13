@@ -3,9 +3,23 @@ import { linkQr } from "../connect";
 import { formatExpiry } from "../expiry";
 import { element } from "../settings/forms";
 
+type Code = Extract<UiState, { state: "link_code" | "open_ai_signin" }>;
+
+/**
+ * A device code as the page draws it: the main page from its frame, and
+ * Settings' sign-in popup from the account's challenge.
+ */
+export type DeviceCode = Pick<
+    Code,
+    "state" | "user_code" | "verification_uri"
+> & {
+    verification_uri_complete?: string;
+    expires_at_unix: bigint | number;
+};
+
 export function renderLinkCode(
     details: HTMLElement,
-    state: Extract<UiState, { state: "link_code" | "open_ai_signin" }>,
+    state: DeviceCode,
     onExpired?: () => void,
 ): () => void {
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;

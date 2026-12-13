@@ -1,6 +1,7 @@
 import { formatExpiry } from "../../expiry";
 import { element } from "../forms";
-import type { PortosOperationV2 } from "../model";
+import type { PortosChallengeV2, PortosOperationV2 } from "../model";
+import { signinPopup, type Account } from "./signin-popup";
 
 const makeButton = (text: string) => {
     const button = element("button", text);
@@ -90,17 +91,17 @@ export function accountButtons(
     };
 }
 
-export function accountChallenge() {
+// The challenge in the row's words, and as the sign-in popup over Settings.
+// `ended` is the outcome of a sign-in that just ended ("" for none to show).
+export function accountChallenge(account: Account) {
     const instruction = element("p");
     const code = element("p");
+    const popup = signinPopup(account);
     return {
         instruction,
         code,
-        render(challenge?: {
-            verification_uri: string;
-            user_code: string;
-            expires_at_unix: number;
-        }) {
+        popup: popup.element,
+        render(challenge?: PortosChallengeV2, ended?: string) {
             instruction.hidden = code.hidden = !challenge;
             instruction.textContent = challenge
                 ? "On a phone or PC, open " + challenge.verification_uri
@@ -111,6 +112,10 @@ export function accountChallenge() {
                   " · " +
                   formatExpiry(challenge.expires_at_unix, "local-time").label
                 : "";
+            if (ended !== undefined) popup.settle(ended);
+            else if (challenge) popup.show(challenge);
         },
+        /** No bridge behind the code, or Settings closed: no popup either. */
+        stop: popup.hide,
     };
 }
