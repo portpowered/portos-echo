@@ -155,27 +155,9 @@ impl InstalledConnection {
 
     async fn runtime(&self, cancelled: &crate::Cancellation) -> Result<Health> {
         let forwards = self.forward().await?;
+        let a2 = self.adb.owner() == InstallPath::A2;
         let result = cancelled
-            .until(wake::bounded(self.deadline, async {
-                loop {
-                    let observed = match forwards.health(self.deadline).await {
-                        Ok(observed) => observed,
-                        Err(Failure("setup_observation_failed")) if self.adb.owner() == InstallPath::A2 => {
-                            // The verified process may still be binding the health listener.
-                            tokio::time::sleep(Duration::from_millis(100)).await;
-                            continue;
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    if observed.kill_switch {
-                        return Err(Failure("setup_kill_switch"));
-                    }
-                    if observed.runtime_ready() || observed.relink_required {
-                        return Ok(observed);
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            }))
+            .until(admitted(self.deadline, a2, || forwards.health(self.deadline)))
             .await;
         // Even deadline expiry must drain this invocation's allocations before
         // its terminal result; never remove unrelated forwards or raw logs.
@@ -185,6 +167,41 @@ impl InstalledConnection {
     pub(crate) async fn stop(&self) -> Result<()> {
         stop(&self.adb, self.deadline).await
     }
+}
+
+/// Poll health until the bridge admits voice (`bridge.ready` sets Wyoming
+/// connected) or needs sign-in. Setup asks for a wake only after this.
+async fn admitted<F: Future<Output = Result<Health>>>(
+    deadline: tokio::time::Instant,
+    a2: bool,
+    mut observe: impl FnMut() -> F,
+) -> Result<Health> {
+    let polled = wake::bounded(deadline, async {
+        loop {
+            let observed = match observe().await {
+                Ok(observed) => observed,
+                Err(Failure("setup_observation_failed")) if a2 => {
+                    // The verified process may still be binding the health listener.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if observed.kill_switch {
+                return Err(Failure("setup_kill_switch"));
+            }
+            if observed.runtime_ready() || observed.relink_required {
+                return Ok(observed);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    // Name the stage: no wake was asked for yet, so a wake did not time out.
+    polled.map_err(|error| match error {
+        Failure("setup_timeout") => Failure("setup_voice_unready"),
+        error => error,
+    })
 }
 
 pub(crate) async fn stop(adb: &Adb, deadline: tokio::time::Instant) -> Result<()> {

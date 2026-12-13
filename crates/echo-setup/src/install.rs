@@ -330,9 +330,13 @@ async fn guide_installed(
     connection.guide_cancellable(now, present, ask_wake, cancelled).await
 }
 
-/// Check local inputs before any download or device effect: a forced config
-/// must be readable, and a key needs a config that does not keep `ChatGPT` sign-in.
+/// Check local inputs before any download or device effect: an update keeps
+/// the installed config unless forced, a forced config must be readable, and
+/// a key needs a config that does not keep `ChatGPT` sign-in.
 fn local_inputs(options: &Options) -> Result<Option<Secret<String>>> {
+    if options.command == "update" && options.config.is_some() && !options.force {
+        return Err(Failure("update_config_requires_force"));
+    }
     if options.force
         && !options
             .config

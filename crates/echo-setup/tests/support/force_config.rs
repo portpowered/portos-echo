@@ -117,33 +117,22 @@ async fn t3_invalid_force_exits_before_contacting_mirror_or_adb() -> Result {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = "http://127.0.0.1:".to_owned() + &listener.local_addr()?.port().to_string();
     let missing = fixture.0.join("SYNTHETIC-PRIVATE-PATH.toml");
+    let (missing, directory) = (
+        missing.to_str().ok_or("fixture path")?,
+        fixture.0.to_str().ok_or("fixture path")?,
+    );
     for (args, code) in [
         (vec!["install", "--force"], 2),
         (vec!["install", "--force", "--config", "candidate", "--force"], 2),
-        (vec!["update", "--force", "--config", "candidate"], 2),
+        (vec!["update", "--force"], 2),
         (vec!["status", "--force"], 2),
         (
             vec!["install", "--force", "--config", "candidate", "--from-dir", "bundle"],
             2,
         ),
-        (
-            vec![
-                "install",
-                "--force",
-                "--config",
-                missing.to_str().ok_or("fixture path")?,
-            ],
-            1,
-        ),
-        (
-            vec![
-                "install",
-                "--force",
-                "--config",
-                fixture.0.to_str().ok_or("fixture path")?,
-            ],
-            1,
-        ),
+        (vec!["install", "--force", "--config", missing], 1),
+        (vec!["install", "--force", "--config", directory], 1),
+        (vec!["update", "--force", "--config", missing], 1),
     ] {
         let mut command = tokio::process::Command::from(fixture.command());
         command.kill_on_drop(true).args(args).args([

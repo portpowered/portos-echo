@@ -10,7 +10,7 @@ pub mod output;
 
 pub const HELP: &str = "echo-setup --help | --version
 echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [--reclaim-caches] [OPTIONS]
-echo-setup update [--version VERSION | --from-dir DIR] [--config FILE] [--openai-api-key-file FILE] [OPTIONS]
+echo-setup update [--version VERSION | --from-dir DIR] [--config FILE --force] [--openai-api-key-file FILE] [OPTIONS]
 echo-setup status|rollback|doctor [OPTIONS]
 echo-setup uninstall [--purge] [OPTIONS]
 echo-setup wifi status [WIFI OPTIONS]
@@ -19,10 +19,11 @@ OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N --release-base UR
 WIFI OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N
 Default release matches this executable; never latest. Versions omit leading v.
 Native releases use A2 and require an already rooted Athena. Verified format 1 releases default to legacy.
-Install --force requires a readable --config FILE and replaces only the base config.
+--force requires a readable --config FILE and replaces only the base config.
+Update keeps the installed config: it refuses --config without --force.
 --reclaim-caches removes regenerable caches after a verified bridge stop and rechecks /data.
 --openai-api-key-file writes the key to live.credential_file and skips ChatGPT sign-in;
-the installed config must set [live] mode = api_key. The key is never printed.
+the applied config must set [live] mode = api_key. The key is never printed.
 Downloads require HTTPS; explicit http://127.0.0.1:PORT mirrors are for local tests.
 Exit 0: completed; 1: prerequisite/integrity/device failure; 2: usage; 3: setup timeout.
 Expired provider codes also exit 3. Run install again to resume with a fresh code.
@@ -173,7 +174,7 @@ impl Options {
         let install = matches!(self.command.as_str(), "install" | "update");
         if (self.purge && self.command != "uninstall")
             || (self.install_path.is_some() && self.command != "install")
-            || (self.force && (self.command != "install" || self.config.is_none()))
+            || (self.force && (!install || self.config.is_none()))
             || (self.reclaim_caches == ReclaimCaches::Requested && self.command != "install")
             || (!install
                 && [
@@ -234,7 +235,7 @@ mod tests {
             vec!["install", "--config", "--force"],
             vec!["install", "--config", "x", "--force", "--force"],
             vec!["install", "--config", "x", "--force", "true"],
-            vec!["update", "--config", "x", "--force"],
+            vec!["update", "--force"],
             vec!["status", "--force"],
             vec!["status", "--openai-api-key-file", "key"],
             vec!["doctor", "--openai-api-key-file", "key"],
@@ -263,9 +264,11 @@ mod tests {
             let options = parse(&[command, "--openai-api-key-file", "key ü ' ; $.txt"])?;
             assert_eq!(options.openai_api_key_file, Some(PathBuf::from("key ü ' ; $.txt")));
         }
-        let forced = parse(&["install", "--config", "c", "--force", "--openai-api-key-file", "k"])?;
-        assert!(forced.force);
-        assert_eq!(forced.openai_api_key_file, Some(PathBuf::from("k")));
+        for command in ["install", "update"] {
+            let forced = parse(&[command, "--config", "c", "--force", "--openai-api-key-file", "k"])?;
+            assert!(forced.force);
+            assert_eq!(forced.openai_api_key_file, Some(PathBuf::from("k")));
+        }
         Ok(())
     }
 
