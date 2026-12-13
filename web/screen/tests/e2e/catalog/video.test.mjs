@@ -229,21 +229,42 @@ test("a video that ends closes after a short hold, its end traced once", async (
 for (const mode of ["error150", "silent"])
     test(`an embed that is refused (${mode}) becomes a card and reaches the running delegation`, async (t) => {
         const bridge = await world(t);
+        // A silent embed is refused by the page's 10 s ready timer, so that
+        // case runs on the page's fake clock.
+        const silent = mode === "silent";
         const { page, aborted, posted } = await openPage(t, browser, bridge, {
             stubs: { [EMBED]: embedRoute(mode) },
+            fakeTimers: silent,
         });
         await page.locator('[data-ui-state="ready"]').waitFor();
         await wake(bridge);
         const before = bridge.codex.texts().length;
+        // An installed clock still flows with real time: stop it a second
+        // ahead, so the ready timer only moves when the case runs it.
+        if (silent)
+            await page.clock.pauseAt(
+                (await page.evaluate(() => Date.now())) + 1000,
+            );
         await render(bridge, video("clip", "e2eRefused1"));
         await posted((message) => message.action?.name === "echo.rendered");
-        const drawn = Date.now();
-        await page
-            .getByText("This video can't play here")
-            .waitFor({ timeout: 12000 });
-        const waited = Date.now() - drawn;
-        assert.ok(waited <= 10500, `the card came after ${waited} ms`);
-        assert.equal(await page.locator(".pack-surface iframe").count(), 0);
+        const card = page.getByText("This video can't play here");
+        const frame = page.locator(".pack-surface iframe");
+        if (silent) {
+            // The iframe arms the timer as it is drawn: still waiting at
+            // 9.9 s, refused at 10 s.
+            await frame.waitFor({ state: "attached" });
+            await page.clock.runFor(9900);
+            assert.equal(await card.count(), 0, "a card before 10 s");
+            assert.equal(await frame.count(), 1);
+            await page.clock.runFor(100);
+            await card.waitFor();
+        } else {
+            const drawn = Date.now();
+            await card.waitFor({ timeout: 12000 });
+            const waited = Date.now() - drawn;
+            assert.ok(waited <= 10500, `the card came after ${waited} ms`);
+        }
+        assert.equal(await frame.count(), 0);
         const refused = await posted((message) => message.error);
         assert.deepEqual(
             [refused.error.code, refused.error.surfaceId],

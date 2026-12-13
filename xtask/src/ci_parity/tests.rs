@@ -375,8 +375,8 @@ fn screen_provisioning_requires_exact_steps_and_unconditional_gates() {
         ("timeout-minutes: 6\n", "timeout-minutes: 60\n"),
         ("screen-chromium-${{ runner.os }}-${{", "screen-${{ runner.os }}-${{"),
         (
-            "run: make -j2 test-unit-python test-unit-screen\n",
-            "run: make -j2 test-unit-python test-unit-screen || true\n",
+            "run: make -j2 test-unit-python test-unit-screen SCREEN_PROVISIONED=1\n",
+            "run: make -j2 test-unit-python test-unit-screen SCREEN_PROVISIONED=1 || true\n",
         ),
     ] {
         assert!(evaluate(&makefile, &workflow.replace(from, to)).is_err());
