@@ -14,6 +14,12 @@ one place.
 
 ## Decided
 
+On 2026-12-12 the owner asked for a portrait on the left of a full landscape on Echo, with visible
+agent-requested waves. A full-size VRM stage with a stylesheet and a left anchor at mid-height keeps its
+background across the safe area. On wide displays the anchor centres the still and the live figure in
+the same left-hand viewport. Portraits with swept arms taper the torso lighting across the shoulder
+and give the built-in wave two clear sweeps. The illustrations and model remain in local packs.
+
 On 2026-12-12 the owner asked to bring the Desktop portrait renderer to the Echo Show. The shared VRM
 runtime reads optional motion poses and deformation grids from the character. It uses the same framing,
 contact shadows, lighting, gestures and facial motion on both screens. Existing packs without the motion

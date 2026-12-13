@@ -3,7 +3,7 @@
 // collapses its cross-section. Carry each loop on a moving frame instead.
 // Only models explicitly describing a pair of swept, UV-mapped limbs opt in.
 import * as T from "three";
-import { preserveReach } from "./reach";
+import { armFilter, blendSocket, preserveReach } from "./reach";
 import type { VRM } from "@pixiv/three-vrm";
 
 interface Layout {
@@ -205,6 +205,7 @@ function finishNormals({ normal }: Part, { rows, indices, coat }: Socket) {
         });
         coat.applyBoneTransform(j, d.set(n.x, n.y, n.z, 0)).normalize();
         normal.setXYZ(i, d.x, d.y, d.z);
+        blendSocket(normal, rows, column, delta.set(d.x, d.y, d.z), n);
     }
 }
 
@@ -431,6 +432,7 @@ export function createArcs(vrm: VRM, specs: unknown) {
     if (!left || !right) return;
     const sides = [left, right],
         parts = sources.map(proxy);
+    const filters = sides.map(armFilter);
     const sockets = sides.map((rows) => ({
         rows,
         coat,
@@ -488,6 +490,7 @@ export function createArcs(vrm: VRM, specs: unknown) {
             xyz.needsUpdate = true;
             recalculate(part);
         }
+        for (const filter of filters) filter(parts[0]!.normal);
         for (const socket of sockets) finishNormals(parts[0]!, socket);
     }
     return { sample, move, reset };

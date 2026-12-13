@@ -7,6 +7,7 @@ import { settingsUrl } from "../settings/api";
 import { stateName } from "./player";
 import type { MouthShape } from "./mouth";
 import type { StageEvent } from "./media";
+import type { Layout } from "./layout";
 
 let runtime: Promise<VrmRuntime> | undefined;
 
@@ -46,6 +47,7 @@ export function vrmStage(
     model: string,
     actions: string,
     report: (event: StageEvent) => void,
+    layout?: Layout,
 ) {
     const stage = document.createElement("div");
     stage.className = "pack-stage";
@@ -53,7 +55,25 @@ export function vrmStage(
     stage.dataset.vrm = "";
     stage.setAttribute("aria-hidden", "true");
     still.alt = "";
-    stage.append(still);
+    // An off-centre, full-size scene lets the backdrop fill the safe area.
+    // The still and live canvas share one smaller viewport. ResizeObserver
+    // frames the model inside it even while a side card is visible.
+    const scene = layout?.stage;
+    let viewport = stage;
+    if (
+        layout?.css &&
+        scene?.scale === 2 &&
+        scene.anchor.y === 50 &&
+        scene.anchor.x > 0 &&
+        scene.anchor.x < 50
+    ) {
+        stage.dataset.scenic = "";
+        viewport = document.createElement("div");
+        viewport.className = "pack-figure";
+        viewport.style.setProperty("--figure-width", `${2 * scene.anchor.x}%`);
+        stage.append(viewport);
+    }
+    viewport.append(still);
     host.prepend(stage);
     let character: VrmCharacter | undefined;
     let stopped = false;
@@ -68,7 +88,7 @@ export function vrmStage(
         (vrm) => {
             if (stopped) return;
             character = vrm.mount({
-                stage,
+                stage: viewport,
                 model,
                 emote: (name) => emoteUrl(actions, name),
                 ready: () => {

@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import type { VrmCharacter, VrmOptions } from "./api";
-import { createPlayer, readProfile } from "./portrait/player";
+import { createPlayer, portraitTiming, readProfile } from "./portrait/player";
 import { readCage, keys as cageKeys } from "./portrait/cage-data";
 import { framePortrait, portrait } from "./portrait/lighting";
 import { createMoodBlend } from "./portrait/presence";
@@ -178,9 +178,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         mouth.update(dt, face.smile);
         if (player) {
             vrm.humanoid.resetNormalizedPose();
-            // A replacement cue may still be loading when the next render
-            // starts. A false return to rest here would drop the hand-drawn
-            // grids between adjacent keys. Keep the outgoing cue briefly.
+            // Hold the outgoing grids briefly while the next cue loads.
             const pending =
                 player.cage && show && simT - show.start < BLEND_OUT_MS;
             const cue = show?.tracks ? show : pending ? gesture : undefined;
@@ -221,11 +219,13 @@ export function mount(options: VrmOptions): VrmCharacter {
                           ? { key, amount }
                           : null,
             };
-            const duration = track?.emote.duration_ms ?? 3600;
-            const phase = track?.emote.loop ? elapsed % duration : elapsed;
-            const back =
-                index < 0 || index === player.rest || phase >= duration * 0.66;
-            // A Rest cue expiring must not interrupt the current idle motion.
+            const timing = portraitTiming(
+                player.poses[index],
+                elapsed,
+                track?.emote,
+            );
+            const back = index < 0 || index === player.rest || timing.returning;
+            // Expiry of Rest preserves idle motion.
             if (returning !== back || (!back && gesture !== cue)) {
                 player.capture();
                 changeTime = simT;
@@ -233,7 +233,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             }
             gesture = cue;
             const target = back ? player.rest : index;
-            const t = (simT - changeTime) / Math.min(1150, duration * 0.32);
+            const t = (simT - changeTime) / timing.travel;
             if (!back || t < 1 || extra || sm.state === "sleeping")
                 restAt = simT;
             if (t >= 1)
@@ -241,7 +241,7 @@ export function mount(options: VrmOptions): VrmCharacter {
                     ...opts,
                     ...(player.cage &&
                         simT > restAt && { idle: (simT - restAt) / 1000 }),
-                    hold: back ? 0 : (phase / duration - 0.32) / 0.34,
+                    sweep: back ? 0 : timing.sweep,
                 });
             else player.reach(target, t, simT / 1000, opts);
             if (extra) {

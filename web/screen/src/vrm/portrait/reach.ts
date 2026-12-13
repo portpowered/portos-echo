@@ -1,4 +1,56 @@
-import { MathUtils, Vector3 } from "three";
+import { MathUtils, Vector3, type BufferAttribute } from "three";
+
+// A bent elbow can turn a single ring of triangles toward the rim light.
+// Smooth along each strand of the arm, keeping the weld, hand and UV cuts
+// intact. Read a column before writing it, reusing the same scratch space.
+export function armFilter(rows: { ids: number[] }[]) {
+    const length = rows.length;
+    const scratch = new Float32Array(3 * length);
+    const v = new Vector3(),
+        sample = new Vector3();
+    return (normal: BufferAttribute) => {
+        for (let c = 0; c < rows[0]!.ids.length; c++) {
+            for (let r = 0; r < length; r++)
+                v.fromBufferAttribute(normal, rows[r]!.ids[c]!).toArray(
+                    scratch,
+                    3 * r,
+                );
+            for (let r = 1; r < length - 1; r++) {
+                v.set(0, 0, 0);
+                const end = Math.min(length - 1, r + 4);
+                for (let j = Math.max(0, r - 4); j <= end; j++)
+                    v.addScaledVector(
+                        sample.fromArray(scratch, 3 * j),
+                        5 - Math.abs(j - r),
+                    );
+                if (v.lengthSq() < 1e-8) continue;
+                v.normalize();
+                normal.setXYZ(rows[r]!.ids[c]!, v.x, v.y, v.z);
+            }
+        }
+    };
+}
+
+// A single welded row leaves a bright ring where the arm's own triangle
+// normals take over. Taper the coat direction into the flared socket, with
+// the seam fixed and at least the distal half lit entirely by its own shape.
+export function blendSocket(
+    normal: BufferAttribute,
+    rows: { ids: number[] }[],
+    column: number,
+    coat: Vector3,
+    v: Vector3,
+) {
+    const end = Math.min(25, Math.floor(rows.length / 2));
+    for (let r = 1; r < end; r++) {
+        const i = rows[r]!.ids[column]!;
+        const weight = 0.84 * (1 - MathUtils.smoothstep(r, 2, end));
+        v.fromBufferAttribute(normal, i).lerp(coat, weight);
+        if (v.lengthSq() < 1e-8) continue;
+        v.normalize();
+        normal.setXYZ(i, v.x, v.y, v.z);
+    }
+}
 
 interface Joint {
     center: Vector3;

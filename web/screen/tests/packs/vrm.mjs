@@ -40,6 +40,12 @@ async function vrmPage(t, bytes = model, manifest = pack) {
     const errors = [];
     const chunks = [];
     const page = await packPage(t, manifest, true, async (page) => {
+        await page.route("**/scene.css?*", (route) =>
+            route.fulfill({
+                body: ".pack-clock { color: #ffffff; }",
+                contentType: "text/css",
+            }),
+        );
         page.on("pageerror", (error) => errors.push(error.message));
         await page.route("**/vrm.js", async (route) => {
             chunks.push(new URL(route.request().url()).pathname);
@@ -89,6 +95,56 @@ async function rate(page) {
     await page.clock.runFor(1000);
     return (await frames(page)) - before;
 }
+
+test("scenic VRM keeps the landscape fixed and fits both the still and live figure beside cards", async (t) => {
+    const { page, errors } = await vrmPage(t, model, {
+        ...pack,
+        layout: {
+            ...manifest.layout,
+            css: "scene.css",
+            safe_area: { x: 0, y: 0, width: 100, height: 100 },
+            stage: {
+                scale: 2,
+                anchor: { x: 30, y: 50 },
+                background: "#303030",
+            },
+        },
+    });
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await until(
+        page,
+        () => document.querySelector(".pack-vrm")?.hidden === false,
+    );
+    const boxes = (mode) =>
+        page.evaluate((mode) => {
+            const host = document.querySelector(".screen-pack");
+            host.classList.toggle("surface-open", !!mode);
+            host.classList.toggle("surface-side", mode === "side");
+            const scene = host.querySelector(".pack-stage");
+            const figure = host.querySelector(".pack-figure");
+            const still = figure.querySelector("img");
+            const canvas = figure.querySelector("canvas");
+            const width = canvas.clientWidth;
+            still.hidden = false;
+            const rect = scene.getBoundingClientRect();
+            const result = [
+                rect.x,
+                rect.width,
+                width,
+                still.clientWidth,
+                figure.getBoundingClientRect().x,
+                getComputedStyle(scene).backgroundSize,
+            ];
+            still.hidden = true;
+            return result;
+        }, mode);
+    assert.deepEqual(await boxes(""), [0, 1280, 768, 768, 0, "cover"]);
+    assert.deepEqual(await boxes("side"), [0, 1280, 576, 576, 0, "cover"]);
+    assert.deepEqual(await boxes("full"), [12, 144, 144, 144, 12, "cover"]);
+    await page.setViewportSize({ width: 600, height: 800 });
+    assert.deepEqual(await boxes(""), [0, 600, 600, 600, 0, "cover"]);
+    assert.deepEqual(errors, []);
+});
 
 test("pack page: a VRM pack draws its character at the frame caps and plays an emote", async (t) => {
     const { page, errors, chunks } = await vrmPage(t);
