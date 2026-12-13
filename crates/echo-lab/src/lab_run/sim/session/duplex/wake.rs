@@ -156,20 +156,18 @@ async fn run_wake(world: &mut World, gateway: &mut Process, script: &Value) -> R
 }
 
 pub(super) async fn playback(world: &mut World) -> Result<String, String> {
+    // The voice is asked to speak once its media connects (as on the Echo).
     world
         .wait(
             "opening wake response",
-            |world| world.provider.count("wake_responses") == 1,
-            0,
+            |world| world.provider.count("wake_responses") == 1 && world.provider.media_ready(),
+            20,
         )
         .await?;
     let transcript = world.provider.observed.borrow()["wake_responses"][0]
         .as_str()
         .ok_or("wake: missing provider transcript")?
         .to_owned();
-    world
-        .wait("provider media readiness", |world| world.provider.media_ready(), 20)
-        .await?;
     let pcm = world.start_pcm(0).await?;
     world.tail_pcm(pcm).await?;
     world.played(0, &transcript).await?;

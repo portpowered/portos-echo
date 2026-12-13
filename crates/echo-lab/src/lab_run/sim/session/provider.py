@@ -400,17 +400,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 frame(self.connection, {'type': kind, 'session': {'id': 'local-session', 'type': 'realtime'}})
         else:
             frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
+        # The kinds of sideband frames read, for a deadline's failure (never their text).
+        kinds = []
         try:
             while True:
                 readable, _, _ = select.select([self.connection, wake_read], [], [], 30)
                 if not readable:
-                    raise AssertionError('sideband control deadline')
+                    raise AssertionError(f'sideband control deadline after {kinds}')
                 if self.connection in readable:
                     opcode, data = read_frame(self.connection)
                     if opcode == 8:
                         break
                     if opcode == 1:
                         value = json.loads(data)
+                        kinds.append(f"{value.get('type')}/{value.get('channel')}")
                         if getattr(script, 'opening', False) and script.accept_opening(self.connection, value):
                             continue
                         if getattr(script, 'live_wake', False) and accept_live_wake(script, self.connection, value, observed, frame, emit):
