@@ -7,6 +7,7 @@ use super::{
         fixture::{Received, voice},
     },
     super::{ANSWERED, tests::answer_then_start},
+    VOICE_WAIT,
 };
 use crate::bridge_trace::Trace;
 use echo_media::MediaPeer;
@@ -116,12 +117,57 @@ async fn a_live_voice_heard_inside_its_wait_is_played_and_traced() {
     assert_eq!(first_audio(&path), [json!(5_000)]);
 }
 
-/// A voice silent for its wait after it was asked is not asked twice: its
+/// A voice still silent at the end of its wait is asked once more, the
+/// same way, and then speaks: that sound plays and is the second ask's.
+#[tokio::test(start_paused = true)]
+async fn a_live_voice_silent_after_its_first_ask_is_asked_again_and_speaks() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (mut io, mut server) = fixture();
+    let (first, speaks) = voice(None);
+    let client = async {
+        let mut call = MediaCall::new(&mut io, first);
+        call.call.setup_trace = Some(Trace::open(&path, "api_key").unwrap());
+        call.open_with_text("synthetic typed request");
+        call.start(&options(), vec![], deadline()).await?;
+        call.text_turn_opened().await?;
+        let opened = Instant::now();
+        loop {
+            if let (_, Some(frame)) = call.next().await?.into_parts() {
+                return Ok::<_, crate::Error>((frame, Instant::now() - opened));
+            }
+        }
+    };
+    let remote = async {
+        answer_then_start(&mut server).await;
+        let asked = speech_requested(&mut server).await;
+        let again = speech_requested(&mut server).await;
+        speaks.send([4096; 320]).await.unwrap();
+        (asked, again)
+    };
+    let (result, (asked, again)) = tokio::join!(client, remote);
+    assert_eq!(result.unwrap(), ([4096; 320], VOICE_WAIT));
+    assert_eq!(
+        again,
+        json!({"id": again["id"], "method": asked["method"], "params": asked["params"]})
+    );
+    let attempts = |event| {
+        let written = std::fs::read_to_string(&path).unwrap();
+        let rows = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+        rows.filter(|row| row["event"] == event)
+            .map(|row| row["attempt"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(attempts("call.voice_asked"), [json!(1), json!(2)]);
+    assert_eq!(attempts("call.voice_first_audio"), [json!(2)]);
+}
+
+/// A voice silent after both asks is not asked a third time: its
 /// data-channel events are traced, the answer goes on the screen, and the
 /// call stays up, silent, for the run's response wait to end it
 /// (`no_response`).
 #[tokio::test(start_paused = true)]
-async fn a_voice_silent_after_it_was_asked_is_left_to_the_response_wait() {
+async fn a_voice_silent_after_both_asks_is_left_to_the_response_wait() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
     let (mut io, mut server) = fixture();
@@ -147,6 +193,7 @@ async fn a_voice_silent_after_it_was_asked_is_left_to_the_response_wait() {
     let remote = async {
         answer_then_start(&mut server).await;
         speech_requested(&mut server).await;
+        speech_requested(&mut server).await;
         // Nothing more is asked of the app server while the call stays up.
         timeout(Duration::from_secs(50), read(&mut server)).await.is_err()
     };
@@ -162,13 +209,13 @@ async fn a_voice_silent_after_it_was_asked_is_left_to_the_response_wait() {
             json!(["call.voice_asked", null]),
             json!(["call.voice_uplink", null]),
             json!(["call.voice_events", null]),
+            json!(["call.voice_asked", null]),
+            json!(["call.voice_events", null]),
             json!(["call.voice_silent", "asked"]),
         ]
     );
-    assert_eq!(
-        rows(&path, "call.voice_events"),
-        [json!({"response.created":1,"tool.call":1})]
-    );
+    let events = rows(&path, "call.voice_events");
+    assert_eq!(events, [json!({"response.created":1,"tool.call":1}), json!({})]);
 }
 
 /// The fake app server: accept the request that the voice speak.

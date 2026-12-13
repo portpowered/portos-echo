@@ -37,10 +37,10 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     };
     let (result, (turn, start)) = tokio::join!(client, answer_then_start(&mut server));
     let (seen, sdp) = result.unwrap();
-    // The voice has the 6 s wait for its first sound and 5 s of slack.
+    // The voice has a 6 s wait after each of its two asks and 5 s of slack.
     assert_eq!(
         seen,
-        ["started turn-1", "other", "completed turn-1 true Some(11s)", "other"]
+        ["started turn-1", "other", "completed turn-1 true Some(17s)", "other"]
     );
     assert_eq!(sdp.as_deref(), Some("fixture-answer"));
     assert_eq!(turn["method"], "turn/start");
