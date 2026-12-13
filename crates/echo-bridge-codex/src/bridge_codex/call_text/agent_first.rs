@@ -75,9 +75,10 @@ pub(in crate::bridge_codex) struct AgentFirst {
     unspoken: Option<String>,
     /// What the voice is asked to speak once its media connects: the
     /// agent-done instruction and the plain answer, or the done or failed
-    /// line (`voice_retry`). Taken when asked.
+    /// line (`voice_retry`), and how many times it was asked.
     speech: Option<String>,
-    /// When a voice asked to speak and still silent is given up.
+    asks: u32,
+    /// When a voice asked to speak and still silent is asked again or given up.
     due: Option<Instant>,
     heard: bool,
     /// When the agent's answer was handed to the voice, and whether the

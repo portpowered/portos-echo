@@ -14,8 +14,10 @@
 //! answer, in five of five runs with no second reply. The request carries the
 //! instruction because the plain answer alone, with the text dropped too, was
 //! appended and not spoken (dev.78). A voice still silent [`VOICE_WAIT`]
-//! after it was asked is left to the run's response wait, which the answer
-//! sets to [`VOICE_OWED`], and the answer goes on the screen (`take_unspoken`).
+//! after it was asked is asked once more, the same way, since a second ask
+//! rescued every mute voice on dev.76. One still silent after that is left
+//! to the run's response wait, which the answer sets to [`VOICE_OWED`], and
+//! the answer goes on the screen (`take_unspoken`).
 use super::{
     super::super::{Call, Event, MediaCall, MediaEvent},
     AgentFirst, Stage,
@@ -40,10 +42,14 @@ use tokio::{
 /// (`call.voice_first_audio`), also one after this wait lapsed.
 pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(6);
 
-/// How long the voice has, from its answer, to start speaking: its wait and
-/// 5 s of slack. The run's response wait counts from the answer by this much
-/// (`Event::TurnCompleted::voice_owed`), not from the text.
-pub(in crate::bridge_codex) const VOICE_OWED: Duration = Duration::from_secs(VOICE_WAIT.as_secs() + 5);
+/// How many times a silent voice is asked to speak.
+const ASKS: u32 = 2;
+
+/// How long the voice has, from its answer, to start speaking: the wait
+/// after each ask and 5 s of slack. The run's response wait counts from the
+/// answer by this much (`Event::TurnCompleted::voice_owed`), not from the text.
+pub(in crate::bridge_codex) const VOICE_OWED: Duration =
+    VOICE_WAIT.saturating_mul(ASKS).saturating_add(Duration::from_secs(5));
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
@@ -57,7 +63,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// events (`queue_request`); one that is refused or never comes keeps the
     /// call.
     fn ask_to_speak(&mut self) -> Result<(), Error> {
-        let Some(speech) = self.agent_first.speech.take() else {
+        self.agent_first.asks += 1;
+        let Some(speech) = self.agent_first.speech.clone() else {
             return Ok(());
         };
         let deadline = Instant::now() + VOICE_WAIT;
@@ -66,7 +73,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             .queue_request("thread/realtime/appendSpeech", &params, deadline)
             .is_ok();
         self.agent_first.due = Some(deadline);
-        let fields = json!({"wait_ms": wait_ms(), "chars": speech.chars().count(), "sent": sent});
+        let attempt = self.agent_first.asks;
+        let fields = json!({"attempt": attempt, "wait_ms": wait_ms(), "chars": speech.chars().count(), "sent": sent});
         self.note("call.voice_asked", fields)
     }
 
@@ -85,8 +93,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.call.agent_first.unspoken.take()
     }
 
-    /// Ask the voice to speak once its media connects; give up when it is
-    /// still silent at the end of its wait.
+    /// Ask the voice to speak once its media connects, and once more when it
+    /// is still silent at the end of its wait; then give up.
     pub(in crate::bridge_codex) fn voice_check(&mut self) -> Result<(), Error> {
         let connected = *self.peer.states().borrow() == PeerState::Connected;
         let first = &mut self.call.agent_first;
@@ -94,11 +102,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
             return Ok(());
         }
         match first.due {
-            None if connected => return self.call.ask_to_speak(),
+            None if connected && first.asks == 0 => return self.call.ask_to_speak(),
             Some(due) if Instant::now() >= due => {
                 first.due = None;
+                let again = first.asks < ASKS && first.speech.is_some();
                 self.note_voice_events();
-                return self.call.voice_silent("asked");
+                return if again {
+                    self.call.ask_to_speak()
+                } else {
+                    self.call.voice_silent("asked")
+                };
             }
             _ => {}
         }
@@ -195,11 +208,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         };
         first.audio_noted = true;
         let ms = u64::try_from(answered.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if self
-            .call
-            .note("call.voice_first_audio", json!({"ms_after_answer": ms}))
-            .is_err()
-        {
+        let fields = json!({"attempt": first.asks, "ms_after_answer": ms});
+        if self.call.note("call.voice_first_audio", fields).is_err() {
             self.trace_failed.store(true, Ordering::Release);
         }
         self.note_voice_uplink();
