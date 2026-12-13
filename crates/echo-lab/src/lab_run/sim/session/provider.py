@@ -191,7 +191,9 @@ class Script:
         if value.get('type') != 'session.context.append' or value.get('channel') != 'speakable' \
                 or not text.startswith(OPENING):
             return False
-        assert text.split(ANSWER, 1)[1] == self.wake_answer, 'wrong Live opening answer'
+        # The bridge asks with the answer as plain sentences: lines end in stops.
+        words = re.findall(r'\w+', text.split(ANSWER, 1)[1])
+        assert words == re.findall(r'\w+', self.wake_answer), 'wrong Live opening answer'
         observed['opening_asks'] = observed.get('opening_asks', 0) + 1
         if observed['opening_asks'] == 1:
             frame(connection, {'type': 'output_transcript.added', 'item': {'text': self.wake_answer}})
