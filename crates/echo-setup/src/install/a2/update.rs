@@ -36,7 +36,9 @@ pub(in crate::install) async fn update(
     }
     require_root(adb).await?;
     let deadline = deadline(options)?;
-    if key.is_some() {
+    // A forced config replaces the installed one, and its mode was checked
+    // locally; otherwise the key goes to the installed config.
+    if key.is_some() && !options.force {
         let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
         if connection.auth_mode() != super::super::api_key::AuthMode::ApiKey {
             return Err(Failure("api_key_mode_required"));
@@ -48,7 +50,7 @@ pub(in crate::install) async fn update(
     let stage = create_stage(adb, scratch).await?;
     let operation = apply_update(adb, bundle, scratch, &stage).await;
     clean_stage(adb, &stage).await.and(operation)?;
-    if key.is_some() {
+    if options.force || key.is_some() {
         configure_private(adb, scratch, options, key, deadline).await?;
     }
     resume_supervisor(adb).await?;

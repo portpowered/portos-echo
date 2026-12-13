@@ -165,3 +165,34 @@ fn ignores_comments_accepts_multiline_data_and_requires_complete_ordered_frames(
     assert_eq!(events.push(&vec![b'x'; 65_537]), Err(Failure("setup_screen_limit")));
     Ok(())
 }
+
+fn health(wyoming: &str, relink: bool) -> Result<super::Health> {
+    serde_json::from_value(json!({"status":"running", "wyoming":wyoming, "live":"idle",
+        "relink_required":relink, "kill_switch":false}))
+    .map_err(|_| Failure("fixture"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bridge_that_never_admits_voice_times_out_before_the_wake_prompt() -> Result<()> {
+    use std::{cell::Cell, time::Duration};
+    let start = tokio::time::Instant::now();
+    let polls = Cell::new(0);
+    let result = super::admitted(start + Duration::from_millis(1050), true, || async {
+        polls.set(polls.get() + 1);
+        if polls.get() == 1 {
+            return Err(Failure("setup_observation_failed"));
+        }
+        health("connecting", false)
+    })
+    .await;
+    assert_eq!(result.err(), Some(Failure("setup_voice_unready")));
+    assert_eq!(start.elapsed(), Duration::from_millis(1050));
+    assert_eq!(polls.get(), 11);
+    for (wyoming, relink) in [("connected", false), ("connecting", true)] {
+        let observed = super::admitted(start + Duration::from_secs(60), false, || async {
+            health(wyoming, relink)
+        });
+        assert_eq!(observed.await?.relink_required, relink);
+    }
+    Ok(())
+}

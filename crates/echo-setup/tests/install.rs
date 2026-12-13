@@ -405,8 +405,7 @@ fn t3_update_verifies_before_stop_and_dispatches_shell_install_start() -> Result
         .with_adb("update")
         .arg("--from-dir")
         .arg(&bundle)
-        .arg("--config")
-        .arg(&config)
+        .args([std::ffi::OsStr::new("--config"), config.as_os_str(), "--force".as_ref()])
         .output()?;
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(private_output(&output)?["command"], "update");
@@ -417,7 +416,7 @@ fn t3_update_verifies_before_stop_and_dispatches_shell_install_start() -> Result
         .filter(|arg| arg.contains("--device") && !arg.starts_with("sh -s -- --device setup-"))
         .collect();
     assert_eq!(commands[0], "sh -s -- --device stop");
-    force_config::assert_config_dispatch(&ledger, &config, false)?;
+    force_config::assert_config_dispatch(&ledger, &config, true)?;
     let start = commands
         .iter()
         .position(|call| call.ends_with("--device start"))

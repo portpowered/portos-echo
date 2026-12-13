@@ -403,25 +403,30 @@ billed at API rates, about six times the standard rate.
 
 To install in this mode, set `[live] mode = "api_key"` and keep `live.credential_file` a plain file directly in
 `/data/local/echo-bridge/private/` (the example's `live.json` works). Then pass the key's local file to the installer:
-`echo-setup install --config bridge.toml --openai-api-key-file openai-key.txt` (add `--force` to replace an installed
-ChatGPT config; `update` accepts the option too). The installer refuses the option with a config whose mode is
-`chatgpt`. It drops one trailing newline and refuses a blank key, a key with leading or trailing spaces, and any
-character outside visible ASCII. It streams the key to the Echo over adb stdin, never on a command line, and writes
-it as `live.credential_file` owned by the bridge user with mode 0600. It then skips ChatGPT sign-in, checks that
-`echo-bridge status` reports `mode: api-key` and
-continues with Port OS. `echo-setup status --json` and `doctor` report `auth_mode` (`api_key`, `chatgpt` or
-`unavailable`), never the key.
+`echo-setup install --config bridge.toml --openai-api-key-file openai-key.txt`. To switch an installed Echo from ChatGPT
+sign-in, add `--force` so the new config replaces the installed one; `update --config bridge.toml --force
+--openai-api-key-file openai-key.txt` does the same with a new release. Without a config, the key goes to the installed
+config, which must already use `api_key` (`api_key_mode_required` otherwise). The installer refuses the option with a
+config whose mode is `chatgpt`. It drops one trailing newline and refuses a blank key, a key with leading or trailing
+spaces, and any character outside visible ASCII. It streams the key to the Echo over adb stdin, never on a command line,
+and writes it as `live.credential_file` owned by the bridge user with mode 0600. It then skips ChatGPT sign-in, checks
+that `echo-bridge status` reports `mode: api-key` and continues with Port OS. `echo-setup status --json` and `doctor`
+report `auth_mode` (`api_key`, `chatgpt` or `unavailable`), never the key.
 
-With `echo-setup install --install-path a2`, the retained config and credentials live under
-`/data/local/echo/private/`. The installer translates the release example's built-in legacy paths to that
-root. Keep any custom key file directly in A2's private directory. A2 downloads and verifies a separate Magisk
-policy asset on explicit selection, including when `--from-dir` supplies the verified product bundle.
-An A2 update preserves the installed config, private data and home. A first-takeover rollback puts mutable
-data back on the fork path only if the retained fork data still matches the recorded preimage. The on-device
-satellite's state (volumes, wake word, screen home) lives in `/data/local/echo/device-state/`, owned by the
-device role; its first start copies it from the fork's `/data/local/hassmic/state` and leaves the original. Uninstall
-keeps the A2 private, home and device-state directories by default. Its `--purge` option removes only the A2 copy
-after reboot and restoration verification.
+With `echo-setup install --install-path a2`, the retained config and credentials live under `/data/local/echo/private/`.
+The installer translates the release example's built-in legacy paths to that root. Keep any custom key file directly in
+A2's private directory. A2 downloads and verifies a separate Magisk policy asset on explicit selection, including when
+`--from-dir` supplies the verified product bundle. An update preserves the installed config, private data and home.
+`update --config FILE --force` replaces the base config and switches `[live] mode` to the one in FILE; switching to
+`chatgpt` then shows ChatGPT sign-in. `update --config FILE` without `--force` changes nothing and exits 1 with
+`update_config_requires_force`. Setup asks for the wake only after the bridge reports voice ready (`bridge.ready`). If
+that does not happen before the deadline (`--timeout-seconds`, default 300, shared by the whole command), setup exits 3
+with `setup_voice_unready` and no wake line; `setup_timeout` after the wake line means no played reply arrived in time.
+A first-takeover rollback puts mutable data back on the fork path only if the retained fork data still matches the
+recorded preimage. The on-device satellite's state (volumes, wake word, screen home) lives in
+`/data/local/echo/device-state/`, owned by the device role; its first start copies it from the fork's
+`/data/local/hassmic/state` and leaves the original. Uninstall keeps the A2 private, home and device-state directories
+by default. Its `--purge` option removes only the A2 copy after reboot and restoration verification.
 
 To replace the key later, open **Settings > Accounts > OpenAI (GPT Live)** on the Echo screen. In `api_key` mode it
 shows whether a key is set, and a **Save key** field in place of Link and Remove. The bridge applies the same rule

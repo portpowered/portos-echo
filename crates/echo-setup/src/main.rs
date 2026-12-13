@@ -146,6 +146,8 @@ mod tests {
         for (ok, error, code) in [
             (true, "", 0),
             (false, "setup_timeout", 3),
+            (false, "setup_voice_unready", 3),
+            (false, "update_config_requires_force", 1),
             (false, "setup_call_start_failed", 3),
             (false, "setup_wake_dropped", 3),
             (false, "setup_chatgpt_timeout", 3),

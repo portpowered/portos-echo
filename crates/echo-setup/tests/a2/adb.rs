@@ -162,6 +162,8 @@ pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
     }
     if command.contains("--host config-write") {
         fs::copy(root.join("staged-config"), root.join("last-private-input"))?;
+        // It replaces the private bridge.toml that setup-config reads back.
+        fs::copy(root.join("staged-config"), root.join("setup-config"))?;
     } else if !command.contains(" stage_file '") {
         fs::write(root.join("staged-input"), input)?;
     }
