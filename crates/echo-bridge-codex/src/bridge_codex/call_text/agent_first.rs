@@ -38,10 +38,6 @@ const OFFER_FRESH: Duration = Duration::from_secs(5);
 const ANSWER_MAX_BYTES: usize = 16_384;
 const ANSWERED: &str = "The agent has already done the user's typed request above. Speak its answer to the \
      user now as your reply, briefly; do not delegate the request again. The agent's answer: ";
-/// A retry's answer item: only the answer, as plain sentences, to speak. The
-/// retry has no user request item to act on (`voice_retry::answer_only`).
-const SPOKEN: &str = "The user's request is already done. Speak this answer to the user now as your reply, in a \
-     few plain spoken sentences; do not search, delegate or call a function. The answer: ";
 /// The agent turn's own developer context (`turn/start.additionalContext`):
 /// its answer is spoken, not read. Measured on the Echo (dev.69, 2026-12-12):
 /// after a tool-heavy turn, a ~3.8k character answer of tables and links left
@@ -72,13 +68,14 @@ pub(in crate::bridge_codex) struct AgentFirst {
     /// When the offer in the voice start was made: the peer's own
     /// negotiation deadline counts from it (`echo_media::PeerConfig`).
     offered: Option<Instant>,
-    /// The voice start as sent, for a retry (`voice_retry`).
+    /// The voice start as sent, which a renewed offer completes.
     last: Option<Value>,
-    /// The answer as plain sentences, which a retry speaks instead, and the
-    /// same once no voice spoke it, for the screen (`take_unspoken`).
+    /// The answer as plain sentences, which a silent voice is asked to speak
+    /// (`voice_retry`), and the same once no voice spoke it, for the screen
+    /// (`take_unspoken`).
     plain: Option<String>,
     unspoken: Option<String>,
-    /// When a connected voice that has not spoken is retried or given up.
+    /// When a connected voice that has not spoken is asked to, or given up.
     due: Option<Instant>,
     heard: bool,
     retried: bool,
@@ -88,9 +85,6 @@ pub(in crate::bridge_codex) struct AgentFirst {
     audio_noted: u8,
     /// The last voice attempt whose uplink is traced (`call.voice_uplink`).
     uplink_noted: u8,
-    /// The retry's stop closed the silent voice; the fresh peer's offer.
-    closed: bool,
-    offer: Option<String>,
     /// A Live voice's wake: its quiet gate and its one re-request.
     pub(in crate::bridge_codex) live_wake: super::LiveWake,
 }
@@ -103,8 +97,6 @@ enum Stage {
     Running,
     Starting,
     Live,
-    /// The silent voice is stopping while a fresh peer makes its offer.
-    Renewing,
     /// The agent turn ended with a stale offer: a fresh peer makes its offer.
     Offering,
 }
@@ -122,10 +114,7 @@ impl AgentFirst {
 
     /// No voice is started: there is no realtime session to stop.
     pub(in crate::bridge_codex) fn before_live(&self) -> bool {
-        matches!(
-            self.stage,
-            Stage::Held | Stage::Running | Stage::Renewing | Stage::Offering
-        )
+        matches!(self.stage, Stage::Held | Stage::Running | Stage::Offering)
     }
 
     /// The media is not live yet, whatever the call's phase says.
@@ -257,10 +246,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             self.io.cancel(&old);
         }
         self.agent_first.stage = Stage::Starting;
+        let shape = answer_shape::start_shape(&params);
         self.agent_first.last = Some(params);
         self.note(
             "call.realtime_start_sent",
-            json!({"voice_source": "account", "after": after}),
+            json!({"voice_source": "account", "after": after, "shape": shape}),
         )
     }
 
@@ -278,15 +268,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.note("call.answer_received", json!({}))
     }
 
-    /// Settle a read reply: a refused turn or voice start ends the call. A
-    /// refused retry leaves the run to its response wait (`no_response`).
+    /// Settle a read reply: a refused turn or voice start ends the call.
     pub(in crate::bridge_codex) fn agent_reply(&mut self, reply: Result<Value, RpcError>) -> Result<(), RpcError> {
         if let Some(id) = self.agent_first.pending.take() {
             self.io.cancel(&id);
-        }
-        if self.agent_first.retried && matches!(reply, Err(RpcError::Remote(_))) {
-            self.agent_first.heard = true;
-            return Ok(());
         }
         reply.map(|_| ())
     }
@@ -333,12 +318,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.note("call.answer_applied", json!({}))
     }
 
-    /// Before the held voice's media connects, and while a silent one is
-    /// renewed, microphone frames are dropped and nothing is received.
+    /// Before the held voice's media connects, microphone frames are dropped
+    /// and nothing is received.
     pub(in crate::bridge_codex) fn media_held(&self) -> bool {
         let first = &self.call.agent_first;
-        first.holds_media()
-            && (first.stage == Stage::Renewing || *self.peer.states().borrow() != echo_media::PeerState::Connected)
+        first.holds_media() && *self.peer.states().borrow() != echo_media::PeerState::Connected
     }
 }
 
