@@ -112,6 +112,9 @@ fn install_fix(error: &str) -> &'static str {
         "update_config_requires_force" => {
             "Update keeps the installed config. Nothing changed. Add --force to replace it with --config FILE, or omit --config."
         }
+        "install_config_requires_force" => {
+            "The Echo already has a different config, and install keeps it. Nothing changed. Add --force to replace it with --config FILE, or omit --config."
+        }
         "setup_call_start_failed" => {
             "Call startup failed after the fresh wake (call.start_failed). Run doctor and retry setup."
         }
