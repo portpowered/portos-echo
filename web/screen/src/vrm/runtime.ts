@@ -173,7 +173,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             const pending =
                 player.cage && show && simT - show.start < BLEND_OUT_MS;
             const cue = show?.tracks ? show : pending ? gesture : undefined;
-            const index = player.poses.findIndex((p) => p.label === cue?.name);
+            const index = player.find(cue?.name);
             const track = cue?.tracks;
             const elapsed = simT - (cue?.start ?? 0);
             const extra =

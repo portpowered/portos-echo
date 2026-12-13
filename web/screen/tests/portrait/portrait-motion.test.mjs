@@ -131,6 +131,14 @@ test("Only bounded, complete authored motions opt into full-body framing", () =>
             ],
         },
         { follow: [{ bone: "head", angles: [5, 1, 1] }] },
+        { aliases: { happy: "wave" } },
+        { aliases: { "Thumbs up": "cheer" } },
+        { aliases: ["cheer"] },
+        {
+            aliases: Object.fromEntries(
+                Array.from({ length: 65 }, (_, i) => [`a${i}`, "bow"]),
+            ),
+        },
     ]) {
         assert.equal(
             readProfile(
@@ -141,6 +149,19 @@ test("Only bounded, complete authored motions opt into full-body framing", () =>
             undefined,
         );
     }
+});
+
+test("A pack's aliases send other emotes to its nearest authored pose", async () => {
+    const aliased = { ...profile, aliases: { happy: "cheer", nod: "bow" } };
+    assert.equal(readProfile(aliased), aliased);
+    const player = createPlayer(await loadVrm(vrmModel("1.0")), aliased);
+    assert.deepEqual(
+        ["cheer", "happy", "nod", "rest", "shrug", undefined].map(player.find),
+        [2, 2, 1, 0, -1, -1],
+    );
+    // Without aliases, only a pose's own name finds it.
+    const plain = createPlayer(await loadVrm(vrmModel("1.0")), profile);
+    assert.deepEqual(["bow", "nod"].map(plain.find), [1, -1]);
 });
 
 test("The head and body lead at different rates, then return to the same ground scale", async () => {

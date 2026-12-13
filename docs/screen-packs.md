@@ -430,6 +430,14 @@ shoulders in. Gestures raise the hands by her face or shoulder, so every hand
 stays in this frame. Draw the rest still the same way, at the page's 16:10, so
 the first frame does not jump.
 
+A model may instead carry authored poses in its scene's `portosMotion` extras
+(the portrait player): up to 24 labelled poses, a rest pose and a `frame`, the
+height, width and centre the camera fits. An emote whose name is a pose's label
+plays that pose; `aliases` (at most 64) names other emotes and the pose each
+plays, such as `"happy": "cheer"`, so the built-in faces and gestures move a
+figure that has no hands for them. A reached pose holds at least 1.6 s before
+it eases back, and a looping emote's pose holds for the whole show.
+
 The runtime loads VRM 1.0 and 0.x models with MToon materials and spring bones
 and animates them in layers on one clock: breathing, sway and fidgets, the
 state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand at

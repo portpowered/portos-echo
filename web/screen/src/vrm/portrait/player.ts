@@ -33,6 +33,8 @@ interface Profile {
     poses: Key[];
     arcs: unknown;
     follow?: { bone: string; angles: Angles }[];
+    // Other emote names and the pose each plays, such as happy → cheer.
+    aliases?: Record<string, string>;
 }
 interface Controls {
     idle?: number;
@@ -108,6 +110,21 @@ export function readProfile(value: unknown): Profile | undefined {
             return;
         seen.add(k.label);
     }
+    const a = m.aliases;
+    if (
+        a !== undefined &&
+        (!a ||
+            typeof a !== "object" ||
+            Array.isArray(a) ||
+            Object.keys(a).length > 64 ||
+            !Object.entries(a).every(
+                ([name, label]) =>
+                    /^[a-z][a-z0-9_]{0,39}$/.test(name) &&
+                    typeof label === "string" &&
+                    seen.has(label),
+            ))
+    )
+        return;
     return m;
 }
 const deg = Math.PI / 180;
@@ -377,5 +394,22 @@ export function createPlayer(
         blend(start, keys[to]!, t, clock, opts);
     }
     sample(rest, rest, 1, 0, { still: true });
-    return { poses, frame, rest, sample, capture, reach, curved: !!arcs, cage };
+    // The pose an emote plays: its own name, else the pack's alias for it.
+    const aliases = new Map(Object.entries(profile.aliases ?? {}));
+    const index = (label?: string) => poses.findIndex((k) => k.label === label);
+    const find = (name: string | undefined) => {
+        const own = index(name);
+        return own < 0 && name !== undefined ? index(aliases.get(name)) : own;
+    };
+    return {
+        poses,
+        frame,
+        rest,
+        find,
+        sample,
+        capture,
+        reach,
+        curved: !!arcs,
+        cage,
+    };
 }
