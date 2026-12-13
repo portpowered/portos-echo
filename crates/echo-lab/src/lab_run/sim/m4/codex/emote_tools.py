@@ -1,7 +1,8 @@
 """show_emotion and the emote library tools (ADR 0054), as the bridge declares them."""
 
 STEPS = ('Instead of name: faces shown one after another, such as counting on her fingers or a short routine. Pick '
-         'the emote for each step and how long it shows, 500 to 8000 ms; at most 20000 ms in all. A later call stops the rest.')
+         'the emote for each step and how long it shows, 500 to 8000 ms; up to 20000 ms in all; a longer sequence '
+         'still plays, each step shortened to fit. A later call stops the rest.')
 EMOTE_NAME = {'type': 'string', 'description': "The emote's name, as list_emotes gives it."}
 EMOTE_TOOLS = [
     {'name': 'show_emotion',
