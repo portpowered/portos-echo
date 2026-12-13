@@ -47,7 +47,10 @@ drops the pack. Each row also carries `frame`, the state the page shows, `showin
 state on the stage, and `clip`, the pack file name. A face also carries `part`, `rise` or `fall`.
 The rows hold only fixed words, file names and numbers. The server refuses anything else, and it
 answers 503 while the bridge has 16 reports unread. A face that holds reads `requested`,
-`revealed` and `held` for its rising clip, then nothing more until it falls.
+`revealed` and `held` for its rising clip, then nothing more until it falls. A VRM character
+reports each emote it draws as `revealed` with `emote`, the emote's name, and `at_ms`, the time
+from the page being asked for it to the first frame drawn with it. An emote the library lacks
+draws nothing and reports nothing.
 
 A held face is never a paused clip. From its peak the rising clip plays on, looping 150 ms
 either side of it, so the face is drawn as any playing state is. The clip the face replaced
@@ -426,6 +429,14 @@ it is centred and the frame is at least one torso wide, which keeps the
 shoulders in. Gestures raise the hands by her face or shoulder, so every hand
 stays in this frame. Draw the rest still the same way, at the page's 16:10, so
 the first frame does not jump.
+
+A model may instead carry authored poses in its scene's `portosMotion` extras
+(the portrait player): up to 24 labelled poses, a rest pose and a `frame`, the
+height, width and centre the camera fits. An emote whose name is a pose's label
+plays that pose; `aliases` (at most 64) names other emotes and the pose each
+plays, such as `"happy": "cheer"`, so the built-in faces and gestures move a
+figure that has no hands for them. A reached pose holds at least 1.6 s before
+it eases back, and a looping emote's pose holds for the whole show.
 
 The runtime loads VRM 1.0 and 0.x models with MToon materials and spring bones
 and animates them in layers on one clock: breathing, sway and fidgets, the

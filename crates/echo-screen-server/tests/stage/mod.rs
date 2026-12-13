@@ -15,7 +15,7 @@ async fn stage(addr: std::net::SocketAddr, token: &str, body: &str) -> Result<u1
 
 /// Reports the server refuses: a clip that is no file name, a state that is
 /// no word, free text, an unknown field or event, and looks out of bounds.
-const REFUSED: [&str; 12] = [
+const REFUSED: [&str; 13] = [
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"../pack.json"}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":".hidden"}"#,
     r#"{"event":"held","frame":"Emotion","showing":"emotion","clip":null}"#,
@@ -25,6 +25,7 @@ const REFUSED: [&str; 12] = [
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"text":"hello"}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"mode":"Loop"}"#,
     r#"{"event":"spoke","frame":"emotion","showing":"emotion","clip":null}"#,
+    r#"{"event":"revealed","frame":"emotion","showing":"","clip":null,"emote":"Wave hi"}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
             "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":101}}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
@@ -53,6 +54,13 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
         server.stage_reports.recv().await.and_then(|r| r.part),
         Some(EmotePart::Rise)
     );
+    // A VRM emote's first drawn frame, `at_ms` after the page was asked.
+    let emote = r#"{"event":"revealed","frame":"emotion","showing":"","clip":null,"emote":"wave_hello","at_ms":212}"#;
+    assert_eq!(stage(addr, TOKEN, emote).await?, 204);
+    assert_eq!(
+        server.stage_reports.recv().await.and_then(|r| r.emote),
+        Some("wave_hello".into())
+    );
     let rest = r#"{"event":"revealed","frame":"ready","showing":"idle","clip":null}"#;
     assert_eq!(stage(addr, TOKEN, rest).await?, 204);
     assert_eq!(server.stage_reports.recv().await.map(|r| r.clip), Some(None));
@@ -66,7 +74,7 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
     }
     assert_eq!(stage(addr, TOKEN, rest).await?, 503);
     report(
-        "stage: paired report=204; non-file clip, non-word state, free text, unknown field, bad look=400; unpaired=401; 17th unread=503",
+        "stage: paired report=204; emote frame=204; non-file clip, non-word state or emote, free text, unknown field, bad look=400; unpaired=401; 17th unread=503",
     );
     server.shutdown().await?;
     Ok(())

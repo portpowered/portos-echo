@@ -12,6 +12,13 @@ export function mulberry32(seed: number): () => number {
     };
 }
 
+// The model and emote reads: never cached, no credentials or referrer.
+export const fetchOptions: RequestInit = {
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+};
+
 export const clamp = (x: number, lo = 0, hi = 1) =>
     x < lo ? lo : x > hi ? hi : x;
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;

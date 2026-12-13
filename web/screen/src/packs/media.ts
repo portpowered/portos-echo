@@ -20,11 +20,18 @@ export interface Look {
 
 // What the stage did, for the bridge's trace: a pack file name, a fixed
 // word and a number at most. `requested` is a face asked for; `revealed`
-// puts a clip (or, with no clip, the still) in view; `held` stops a face on
+// puts a clip (or, with no clip, the still, or a VRM emote) in view; `held` stops a face on
 // its peak and says what is drawn; `failed` gives up on a clip, and the pack
 // goes with it.
 export type StageEvent =
-    | { event: "requested" | "revealed"; clip: string | null; part?: string }
+    | {
+          event: "requested" | "revealed";
+          clip: string | null;
+          part?: string;
+          // A VRM emote in view, `at_ms` after its frame arrived.
+          emote?: string;
+          at_ms?: number;
+      }
     | {
           event: "held";
           clip: string;

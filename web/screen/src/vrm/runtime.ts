@@ -17,8 +17,8 @@ import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
 import { Bounce, type Motion } from "./motion/bounce";
 import { Idler } from "./motion/idle";
-import { Settle, poseOf, type Schedule } from "./pose";
-import { frameBust, nodShape, type Figure } from "./util";
+import { Settle, poseOf, timer } from "./pose";
+import { fetchOptions, frameBust, nodShape, type Figure } from "./util";
 import {
     BLEND_OUT_MS,
     compile,
@@ -35,17 +35,6 @@ export const FPS = { active: 30, idle: 20, sleeping: 10 } as const;
 // rAF ticks arrive on the display's beat; a frame a little early still counts.
 const SLACK_MS = 4;
 
-const timer: Schedule = (run, ms) => {
-    const id = setTimeout(run, ms);
-    return () => clearTimeout(id);
-};
-
-const fetchOptions: RequestInit = {
-    cache: "no-store",
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-};
-
 interface Layers {
     vrm: VRM;
     body: Body;
@@ -59,6 +48,9 @@ interface Show {
     start: number;
     end?: number;
     request: AbortController;
+    // Page time it was asked for; until its first frame with the definition.
+    asked: number;
+    drawn?: boolean;
 }
 
 export function mount(options: VrmOptions): VrmCharacter {
@@ -91,8 +83,7 @@ export function mount(options: VrmOptions): VrmCharacter {
     let simT = 0;
     let frames = 0;
     let show: Show | undefined;
-    // Ease the old show out after the new one's lead. Portraits instead
-    // capture the current deformation when the next cue arrives.
+    // Ease the old show out after the new one's lead (portraits capture).
     let fading: Show | undefined;
     // Let the held show blend out, starting `after` ms from now.
     const release = (after = 0) => {
@@ -182,7 +173,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             const pending =
                 player.cage && show && simT - show.start < BLEND_OUT_MS;
             const cue = show?.tracks ? show : pending ? gesture : undefined;
-            const index = player.poses.findIndex((p) => p.label === cue?.name);
+            const index = player.find(cue?.name);
             const track = cue?.tracks;
             const elapsed = simT - (cue?.start ?? 0);
             const extra =
@@ -278,8 +269,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         };
         const out = play(fading);
         if (!out) fading = undefined;
-        // Her idle variations play under the emotes, and only when she is
-        // free: idle, no emote, the mouth still.
+        // Idle variations play only when she is free: no emote, mouth still.
         const idle = idler.update(simT, {
             state: sm.state,
             busy: !!show || !!fading || mouth.shape !== undefined,
@@ -324,6 +314,10 @@ export function mount(options: VrmOptions): VrmCharacter {
         if (frames === 1) {
             canvas.hidden = false;
             options.ready();
+        }
+        if (show?.tracks && !show.drawn) {
+            show.drawn = true;
+            options.drawn?.(show.name, now - show.asked);
         }
     }
 
@@ -465,6 +459,7 @@ export function mount(options: VrmOptions): VrmCharacter {
                 name,
                 start: simT,
                 request: new AbortController(),
+                asked: performance.now(),
             };
             show = next;
             void fetchEmote(next);

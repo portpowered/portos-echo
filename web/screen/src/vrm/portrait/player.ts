@@ -33,6 +33,8 @@ interface Profile {
     poses: Key[];
     arcs: unknown;
     follow?: { bone: string; angles: Angles }[];
+    // Other emote names and the pose each plays, such as happy → cheer.
+    aliases?: Record<string, string>;
 }
 interface Controls {
     idle?: number;
@@ -108,6 +110,21 @@ export function readProfile(value: unknown): Profile | undefined {
             return;
         seen.add(k.label);
     }
+    const a = m.aliases;
+    if (
+        a !== undefined &&
+        (!a ||
+            typeof a !== "object" ||
+            Array.isArray(a) ||
+            Object.keys(a).length > 64 ||
+            !Object.entries(a).every(
+                ([name, label]) =>
+                    /^[a-z][a-z0-9_]{0,39}$/.test(name) &&
+                    typeof label === "string" &&
+                    seen.has(label),
+            ))
+    )
+        return;
     return m;
 }
 const deg = Math.PI / 180;
@@ -116,6 +133,9 @@ const rotation = ([x, y, z]: Angles) =>
 const ease = (t: number, a: number, b: number) => MathUtils.smoothstep(t, a, b);
 const pulse = (t: number, a: number, b: number, c: number) =>
     ease(t, a, b) * (1 - ease(t, b, c));
+
+// How long a reached pose stays before it eases back.
+const HOLD_MS = 1600;
 
 // A portrait waves at the elbow while the paw is up. The built-in track
 // spends much of its 1.9 s lifting and lowering a humanoid hand. Give the
@@ -133,9 +153,13 @@ export function portraitTiming(
         pose.wave &&
         !emote?.loop &&
         duration === 1900;
-    const drop = wave ? travel + 1600 : duration * 0.66;
+    // A pose stays at least HOLD_MS once reached: the built-in faces are
+    // shorter than a portrait's reach and fell before anyone saw them.
+    const drop = wave
+        ? travel + HOLD_MS
+        : Math.max(duration * 0.66, travel + HOLD_MS);
     const hold = wave
-        ? MathUtils.clamp((phase - travel) / 1600, 0, 1)
+        ? MathUtils.clamp((phase - travel) / HOLD_MS, 0, 1)
         : MathUtils.clamp((phase / duration - 0.32) / 0.34, 0, 1);
     const weight = wave
         ? ease(hold, 0, 0.12) * (1 - ease(hold, 0.88, 1))
@@ -370,5 +394,22 @@ export function createPlayer(
         blend(start, keys[to]!, t, clock, opts);
     }
     sample(rest, rest, 1, 0, { still: true });
-    return { poses, frame, rest, sample, capture, reach, curved: !!arcs, cage };
+    // The pose an emote plays: its own name, else the pack's alias for it.
+    const aliases = new Map(Object.entries(profile.aliases ?? {}));
+    const index = (label?: string) => poses.findIndex((k) => k.label === label);
+    const find = (name: string | undefined) => {
+        const own = index(name);
+        return own < 0 && name !== undefined ? index(aliases.get(name)) : own;
+    };
+    return {
+        poses,
+        frame,
+        rest,
+        find,
+        sample,
+        capture,
+        reach,
+        curved: !!arcs,
+        cage,
+    };
 }

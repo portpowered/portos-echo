@@ -28,6 +28,12 @@ export function poseOf(state: string): Pose {
 }
 
 export type Schedule = (run: () => void, ms: number) => () => void;
+
+// The page's own timers.
+export const timer: Schedule = (run, ms) => {
+    const id = setTimeout(run, ms);
+    return () => clearTimeout(id);
+};
 // The same debounce the clip player applies (packs/player.ts): speaking
 // starts 100 ms after it arrives and survives gaps under 500 ms; thinking
 // shows only once it has lasted 400 ms.

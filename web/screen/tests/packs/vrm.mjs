@@ -182,6 +182,15 @@ test("pack page: a VRM pack draws its character at the frame caps and plays an e
     assert.equal(url.searchParams.get("token"), "synthetic-screen-pair");
     assert.equal(await page.locator(".details").textContent(), "");
     await page.clock.runFor(100);
+    // Its first drawn frame reaches the bridge's trace, timed from the ask.
+    const drawn = () =>
+        page.evaluate(() =>
+            window.stageReports
+                .map(({ body }) => body)
+                .filter((body) => body.emote)
+                .map(({ event, emote, at_ms }) => [event, emote, at_ms < 1000]),
+        );
+    assert.deepEqual(await drawn(), [["revealed", "wave", true]]);
     const playing = await rate(page);
     assert.ok(playing >= 28 && playing <= 32, `emote ${playing} fps`);
     // An emote the library lacks leaves the state pose, at rest again, once
@@ -196,6 +205,8 @@ test("pack page: a VRM pack draws its character at the frame caps and plays an e
     await page.clock.runFor(400);
     const ended = await rate(page);
     assert.ok(ended >= 18 && ended <= 22, `ended ${ended} fps`);
+    // Nothing was drawn for it.
+    assert.deepEqual(await drawn(), [["revealed", "wave", true]]);
     // No ChatGPT yet: she sleeps, greyed like a clip pack.
     await send(page, 6, {
         state: "setup",
