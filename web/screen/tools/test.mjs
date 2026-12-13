@@ -156,6 +156,7 @@ try {
         "tests/*.test.mjs",
         "tests/captions/*.test.mjs",
         "tests/vrm/*.test.mjs",
+        "tests/portrait/*.test.mjs",
     );
     const integration = files(
         "tests/integration/pack-gallery/install.test.mjs",
