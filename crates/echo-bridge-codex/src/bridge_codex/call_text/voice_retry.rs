@@ -14,7 +14,7 @@
 //! is left to the run's response wait, which the answer sets to
 //! [`VOICE_OWED`], and the answer goes on the screen (`take_unspoken`).
 use super::{
-    super::super::{Call, Event, MediaCall, MediaEvent, rpc_error},
+    super::super::{Call, Event, MediaCall, MediaEvent},
     AgentFirst, Stage,
 };
 use crate::Error;

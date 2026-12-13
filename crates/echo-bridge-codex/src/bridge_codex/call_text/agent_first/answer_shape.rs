@@ -119,10 +119,7 @@ fn linked(word: &str) -> bool {
 /// digest. The digest is std's `DefaultHasher` with its fixed keys: equal
 /// text in one build gives an equal digest; it is no fingerprint across builds.
 pub(super) fn start_shape(params: &Value) -> Value {
-    let keys: Vec<&String> = params
-        .as_object()
-        .map(|params| params.keys().collect())
-        .unwrap_or_default();
+    let keys: Vec<&String> = params.as_object().map_or_default(|params| params.keys().collect());
     let text = |text: &str| json!({"chars": text.chars().count(), "digest": digest(text)});
     let items: Vec<Value> = params["initialItems"]
         .as_array()
