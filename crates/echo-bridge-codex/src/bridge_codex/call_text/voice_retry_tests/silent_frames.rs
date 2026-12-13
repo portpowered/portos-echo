@@ -31,7 +31,7 @@ async fn a_live_voice_sending_only_silent_frames_stays_owed_its_answer() {
         speech_requested(&mut server).await;
         speech_requested(&mut server).await;
     };
-    let (result, _) = tokio::join!(client, remote);
+    let (result, ()) = tokio::join!(client, remote);
     drop(silent);
     assert!(result.unwrap().is_some(), "the silent voice's answer went unshown");
     assert_eq!(voice_rows(&path).last(), Some(&json!(["call.voice_silent", "asked"])));

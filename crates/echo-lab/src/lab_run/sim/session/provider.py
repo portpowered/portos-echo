@@ -24,6 +24,9 @@ from tools_provider import bridge_tools, native_tools, read_frame, session_tools
 from duplex.loop_ticks import accept_live_wake, live_tail, realtime_delegate, realtime_offer
 from photo_edit import provider as photo_edit
 
+# The bridge's request that a text start's voice speak the agent's answer.
+OPENING = "The agent has already done the user's typed request above."
+ANSWER = "The agent's answer: "
 answers = queue.Queue()
 commands = queue.Queue()
 heard = threading.Event()
@@ -172,13 +175,28 @@ class Script:
 
     def accept_wake_history(self, history):
         assert input_texts(history, 'user') == [self.wake_input()], 'wrong Live wake input'
-        answers = [text.split('The agent\'s answer: ', 1)[1] for text in input_texts(history, 'developer')
-                   if 'The agent\'s answer: ' in text]
-        expected = self.turns[0][-1]['say'] if self.text_loop else self.wake['text'] + ' received.'
-        assert answers == [expected], 'wrong Live opening answer'
+        # The answer is not in the history: the bridge asks the voice to speak
+        # it once its media connects (accept_opening).
+        assert not any(ANSWER in text for text in input_texts(history, 'developer')), \
+            'agent answer in the Live opening history'
         if not self.text_loop:
             observed['wake_items'] = observed.get('wake_items', 0) + 1
-        return answers[0]
+        return self.turns[0][-1]['say'] if self.text_loop else self.wake['text'] + ' received.'
+
+    def accept_opening(self, connection, value):
+        """As GPT-Live on the Echo (dev.80): the voice speaks the agent's answer
+        when asked to after its media connects; a repeated ask is not spoken twice."""
+        content = value.get('content') or [{}]
+        text = content[0].get('text', '')
+        if value.get('type') != 'session.context.append' or value.get('channel') != 'speakable' \
+                or not text.startswith(OPENING):
+            return False
+        assert text.split(ANSWER, 1)[1] == self.wake_answer, 'wrong Live opening answer'
+        observed['opening_asks'] = observed.get('opening_asks', 0) + 1
+        if observed['opening_asks'] == 1:
+            frame(connection, {'type': 'output_transcript.added', 'item': {'text': self.wake_answer}})
+            emit({'event': 'provider.wake_response', 'transcript': self.wake_answer})
+        return True
 
     def begin(self, turn, request=None):
         assert turn == len(observed['delegations']), 'unexpected delegation identity'
@@ -383,10 +401,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
-            if getattr(script, 'opening', False):
-                text = script.wake_answer
-                frame(self.connection, {'type': 'output_transcript.added', 'item': {'text': text}})
-                emit({'event': 'provider.wake_response', 'transcript': text})
             while True:
                 readable, _, _ = select.select([self.connection, wake_read], [], [], 30)
                 if not readable:
@@ -397,6 +411,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                     if opcode == 1:
                         value = json.loads(data)
+                        if getattr(script, 'opening', False) and script.accept_opening(self.connection, value):
+                            continue
                         if getattr(script, 'live_wake', False) and accept_live_wake(script, self.connection, value, observed, frame, emit):
                             continue
                         if value.get('type') == 'delegation.context.append':

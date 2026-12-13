@@ -121,6 +121,7 @@ async fn idle_start_forwards_context_to_live_history() {
             let start = app_open(&mut fixture.app, Duration::ZERO, true).await;
             let expected = "Wake marker\n\nParameters (for you, never read aloud):\n```json\n{\n  \"kind\": \"synthetic alarm\"\n}\n```";
             assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":expected}));
+            voice_asked(&mut fixture.app).await;
             let reply = outcome(&mock, "wake-context").await["startSession"].clone();
             assert_eq!(reply["delivery"], "STARTED");
             assert_eq!(reply["state"], "THINKING");
