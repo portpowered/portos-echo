@@ -80,6 +80,21 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.note("call.voice_retry", fields)
     }
 
+    /// PROBE: ask the voice to speak the answer as soon as its media connects.
+    fn speak_at_connect(&mut self) -> Result<(), Error> {
+        let Some(plain) = self.agent_first.plain.clone() else {
+            return Ok(());
+        };
+        let params = json!({"threadId": self.thread, "text": plain});
+        let sent = self
+            .queue_request("thread/realtime/appendSpeech", &params, Instant::now() + RETRY_WINDOW)
+            .is_ok();
+        self.note(
+            "call.voice_asked",
+            json!({"at": "connect", "sent": sent, "plain_chars": plain.chars().count()}),
+        )
+    }
+
     /// No voice spoke the answer: it goes on the screen instead (`take_unspoken`).
     fn voice_silent(&mut self, after: &str) -> Result<(), Error> {
         self.agent_first.heard = true;
@@ -104,7 +119,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
             return Ok(());
         }
         match first.due {
-            None if connected => first.due = Some(Instant::now() + VOICE_WAIT),
+            None if connected => {
+                first.due = Some(Instant::now() + VOICE_WAIT);
+                if !first.asked_at_connect && first.plain.is_some() {
+                    first.asked_at_connect = true;
+                    return self.call.speak_at_connect();
+                }
+            }
             Some(due) if Instant::now() >= due => {
                 first.due = None;
                 if first.retried {

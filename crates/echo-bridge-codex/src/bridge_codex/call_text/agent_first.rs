@@ -79,6 +79,7 @@ pub(in crate::bridge_codex) struct AgentFirst {
     due: Option<Instant>,
     heard: bool,
     retried: bool,
+    asked_at_connect: bool,
     /// When the agent's answer was handed to the voice, and the last voice
     /// attempt whose first sound is traced (`call.voice_first_audio`).
     answered: Option<Instant>,
@@ -211,7 +212,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             _ => FAILED.to_owned(),
         };
         let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
-        items.push(json!({"role": "developer", "text": item}));
+        // PROBE: an answer is spoken by appendSpeech at connect, not left in the history.
+        if self.agent_first.plain.is_some() {
+            items.retain(|item| item["role"] != "user");
+        } else {
+            items.push(json!({"role": "developer", "text": item}));
+        }
         (fields["items"], fields["status"]) = (items.len().into(), status.into());
         (self.agent_first.last, self.agent_first.answered) = (Some(params), Some(Instant::now()));
         self.note("call.agent_answered", fields)?;
