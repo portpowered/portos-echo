@@ -195,3 +195,58 @@ async fn t3_endpoint_forbidden_link_stops_after_one_refreshed_retry() {
     }))
     .await;
 }
+
+/// A token refresh that dies in transit while the gateway reconnects is not a
+/// relink: the link retries with backoff, the grant stays in memory and on
+/// disk, and the gateway connects again once the token endpoint answers.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_token_lost_in_transit_keeps_the_grant_and_reconnects() {
+    Box::pin(bridge_mcp::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        // Bring the endpoint token within its refresh margin before any refresh report.
+        for _ in 0..55 {
+            advance(Duration::from_secs(60)).await;
+        }
+        advance(Duration::from_secs(5)).await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        let refreshes = mock.refreshes();
+        mock.state.lock().unwrap().drop_next = Some("/custom/token".into());
+        gateway.drop_connection();
+        let rows = wait_event(home.path(), "endpoint.gateway_failed").await;
+        let failed: Vec<_> = rows
+            .iter()
+            .filter(|row| row["event"] == "endpoint.gateway_failed")
+            .collect();
+        assert_eq!(
+            failed,
+            [
+                &json!({"event":"endpoint.gateway_failed","reason":"token_transport","http_class":null,
+                "http_status":null,"attempt":1,"retry":true})
+            ]
+        );
+        assert_eq!(mock.refreshes(), refreshes + 1);
+        assert_eq!(owner.grant.health_status(), "linked", "the grant stays in memory");
+        let durable: Value = serde_json::from_slice(&fs::read(home.path().join("grant.json")).unwrap()).unwrap();
+        assert!(durable["grant"]["refresh_token"].is_string(), "the grant stays on disk");
+        assert_eq!(gateway.received.try_recv().ok(), Some(GatewayEvent::Disconnected));
+        assert_admitted(&mut gateway).await;
+        wait_warning(&settings, CONNECTED).await;
+        assert_eq!(mock.refreshes(), refreshes + 2);
+        let statuses: Vec<_> = lifecycle(home.path())
+            .into_iter()
+            .filter_map(|row| row["status"].as_str().map(String::from))
+            .collect();
+        assert!(!statuses.iter().any(|status| status == "relink"), "{statuses:?}");
+        assert_eq!(statuses.last().map(String::as_str), Some("connected"));
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}
