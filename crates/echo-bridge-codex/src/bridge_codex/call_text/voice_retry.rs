@@ -32,6 +32,9 @@ use tokio::{
     time::Instant,
 };
 
+/// PROBE: how often, and how long at most, the data channel is polled for `session.started`.
+const POLL: Duration = Duration::from_millis(50);
+const POLL_MAX: Duration = Duration::from_secs(3);
 /// The voice's wait for sound before it is asked to speak. On dev.71 a 15 s
 /// wait only held the user in silence: after a long agent turn the voice
 /// made no sound at all until it was retried. Each
@@ -52,7 +55,10 @@ pub(in crate::bridge_codex) const VOICE_OWED: Duration =
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
-        self.due
+        match (self.due, self.polling) {
+            (Some(due), Some((_, poll))) => Some(due.min(poll)),
+            (due, polling) => due.or(polling.map(|(_, poll)| poll)),
+        }
     }
 
     /// The voice attempt now running: 2 once the voice was asked to speak.
@@ -81,7 +87,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     }
 
     /// PROBE: ask the voice to speak the answer as soon as its media connects.
-    fn speak_at_connect(&mut self) -> Result<(), Error> {
+    fn speak_at_connect(&mut self, started: bool, waited_ms: u64) -> Result<(), Error> {
         let Some(plain) = self.agent_first.plain.clone() else {
             return Ok(());
         };
@@ -92,7 +98,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             .is_ok();
         self.note(
             "call.voice_asked",
-            json!({"at": "connect", "sent": sent, "plain_chars": plain.chars().count()}),
+            json!({"at": "session_started", "started": started, "waited_ms": waited_ms, "sent": sent, "plain_chars": plain.chars().count()}),
         )
     }
 
@@ -114,6 +120,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     /// Arm the wait once the voice's media connects; ask the voice to speak,
     /// or give up once asked, when it lapses without the voice taking its turn.
     pub(in crate::bridge_codex) fn voice_check(&mut self) -> Result<(), Error> {
+        if self.awaiting_session()? {
+            return Ok(());
+        }
         let connected = *self.peer.states().borrow() == PeerState::Connected;
         let first = &mut self.call.agent_first;
         if first.stage != Stage::Live || first.heard {
@@ -122,10 +131,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         match first.due {
             None if connected => {
                 first.due = Some(Instant::now() + VOICE_WAIT);
-                if !first.asked_at_connect && first.plain.is_some() {
-                    first.asked_at_connect = true;
-                    return self.call.speak_at_connect();
-                }
             }
             Some(due) if Instant::now() >= due => {
                 first.due = None;
@@ -138,6 +143,44 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
             _ => {}
         }
         Ok(())
+    }
+
+    /// PROBE: once the media connects, poll the data channel every
+    /// [`POLL`] for the voice's `session.started` (at most [`POLL_MAX`]),
+    /// then ask it to speak the answer. True while still waiting.
+    fn awaiting_session(&mut self) -> Result<bool, Error> {
+        let connected = *self.peer.states().borrow() == PeerState::Connected;
+        let first = &self.call.agent_first;
+        if first.stage != Stage::Live || first.heard || first.asked_at_connect || first.plain.is_none() || !connected {
+            return Ok(false);
+        }
+        let now = Instant::now();
+        let since = first.polling.map_or(now, |(since, _)| since);
+        let started = self.session_started();
+        if !started && now < since + POLL_MAX {
+            self.call.agent_first.polling = Some((since, now + POLL));
+            return Ok(true);
+        }
+        let first = &mut self.call.agent_first;
+        (first.polling, first.asked_at_connect) = (None, true);
+        let waited_ms = u64::try_from(now.duration_since(since).as_millis()).unwrap_or(u64::MAX);
+        self.call.speak_at_connect(started, waited_ms)?;
+        Ok(false)
+    }
+
+    /// Take the data channel's events so far (kept for `voice_events`): has
+    /// the voice's `session.started` come?
+    fn session_started(&mut self) -> bool {
+        let Some(events) = self.peer.events() else { return false };
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        while let std::task::Poll::Ready(Some(event)) = events.recv_event().as_mut().poll(&mut context) {
+            self.call.agent_first.early.push(event);
+        }
+        self.call
+            .agent_first
+            .early
+            .iter()
+            .any(|event| event.contains("\"session.started\""))
     }
 
     /// A held offer gone stale in the agent turn (`OFFER_FRESH`) is made

@@ -39,8 +39,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         }
         let attempt = first.attempt();
         self.note_voice_uplink(attempt);
+        let early = std::mem::take(&mut self.call.agent_first.early);
         let Some(events) = self.peer.events() else { return };
-        let (types, shapes) = drain(events.as_ref());
+        let (types, shapes) = drain(early, events.as_ref());
         let fields = json!({"attempt": attempt, "types": types, "fields": shapes});
         if self.call.note("call.voice_events", fields).is_err() {
             self.trace_failed.store(true, Ordering::Release);
@@ -66,11 +67,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
 
 /// Take every event already received, counting each by its `type`, with the
 /// field shape of the newest session, error and rate-limit event of each type.
-fn drain(events: &dyn EventChannel) -> (BTreeMap<String, u32>, BTreeMap<String, Map<String, Value>>) {
+fn drain(
+    early: Vec<String>,
+    events: &dyn EventChannel,
+) -> (BTreeMap<String, u32>, BTreeMap<String, Map<String, Value>>) {
     let mut context = Context::from_waker(Waker::noop());
     let mut types = BTreeMap::new();
     let mut shapes = BTreeMap::new();
-    while let Poll::Ready(Some(event)) = events.recv_event().as_mut().poll(&mut context) {
+    let mut early = early.into_iter();
+    loop {
+        let event = match early.next() {
+            Some(event) => event,
+            None => match events.recv_event().as_mut().poll(&mut context) {
+                Poll::Ready(Some(event)) => event,
+                _ => break,
+            },
+        };
         let event = serde_json::from_str::<Value>(&event).unwrap_or_default();
         let name = event["type"]
             .as_str()

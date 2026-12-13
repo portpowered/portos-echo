@@ -80,6 +80,10 @@ pub(in crate::bridge_codex) struct AgentFirst {
     heard: bool,
     retried: bool,
     asked_at_connect: bool,
+    /// PROBE: polling the data channel for `session.started` since then, the
+    /// next poll, and the events taken meanwhile (kept for `voice_events`).
+    polling: Option<(Instant, Instant)>,
+    early: Vec<String>,
     /// When the agent's answer was handed to the voice, and the last voice
     /// attempt whose first sound is traced (`call.voice_first_audio`).
     answered: Option<Instant>,
