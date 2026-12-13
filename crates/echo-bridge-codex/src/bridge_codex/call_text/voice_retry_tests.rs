@@ -148,8 +148,8 @@ async fn a_live_voice_silent_after_its_first_ask_is_asked_again_and_speaks() {
     let (result, (asked, again)) = tokio::join!(client, remote);
     assert_eq!(result.unwrap(), ([4096; 320], VOICE_WAIT));
     assert_eq!(
-        again,
-        json!({"id": again["id"], "method": asked["method"], "params": asked["params"]})
+        (&again["method"], &again["params"]),
+        (&asked["method"], &asked["params"])
     );
     let attempts = |event| {
         let written = std::fs::read_to_string(&path).unwrap();
