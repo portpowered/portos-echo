@@ -5,6 +5,7 @@ import { snapshot as pixelSnapshot } from "./support/snapshot.mjs";
 import { pageFor, emit, calls, bounds } from "./browser.mjs";
 import { states, frame } from "./fixtures.mjs";
 import "./chrome/render.mjs";
+import "./chrome/gear.mjs";
 import "./connect/page.mjs";
 import "./connect/link-code.mjs";
 

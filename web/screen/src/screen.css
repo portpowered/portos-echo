@@ -178,7 +178,8 @@ button:disabled {
 /* The gear and Back share one corner: a plain icon with no box, border or
    fill, floating over any presentation without taking layout space, in the
    right-edge column. Quiet at rest, fully visible while focused or pressed,
-   with the focus ring. */
+   with the focus ring. A soft dark halo, like the pack clock's, keeps it
+   readable on a pale scene as well as a dark one (owner, 2026-12-13). */
 .corner-control {
     position: fixed;
     top: var(--corner-top);
@@ -199,7 +200,10 @@ button:disabled {
     color: #c4d5ff;
     font-size: var(--corner-icon);
     line-height: 1;
-    opacity: 0.55;
+    text-shadow:
+        0 1px 3px rgba(16, 25, 34, 0.95),
+        0 2px 8px rgba(16, 25, 34, 0.7);
+    opacity: 0.65;
     touch-action: manipulation;
 }
 .corner-control:focus-visible,
