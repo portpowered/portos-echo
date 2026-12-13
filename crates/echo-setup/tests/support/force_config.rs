@@ -58,6 +58,9 @@ fn t3_verified_release_dispatches_force_and_resumes_plain_install() -> Result {
         if force {
             command.arg("--force");
         } else {
+            // Without --force only the installed config's bytes (CRLF as LF) carry on.
+            let installed = fs::read_to_string(fixture.0.join("setup-config"))?;
+            fs::write(&config, installed.replace('\n', "\r\n"))?;
             fs::write(fixture.0.join("link-state"), "linked")?;
             fs::write(fixture.0.join("process-user"), "nobody")?;
         }
@@ -161,5 +164,44 @@ async fn t3_invalid_force_exits_before_contacting_mirror_or_adb() -> Result {
         listener.into_std()?.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
+    Ok(())
+}
+
+#[test]
+fn t3_install_refuses_a_config_it_would_ignore_before_any_effect() -> Result {
+    for a2 in [false, true] {
+        let fixture = Fixture::new()?;
+        if a2 {
+            fs::write(fixture.0.join("a2-installed"), "0.2.0\n")?;
+            fs::write(fixture.0.join("process-user"), "nobody")?;
+        }
+        let installed = fs::read(fixture.0.join("setup-config"))?;
+        let config = fixture.0.join("candidate.toml");
+        fs::write(&config, b"synthetic different config")?;
+        let output = fixture
+            .install()
+            .arg("--from-dir")
+            .arg(fixture.bundle()?)
+            .arg("--config")
+            .arg(&config)
+            .output()?;
+        let result = private_output(&output)?;
+        assert_eq!(output.status.code(), Some(1), "{result}");
+        assert_eq!(result["error"], "install_config_requires_force");
+        assert!(
+            result["fix"]
+                .as_str()
+                .is_some_and(|fix| fix.contains("Nothing changed") && fix.contains("--force"))
+        );
+        let ledger = fixture.ledger()?;
+        let last = ledger.last().and_then(|args| args.last()).ok_or("no device read")?;
+        assert!(last.ends_with("setup-config"), "{last}");
+        assert!(
+            !ledger
+                .iter()
+                .any(|args| args.iter().any(|arg| arg == "push" || arg.contains(" stop")))
+        );
+        assert_eq!(fs::read(fixture.0.join("setup-config"))?, installed);
+    }
     Ok(())
 }

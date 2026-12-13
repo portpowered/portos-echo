@@ -63,7 +63,9 @@ sh install.sh
 For a specific release, replace `latest/download` with `download/vVERSION`. Without `--config`, the installer
 uses the release's example configuration: the public Port OS endpoints and the release's default screen pack. To
 customize it, for example to set `codex.time_zone`, prepare a local `bridge.toml` using
-[Prepare and install configuration](#prepare-and-install-configuration). Pass it to the Linux bootstrap with
+[Prepare and install configuration](#prepare-and-install-configuration). A first install seeds it. On an Echo that
+already has a different config, the installer stops before changing anything; replace it with `install --force` as
+shown below. Pass it to the Linux bootstrap with
 `sh install.sh --config ./bridge.toml`; in PowerShell, set it first:
 
 ```powershell

@@ -106,6 +106,7 @@ async fn install_with_policy(
     };
     cancelled.until(async { Ok(()) }).await?;
     let (adb, owner) = selected(options).await?;
+    kept_config(&adb, options).await?;
     if owner == InstallPath::Legacy
         && !bundle.is_some_and(|bundle| bundle.native)
         && options.install_path != Some(InstallPath::A2)
@@ -214,6 +215,29 @@ async fn prepared_input(
         Err(Failure("download_failed")) if implicit => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Install keeps an installed config unless forced: refuse a different file
+/// before any device effect instead of ignoring it. Reads compare as adb
+/// returns them, with CRLF as LF. No readable config means a fresh device.
+async fn kept_config(adb: &Adb, options: &Options) -> Result<()> {
+    let Some(path) = options
+        .config
+        .as_ref()
+        .filter(|_| options.command == "install" && !options.force)
+    else {
+        return Ok(());
+    };
+    let Ok((true, installed)) = adb.script("setup-config").await else {
+        return Ok(());
+    };
+    let installed = Secret::new(installed);
+    let given = fs::read(path).map_err(|_| Failure("config_unreadable"))?;
+    let given = Secret::new(String::from_utf8_lossy(&given).replace("\r\n", "\n"));
+    if given.expose() == installed.expose() {
+        return Ok(());
+    }
+    Err(Failure("install_config_requires_force"))
 }
 
 async fn selected(options: &Options) -> Result<(Adb, InstallPath)> {

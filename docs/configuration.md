@@ -419,14 +419,17 @@ A2's private directory. A2 downloads and verifies a separate Magisk policy asset
 `--from-dir` supplies the verified product bundle. An update preserves the installed config, private data and home.
 `update --config FILE --force` replaces the base config and switches `[live] mode` to the one in FILE; switching to
 `chatgpt` then shows ChatGPT sign-in. `update --config FILE` without `--force` changes nothing and exits 1 with
-`update_config_requires_force`. Setup asks for the wake only after the bridge reports voice ready (`bridge.ready`). If
-that does not happen before the deadline (`--timeout-seconds`, default 300, shared by the whole command), setup exits 3
-with `setup_voice_unready` and no wake line; `setup_timeout` after the wake line means no played reply arrived in time.
-A first-takeover rollback puts mutable data back on the fork path only if the retained fork data still matches the
-recorded preimage. The on-device satellite's state (volumes, wake word, screen home) lives in
-`/data/local/echo/device-state/`, owned by the device role; its first start copies it from the fork's
-`/data/local/hassmic/state` and leaves the original. Uninstall keeps the A2 private, home and device-state directories
-by default. Its `--purge` option removes only the A2 copy after reboot and restoration verification.
+`update_config_requires_force`. Likewise, `install --config FILE` without `--force` on an Echo that already has a config
+continues only when FILE has the installed bytes (CRLF read as LF); a different file changes nothing and exits 1 with
+`install_config_requires_force`. Without a readable installed config, FILE seeds it as before. Setup asks for the wake
+only after the bridge reports voice ready (`bridge.ready`). If that does not happen before the deadline
+(`--timeout-seconds`, default 300, shared by the whole command), setup exits 3 with `setup_voice_unready` and no wake
+line; `setup_timeout` after the wake line means no played reply arrived in time. A first-takeover rollback puts mutable
+data back on the fork path only if the retained fork data still matches the recorded preimage. The on-device satellite's
+state (volumes, wake word, screen home) lives in `/data/local/echo/device-state/`, owned by the device role; its first
+start copies it from the fork's `/data/local/hassmic/state` and leaves the original. Uninstall keeps the A2 private,
+home and device-state directories by default. Its `--purge` option removes only the A2 copy after reboot and restoration
+verification.
 
 To replace the key later, open **Settings > Accounts > OpenAI (GPT Live)** on the Echo screen. In `api_key` mode it
 shows whether a key is set, and a **Save key** field in place of Link and Remove. The bridge applies the same rule
