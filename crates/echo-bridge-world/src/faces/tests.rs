@@ -93,7 +93,7 @@ fn t3_show_emotion_spec_names_any_emote_and_bounds_the_duration() {
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
                     "description":"Milliseconds the face shows, 500 to 8000; default 4000."},
                 "steps":{"type":"array","minItems":2,"maxItems":12,
-                    "description":"Instead of name: faces shown one after another, such as counting on her fingers or a short routine. Pick the emote for each step and how long it shows, 500 to 8000 ms; at most 20000 ms in all. A later call stops the rest.",
+                    "description":"Instead of name: faces shown one after another, such as counting on her fingers or a short routine. Pick the emote for each step and how long it shows, 500 to 8000 ms; up to 20000 ms in all; a longer sequence still plays, each step shortened to fit. A later call stops the rest.",
                     "items":{"type":"object","properties":{
                             "name":{"type":"string","description":"An emote's name, as for name."},
                             "duration_ms":{"type":"integer","minimum":500,"maximum":8000}},

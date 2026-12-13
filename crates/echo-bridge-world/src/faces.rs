@@ -181,7 +181,8 @@ impl Faces {
                     "steps":{"type":"array","minItems":2,"maxItems":MAX_STEPS,
                         "description":"Instead of name: faces shown one after another, such as counting on her \
                             fingers or a short routine. Pick the emote for each step and how long it shows, 500 to \
-                            8000 ms; at most 20000 ms in all. A later call stops the rest.",
+                            8000 ms; up to 20000 ms in all; a longer sequence still plays, each step shortened \
+                            to fit. A later call stops the rest.",
                         "items":{"type":"object","properties":{
                                 "name":{"type":"string","description":"An emote's name, as for name."},
                                 "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS}},
@@ -201,14 +202,22 @@ impl Faces {
     }
 
     /// [`Self::call`]; a sequence `voiced` starts with her voice, not at once.
+    /// A refused call is traced as `emotion.refused`, not only told to the
+    /// model: a refusal it kept to itself left the screen blank, untraced.
     async fn run(&self, args: &Value, voiced: bool) -> ToolResult {
-        let steps = match read(args) {
+        let result = self.attempt(args, voiced).await;
+        if result.is_error {
+            self.record("emotion.refused", json!({ "error": result.content["error"] }));
+        }
+        result
+    }
+
+    async fn attempt(&self, args: &Value, voiced: bool) -> ToolResult {
+        let mut steps = match read(args) {
             Ok(steps) => steps,
             Err(error) => return failure(error),
         };
-        if steps.len() > 1 && steps.iter().map(|step| step.duration).sum::<u64>() > MAX_SEQUENCE_MS {
-            return failure("sequence_too_long");
-        }
+        fit(&mut steps);
         for step in &steps {
             if emotion::face(step.name).is_none() || !self.art.knows(step.name).await {
                 return failure("unknown_emotion");
@@ -378,6 +387,21 @@ fn read(args: &Value) -> Result<Vec<Step<'_>>, &'static str> {
                 .collect()
         }
         _ => Err("invalid_arguments"),
+    }
+}
+
+/// A sequence past [`MAX_SEQUENCE_MS`] plays shortened, never refused (device,
+/// 2026-12-13: nine saved emotes at 3 s each showed nothing): every step keeps
+/// [`MIN_MS`] and the time above it is shared in proportion, within the limit.
+fn fit(steps: &mut [Step<'_>]) {
+    let total: u64 = steps.iter().map(|step| step.duration).sum();
+    if steps.len() < 2 || total <= MAX_SEQUENCE_MS {
+        return;
+    }
+    let floor = MIN_MS * u64::try_from(steps.len()).unwrap_or(u64::MAX).min(MAX_STEPS as u64);
+    let (budget, above) = (MAX_SEQUENCE_MS - floor, total - floor);
+    for step in steps {
+        step.duration = MIN_MS + (step.duration - MIN_MS) * budget / above;
     }
 }
 

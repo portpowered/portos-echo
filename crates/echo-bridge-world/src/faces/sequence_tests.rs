@@ -88,10 +88,6 @@ async fn t3_show_emotion_refuses_a_bad_sequence_before_any_face() {
     let step = |name: &str| json!({"name":name,"duration_ms":1000});
     for (args, error) in [
         (json!({"steps":[step("angry"), step("smug")]}), "unknown_emotion"),
-        (
-            json!({"steps":[step("angry"), {"name":"sad","duration_ms":8000}, {"name":"happy","duration_ms":8000}, {"name":"love","duration_ms":8000}]}),
-            "sequence_too_long",
-        ),
         (json!({"steps":[step("angry")]}), "invalid_arguments"),
         (json!({"steps":vec![step("angry"); 13]}), "invalid_arguments"),
         (json!({"steps":[step("angry"), {"name":"sad"}]}), "invalid_arguments"),
@@ -110,6 +106,14 @@ async fn t3_show_emotion_refuses_a_bad_sequence_before_any_face() {
         assert_eq!(result.content, json!({ "error": error }), "{args}");
     }
     assert!(world.states.try_recv().is_err());
+    // Every refusal is traced, never only told to the model.
+    let refused: Vec<_> = rows(&world.trace, "emotion.refused")
+        .iter()
+        .map(|row| row["error"].clone())
+        .collect();
+    assert_eq!(refused.len(), 7);
+    assert_eq!(refused[0], "unknown_emotion");
+    assert_eq!(refused[1], "invalid_arguments");
     // A step the pack cannot draw skips the whole sequence, as one face would.
     let result = world
         .faces
@@ -117,6 +121,56 @@ async fn t3_show_emotion_refuses_a_bad_sequence_before_any_face() {
         .await;
     assert_eq!(result.content, json!({"skipped":"sleepy","reason":"no_art"}));
     assert!(world.states.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_a_sequence_past_twenty_seconds_plays_with_each_step_shortened_to_fit() {
+    // Device, 2026-12-13: nine saved emotes at 3 s each (27 s) were refused as
+    // `sequence_too_long`, untraced, and the screen showed nothing.
+    let mut world = world();
+    let names = [
+        "happy",
+        "sad",
+        "angry",
+        "surprised",
+        "laughing",
+        "love",
+        "confused",
+        "wink",
+        "happy",
+    ];
+    let steps: Vec<_> = names
+        .iter()
+        .map(|name| json!({"name":name,"duration_ms":3000}))
+        .collect();
+    let result = world.faces.call(&json!({ "steps": steps })).await;
+    assert!(!result.is_error);
+    // 500 ms each, then the rest shared in proportion: 500 + 2500 * 15500 / 22500.
+    assert_eq!(
+        result.content,
+        json!({"shown":names,"duration_ms":19_998,"capped":true})
+    );
+    assert_eq!(world.states.try_recv().unwrap(), face("happy"));
+    after(2222).await;
+    assert_eq!(world.states.try_recv().unwrap(), face("sad"));
+    let shown = rows(&world.trace, "emotion.sequence")[0]["steps"].clone();
+    assert!(shown.as_array().unwrap().iter().all(|step| step["duration_ms"] == 2222));
+    // An uneven one keeps every step at least 500 ms and the whole within 20 s.
+    let mut world = super::tests::world();
+    let mut uneven = vec![json!({"name":"angry","duration_ms":8000}); 3];
+    uneven.extend(vec![json!({"name":"sad","duration_ms":500}); 9]);
+    let result = world.faces.call(&json!({ "steps": uneven })).await;
+    assert_eq!(world.states.try_recv().unwrap(), angry());
+    let total = result.content["duration_ms"].as_u64().unwrap();
+    assert!(total <= 20_000 && total > 19_990, "{total}");
+    let durations: Vec<_> = rows(&world.trace, "emotion.sequence")[0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["duration_ms"].as_u64().unwrap())
+        .collect();
+    assert_eq!(durations[0], 5166);
+    assert_eq!(durations[11], 500);
 }
 
 /// The voice's own `steps`: nothing shows until she starts a word.
