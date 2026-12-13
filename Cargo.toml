@@ -11,14 +11,14 @@ license = "Apache-2.0"
 # commit. To move them, change the eight revs together and let `cargo metadata` re-resolve
 # them (`cargo update -p` also bumps unrelated packages), then check with `--locked`.
 [workspace.dependencies]
-portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-session = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-timers = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-cron = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-jsonrpc = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
-portos-codex = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "d8458364be1a9ba8788b8091bad341d739a52e36" }
+portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-session = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-timers = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-cron = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-jsonrpc = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
+portos-codex = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2a7d2d26b9eb5cbc8b96871c35a333495f2f5881" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
