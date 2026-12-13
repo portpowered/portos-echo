@@ -59,19 +59,51 @@ test("The portrait wave lifts promptly, reaches both sides twice and settles bef
     assert.equal(sample(4000).returning, true);
 });
 
-test("Other poses and custom or looping waves keep their own timing", () => {
+test("Every pose holds 1.6 s once reached, however short its emote", () => {
     const wave = { label: "wave", wave: 7.2 };
+    // The built-in surprised lasts 900 ms: its pose used to fall at 594 ms,
+    // before a viewer could read it (owner, 2026-12-12).
+    const surprised = { duration_ms: 900, loop: false };
+    assert.equal(
+        portraitTiming({ label: "surprised" }, 0, surprised).travel,
+        288,
+    );
+    assert.equal(
+        portraitTiming({ label: "surprised" }, 1887, surprised).returning,
+        false,
+    );
+    assert.equal(
+        portraitTiming({ label: "surprised" }, 1888, surprised).returning,
+        true,
+    );
+    // An authored 3.6 s motion reaches in 1150 ms, then holds.
+    const present = { duration_ms: 3600, loop: false };
+    assert.equal(
+        portraitTiming({ label: "present" }, 2749, present).returning,
+        false,
+    );
+    assert.equal(
+        portraitTiming({ label: "present" }, 2750, present).returning,
+        true,
+    );
+    // A long one keeps its own two-thirds.
+    const long = { duration_ms: 6000, loop: false };
+    assert.equal(portraitTiming({ label: "bow" }, 3959, long).returning, false);
+    assert.equal(portraitTiming({ label: "bow" }, 3960, long).returning, true);
     const track = { duration_ms: 1900, loop: false };
     for (const pose of [undefined, { label: "wave" }, { label: "bow" }]) {
-        assert.equal(portraitTiming(pose, 1254, track).returning, true);
+        assert.equal(portraitTiming(pose, 2207, track).returning, false);
+        assert.equal(portraitTiming(pose, 2208, track).returning, true);
     }
     assert.equal(
-        portraitTiming(wave, 1000, { duration_ms: 1200, loop: false })
+        portraitTiming(wave, 1984, { duration_ms: 1200, loop: false })
             .returning,
         true,
     );
+    // A looping emote's pose holds for as long as the show lasts.
     const loop = { ...track, loop: true };
-    assert.equal(portraitTiming(wave, 1254, loop).returning, true);
+    for (const at of [1254, 1899, 5000])
+        assert.equal(portraitTiming(wave, at, loop).returning, false);
     assert.deepEqual(
         portraitTiming(wave, 1900, loop),
         portraitTiming(wave, 0, loop),

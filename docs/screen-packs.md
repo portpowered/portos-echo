@@ -47,7 +47,10 @@ drops the pack. Each row also carries `frame`, the state the page shows, `showin
 state on the stage, and `clip`, the pack file name. A face also carries `part`, `rise` or `fall`.
 The rows hold only fixed words, file names and numbers. The server refuses anything else, and it
 answers 503 while the bridge has 16 reports unread. A face that holds reads `requested`,
-`revealed` and `held` for its rising clip, then nothing more until it falls.
+`revealed` and `held` for its rising clip, then nothing more until it falls. A VRM character
+reports each emote it draws as `revealed` with `emote`, the emote's name, and `at_ms`, the time
+from the page being asked for it to the first frame drawn with it. An emote the library lacks
+draws nothing and reports nothing.
 
 A held face is never a paused clip. From its peak the rising clip plays on, looping 150 ms
 either side of it, so the face is drawn as any playing state is. The clip the face replaced

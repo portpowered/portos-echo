@@ -98,6 +98,10 @@ pub struct StageReport {
     pub part: Option<EmotePart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<u32>,
+    /// On `revealed`: the VRM emote whose first frame is drawn, `at_ms` after
+    /// the page was asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emote: Option<String>,
     /// Why a clip failed: `error`, `play`, `source` or `still`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -215,6 +219,12 @@ impl StageReport {
             && word(&self.frame)
             && word(&self.showing)
             && self.clip.as_deref().is_none_or(file)
+            && self.emote.as_deref().is_none_or(|emote| {
+                (1..=40).contains(&emote.len())
+                    && emote
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            })
             && self
                 .reason
                 .as_deref()

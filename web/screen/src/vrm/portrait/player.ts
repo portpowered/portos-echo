@@ -117,6 +117,9 @@ const ease = (t: number, a: number, b: number) => MathUtils.smoothstep(t, a, b);
 const pulse = (t: number, a: number, b: number, c: number) =>
     ease(t, a, b) * (1 - ease(t, b, c));
 
+// How long a reached pose stays before it eases back.
+const HOLD_MS = 1600;
+
 // A portrait waves at the elbow while the paw is up. The built-in track
 // spends much of its 1.9 s lifting and lowering a humanoid hand. Give the
 // authored arc two legible sweeps without delaying the initial lift.
@@ -133,9 +136,13 @@ export function portraitTiming(
         pose.wave &&
         !emote?.loop &&
         duration === 1900;
-    const drop = wave ? travel + 1600 : duration * 0.66;
+    // A pose stays at least HOLD_MS once reached: the built-in faces are
+    // shorter than a portrait's reach and fell before anyone saw them.
+    const drop = wave
+        ? travel + HOLD_MS
+        : Math.max(duration * 0.66, travel + HOLD_MS);
     const hold = wave
-        ? MathUtils.clamp((phase - travel) / 1600, 0, 1)
+        ? MathUtils.clamp((phase - travel) / HOLD_MS, 0, 1)
         : MathUtils.clamp((phase / duration - 0.32) / 0.34, 0, 1);
     const weight = wave
         ? ease(hold, 0, 0.12) * (1 - ease(hold, 0.88, 1))

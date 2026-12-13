@@ -96,6 +96,14 @@ export function vrmStage(
                     report({ event: "revealed", clip: null });
                 },
                 failed,
+                // Request to first drawn frame, for the bridge's trace.
+                drawn: (name, ms) =>
+                    report({
+                        event: "revealed",
+                        clip: null,
+                        emote: name,
+                        at_ms: Math.round(ms),
+                    }),
             });
             character.state(pose);
             character.emotion(emote);

@@ -13,6 +13,8 @@ export interface VrmOptions {
     ready: () => void;
     // WebGL or the model failed: the rest still stays.
     failed: (reason: string) => void;
+    // An emote's first frame is drawn, `ms` after the page was asked for it.
+    drawn?: (name: string, ms: number) => void;
     seed?: number;
 }
 

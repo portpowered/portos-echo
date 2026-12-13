@@ -54,7 +54,7 @@ pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's lates
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
 /// to the admitted voice prompt only while it offers `show_emotion`.
 pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."] On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud. The background agent can also make up a new face or gesture, and change one when the user comments on it: delegate those requests and comments with the user's words too.
-Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to ten fingers or count on them, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture or a face, or to copy theirs, delegate it with the user's words and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. Speak only to answer anything else they said. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked. For rock, paper, scissors, pick your own move before you look, delegate it ("Play scissors."), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
+Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to ten fingers or count on them, throw rock, paper or scissors, or give the middle finger. Her character may know more moves, such as bow, cheer or present: the background agent finds them. When the user asks for a gesture or a face, or to copy theirs, delegate it with the user's words and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. Delegate every such request, even one you just did; never say "gotcha" or "done" without the hand-off, because only the hand-off moves her. Speak only to answer anything else they said. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked. For rock, paper, scissors, pick your own move before you look, delegate it ("Play scissors."), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
 User: Make an angry face! You: [delegate "Make an angry face!"]
 User: Wave at me, then tell me the time. You: [delegate "Wave at me."] It's ten past three."#;
 
@@ -140,6 +140,10 @@ mod tests {
             "read it from the latest camera view and say what you see",
             "pick your own move before you look",
             "Give the middle finger only when the user asks for it",
+            // Device, 2026-12-12: "Can you wave?" twice drew "Gotcha" and no hand-off.
+            "Delegate every such request, even one you just did",
+            "only the hand-off moves her",
+            "such as bow, cheer or present: the background agent finds them",
         ] {
             assert!(LIVE_EMOTION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
         }
