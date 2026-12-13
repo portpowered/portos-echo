@@ -423,6 +423,11 @@ test("settings V2 shows Port OS approval and confirms unlink exactly once", asyn
     });
     await page.clock.runFor(500);
     await code.waitFor({ state: "hidden" });
+    // The sign-in popup's outcome steps aside on its own.
+    const popup = page.getByRole("dialog", { name: "Link Port OS" });
+    await popup.getByText("Port OS linked", { exact: true }).waitFor();
+    await page.clock.runFor(4000);
+    await popup.waitFor({ state: "hidden" });
     const unlink = page.getByRole("button", {
         name: "Remove Port OS link",
     });

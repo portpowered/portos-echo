@@ -60,6 +60,8 @@ export function mountPortos(
     let endpointRefresh = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let read: AbortController | undefined;
+    // The last operation drawn: a link that ends shows its outcome.
+    let drawn = status.operation_state;
     const linkStatus = element("p");
     const relinkAdvice = element(
         "p",
@@ -70,7 +72,7 @@ export function mountPortos(
     const endpointStatus = element("p");
     endpointStatus.setAttribute("aria-live", "polite");
     const granted = element("p");
-    const challenge = accountChallenge();
+    const challenge = accountChallenge("portos");
     const buttons = accountButtons(parent, "Port OS", start);
     parent.section.append(
         linkStatus,
@@ -80,6 +82,7 @@ export function mountPortos(
         challenge.instruction,
         challenge.code,
         endpointStatus,
+        challenge.popup,
     );
     permissions.prepend(granted);
 
@@ -107,7 +110,10 @@ export function mountPortos(
         if (endpointStatus.textContent !== (endpointMessage ?? ""))
             endpointStatus.textContent = endpointMessage ?? "";
         endpointStatus.hidden = !endpointMessage;
-        challenge.render(status.challenge);
+        const ended =
+            drawn === "linking" && status.operation_state !== "linking";
+        drawn = status.operation_state;
+        challenge.render(status.challenge, ended ? outcome() : undefined);
         buttons.render(
             !!status.server &&
                 status.link_status !== "linked" &&
@@ -118,6 +124,12 @@ export function mountPortos(
                 !active(),
             status.link_status === "relink_for_scope",
         );
+    }
+
+    function outcome() {
+        if (status.operation_state !== "idle")
+            return operationLabels[status.operation_state];
+        return status.link_status === "linked" ? "Port OS linked" : "";
     }
 
     function stop() {
@@ -178,6 +190,7 @@ export function mountPortos(
                 !(waiting && controller.signal.aborted)
             ) {
                 challenge.render();
+                challenge.stop();
                 operationStatus.hidden = false;
                 operationStatus.textContent =
                     "Port OS status is unavailable. Reopen Settings to check the operation.";
@@ -218,7 +231,10 @@ export function mountPortos(
     render();
     monitor();
     return {
-        stop,
+        stop() {
+            stop();
+            challenge.stop();
+        },
         settingsSaved(
             restarting: boolean,
             scopesChanged: boolean,

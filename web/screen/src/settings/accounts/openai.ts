@@ -36,7 +36,7 @@ export function mountOpenAI(
     const linkStatus = element("p");
     const operationStatus = element("p");
     operationStatus.setAttribute("aria-live", "polite");
-    const challenge = accountChallenge();
+    const challenge = accountChallenge("openai");
     const buttons = accountButtons(parent, "OpenAI", start, SIGN_OUT);
     const keyForm = openAIKeyForm(actions, perform, () => void refresh());
     parent.section.append(
@@ -46,10 +46,13 @@ export function mountOpenAI(
         operationStatus,
         challenge.instruction,
         challenge.code,
+        challenge.popup,
     );
     let status: OpenAiAccountV2 | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current: AbortController | undefined;
+    // The last operation drawn: a sign-in that ends shows its outcome.
+    let drawn: OpenAiAccountV2["operation_state"] | undefined;
 
     function active() {
         return (
@@ -67,11 +70,22 @@ export function mountOpenAI(
         operationStatus.textContent =
             operationLabels[status?.operation_state ?? "idle"];
         operationStatus.hidden = !operationStatus.textContent;
-        challenge.render(status?.challenge);
+        const state = status?.operation_state;
+        const ended = drawn === "linking" && state !== "linking";
+        drawn = state;
+        challenge.render(status?.challenge, ended ? outcome() : undefined);
         buttons.render(
             signIn && !active() && status?.link_status === "link_required",
             signIn && !active() && status?.link_status === "linked",
         );
+    }
+
+    function outcome() {
+        const state = status?.operation_state ?? "failed";
+        if (state !== "idle") return operationLabels[state];
+        return status?.link_status === "link_required"
+            ? ""
+            : "ChatGPT signed in";
     }
 
     function stop() {
@@ -94,8 +108,10 @@ export function mountOpenAI(
                 timer = setTimeout(() => void refresh(), 500);
         } catch {
             if (current !== controller) return;
-            status = undefined;
+            // An unread account ends no sign-in: its code just goes.
+            status = drawn = undefined;
             render();
+            challenge.stop();
             linkStatus.textContent =
                 "OpenAI status is unavailable. Reopen Settings to check the account.";
         } finally {
@@ -120,5 +136,11 @@ export function mountOpenAI(
     operationStatus.hidden = true;
     challenge.render();
     void refresh();
-    return { stop, refresh };
+    return {
+        stop() {
+            stop();
+            challenge.stop();
+        },
+        refresh,
+    };
 }
