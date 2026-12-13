@@ -14,6 +14,11 @@ one place.
 
 ## Decided
 
+On 2026-12-12 the owner asked to bring the Desktop portrait renderer to the Echo Show. The shared VRM
+runtime reads optional motion poses and deformation grids from the character. It uses the same framing,
+contact shadows, lighting, gestures and facial motion on both screens. Existing packs without the motion
+profile retain their usual camera and animation layers. The model and its private screen pack stay local.
+
 On 2026-12-12 the coordinator stopped main's host jobs waiting for the warm host build, within the owner's CI
 speed lane. On a push to main, CI took 14.4 min median (17.7 p90) against 5.5 (6.7) on a pull request: the five
 host jobs (`test-unit-rust`, `test-unit-screen`, `build-host-workspace`, `test-sim-suites`, `test-sim-host`)

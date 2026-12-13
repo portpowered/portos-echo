@@ -1,5 +1,6 @@
 // The contract between the page (screen.js) and the VRM chunk (vrm.js). The
 // page imports only these types, so three.js stays out of screen.js.
+import type { Mood } from "./portrait/moods";
 import type { MouthShape } from "../packs/mouth";
 
 export interface VrmOptions {
@@ -20,6 +21,8 @@ export interface VrmCharacter {
     state(name: string): void;
     // The emote the bridge shows now; undefined ends it.
     emotion(name: string | undefined): void;
+    // Optional portrait expression independent of the active gesture.
+    mood?(name?: Mood): void;
     // The mouth shape due now, from the page's lip sync.
     mouth(shape: MouthShape | undefined): void;
     dispose(): void;
