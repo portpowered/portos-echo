@@ -70,7 +70,7 @@ pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPe
     state: CallPort,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
     pub(super) trace_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// A silent Live voice's fresh peer, while it is made (`voice_retry`).
+    /// A stale held offer's fresh peer, while it is made (`voice_retry`).
     pub(super) renewal: Option<echo_media::Renewal<P>>,
     /// Why the connect wait failed, for `call.start_failed`.
     cause: Option<&'static str>,

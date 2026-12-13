@@ -50,6 +50,8 @@ async fn a_live_wake_waits_for_quiet_output_and_is_asked_for_once_more() {
         frames.try_send([8_000; 320]).unwrap();
         tokio::time::sleep(Duration::from_millis(1_500)).await;
         frames.try_send([0; 320]).unwrap();
+        // The agent-first voice was asked for its answer as it connected.
+        speech_requested(&mut server).await;
         let retry = read(&mut server).await;
         let asked = Instant::now();
         write(&mut server, json!({"id":retry["id"],"result":{}})).await;

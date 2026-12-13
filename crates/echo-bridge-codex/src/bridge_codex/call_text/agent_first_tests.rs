@@ -3,7 +3,6 @@ use super::super::super::{
     Call, Event, MediaCall,
     call_tests::{Server, deadline, fixture, notification, options, read, thread, write},
 };
-use super::ANSWERED;
 use serde_json::{Value, json};
 
 const TEXT: &str = "synthetic typed request";
@@ -12,7 +11,9 @@ pub(super) const ANSWER: &str =
     "## Synthetic\n- agent **answer** at https://example.invalid/a\n| a | b |\n|---|---|\n| 1 | 2 |"; // lint-rules: allow-literal inert answer text, never dialed
 
 /// The text runs as the agent's turn first; the voice starts after it with
-/// the text and the answer closing its history. Nothing typed reaches the trace.
+/// the text closing its history and no answer in it: the answer is asked for
+/// as speech once the media connects (`voice_retry`). Nothing typed reaches
+/// the trace.
 #[tokio::test(start_paused = true)]
 async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     let directory = tempfile::tempdir().unwrap();
@@ -36,10 +37,10 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     };
     let (result, (turn, start)) = tokio::join!(client, answer_then_start(&mut server));
     let (seen, sdp) = result.unwrap();
-    // The voice has the 6 s wait, the retry's 20 s and 5 s of slack.
+    // The voice has a 6 s wait after each of its two asks and 5 s of slack.
     assert_eq!(
         seen,
-        ["started turn-1", "other", "completed turn-1 true Some(31s)", "other"]
+        ["started turn-1", "other", "completed turn-1 true Some(17s)", "other"]
     );
     assert_eq!(sdp.as_deref(), Some("fixture-answer"));
     assert_eq!(turn["method"], "turn/start");
@@ -51,18 +52,14 @@ async fn a_live_text_start_runs_the_agent_turn_before_the_voice_starts() {
     assert_eq!(start["method"], "thread/realtime/start");
     assert_eq!(
         start["params"]["initialItems"],
-        json!([
-            {"role":"developer","text":"Live prompt"},
-            {"role":"user","text":TEXT},
-            {"role":"developer","text":format!("{ANSWERED}{ANSWER}")}
-        ])
+        json!([{"role":"developer","text":"Live prompt"}, {"role":"user","text":TEXT}])
     );
     let written = std::fs::read_to_string(&path).unwrap();
     assert!(!written.contains(TEXT) && !written.contains(ANSWER));
     let mut rows = written.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
     let answered = rows.find(|row| row["event"] == "call.agent_answered").unwrap();
     let shape = ["headings", "list_items", "table_rows", "urls", "items"].map(|key| answered[key].as_u64().unwrap());
-    assert_eq!((shape, &answered["truncated"]), ([1, 1, 3, 1, 3], &json!(false)));
+    assert_eq!((shape, &answered["truncated"]), ([1, 1, 3, 1, 2], &json!(false)));
     assert_eq!(
         call_rows(&written),
         [
@@ -220,10 +217,14 @@ async fn long_turn(server: &mut Server, started: &tokio::sync::Notify, ready: &t
     send(server, json!({"method":"turn/completed","params":ids})).await;
     let start = receive(server).await;
     assert_eq!(start["method"], "thread/realtime/start");
-    // dev.57: the voice on a renewed offer stayed silent. Its start carries
-    // the agent's answer as the history's last item; the voice was asked.
-    let last = start["params"]["initialItems"].as_array().unwrap().last().unwrap();
-    assert!(last["text"].as_str().unwrap().ends_with("Synthetic answer."));
+    // The start on a renewed offer carries the text, never the answer: the
+    // answer is asked for as speech once the media connects (`voice_retry`).
+    let items = start["params"]["initialItems"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|item| !item["text"].as_str().unwrap().contains("Synthetic answer."))
+    );
     answer_live(server, &start, ready).await
 }
 

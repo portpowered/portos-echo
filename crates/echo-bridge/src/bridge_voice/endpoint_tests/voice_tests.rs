@@ -232,6 +232,7 @@ pub(super) async fn begin_text(
     // agent's answer.
     let start = app_open(app, setup, true).await;
     assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
+    bridge_wake::voice_asked(app).await;
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
     assert_eq!(reply["delivery"], "STARTED");

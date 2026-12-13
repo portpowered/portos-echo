@@ -6,10 +6,9 @@
 //! voice does speak a finished answer given in its history at call creation.
 //! So the bridge holds the realtime start, runs the text as an ordinary Codex
 //! turn on the call's thread (tools served as on any call), and then starts
-//! the voice with the text and the agent's answer, which it speaks as the
-//! one reply. The trace counts the answer's characters and shape and never
-//! holds the text. A voice that stays silent is started once more
-//! (`voice_retry`).
+//! the voice with the text and asks it to speak the agent's answer as the
+//! one reply as soon as its media connects (`voice_retry`). The trace counts
+//! the answer's characters and shape and never holds the text.
 use super::super::{Call, Options, Phase, rpc_error};
 use crate::Error;
 use echo_codex::{codex_protocol::RequestId, codex_rpc::RpcError};
@@ -70,21 +69,24 @@ pub(in crate::bridge_codex) struct AgentFirst {
     offered: Option<Instant>,
     /// The voice start as sent, which a renewed offer completes.
     last: Option<Value>,
-    /// The answer as plain sentences, which a silent voice is asked to speak
-    /// (`voice_retry`), and the same once no voice spoke it, for the screen
-    /// (`take_unspoken`).
+    /// The answer as plain sentences, and the same once no voice spoke it,
+    /// for the screen (`take_unspoken`).
     plain: Option<String>,
     unspoken: Option<String>,
-    /// When a connected voice that has not spoken is asked to, or given up.
+    /// What the voice is asked to speak once its media connects: the
+    /// agent-done instruction and the plain answer, or the done or failed
+    /// line (`voice_retry`), and how many times it was asked.
+    speech: Option<String>,
+    asks: u32,
+    /// When a voice asked to speak and still silent is asked again or given up.
     due: Option<Instant>,
     heard: bool,
-    retried: bool,
-    /// When the agent's answer was handed to the voice, and the last voice
-    /// attempt whose first sound is traced (`call.voice_first_audio`).
+    /// When the agent's answer was handed to the voice, and whether the
+    /// voice's first sound (`call.voice_first_audio`) and its uplink
+    /// (`call.voice_uplink`) are traced.
     answered: Option<Instant>,
-    audio_noted: u8,
-    /// The last voice attempt whose uplink is traced (`call.voice_uplink`).
-    uplink_noted: u8,
+    audio_noted: bool,
+    uplink_noted: bool,
     /// A Live voice's wake: its quiet gate and its one re-request.
     pub(in crate::bridge_codex) live_wake: super::LiveWake,
 }
@@ -184,7 +186,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         }
     }
 
-    /// The agent turn ended: start the voice with the text and the answer.
+    /// The agent turn ended: start the voice with the text, and keep what it
+    /// is asked to speak once its media connects.
     /// The time the voice is owed to speak the answer, when this was the
     /// agent-first turn and its answer went to the voice.
     pub(in crate::bridge_codex) fn agent_turn_completed(
@@ -196,22 +199,24 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         if first.stage != Stage::Running || first.turn.as_deref().is_some_and(|own| own != turn) {
             return Ok(None);
         }
-        let mut params = first.params.take().ok_or(Error::Input)?;
+        let params = first.params.take().ok_or(Error::Input)?;
         let answer = first.answer.take();
         let mut fields = json!({"chars": 0});
-        let item = match (status, answer) {
+        let speech = match (status, answer) {
             ("completed", Some(answer)) => {
                 let bound = bounded(&answer);
                 fields = answer_shape::shape(bound, bound.len() < answer.len());
                 fields["chars"] = bound.chars().count().into();
-                self.agent_first.plain = Some(answer_shape::plain(bound));
-                format!("{ANSWERED}{bound}")
+                let plain = answer_shape::plain(bound);
+                let speech = format!("{ANSWERED}{plain}");
+                self.agent_first.plain = Some(plain);
+                speech
             }
             ("completed", None) => DONE.to_owned(),
             _ => FAILED.to_owned(),
         };
-        let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
-        items.push(json!({"role": "developer", "text": item}));
+        self.agent_first.speech = Some(speech);
+        let items = params["initialItems"].as_array().ok_or(Error::Input)?;
         (fields["items"], fields["status"]) = (items.len().into(), status.into());
         (self.agent_first.last, self.agent_first.answered) = (Some(params), Some(Instant::now()));
         self.note("call.agent_answered", fields)?;
@@ -225,7 +230,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         Ok(Some(voice_retry::VOICE_OWED))
     }
 
-    /// Start the voice with the agent's answer, which it speaks as its reply.
+    /// Start the voice, which is asked to speak the agent's answer as its reply.
     fn start_answer(&mut self, offer: Option<String>, after: &str) -> Result<(), Error> {
         self.start_voice(offer, after)?;
         self.note("call.response_requested", json!({"via": "agent_answer"}))

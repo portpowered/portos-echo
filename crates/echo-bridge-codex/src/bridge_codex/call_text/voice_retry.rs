@@ -1,18 +1,23 @@
-//! A Live text start's voice that stays silent is asked to speak the answer.
+//! A Live text start's voice is asked to speak the agent's answer as soon as
+//! its media connects.
 //!
-//! Measured on the Echo: the voice started with the agent's answer in its
-//! history often never takes its turn (dev.70 to dev.75: most runs after a
-//! tool-heavy agent turn), and the run ends `no_response`. Its uplink is
-//! steady (`call.voice_uplink`), its data channel shows only
-//! `session.started`, and a voice started afresh stays silent just as often
-//! (dev.71 to dev.75). In good runs the first reply audio comes 1.4 to 2.5 s
-//! after the data channel opens. So when neither audio nor a voice event
-//! follows within [`VOICE_WAIT`] of the media connecting, the bridge asks the
-//! same voice to speak the answer, as plain sentences
-//! (`thread/realtime/appendSpeech`): on dev.76 a silent voice spoke about
-//! 2.5 s after that request, in both runs of the first pair. A second silence
-//! is left to the run's response wait, which the answer sets to
-//! [`VOICE_OWED`], and the answer goes on the screen (`take_unspoken`).
+//! Measured on the Echo: a voice started with the agent's answer in its
+//! history often never took its turn (dev.70 to dev.75: most runs after a
+//! tool-heavy agent turn), and its run ended `no_response`, with a steady
+//! uplink (`call.voice_uplink`) and only `session.started` on its data
+//! channel. Asked to speak by `thread/realtime/appendSpeech`, a silent voice
+//! spoke about 2.5 s later (dev.76, three of three). So the voice starts with
+//! the text closing its history and no answer in it, and is asked to speak
+//! the agent-done instruction and the plain answer the moment its media
+//! connects: one path, with no wait for the voice to choose to speak first.
+//! On dev.79 it spoke 0.9 to 1.7 s after that request, 2.3 to 3.4 s after the
+//! answer, in five of five runs with no second reply. The request carries the
+//! instruction because the plain answer alone, with the text dropped too, was
+//! appended and not spoken (dev.78). A voice still silent [`VOICE_WAIT`]
+//! after it was asked is asked once more, the same way, since a second ask
+//! rescued every mute voice on dev.76. One still silent after that is left
+//! to the run's response wait, which the answer sets to [`VOICE_OWED`], and
+//! the answer goes on the screen (`take_unspoken`).
 use super::{
     super::super::{Call, Event, MediaCall, MediaEvent},
     AgentFirst, Stage,
@@ -32,52 +37,45 @@ use tokio::{
     time::Instant,
 };
 
-/// The voice's wait for sound before it is asked to speak. On dev.71 a 15 s
-/// wait only held the user in silence: after a long agent turn the voice
-/// made no sound at all until it was retried. Each
-/// attempt's first sound is traced (`call.voice_first_audio`), also one after
-/// this wait lapsed.
+/// The voice's wait for its first sound once asked to speak: about four
+/// times the slowest measured (1.7 s, dev.79). Its first sound is traced
+/// (`call.voice_first_audio`), also one after this wait lapsed.
 pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(6);
 
-/// Room for the voice, once asked, to start speaking: on dev.76 it spoke
-/// about 2.5 s after the request.
-pub(in crate::bridge_codex) const RETRY_WINDOW: Duration = Duration::from_secs(20);
+/// How many times a silent voice is asked to speak.
+const ASKS: u32 = 2;
 
-/// How long the voice has, from its answer, to start speaking: its wait, the
-/// retry's window and 5 s of slack. The
-/// run's response wait counts from the answer by this much
-/// (`Event::TurnCompleted::voice_owed`), not from the text.
+/// How long the voice has, from its answer, to start speaking: the wait
+/// after each ask and 5 s of slack. The run's response wait counts from the
+/// answer by this much (`Event::TurnCompleted::voice_owed`), not from the text.
 pub(in crate::bridge_codex) const VOICE_OWED: Duration =
-    Duration::from_secs(VOICE_WAIT.as_secs() + RETRY_WINDOW.as_secs() + 5);
+    VOICE_WAIT.saturating_mul(ASKS).saturating_add(Duration::from_secs(5));
 
 impl AgentFirst {
     pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
         self.due
     }
-
-    /// The voice attempt now running: 2 once the voice was asked to speak.
-    pub(super) fn attempt(&self) -> u8 {
-        if self.retried { 2 } else { 1 }
-    }
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
-    /// Ask the live voice to speak the answer as plain sentences; its turn
-    /// is awaited for [`RETRY_WINDOW`]. Without an answer there is nothing to
-    /// speak. The request's reply is read with the call's events
-    /// (`queue_request`); one that is refused or never comes keeps the call.
-    fn speak_answer(&mut self) -> Result<(), Error> {
-        let Some(plain) = self.agent_first.plain.clone() else {
-            return self.voice_silent("no_answer");
+    /// Ask the connected voice to speak the agent's answer, and give it
+    /// [`VOICE_WAIT`] to start. The request's reply is read with the call's
+    /// events (`queue_request`); one that is refused or never comes keeps the
+    /// call.
+    fn ask_to_speak(&mut self) -> Result<(), Error> {
+        self.agent_first.asks += 1;
+        let Some(speech) = self.agent_first.speech.clone() else {
+            return Ok(());
         };
-        let deadline = Instant::now() + RETRY_WINDOW;
-        let params = json!({"threadId": self.thread, "text": plain});
+        let deadline = Instant::now() + VOICE_WAIT;
+        let params = json!({"threadId": self.thread, "text": speech});
         let sent = self
             .queue_request("thread/realtime/appendSpeech", &params, deadline)
             .is_ok();
-        (self.agent_first.retried, self.agent_first.due) = (true, Some(deadline));
-        let fields = json!({"wait_ms": wait_ms(), "plain_chars": plain.chars().count(), "sent": sent});
-        self.note("call.voice_retry", fields)
+        self.agent_first.due = Some(deadline);
+        let attempt = self.agent_first.asks;
+        let fields = json!({"attempt": attempt, "wait_ms": wait_ms(), "chars": speech.chars().count(), "sent": sent});
+        self.note("call.voice_asked", fields)
     }
 
     /// No voice spoke the answer: it goes on the screen instead (`take_unspoken`).
@@ -95,8 +93,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.call.agent_first.unspoken.take()
     }
 
-    /// Arm the wait once the voice's media connects; ask the voice to speak,
-    /// or give up once asked, when it lapses without the voice taking its turn.
+    /// Ask the voice to speak once its media connects, and once more when it
+    /// is still silent at the end of its wait; then give up.
     pub(in crate::bridge_codex) fn voice_check(&mut self) -> Result<(), Error> {
         let connected = *self.peer.states().borrow() == PeerState::Connected;
         let first = &mut self.call.agent_first;
@@ -104,14 +102,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
             return Ok(());
         }
         match first.due {
-            None if connected => first.due = Some(Instant::now() + VOICE_WAIT),
+            None if connected && first.asks == 0 => return self.call.ask_to_speak(),
             Some(due) if Instant::now() >= due => {
                 first.due = None;
-                if first.retried {
-                    return self.call.voice_silent("retry");
-                }
+                let again = first.asks < ASKS && first.speech.is_some();
                 self.note_voice_events();
-                return self.call.speak_answer();
+                return if again {
+                    self.call.ask_to_speak()
+                } else {
+                    self.call.voice_silent("asked")
+                };
             }
             _ => {}
         }
@@ -151,8 +151,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.call.start_answer(Some(offer), "offer_renewed")
     }
 
-    /// The next of the realtime events', the voice retry's and a delivered
-    /// wake's (`live_wake`) deadlines.
+    /// The next deadline: the realtime events', the asked voice's wait or a
+    /// delivered wake's (`live_wake`).
     pub(in crate::bridge_codex) fn wake_due(&self) -> Option<Instant> {
         [
             self.realtime.due(),
@@ -199,21 +199,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         }
     }
 
-    /// Trace each voice attempt's first sound after the answer, also one that
-    /// comes after its wait lapsed.
+    /// Trace the voice's first sound after the answer, also one that comes
+    /// after its wait lapsed.
     fn first_audio(&mut self) {
         let first = &mut self.call.agent_first;
-        let attempt = first.attempt();
-        let Some(answered) = first.answered.filter(|_| attempt > first.audio_noted) else {
+        let Some(answered) = first.answered.filter(|_| !first.audio_noted) else {
             return;
         };
-        first.audio_noted = attempt;
+        first.audio_noted = true;
         let ms = u64::try_from(answered.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let fields = json!({"attempt": attempt, "ms_after_answer": ms});
+        let fields = json!({"attempt": first.asks, "ms_after_answer": ms});
         if self.call.note("call.voice_first_audio", fields).is_err() {
             self.trace_failed.store(true, Ordering::Release);
         }
-        self.note_voice_uplink(attempt);
+        self.note_voice_uplink();
     }
 
     fn voiced(&mut self) {

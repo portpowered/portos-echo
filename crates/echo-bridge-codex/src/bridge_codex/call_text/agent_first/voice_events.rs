@@ -1,5 +1,5 @@
-//! The server events a Live voice attempt sent on the call's data channel,
-//! counted by type when the attempt ends (`call.voice_events`), and how evenly
+//! The server events an agent-first Live voice sent on the call's data channel,
+//! counted by type when its wait ends (`call.voice_events`), and how evenly
 //! the uplink reached it (`call.voice_uplink`). Codex drops
 //! the GPT-Live events it does not parse, and a voice can stay silent while
 //! it acts on the request instead of speaking (dev.69 to dev.71: six of seven
@@ -31,33 +31,30 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.note_voice_events();
     }
 
-    /// Trace the event types the current agent-first voice attempt sent.
+    /// Trace the event types the agent-first voice sent.
     pub(in crate::bridge_codex) fn note_voice_events(&mut self) {
         let first = &self.call.agent_first;
         if first.answered.is_none() || self.call.protocol() != echo_config::LiveProtocol::Live {
             return;
         }
-        let attempt = first.attempt();
-        self.note_voice_uplink(attempt);
+        self.note_voice_uplink();
         let Some(events) = self.peer.events() else { return };
         let (types, shapes) = drain(events.as_ref());
-        let fields = json!({"attempt": attempt, "types": types, "fields": shapes});
+        let fields = json!({"types": types, "fields": shapes});
         if self.call.note("call.voice_events", fields).is_err() {
             self.trace_failed.store(true, Ordering::Release);
         }
     }
 
-    /// Trace how evenly the uplink reached the voice `attempt`, from its first
-    /// frame until its first sound or its end, once per attempt
-    /// (`call_realtime::pacing`).
-    pub(in crate::bridge_codex) fn note_voice_uplink(&mut self, attempt: u8) {
+    /// Trace how evenly the uplink reached the voice, from its first frame
+    /// until its first sound or its end, once (`call_realtime::pacing`).
+    pub(in crate::bridge_codex) fn note_voice_uplink(&mut self) {
         let first = &mut self.call.agent_first;
-        if first.answered.is_none() || attempt <= first.uplink_noted {
+        if first.answered.is_none() || first.uplink_noted {
             return;
         }
-        first.uplink_noted = attempt;
-        let mut fields = self.realtime.take_pacing();
-        fields["attempt"] = attempt.into();
+        first.uplink_noted = true;
+        let fields = self.realtime.take_pacing();
         if self.call.note("call.voice_uplink", fields).is_err() {
             self.trace_failed.store(true, Ordering::Release);
         }
