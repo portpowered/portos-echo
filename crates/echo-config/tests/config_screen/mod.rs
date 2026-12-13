@@ -278,6 +278,33 @@ caption_linger_ms=0",
 }
 
 #[test]
+fn screen_faces_from_transcript_defaults_on_and_takes_only_a_bool() {
+    assert!(
+        BridgeConfig::from_toml_str(MINIMAL)
+            .unwrap()
+            .screen
+            .faces_from_transcript
+    );
+    let with = |line: &str| {
+        MINIMAL.replace(
+            "[screen]",
+            &format!(
+                "[screen]
+{line}"
+            ),
+        )
+    };
+    let off = BridgeConfig::from_toml_str(&with("faces_from_transcript=false")).unwrap();
+    assert!(!off.screen.faces_from_transcript);
+    assert_eq!(
+        BridgeConfig::from_toml_str(&with("faces_from_transcript='yes'"))
+            .unwrap_err()
+            .to_string(),
+        "screen.faces_from_transcript: invalid type or value"
+    );
+}
+
+#[test]
 fn screen_surface_idle_defaults_to_five_minutes_and_refuses_zero() {
     let with = |value: &str| {
         MINIMAL.replace(

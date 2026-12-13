@@ -17,6 +17,7 @@ fn example_screen(listen: std::net::SocketAddr) -> ScreenConfig {
         caption_linger_ms: 2500,
         surface_idle_seconds: 300,
         clock: true,
+        faces_from_transcript: true,
     }
 }
 

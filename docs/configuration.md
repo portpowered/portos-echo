@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2026, december, 12
 status: active; accepted bridge configuration reference
 ---
 
@@ -701,6 +701,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `screen.caption_readings` | `"auto"` (default) or `"off"`: whether Chinese, Japanese and Korean captions carry ruby readings (pinyin, hiragana, Revised Romanization). | restart / yes |
 | `screen.clock` | Boolean, default `true`: show the clock and the date, on every screen pack and on the page without one. `false` shows neither, in any state (handy for recordings); the screen server marks every frame with `hide_clock` and republishes the current one at once. | at once / yes |
 | `screen.caption_linger_ms` | Integer 0 to 60000, default `2500`: how long the last caption stays after the call ends. Within a call the last caption stays through the user's turn and a barge-in cut until the next reply's first caption replaces it; mute or a screen that covers the face clears it at once. | restart / no |
+| `screen.faces_from_transcript` | Boolean, default `true`: on the GPT-Live (`live`) voice, show a fitting face when her words cue one ("haha", "great", "hmm", "wow", "sorry"), when those words are heard, for 2 s and at most one every 2 s. A face asked for with `show_emotion` wins. Never on the `realtime` protocol, whose voice shows faces itself. The trace holds only the face and the cue's category. See [emotes](emotes.md#faces-from-her-words). | restart / no |
 | `screen.surface_idle_seconds` | Integer 1 to 4294967295, default `300`: an agent screen surface (A2UI) that nobody touched for this many seconds is closed and the face returns. A tap, a gallery move or a page action counts as a touch. | restart / no |
 | `maps` | Optional table: Google Maps for the screen's `Map` component and the runner's `maps_route` tool (design 2026-12-02-a2ui-screen.md, 4.2 and 4.4). Absent or without a key, neither is offered, the screen skill does not mention maps and a `Map` render is refused. | restart / no |
 | `maps.google_api_key` | Optional string of letters, digits, `-` and `_`, at most 128: a Google Maps Platform key with the Maps JavaScript API and the Routes API enabled. Keep it in `private/bridge.toml` only. The bridge sends it to the Routes API in the `X-Goog-Api-Key` header, never in a URL, and to the paired screen page only through the token-checked `/a2ui/settings` endpoint, which loads the Maps JavaScript API with it. It is never traced, logged or shown in a diagnostic. Restrict the key to those two APIs; a referrer restriction does not work because the screen page sends no referrer. Empty means no key. | restart / no |

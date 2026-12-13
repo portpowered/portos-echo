@@ -1,6 +1,7 @@
 use super::Controller;
 use crate::bridge_pacing::reply_lips::Lips;
 use crate::bridge_screen::captions::{self, Mark};
+use crate::faces::transcript;
 use echo_core_api::{Command, Commands, Event, PacerCommand, PacerCommands, PacerEvent, PacerVoice, Subsystem};
 use echo_sub_pacer::{LipStats, Pacer, State};
 use std::{future::Future, sync::Arc, time::Duration};
@@ -78,14 +79,19 @@ impl PacerPort {
             self.dispatch(&mut PacerEvent::LipDelivered { taken });
         }
         if let Some(mark) = mark {
-            captions::mark(self.read(State::position), mark);
+            let position = self.read(State::position);
+            captions::mark(position, mark);
+            transcript::mark(position, mark);
         }
         out
     }
 
-    /// An assistant transcript piece, anchored to the reply audio received so far.
+    /// An assistant transcript piece, anchored to the reply audio received
+    /// so far, for captions and for faces from her words.
     pub fn caption(&self, text: &str, done: bool) {
-        captions::piece(self.read(State::position), text, done);
+        let position = self.read(State::position);
+        captions::piece(position, text, done);
+        transcript::piece(position, text, done);
     }
 
     pub fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
@@ -149,6 +155,8 @@ impl Drop for PacerPort {
     fn drop(&mut self) {
         self.dispatch(&mut PacerEvent::RunClosed);
         let end = Mark::Reset(crate::bridge_screen::caption_strip::Reset::End);
-        captions::mark(self.read(State::position), end);
+        let position = self.read(State::position);
+        captions::mark(position, end);
+        transcript::mark(position, end);
     }
 }

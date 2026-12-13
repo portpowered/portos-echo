@@ -26,6 +26,7 @@ pub(super) const KEYS: &[&str] = &[
     "caption_linger_ms",
     "surface_idle_seconds",
     "clock",
+    "faces_from_transcript",
 ];
 const CAPTION_LINGER_MAX_MS: u32 = 60_000;
 /// An agent surface with no touch closes after five minutes (design 4.4).
@@ -46,6 +47,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<ScreenConfig, ConfigError> {
         caption_linger_ms: f.optional("caption_linger_ms")?.unwrap_or(CAPTION_LINGER_MS),
         surface_idle_seconds: f.optional("surface_idle_seconds")?.unwrap_or(SURFACE_IDLE_SECONDS),
         clock: f.optional("clock")?.unwrap_or(true),
+        faces_from_transcript: f.optional("faces_from_transcript")?.unwrap_or(true),
     };
     f.finish()?;
     Ok(result)

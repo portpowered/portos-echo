@@ -27,6 +27,7 @@ mod reply;
 use chunk::Chunker;
 use input::spells;
 pub use input::{Audio, CaptionSink, Piece, Readings, Reason, Reset};
+pub use pace::FRAME_MS;
 use pace::{Block, MAX_SHOW, Rates, Utterance};
 use reply::Reply;
 

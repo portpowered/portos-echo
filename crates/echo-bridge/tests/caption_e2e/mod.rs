@@ -78,6 +78,7 @@ impl Stage {
             caption_linger_ms: settings.linger_ms,
             surface_idle_seconds: 300,
             clock: true,
+            faces_from_transcript: true,
         };
         let trace = Trace::open(&directory.path().join("trace.jsonl"), "api_key").unwrap();
         let screen = VoiceScreen::bind(config, trace).await.unwrap();
