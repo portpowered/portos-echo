@@ -85,7 +85,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         let Some(plain) = self.agent_first.plain.clone() else {
             return Ok(());
         };
-        let params = json!({"threadId": self.thread, "text": plain});
+        let speech = format!("{}{plain}", super::ANSWERED);
+        let params = json!({"threadId": self.thread, "text": speech});
         let sent = self
             .queue_request("thread/realtime/appendSpeech", &params, Instant::now() + RETRY_WINDOW)
             .is_ok();

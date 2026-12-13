@@ -213,9 +213,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         };
         let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
         // PROBE: an answer is spoken by appendSpeech at connect, not left in the history.
-        if self.agent_first.plain.is_some() {
-            items.retain(|item| item["role"] != "user");
-        } else {
+        // The user's request stays; the answer comes as speech: ANSWERED + plain.
+        if self.agent_first.plain.is_none() {
             items.push(json!({"role": "developer", "text": item}));
         }
         (fields["items"], fields["status"]) = (items.len().into(), status.into());
