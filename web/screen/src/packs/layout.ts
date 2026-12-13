@@ -152,7 +152,9 @@ export function applyLayout(
     function besideStage(value: Slot | undefined, card = false): value is Slot {
         if (!value || value.x >= 100 || value.y >= 100 || !layout) return false;
         if (!host.querySelector(".pack-stage")) return false;
-        const right = layout.stage.anchor.x + 25 * layout.stage.scale;
+        const right = host.querySelector(".pack-figure")
+            ? layout.stage.anchor.x * 2
+            : layout.stage.anchor.x + 25 * layout.stage.scale;
         return value.x >= (card ? Math.min(50, right) : right);
     }
     function placeFeedback(status?: Slot) {
@@ -227,9 +229,10 @@ export function applyLayout(
     // her instead, on her status side, at the status slot's height.
     function placeResult() {
         const details = host.querySelector<HTMLElement>(":scope > .details");
-        const stage = host
-            .querySelector<HTMLElement>(":scope > .pack-stage")
-            ?.getBoundingClientRect();
+        const node = host.querySelector<HTMLElement>(":scope > .pack-stage");
+        const stage = (
+            node?.querySelector(".pack-figure") ?? node
+        )?.getBoundingClientRect();
         if (!details) return;
         details.classList.remove("pack-result-beside");
         details.style.left = details.style.right = "";
@@ -332,7 +335,9 @@ export function applyLayout(
         stage() {
             const node = host.querySelector<HTMLElement>(".pack-stage");
             if (!node || !layout) return;
-            node.style.left = `${layout.stage.anchor.x}%`;
+            node.style.left = node.hasAttribute("data-scenic")
+                ? "50%"
+                : `${layout.stage.anchor.x}%`;
             node.style.top = `${layout.stage.anchor.y}%`;
             node.style.width = `${50 * layout.stage.scale}%`;
             node.style.height = `${50 * layout.stage.scale}%`;

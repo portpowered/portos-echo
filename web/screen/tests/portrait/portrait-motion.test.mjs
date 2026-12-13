@@ -4,6 +4,7 @@ import { vrmModel } from "../support/vrm-model.mjs";
 import { loadVrm } from "../vrm/load.mjs";
 import {
     createPlayer,
+    portraitTiming,
     readProfile,
 } from "../../dist/lib/vrm/portrait/player.js";
 
@@ -38,6 +39,44 @@ const profile = {
     ],
     rest: 0,
 };
+
+test("The portrait wave lifts promptly, reaches both sides twice and settles before lowering", () => {
+    const sample = (at) =>
+        portraitTiming({ label: "wave", wave: 7.2 }, at, {
+            duration_ms: 1900,
+            loop: false,
+        });
+    assert.equal(sample(0).travel, 608);
+    assert.equal(sample(608).sweep, 0);
+    for (const [i, at] of [808, 1208, 1608, 2008].entries()) {
+        const { returning, sweep } = sample(at);
+        assert.equal(returning, false);
+        assert.ok(Math.abs(sweep - (-1) ** i) < 1e-10);
+    }
+    assert.equal(sample(2207).returning, false);
+    assert.equal(sample(2208).returning, true);
+    assert.ok(Math.abs(sample(2208).sweep) < 1e-10);
+    assert.equal(sample(4000).returning, true);
+});
+
+test("Other poses and custom or looping waves keep their own timing", () => {
+    const wave = { label: "wave", wave: 7.2 };
+    const track = { duration_ms: 1900, loop: false };
+    for (const pose of [undefined, { label: "wave" }, { label: "bow" }]) {
+        assert.equal(portraitTiming(pose, 1254, track).returning, true);
+    }
+    assert.equal(
+        portraitTiming(wave, 1000, { duration_ms: 1200, loop: false })
+            .returning,
+        true,
+    );
+    const loop = { ...track, loop: true };
+    assert.equal(portraitTiming(wave, 1254, loop).returning, true);
+    assert.deepEqual(
+        portraitTiming(wave, 1900, loop),
+        portraitTiming(wave, 0, loop),
+    );
+});
 
 test("Only bounded, complete authored motions opt into full-body framing", () => {
     assert.equal(readProfile(profile), profile);

@@ -6,6 +6,7 @@ import { createArcs, type ArcSample } from "./arcs";
 import { face } from "./expressions";
 import { applyMood, type Mood } from "./moods";
 import { idlePose, moodTilt } from "./presence";
+import type { Emote } from "../emote";
 
 const joints = [
     "leftUpperArm",
@@ -40,7 +41,7 @@ interface Controls {
     moods?: Partial<Record<Mood, number>>;
     blink?: number;
     naturalBlink?: number;
-    hold?: number;
+    sweep?: number;
     speech?: { key: string; amount: number } | null;
     still?: boolean;
     energy?: number;
@@ -115,6 +116,37 @@ const rotation = ([x, y, z]: Angles) =>
 const ease = (t: number, a: number, b: number) => MathUtils.smoothstep(t, a, b);
 const pulse = (t: number, a: number, b: number, c: number) =>
     ease(t, a, b) * (1 - ease(t, b, c));
+
+// A portrait waves at the elbow while the paw is up. The built-in track
+// spends much of its 1.9 s lifting and lowering a humanoid hand. Give the
+// authored arc two legible sweeps without delaying the initial lift.
+export function portraitTiming(
+    pose: Pick<Key, "label" | "wave"> | undefined,
+    elapsed: number,
+    emote?: Pick<Emote, "duration_ms" | "loop">,
+) {
+    const duration = emote?.duration_ms ?? 3600;
+    const phase = emote?.loop ? elapsed % duration : elapsed;
+    const travel = Math.min(1150, duration * 0.32);
+    const wave =
+        pose?.label === "wave" &&
+        pose.wave &&
+        !emote?.loop &&
+        duration === 1900;
+    const drop = wave ? travel + 1600 : duration * 0.66;
+    const hold = wave
+        ? MathUtils.clamp((phase - travel) / 1600, 0, 1)
+        : MathUtils.clamp((phase / duration - 0.32) / 0.34, 0, 1);
+    const weight = wave
+        ? ease(hold, 0, 0.12) * (1 - ease(hold, 0.88, 1))
+        : pulse(hold, 0, 0.32, 1);
+    return {
+        travel,
+        returning: phase >= drop,
+        sweep: Math.sin(4 * Math.PI * hold) * weight,
+    };
+}
+
 interface Snapshot {
     q: Quaternion[];
     effort: number;
@@ -298,12 +330,7 @@ export function createPlayer(
             opts.speech,
         );
         vrm.scene.updateMatrixWorld(true);
-        const hold = MathUtils.clamp(opts.hold ?? 0, 0, 1);
-        const flick =
-            (p === 0 ? a.wave : b.wave) *
-            deg *
-            Math.sin(4 * Math.PI * hold) *
-            pulse(hold, 0, 0.32, 1);
+        const flick = (p === 0 ? a.wave : b.wave) * deg * (opts.sweep ?? 0);
         if (arcs && a.arms && b.arms) arcs.move(a.arms, b.arms, arm, flick);
         const held: Angles = [
             lean[0] - 0.19 * breath - 0.34 * voice,

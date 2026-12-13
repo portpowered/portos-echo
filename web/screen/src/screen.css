@@ -719,6 +719,41 @@ main.settings-open {
     width: 100%;
     height: 100%;
 }
+.pack-stage[data-scenic] {
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+.pack-figure {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 100%;
+}
+@media (min-aspect-ratio: 5/4) {
+    .screen-pack:not(.surface-open) .pack-figure {
+        width: var(--figure-width);
+    }
+}
+/* Keep the landscape in place as cards open. The full-screen badge uses
+   the whole viewport again. */
+.screen-pack.surface-side .pack-stage[data-scenic] {
+    translate: none;
+    box-shadow: none;
+}
+.screen-pack.surface-side .pack-figure {
+    width: min(var(--figure-width), 45%);
+}
+.pack-figure::before {
+    content: "";
+    position: absolute;
+    inset: 91% 10% 1%;
+    background: radial-gradient(
+        ellipse,
+        #14182177,
+        #17221944 40%,
+        transparent 70%
+    );
+}
 .pack-stage img,
 .pack-stage video,
 .pack-stage canvas {

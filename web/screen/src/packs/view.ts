@@ -173,6 +173,7 @@ export function mountPacks(
                     asset(manifest.character.vrm),
                     actions,
                     report,
+                    manifest.layout,
                 );
                 const owned = vrm;
                 // Lip sync drives the model's visemes; every shape is drawn.

@@ -3,7 +3,7 @@
 // collapses its cross-section. Carry each loop on a moving frame instead.
 // Only models explicitly describing a pair of swept, UV-mapped limbs opt in.
 import * as T from "three";
-import { preserveReach } from "./reach";
+import { blendSocket, preserveReach } from "./reach";
 import type { VRM } from "@pixiv/three-vrm";
 
 interface Layout {
@@ -205,6 +205,7 @@ function finishNormals({ normal }: Part, { rows, indices, coat }: Socket) {
         });
         coat.applyBoneTransform(j, d.set(n.x, n.y, n.z, 0)).normalize();
         normal.setXYZ(i, d.x, d.y, d.z);
+        blendSocket(normal, rows, column, delta.set(d.x, d.y, d.z), n);
     }
 }
 

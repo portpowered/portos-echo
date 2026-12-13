@@ -1,4 +1,25 @@
-import { MathUtils, Vector3 } from "three";
+import { MathUtils, Vector3, type BufferAttribute } from "three";
+
+// A single welded row leaves a bright ring where the arm's own triangle
+// normals take over. Taper the coat direction into the flared socket, with
+// the seam fixed and at least the distal half lit entirely by its own shape.
+export function blendSocket(
+    normal: BufferAttribute,
+    rows: { ids: number[] }[],
+    column: number,
+    coat: Vector3,
+    v: Vector3,
+) {
+    const end = Math.min(25, Math.floor(rows.length / 2));
+    for (let r = 1; r < end; r++) {
+        const i = rows[r]!.ids[column]!;
+        const weight = 0.84 * (1 - MathUtils.smoothstep(r, 2, end));
+        v.fromBufferAttribute(normal, i).lerp(coat, weight);
+        if (v.lengthSq() < 1e-8) continue;
+        v.normalize();
+        normal.setXYZ(i, v.x, v.y, v.z);
+    }
+}
 
 interface Joint {
     center: Vector3;
