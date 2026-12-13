@@ -1,11 +1,12 @@
 use super::*;
 
 /// dev.57 on the Echo: after a 33 s agent turn the started voice sent only
-/// digital silence (1278 frames, every peak 0) until `no_response`, and no
-/// retry fired because any frame counted as the voice's turn. Silent RTP is
-/// not the voice speaking: after the wait the bridge asks it to speak.
+/// digital silence (1278 frames, every peak 0) until `no_response`, because
+/// any frame counted as the voice's turn. Silent RTP is not the voice
+/// speaking: a voice asked to speak that sends only silence is still silent
+/// when its wait lapses, and its answer goes on the screen.
 #[tokio::test(start_paused = true)]
-async fn a_live_voice_sending_only_silent_frames_is_asked_to_speak() {
+async fn a_live_voice_sending_only_silent_frames_stays_owed_its_answer() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
     let (mut io, mut server) = fixture();
@@ -21,23 +22,16 @@ async fn a_live_voice_sending_only_silent_frames_is_asked_to_speak() {
         call.text_turn_opened().await?;
         let end = Instant::now() + Duration::from_secs(30);
         while let Ok(event) = timeout_at(end, call.next()).await {
-            if let (_, Some(frame)) = event?.into_parts()
-                && frame != [0; 320]
-            {
-                return Ok::<_, crate::Error>(Some(frame));
-            }
+            assert!(event?.into_parts().1.is_none_or(|frame| frame == [0; 320]));
         }
-        Ok(None)
+        Ok::<_, crate::Error>(call.take_unspoken())
     };
     let remote = async {
         answer_then_start(&mut server).await;
-        let asked = timeout(Duration::from_secs(30), speech_requested(&mut server)).await;
-        silent.send([7; 320]).await.unwrap();
-        asked.is_ok()
+        speech_requested(&mut server).await;
     };
-    let (result, asked) = tokio::join!(client, remote);
-    assert!(asked, "the silent voice was never asked to speak");
-    assert_eq!(result.unwrap(), Some([7; 320]));
-    // The silent voice's uplink row, then its retry.
-    assert_eq!(voice_rows(&path)[2], json!(["call.voice_retry", null]));
+    let (result, _) = tokio::join!(client, remote);
+    drop(silent);
+    assert!(result.unwrap().is_some(), "the silent voice's answer went unshown");
+    assert_eq!(voice_rows(&path).last(), Some(&json!(["call.voice_silent", "asked"])));
 }
