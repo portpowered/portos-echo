@@ -1,0 +1,122 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { vrmModel } from "../support/vrm-model.mjs";
+import { loadVrm } from "../vrm/load.mjs";
+import {
+    createPlayer,
+    readProfile,
+} from "../../dist/lib/vrm/portrait/player.js";
+
+const bones = Object.fromEntries(
+    [
+        "leftUpperArm",
+        "leftLowerArm",
+        "leftHand",
+        "rightUpperArm",
+        "rightLowerArm",
+        "rightHand",
+        "head",
+    ].map((k) => [k, [0, 0, 0]]),
+);
+const profile = {
+    version: 1,
+    frame: { height: 1.8, width: 1.65, center: 0.85 },
+    poses: [
+        { label: "rest", bones, expressions: {}, lean: [0, 0, 0] },
+        {
+            label: "bow",
+            bones: { ...bones, head: [16, 0, 1] },
+            expressions: { blink: 1 },
+            lean: [5, 0, 0],
+        },
+        {
+            label: "cheer",
+            bones: { ...bones, leftUpperArm: [0, 0, 28] },
+            expressions: { happy: 1 },
+            lean: [-2, 0, 1],
+        },
+    ],
+    rest: 0,
+};
+
+test("Only bounded, complete authored motions opt into full-body framing", () => {
+    assert.equal(readProfile(profile), profile);
+    for (const value of [
+        null,
+        {},
+        { version: 2 },
+        { rest: 6 },
+        { poses: [null] },
+        { poses: Array(25).fill(profile.poses[0]) },
+        { poses: [profile.poses[0], profile.poses[0]] },
+        { frame: { ...profile.frame, height: Infinity } },
+        { poses: [{ ...profile.poses[0], lean: [NaN, 0, 0] }] },
+        {
+            poses: [
+                {
+                    ...profile.poses[1],
+                    bones: { ...bones, leftHand: [0, -1000, 0] },
+                },
+            ],
+        },
+        { follow: [{ bone: "head", angles: [5, 1, 1] }] },
+    ]) {
+        assert.equal(
+            readProfile(
+                value && Object.keys(value).length
+                    ? { ...profile, ...value }
+                    : value,
+            ),
+            undefined,
+        );
+    }
+});
+
+test("The head and body lead at different rates, then return to the same ground scale", async () => {
+    const vrm = await loadVrm(vrmModel("1.0"));
+    assert.equal(createPlayer(vrm, undefined), undefined);
+    const player = createPlayer(vrm, profile);
+    const spine = vrm.humanoid.getNormalizedBoneNode("spine");
+    const head = vrm.humanoid.getNormalizedBoneNode("head");
+    const scale = vrm.scene.scale.clone();
+    player.sample(0, 1, 0.125, 0, { still: true });
+    assert.ok(spine.rotation.x > 0);
+    assert.ok(head.rotation.x < 0); // Counter-tilt as the trunk leans into the bow.
+    assert.ok(vrm.scene.scale.y < scale.y);
+    player.sample(0, 1, 1, 0, { still: true });
+    assert.ok(head.rotation.x > 0.25);
+    assert.ok(vrm.scene.scale.equals(scale));
+    assert.equal(vrm.expressionManager.getValue("blink"), 1);
+    player.sample(1, 1, 1, 0, { blink: 0, speech: { key: "aa", amount: 0.8 } });
+    assert.equal(vrm.expressionManager.getValue("blink"), 0);
+    assert.equal(vrm.expressionManager.getValue("aa"), 0.8);
+    player.sample(1, 1, 1, 0, { still: true });
+    assert.equal(vrm.expressionManager.getValue("aa"), 0);
+    assert.equal(vrm.expressionManager.getValue("blink"), 1);
+});
+
+test("Interruption captures the current body scale, expression mix and joint rotations", async () => {
+    const vrm = await loadVrm(vrmModel("1.0"));
+    const player = createPlayer(vrm, profile);
+    function snapshot() {
+        return [
+            vrm.scene.scale.toArray(),
+            ...["spine", "head", "leftUpperArm"].map((k) =>
+                vrm.humanoid.getNormalizedBoneNode(k).quaternion.toArray(),
+            ),
+            vrm.expressionManager.getValue("happy"),
+        ];
+    }
+    for (const t of [0.125, 0.43, 0.76, 0.99]) {
+        player.sample(1, 2, t, 1, { still: true });
+        const before = snapshot();
+        player.capture();
+        player.reach(0, 0, 1, { still: true });
+        const expected = before.flat();
+        assert.ok(
+            snapshot()
+                .flat()
+                .every((n, i) => Math.abs(n - expected[i]) < 1e-12),
+        );
+    }
+});

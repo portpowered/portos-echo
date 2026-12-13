@@ -163,6 +163,7 @@ try {
         "tests/*.test.mjs",
         "tests/captions/*.test.mjs",
         "tests/vrm/*.test.mjs",
+        "tests/portrait/*.test.mjs",
     );
     // The A2UI e2e tests (make e2e-a2ui-tests) start the same bridge, so they
     // join the integration tests; the video file, about 30 s, goes first.

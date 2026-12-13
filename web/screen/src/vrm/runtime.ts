@@ -6,7 +6,12 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import type { VrmCharacter, VrmOptions } from "./api";
-import { Body, HairDroop } from "./body";
+import { createPlayer, readProfile } from "./portrait/player";
+import { readCage, keys as cageKeys } from "./portrait/cage-data";
+import { framePortrait, portrait } from "./portrait/lighting";
+import { createMoodBlend } from "./portrait/presence";
+import type { Mood } from "./portrait/moods";
+import { Body, HairDroop, mirror } from "./body";
 import { Face, MouthLayer, adoptVroidMorphs } from "./face";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
@@ -24,7 +29,6 @@ import {
     type Tracks,
 } from "./emote";
 import { applyBones, applyExpressions, boneLookup, mixLook } from "./apply";
-import { mirror } from "./body";
 
 // Frame caps (ADR 0054): speaking or an emote, a sleeping character, the rest.
 export const FPS = { active: 30, idle: 20, sleeping: 10 } as const;
@@ -67,16 +71,28 @@ export function mount(options: VrmOptions): VrmCharacter {
     const mouth = new MouthLayer();
     let layers: Layers | undefined;
     let renderer: THREE.WebGLRenderer | undefined;
-    let disposed = false;
-    let failed = false;
+    let player: ReturnType<typeof createPlayer>;
+    let lighting: ReturnType<typeof portrait> | undefined;
+    let gesture: Show | undefined;
+    let returning = true;
+    let changeTime = -Infinity;
+    let restAt = 0;
+    let mood: Mood | undefined;
+    const blend = createMoodBlend();
+
+    function draw(): void {
+        if (lighting) lighting.render();
+        else renderer?.render(scene, camera);
+    }
+    let disposed = false,
+        failed = false;
     let raf = 0;
     let last = -1;
     let simT = 0;
     let frames = 0;
     let show: Show | undefined;
-    // The show a new emotion replaced. It holds under the new one until that
-    // one leaves the pose under it (`lead`), then blends out: a run of emotes,
-    // such as a count, never drops to the state pose between two of them.
+    // Ease the old show out after the new one's lead. Portraits instead
+    // capture the current deformation when the next cue arrives.
     let fading: Show | undefined;
     // Let the held show blend out, starting `after` ms from now.
     const release = (after = 0) => {
@@ -120,12 +136,15 @@ export function mount(options: VrmOptions): VrmCharacter {
         renderer?.setPixelRatio(window.devicePixelRatio || 1);
         renderer?.setSize(width, height, false);
         camera.aspect = width / height;
-        if (figure) {
+        if (player) {
+            framePortrait(camera, player.frame);
+        } else if (figure) {
             const at = frameBust(figure, camera.aspect, camera.fov);
             camera.position.set(at.x, at.y, at.z);
             camera.lookAt(at.x, at.y, figure.z);
         }
         camera.updateProjectionMatrix();
+        if (layers && renderer && !failed && !disposed) draw();
     }
     const watch = new ResizeObserver(resize);
     watch.observe(stage);
@@ -157,6 +176,83 @@ export function mount(options: VrmOptions): VrmCharacter {
         const { vrm, body, face, hair } = layers;
         const P = sm.update(simT, dt, mouth.rawOpen);
         mouth.update(dt, face.smile);
+        if (player) {
+            vrm.humanoid.resetNormalizedPose();
+            // A replacement cue may still be loading when the next render
+            // starts. A false return to rest here would drop the hand-drawn
+            // grids between adjacent keys. Keep the outgoing cue briefly.
+            const pending =
+                player.cage && show && simT - show.start < BLEND_OUT_MS;
+            const cue = show?.tracks ? show : pending ? gesture : undefined;
+            const index = player.poses.findIndex((p) => p.label === cue?.name);
+            const track = cue?.tracks;
+            const elapsed = simT - (cue?.start ?? 0);
+            const extra =
+                track && index < 0
+                    ? sample(track, elapsed, {
+                          speaking:
+                              sm.state === "speaking" ||
+                              mouth.shape !== undefined,
+                      })
+                    : undefined;
+            face.update(
+                simT,
+                dt,
+                P,
+                sm.expr,
+                sm.hlExpr,
+                mouth,
+                !!extra && setsBlink(extra),
+            );
+            if (extra && face.em)
+                applyExpressions(face.em, extra, (n) => face.name(n));
+            const blink = face.em?.getValue(face.name("blink")) ?? 0;
+            const [key, amount] = Object.entries(mouth.w).sort(
+                (a, b) => b[1] - a[1],
+            )[0]!;
+            const opts = {
+                moods: blend(mood, simT / 1000),
+                energy: mouth.energy,
+                naturalBlink: blink,
+                speech:
+                    mouth.shape === "closed"
+                        ? { key: "closed", amount: mouth.talk }
+                        : amount > 0.001
+                          ? { key, amount }
+                          : null,
+            };
+            const duration = track?.emote.duration_ms ?? 3600;
+            const phase = track?.emote.loop ? elapsed % duration : elapsed;
+            const back =
+                index < 0 || index === player.rest || phase >= duration * 0.66;
+            // A Rest cue expiring must not interrupt the current idle motion.
+            if (returning !== back || (!back && gesture !== cue)) {
+                player.capture();
+                changeTime = simT;
+                returning = back;
+            }
+            gesture = cue;
+            const target = back ? player.rest : index;
+            const t = (simT - changeTime) / Math.min(1150, duration * 0.32);
+            if (!back || t < 1 || extra || sm.state === "sleeping")
+                restAt = simT;
+            if (t >= 1)
+                player.sample(target, target, 1, simT / 1000, {
+                    ...opts,
+                    ...(player.cage &&
+                        simT > restAt && { idle: (simT - restAt) / 1000 }),
+                    hold: back ? 0 : (phase / duration - 0.32) / 0.34,
+                });
+            else player.reach(target, t, simT / 1000, opts);
+            if (extra) {
+                applyBones(boneLookup(vrm), extra, mirror(vrm));
+                if (face.em)
+                    applyExpressions(face.em, extra, (n) => face.name(n));
+                vrm.humanoid.update();
+                face.em?.update();
+            }
+            return;
+        }
         const motion = bounce.update(simT, dt, {
             state: sm.state,
             open: mouth.rawOpen,
@@ -220,7 +316,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         last = now;
         try {
             tick(dt);
-            renderer.render(scene, camera);
+            draw();
         } catch {
             return fail("render");
         }
@@ -263,11 +359,31 @@ export function mount(options: VrmOptions): VrmCharacter {
             return fail("model");
         }
         if (disposed) return VRMUtils.deepDispose(vrm.scene);
-        VRMUtils.removeUnnecessaryVertices(vrm.scene);
-        VRMUtils.combineSkeletons(vrm.scene);
-        adoptVroidMorphs(vrm);
-        VRMUtils.combineMorphs(vrm);
-        VRMUtils.rotateVRM0(vrm);
+        const meta = vrm.scene.userData;
+        const profile = readProfile(meta.portosMotion);
+        const fields =
+            profile?.poses.length === cageKeys && meta.portosCage
+                ? await readCage(meta.portosCage, loading.signal)
+                : undefined;
+        if (disposed) return VRMUtils.deepDispose(vrm.scene);
+        if (fields) delete meta.portosCage;
+        player = createPlayer(
+            vrm,
+            profile,
+            fields ? { renderer, data: fields } : undefined,
+        );
+        if (player?.cage) canvas.dataset.cage = String(fields!.fields.length);
+        if (player) {
+            fading = undefined;
+            scene.userData.portosSoftLight = true;
+            lighting = portrait(renderer, scene, camera, light);
+        } else {
+            VRMUtils.removeUnnecessaryVertices(vrm.scene);
+            VRMUtils.combineSkeletons(vrm.scene);
+            adoptVroidMorphs(vrm);
+            VRMUtils.combineMorphs(vrm);
+            VRMUtils.rotateVRM0(vrm);
+        }
         vrm.scene.traverse((o) => {
             o.frustumCulled = false;
         });
@@ -289,8 +405,10 @@ export function mount(options: VrmOptions): VrmCharacter {
             hair: new HairDroop(vrm),
         };
         // Frame the rest pose: the camera stays where this puts it.
-        body.update(0, 0, sm.update(0, 0, 0), 0);
-        vrm.update(0);
+        if (!player) {
+            body.update(0, 0, sm.update(0, 0, 0), 0);
+            vrm.update(0);
+        }
         vrm.scene.updateMatrixWorld(true);
         const head = new THREE.Vector3();
         const hips = new THREE.Vector3();
@@ -333,7 +451,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         emotion(name) {
             if (show && name === show.name) return;
             if (show && !show.tracks) show.request.abort();
-            else if (show) {
+            else if (show && !player) {
                 release();
                 fading = show;
             }
@@ -351,6 +469,9 @@ export function mount(options: VrmOptions): VrmCharacter {
             show = next;
             void fetchEmote(next);
         },
+        mood(name) {
+            mood = name;
+        },
         mouth(shape) {
             mouth.shape = shape;
         },
@@ -362,10 +483,12 @@ export function mount(options: VrmOptions): VrmCharacter {
             settle.dispose();
             cancelAnimationFrame(raf);
             watch.disconnect();
+            player?.cage?.dispose();
             if (layers) {
                 scene.remove(layers.vrm.scene);
                 VRMUtils.deepDispose(layers.vrm.scene);
             }
+            lighting?.dispose();
             renderer?.dispose();
             renderer?.forceContextLoss();
             canvas.remove();
