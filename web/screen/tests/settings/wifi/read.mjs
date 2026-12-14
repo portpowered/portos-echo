@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emit, pageFor } from "../../browser.mjs";
 import { frame } from "../../fixtures.mjs";
-import { snapshot } from "../../support/settings.mjs";
+import { openSection, section, snapshot } from "../../support/settings.mjs";
 
 const query =
     "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair";
@@ -75,9 +75,19 @@ test("S01–S03 Wi-Fi shows current status, ordered signal, empty scans and retr
             ],
         },
     );
+    // From Back: the rail, its last category, up one to Device, then Wi-Fi.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("End");
+    await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await page.getByText("Current network: Fixture A (reachable)").waitFor();
+    assert.equal(
+        await section(page, "Wi-Fi")
+            .locator(".settings-summary-value")
+            .textContent(),
+        "Fixture A",
+    );
     const rows = page.getByRole("list", { name: "Available networks" });
     await rows.getByText("Fixture B (-42 dBm)").waitFor();
     assert.deepEqual(await rows.locator("li > span").allTextContents(), [
@@ -137,7 +147,7 @@ test("S06–S10 Settings reports join, rollback and selected forget results", as
             ],
         },
     );
-    await page.getByText("Wi-Fi", { exact: true }).click();
+    await openSection(page, "Wi-Fi");
     const list = page.getByRole("list", { name: "Available networks" });
     const select = list.getByRole("button", { name: "Join Fixture B" });
     await select.focus();
@@ -198,7 +208,29 @@ test("S06–S10 Settings reports join, rollback and selected forget results", as
         };
         window.wifiResults.scan.networks[1].networkId = null;
     });
-    await list.getByRole("button", { name: "Forget Fixture A" }).press("Enter");
+    // Forgetting asks first; Cancel keeps the network and sends nothing.
+    const forget = list.getByRole("button", { name: "Forget Fixture A" });
+    const forgets = () =>
+        page.evaluate(
+            () =>
+                window.wifiCalls.filter(
+                    (call) => call.frame.data.op === "forget",
+                ).length,
+        );
+    await forget.press("Enter");
+    await page
+        .getByText("Forget Fixture A? Joining it again needs its password.")
+        .waitFor();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(
+        await forget.evaluate((node) => node === document.activeElement),
+        true,
+    );
+    assert.equal(await forgets(), 0);
+    await forget.press("Enter");
+    await page
+        .getByRole("button", { name: "Forget network", exact: true })
+        .click();
     await page.getByText("Network forgotten.").waitFor();
     await list.getByRole("button", { name: "Forget Fixture C" }).waitFor();
     assert.equal(
@@ -249,7 +281,7 @@ test("the offline status poll does not compete with a pending join", async (t) =
             ],
         },
     );
-    await page.getByText("Wi-Fi", { exact: true }).click();
+    await openSection(page, "Wi-Fi");
     await page.getByRole("button", { name: "Join Fixture B" }).click();
     await page.evaluate(() => {
         window.deferWifiJoin = Promise.withResolvers();
@@ -289,7 +321,7 @@ test("Wi-Fi opens at 30 seconds of confirmed loss and stays dismissed until reco
     );
     await emit(page, frame(1));
     const home = page.getByRole("region", { name: "Screen presentation" });
-    const wifi = page.getByText("Wi-Fi", { exact: true });
+    const wifi = section(page, "Wi-Fi");
     const disconnected = page.getByRole("status").filter({
         hasText: "No current network (unreachable)",
     });

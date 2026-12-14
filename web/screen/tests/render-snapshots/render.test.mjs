@@ -19,6 +19,7 @@ import {
 import { sheet, matchReference } from "./sheet.mjs";
 import { glideRuns } from "./glide.mjs";
 import { settingsBody, settingsLook, token } from "./settings.mjs";
+import { openSection } from "../support/settings-nav.mjs";
 import { connectUrl } from "../fixtures.mjs";
 import { checkLook, describeFindings } from "./look.mjs";
 
@@ -245,15 +246,14 @@ test("render: idle to speaking glides from any point of the idle loop, five time
 
 async function settingsLayout(page) {
     const panel = page.getByRole("region", { name: "Settings", exact: true });
-    await panel
-        .getByRole("heading", { name: "Accounts", exact: true })
-        .waitFor();
+    await panel.getByRole("tablist", { name: "Settings categories" }).waitFor();
     await panel.locator('.settings-fields[aria-busy="false"]').waitFor();
     return panel.evaluate((node) => {
         const rect = (selector) =>
             node.querySelector(selector).getBoundingClientRect();
         const titleBottom = rect(".settings-header").bottom;
-        const accountsTop = rect(".settings-accounts h2").top;
+        // The rail and the Accounts tab's rows start together.
+        const accountsTop = rect(".settings-body").top;
         const status = rect(':scope > [role="status"]');
         return {
             accountsGap: accountsTop - titleBottom,
@@ -289,10 +289,7 @@ test("render: Settings with linked, unlinked and link-required accounts", async 
             /settings loaded/i,
         );
         if (status === "linked") {
-            await page
-                .getByText("ChatGPT", { exact: true })
-                .and(page.locator("summary"))
-                .tap();
+            await openSection(page, "Tasks and search");
             await page
                 .getByLabel("Web search", { exact: true })
                 .scrollIntoViewIfNeeded();
@@ -309,10 +306,7 @@ test("render: Settings wears the Port OS tokens in Manrope and fits 960x600 and 
     });
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     await settingsLayout(page);
-    await page
-        .getByText("ChatGPT", { exact: true })
-        .and(page.locator("summary"))
-        .tap();
+    await openSection(page, "Tasks and search");
     for (const [width, height] of [
         [960, 600],
         [1280, 800],
@@ -333,11 +327,13 @@ test("render: Settings wears the Port OS tokens in Manrope and fits 960x600 and 
         assert.equal(look.inputRadius, "6px");
         assert.equal(look.saveRadius, "999px");
         assert.deepEqual(look.outside, []);
-        // Settings keeps its 24 px side margins and 12 px top edge, and the
-        // fields bleed to the screen edges; nothing scrolls the page itself.
+        // Settings keeps its 24 px side margins and 12 px top edge, the rows
+        // sit beside the rail and bleed to the screen's right edge; nothing
+        // scrolls the page itself.
         assert.deepEqual(look.panel.slice(0, 3), [24, 12, width - 24]);
         assert.ok(look.panel[3] <= height, JSON.stringify(look.panel));
-        assert.deepEqual([look.fields[0], look.fields[2]], [0, width]);
+        assert.ok(look.fields[0] > 24 + 200, JSON.stringify(look.fields));
+        assert.equal(look.fields[2], width);
         assert.ok(look.fields[3] <= height, JSON.stringify(look.fields));
         assert.deepEqual(look.page, [width, height]);
     }
@@ -382,6 +378,7 @@ test("render: keyboard Settings keeps status above Accounts and returns to the l
     assert.ok(populated.statusHeight > 0);
     assert.ok(populated.statusTopGap >= 0 && populated.statusBottomGap >= 0);
 
+    await openSection(page, "Screen pack");
     await page
         .getByRole("button", { name: "Load screen packs", exact: true })
         .click();

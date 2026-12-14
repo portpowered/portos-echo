@@ -137,23 +137,23 @@ function mountCarousel(
 
 // Uses the settings panel's one pending request, cancellation and focus owner.
 // Explicit refresh avoids an unbounded polling task when settings are hidden.
+// Display shows its parts as rows of their own: the installed pack in use,
+// the release gallery, and the advanced install from a link.
 export function packControls(
     actions: string,
     perform: Perform,
     track: Track,
     lifetime: AbortSignal,
     openWifi: (() => void) | undefined,
-): HTMLElement {
+) {
     const section = element("section");
     section.className = "settings-packs";
-    section.setAttribute("aria-label", "Presentation");
+    section.setAttribute("aria-label", "Screen packs");
     const catalog = element("div");
     const refresh = element("button", "Load screen packs");
     refresh.type = "button";
-    const advanced = element("details");
-    advanced.className = "settings-section";
-    const advancedSummary = element("summary", "Advanced");
-    advanced.append(advancedSummary, installForm(actions, perform));
+    // What the Screen pack row shows: nothing until the packs are loaded.
+    let active = "";
     const gallery = packGallery(
         actions,
         lifetime,
@@ -161,13 +161,7 @@ export function packControls(
         async (signal, refresh) =>
             (await load(signal, refresh ?? false)).active,
     );
-    section.append(
-        element("h2", "Presentation"),
-        refresh,
-        catalog,
-        gallery.section,
-        advanced,
-    );
+    section.append(refresh, catalog);
     // Every render builds a new selection; the panel tracks the current one.
     let selection: Section | undefined;
     track({
@@ -192,6 +186,13 @@ export function packControls(
     });
     function render(data: PackSnapshot) {
         gallery.setActive(data.active);
+        const using = data.installed.find((pack) => pack.id === data.active);
+        active =
+            data.active === null
+                ? "Off"
+                : using
+                  ? `${using.name} ${using.version}`
+                  : "Default";
         catalog.replaceChildren();
         refresh.textContent = "Refresh packs";
         const select = element("select");
@@ -273,7 +274,12 @@ export function packControls(
         if (installed.length)
             mountCarousel(catalog, actions, installed, data.active, select);
     }
-    return section;
+    return {
+        selection: section,
+        gallery: gallery.section,
+        install: installForm(actions, perform),
+        active: () => active,
+    };
 }
 
 function installForm(actions: string, perform: Perform) {

@@ -118,7 +118,7 @@ test("Settings pops up the ChatGPT sign-in QR beside its code", async (t) => {
         page.evaluate((data) => {
             window.openAIAccount = { version: 2, ...data };
         }, updates);
-    const row = page.getByRole("region", { name: "OpenAI (GPT Live)" });
+    const row = page.getByRole("region", { name: "ChatGPT" });
     await response(page, { version: 2, operation: "link" }, 202);
     await setOpenAI({
         link_status: "link_required",

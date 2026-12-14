@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageFor, emit, calls } from "../browser.mjs";
 import { frame, states } from "../fixtures.mjs";
-import { response, snapshot } from "../support/settings.mjs";
+import {
+    openSection,
+    openTab,
+    response,
+    snapshot,
+} from "../support/settings.mjs";
 
 // The Echo's 1280x800 panel at density 213 gives the WebView 960x600 CSS px.
 const ECHO = { width: 960, height: 600 };
@@ -31,8 +36,10 @@ async function open(t, changes = {}) {
     const focused = await opacity();
     await response(page, { ...snapshot, ...changes });
     await button.click();
+    await page.locator('.settings-fields[aria-busy="false"]').waitFor();
     // A successful load shows no message.
     assert.equal(await status(page), "");
+    await openSection(page, "Conversation");
     return { page, gear, opacity: { rest, focused } };
 }
 
@@ -77,10 +84,31 @@ test("settings usability: at 960x600 Back shares the gear position and the field
         title.y >= back.y && title.y + title.height <= back.y + back.height,
     );
     assert.ok(title.x + title.width <= back.x);
+    // The category rail starts on the title's edge; the rows' scroll area
+    // takes the rest to the screen's right edge, its content on the column
+    // that ends at 936.
+    const rail = await page.locator(".settings-rail").boundingBox();
+    assert.equal(rail.x, 24);
+    assert.ok(rail.y >= title.y + title.height);
     const fields = await page.locator(".settings-fields").boundingBox();
-    // The scroll area spans the screen; its content sits on the 24..936 column.
-    assert.deepEqual(fields, { x: 0, y: 84, width: 960, height: 508 });
+    // The bridge's notices sit above both, under the title.
+    assert.deepEqual(
+        {
+            y: fields.y,
+            right: fields.x + fields.width,
+            bottom: fields.y + fields.height,
+        },
+        { y: rail.y, right: 960, bottom: 592 },
+    );
+    assert.ok(fields.x >= rail.x + rail.width);
     assert.ok(fields.height >= 0.7 * ECHO.height);
+    const left = await page
+        .locator(".settings-fields")
+        .evaluate(
+            (node) =>
+                node.getBoundingClientRect().left +
+                parseFloat(getComputedStyle(node).paddingLeft),
+        );
     // Label at the left, control at the right, on one line.
     for (const name of [
         "Follow-up listening",
@@ -96,7 +124,7 @@ test("settings usability: at 960x600 Back shares the gear position and the field
             .locator("label")
             .filter({ hasText: name })
             .boundingBox();
-        assert.equal(text.x, 24, name);
+        assert.equal(text.x, left, name);
         assert.ok(text.x + text.width <= box.x, name);
         assert.ok(
             text.y + text.height / 2 > box.y &&
@@ -121,6 +149,7 @@ test("settings usability: at 960x600 Back shares the gear position and the field
         path: "test-results/screenshots/settings-960x600.png",
     });
     // The keyboard takes its room from the fields; it never covers the field.
+    await openSection(page, "Voice instructions");
     const prompt = page.getByLabel("voice.md", { exact: true });
     await prompt.click();
     const board = await page.locator(".settings-keyboard").boundingBox();
@@ -226,7 +255,7 @@ test("settings usability: steppers clamp to each field's range, repeat while hel
     assert.equal(await seconds.inputValue(), "3");
     await response(page, { version: 1, restart_pending: false });
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal(
         (await calls(page)).at(-1).body,
@@ -240,6 +269,7 @@ test("settings usability: steppers clamp to each field's range, repeat while hel
 
 test("settings usability: the on-screen keyboard types Hi! at the caret and the prompt save sends exactly that", async (t) => {
     const { page } = await open(t);
+    await openSection(page, "Voice instructions");
     const prompt = page.getByLabel("voice.md", { exact: true });
     const board = page.locator(".settings-keyboard");
     assert.equal(await board.isVisible(), false);
@@ -329,6 +359,7 @@ test("settings usability: the on-screen keyboard types Hi! at the caret and the 
     );
     assert.equal(call.body, '{"version":1,"text":"Hi!"}');
     // A numeric text field opens on digits; Enter there puts the keyboard away.
+    await openSection(page, "Conversation");
     const cap = page.getByLabel("Daily request cap", { exact: true });
     await cap.click();
     await cap.evaluate((node) => node.select());
@@ -372,6 +403,7 @@ test("settings usability: Relink says what happens for each link status and neve
         await emit(page, frame(2, relinkError));
         assert.equal(await status(page), "");
         await response(page, undefined, 204);
+        await openTab(page, "Accounts");
         await page.getByRole("button", { name: "Relink", exact: true }).click();
         assert.deepEqual((await calls(page)).slice(2), [
             {
@@ -401,6 +433,7 @@ test("settings usability: Relink says what happens for each link status and neve
     // The republished frame can also arrive before the action is acknowledged.
     const { page } = await open(t, { link_status: "link_required" });
     await response(page, undefined, "pending");
+    await openTab(page, "Accounts");
     await page.getByRole("button", { name: "Relink", exact: true }).click();
     await emit(page, frame(2, relinkError));
     assert.equal(await status(page), "Loading…");

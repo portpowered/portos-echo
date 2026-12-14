@@ -2,10 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageFor, emit, calls } from "../browser.mjs";
 import { frame, states } from "../fixtures.mjs";
-import { response, settingsPage, snapshot } from "../support/settings.mjs";
+import {
+    openSection,
+    openTab,
+    response,
+    settingsPage,
+    snapshot,
+} from "../support/settings.mjs";
+
+const PROMPT_ROWS = {
+    voice: "Voice instructions",
+    runner: "Runner instructions",
+    "voice.md": "Voice instructions",
+    "runner.md": "Runner instructions",
+    "Follow-up listening": "Conversation",
+};
 
 test("settings: gear/back preserves the exact authoritative frame and focus, with no action", async (t) => {
-    const page = await settingsPage(t);
+    const page = await settingsPage(t, null);
     assert.equal(
         await page
             .getByRole("button", { name: "Back", exact: true })
@@ -99,7 +113,7 @@ test("settings: a save result fades after 4 s, and Back cancels the fade", async
     const timers = () => page.evaluate(() => window.timers.size);
     await page.getByLabel("Tool calls per task").fill("9");
     await response(page, { version: 1, restart_pending: false });
-    const save = page.getByRole("button", { name: "Save settings" });
+    const save = page.getByRole("button", { name: "Save conversation" });
     await save.click();
     const saved = "Saved. Changes apply to the next conversation.";
     assert.equal(await status.textContent(), saved);
@@ -119,7 +133,7 @@ test("settings: a save result fades after 4 s, and Back cancels the fade", async
 test("settings: sparse saves preserve decimal caps and report exact validation without automatic retry", async (t) => {
     const page = await settingsPage(t);
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal(
         await page.locator(".settings-panel [role=status]").textContent(),
@@ -129,7 +143,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
     await page.getByLabel("Follow-up listening", { exact: true }).uncheck();
     await response(page, { version: 1, restart_pending: true });
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.match(
         await page.locator(".settings-panel [role=status]").textContent(),
@@ -140,7 +154,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         '{"version":1,"settings":{"voice":{"session_listen_enabled":false}}}',
     );
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal((await calls(page)).length, 3);
     await page.getByLabel("Follow-up window (seconds)").fill("20");
@@ -150,7 +164,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
     const message = "agent.daily_request_cap: outside allowed range";
     await response(page, { version: 1, message }, 422);
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal(
         await page.locator(".settings-panel [role=status]").textContent(),
@@ -175,7 +189,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
     assert.equal((await calls(page)).length, 4);
     await response(page, { version: 1, restart_pending: false });
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal((await calls(page)).length, 5);
     assert.match(
@@ -188,6 +202,7 @@ test("settings: prompt text remains inert and exact; blank and over-32KiB values
     const page = await settingsPage(t);
     const text = " <img src=x onerror=alert(1)>\né🌈\n";
     for (const kind of ["voice", "runner"]) {
+        await openSection(page, PROMPT_ROWS[kind]);
         await page.getByLabel(`${kind}.md`, { exact: true }).fill(text);
         await response(page, { version: 1, restart_pending: false });
         await page
@@ -206,6 +221,7 @@ test("settings: prompt text remains inert and exact; blank and over-32KiB values
     }
     assert.equal(await page.locator("img").count(), 0);
     const count = (await calls(page)).length;
+    await openSection(page, PROMPT_ROWS.voice);
     for (const text of ["  \n", "é".repeat(16385)]) {
         await page.getByLabel("voice.md", { exact: true }).fill(text);
         await page
@@ -225,6 +241,7 @@ test("settings: prompt text remains inert and exact; blank and over-32KiB values
         .click();
     assert.equal((await calls(page)).length, count + 1);
     await response(page, undefined, 204);
+    await openTab(page, "Accounts");
     await page.getByRole("button", { name: "Relink", exact: true }).click();
     assert.equal((await calls(page)).at(-1).body, '{"action":"relink"}');
     assert.equal(
@@ -234,7 +251,7 @@ test("settings: prompt text remains inert and exact; blank and over-32KiB values
 });
 
 test("settings: pairing, unavailable, malformed and persistence errors retain editable values", async (t) => {
-    const page = await settingsPage(t);
+    const page = await settingsPage(t, PROMPT_ROWS.voice);
     await page.getByLabel("voice.md", { exact: true }).fill("Keep this edit");
     for (const [status, body, expected] of [
         [401, undefined, "Pairing is unavailable. Reopen the paired screen."],
@@ -287,11 +304,11 @@ test("settings: cancellation and unload never render a late response or resubmit
     await response(page, undefined, "pending");
     await page.getByLabel("Daily request cap").fill("10");
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal(
         await page
-            .getByRole("button", { name: "Save settings", exact: true })
+            .getByRole("button", { name: "Save conversation", exact: true })
             .isDisabled(),
         true,
     );
@@ -323,7 +340,7 @@ test("settings: timed-out save stays uncertain without retry, and reopening relo
     await response(page, undefined, "pending");
     await page.getByLabel("Tool calls per task").fill("12");
     await page
-        .getByRole("button", { name: "Save settings", exact: true })
+        .getByRole("button", { name: "Save conversation", exact: true })
         .click();
     assert.equal(
         await page.locator(".settings-panel [role=status]").textContent(),
@@ -340,7 +357,7 @@ test("settings: timed-out save stays uncertain without retry, and reopening relo
     );
     assert.equal(
         await page
-            .getByRole("button", { name: "Save settings", exact: true })
+            .getByRole("button", { name: "Save conversation", exact: true })
             .isEnabled(),
         true,
     );
@@ -394,12 +411,14 @@ test("settings: both supported viewports keep Back/status visible and forms scro
     for (const height of [800, 774]) {
         await page.setViewportSize({ width: 1280, height });
         for (const name of ["Follow-up listening", "voice.md", "runner.md"]) {
+            await openSection(page, PROMPT_ROWS[name]);
             const control = page.getByLabel(name, { exact: true });
             await control.scrollIntoViewIfNeeded();
             const box = await control.boundingBox();
             assert.ok(box.x >= 0 && box.x + box.width <= 1280);
             assert.ok(box.height >= 64);
         }
+        await openTab(page, "Accounts");
         await page
             .getByRole("button", { name: "Relink", exact: true })
             .scrollIntoViewIfNeeded();

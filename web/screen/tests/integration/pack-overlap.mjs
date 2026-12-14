@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { cp, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { openSection } from "../support/settings-nav.mjs";
 
 const id = "template@0.2.0";
 const width = 960;
@@ -75,7 +76,7 @@ export async function checkTemplateLayout(
     });
     await settings.click();
     await refresh(page);
-    await page.getByText("Advanced", { exact: true }).click();
+    await openSection(page, "Install from a link");
     await page
         .getByLabel("Pack HTTPS URL", { exact: true })
         .fill(fixture.peer.url);

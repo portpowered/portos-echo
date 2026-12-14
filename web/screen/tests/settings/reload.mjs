@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageFor, emit } from "../browser.mjs";
 import { frame } from "../fixtures.mjs";
-import { response, snapshot } from "../support/settings.mjs";
+import { openSection, response, snapshot } from "../support/settings.mjs";
 
 const query =
     "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair";
@@ -113,6 +113,7 @@ test("page build: unsaved Settings edits postpone the reload until they are gone
     await response(page, snapshot);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.locator('.settings-fields[aria-busy="false"]').waitFor();
+    await openSection(page, "Voice instructions");
     const voice = page.getByLabel("voice.md", { exact: true });
     await voice.fill("Changed");
     await reconnect(page, { status: 200, body: document(NEXT) });

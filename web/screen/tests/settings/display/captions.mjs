@@ -4,6 +4,7 @@ import {
     response,
     calls,
     open,
+    openSection,
     section,
     v2Snapshot,
 } from "../../support/settings.mjs";
@@ -34,7 +35,7 @@ test("settings V2 caption toggles send only the changed screen leaves", async (t
         200,
         { context: { viewport: { width: 960, height: 600 } } },
     );
-    await section(page, "Captions").tap();
+    await openSection(page, "Captions");
     const shown = page.getByRole("checkbox", { name: "Show captions" });
     const readings = page.getByRole("combobox", { name: "Caption readings" });
     const save = page.getByRole("button", {
@@ -79,7 +80,7 @@ test("settings V2 shows saved caption values and keeps an edit after a failed sa
             clock: true,
         }),
     );
-    await section(page, "Captions").tap();
+    await openSection(page, "Captions");
     const shown = page.getByRole("checkbox", { name: "Show captions" });
     const readings = page.getByRole("combobox", { name: "Caption readings" });
     assert.equal(await shown.isChecked(), false);
@@ -97,7 +98,7 @@ test("settings V2 shows saved caption values and keeps an edit after a failed sa
 
 test("settings V2 omits captions without a screen value and refuses invalid ones", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "ChatGPT").waitFor();
+    await section(page, "Conversation").waitFor({ state: "attached" });
     assert.equal(await section(page, "Captions").count(), 0);
     for (const screen of [
         { captions: "true", caption_readings: "auto", clock: true },

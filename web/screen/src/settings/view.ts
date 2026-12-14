@@ -9,6 +9,7 @@ import {
 import {
     element,
     promptForm,
+    refreshSummaries,
     settingsForm,
     settingsSection,
     type Section,
@@ -24,24 +25,25 @@ import {
     saveSettingsV2,
 } from "./api-v2";
 import { portosForm, screenSections } from "./forms-v2";
-import { chatgptSection } from "./voice-model";
+import { assistantSections } from "./voice-model";
 import { mountPortos, portosEndpointForm } from "./accounts/portos";
 import { mountOpenAI } from "./accounts/openai";
 import { accountRow } from "./accounts/account-buttons";
 import { museForm } from "./muse/form";
+import { settingsTabs } from "./layout/tabs";
+import { REPUBLISHED, relinkControl } from "./layout/relink";
+import {
+    accountRows,
+    accountsList,
+    applyPatch,
+    displayRows,
+    instructionRow,
+    portosRows,
+} from "./layout/rows";
 import { mountWifi, wifiExchange } from "./wifi/read";
 import { watchWifi } from "./wifi/offline";
 
-const REPUBLISHED = "Relink requested. Return to the screen for instructions.";
-const LINK_FROM_PC =
-    "Link it from the PC with echo-bridge link. Linking on this screen is coming.";
 const RESULT_MS = 4000;
-// What Relink can honestly promise: it never starts a sign-in from this page.
-const RELINK_RESULT: Record<Snapshot["link_status"], string> = {
-    unconfigured: `Port OS is not linked yet. ${LINK_FROM_PC}`,
-    link_required: `Port OS needs linking again. ${LINK_FROM_PC}`,
-    linked: "Port OS is already linked. Nothing changed.",
-};
 
 // Navigation never constructs a ScreenFrame or emits a UiAction. The existing
 // presentation continues to accept authoritative SSE updates behind this view.
@@ -74,9 +76,16 @@ export function mountSettings(
     status.setAttribute("role", "status");
     const muted = element("p", "Microphone muted");
     muted.hidden = true;
+    // Warnings from the bridge concern every tab, so they sit above them.
+    const notices = element("div");
+    notices.className = "settings-notices";
     const fields = element("div");
     fields.className = "settings-fields";
-    panel.append(header, muted, status, fields);
+    const tabs = settingsTabs(fields);
+    const body = element("div");
+    body.className = "settings-body";
+    body.append(tabs.rail, fields);
+    panel.append(header, muted, status, notices, body);
     root.append(gear, panel);
     const keyboard = mountKeyboard(panel, fields);
     const exchangeWifi = document.querySelector(
@@ -86,9 +95,6 @@ export function mountSettings(
         : undefined;
     let wifi: ReturnType<typeof mountWifi> | undefined;
     let packView = new AbortController();
-    // Set by Relink until the bridge answers with its relink error frame.
-    let relinkAsked = false;
-    let relinkShown = false;
     let pending: AbortController | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
@@ -106,6 +112,7 @@ export function mountSettings(
         cancel: () => back.focus(),
     });
     panel.append(question.element);
+    const relinker = relinkControl(relink, perform);
 
     // Every status write goes through here, so a new message, close and
     // dispose all cancel the pending clear of a transient result.
@@ -127,7 +134,7 @@ export function mountSettings(
         panel.hidden = true;
         root.classList.remove("settings-open");
         keyboard.close();
-        relinkAsked = false;
+        relinker.forget();
         content.hidden = diagnostic.hidden = false;
         gear.hidden = false;
         gear.setAttribute("aria-expanded", "false");
@@ -179,7 +186,9 @@ export function mountSettings(
             | HTMLTextAreaElement
         >("input,button,select,textarea"))
             control.disabled = value;
-        if (!value) muse?.sync();
+        if (value) return;
+        muse?.sync();
+        refreshSummaries(fields);
     }
     // A successful result is transient unless `keep` says it is information
     // the owner still needs (a pending restart); errors always stay. Resolves
@@ -246,22 +255,28 @@ export function mountSettings(
         else renderV2(data);
         for (const warning of data.warnings) {
             if (data.version === 1 || !endpointMessages.has(warning))
-                fields.append(element("p", warning));
+                notices.append(element("p", warning));
         }
+        tabs.trim();
+        refreshSummaries(fields);
     }
+    // The instruction texts close the page, and About closes Device.
     function renderShared(data: Snapshot | SnapshotV2) {
-        for (const kind of ["voice", "runner"] as const)
-            fields.append(
-                promptForm(
-                    kind,
-                    data.prompts[kind],
-                    (text) =>
-                        save(`/prompts/${kind}`, { version: 1, text }, () => {
-                            data.prompts[kind] = text;
-                        }),
-                    track,
-                ),
+        for (const kind of ["voice", "runner"] as const) {
+            const form = promptForm(
+                kind,
+                data.prompts[kind],
+                (text) =>
+                    save(`/prompts/${kind}`, { version: 1, text }, () => {
+                        data.prompts[kind] = text;
+                    }),
+                track,
             );
+            tabs.panels.instructions.append(instructionRow(kind, form, data));
+        }
+        tabs.panels.device.append(
+            element("p", "Version: " + data.bridge_version),
+        );
     }
     function renderV2(data: SnapshotV2) {
         const permissions = portosForm(data.portos, saveV2, track);
@@ -280,30 +295,7 @@ export function mountSettings(
                     2,
                 );
                 if (signal.aborted) return "";
-                if (patch.voice)
-                    Object.assign(data.settings.voice, patch.voice);
-                if (patch.codex)
-                    Object.assign(data.settings.codex, patch.codex);
-                if (patch.agent)
-                    Object.assign(data.settings.agent, patch.agent);
-                if (patch.home && data.settings.home) {
-                    const groups = data.settings.home.agent_tools;
-                    groups.splice(0, groups.length, ...patch.home.agent_tools);
-                }
-                if (patch.portos && data.portos.server) {
-                    if (patch.portos.scopes)
-                        data.portos.server.requested_scopes.splice(
-                            0,
-                            data.portos.server.requested_scopes.length,
-                            ...patch.portos.scopes,
-                        );
-                    if (patch.portos.allow_tools)
-                        data.portos.server.allow_tools.splice(
-                            0,
-                            data.portos.server.allow_tools.length,
-                            ...patch.portos.allow_tools,
-                        );
-                }
+                applyPatch(data, patch);
                 const endpointChanged =
                     patch.portos?.endpoint_enabled !== undefined ||
                     patch.portos?.endpoint_name !== undefined;
@@ -322,20 +314,19 @@ export function mountSettings(
                     : "Saved. Changes apply to the next conversation.";
             }, "Saving…");
         }
-        const accounts = element("section");
-        accounts.className = "settings-accounts";
-        accounts.setAttribute("aria-label", "Accounts");
-        const openaiRow = accountRow("OpenAI (GPT Live)");
-        const portosRow = accountRow("Port OS");
-        accounts.append(
-            element("h2", "Accounts"),
-            openaiRow.section,
-            portosRow.section,
+        const rows = accountRows();
+        const pane = tabs.panels;
+        pane.accounts.append(
+            accountsList(rows.openai.section, rows.portos.section),
         );
-        openai = mountOpenAI(openaiRow, actions, perform);
+        // The endpoint's pairing status shows in its row, or under the link
+        // when the bridge reports no endpoint settings.
+        const endpointRow = element("section");
+        openai = mountOpenAI(rows.openai, actions, perform);
         portos = mountPortos(
-            portosRow,
+            rows.portos,
             permissions,
+            endpointRow,
             actions,
             data,
             perform,
@@ -345,24 +336,33 @@ export function mountSettings(
             },
         );
         const endpoint = portosEndpointForm(data.portos, saveV2, track);
-        if (endpoint) portosRow.section.append(endpoint);
-        fields.append(
-            accounts,
-            presentation(),
-            chatgptSection(data, saveV2, track),
-            settingsSection("Port OS permissions", permissions),
-            ...screenSections(data.settings, saveV2, track, settingsSection),
+        if (endpoint) endpointRow.append(endpoint);
+        else rows.portos.section.append(endpointRow);
+        pane.assistant.append(...assistantSections(data, saveV2, track));
+        pane.display.append(
+            ...displayRows(
+                presentation(),
+                screenSections(data.settings, saveV2, track, settingsSection),
+            ),
+        );
+        pane.portos.append(
+            ...portosRows(data.portos, endpoint && endpointRow, permissions),
         );
         if (data.muse) {
-            muse = museForm(data.muse, actions, (work, message, keep) => {
+            const form = museForm(data.muse, actions, (work, message, keep) => {
                 keyboard.close();
                 return perform(work, message, keep);
             });
-            track(muse);
-            fields.append(settingsSection("Muse", muse.form));
+            muse = form;
+            track(form);
+            pane.portos.append(
+                settingsSection("Muse", form.form, {
+                    hint: "The Muse gadget service the assistant can ask.",
+                    value: form.summary,
+                }),
+            );
         }
         renderShared(data);
-        fields.append(element("p", "Version: " + data.bridge_version));
     }
     function renderV1(data: Snapshot) {
         const form = settingsForm(
@@ -383,30 +383,20 @@ export function mountSettings(
             },
             track,
         );
-        fields.append(form, presentation());
-        renderShared(data);
-        fields.append(
-            element("h2", "Bridge"),
-            element("p", `Port OS: ${data.link_status.replace(/_/g, " ")}`),
-            element("p", `Version: ${data.bridge_version}`),
+        const pane = tabs.panels;
+        pane.assistant.append(
+            settingsSection("Conversation", form, {
+                hint: "The voice, how long it keeps listening, and its caps.",
+            }),
         );
-        const link = element("button", "Relink");
-        link.type = "button";
-        link.addEventListener("click", () => {
-            void perform(
-                async (signal) => {
-                    relinkAsked = true;
-                    relinkShown = false;
-                    await relink(signal);
-                    return relinkShown
-                        ? REPUBLISHED
-                        : RELINK_RESULT[data.link_status];
-                },
-                undefined,
-                true,
-            );
-        });
-        fields.append(link);
+        pane.display.append(...displayRows(presentation(), []));
+        renderShared(data);
+        const row = accountRow("Port OS", "This Echo's Port OS link.");
+        row.section.append(
+            element("p", `Port OS: ${data.link_status.replace(/_/g, " ")}`),
+        );
+        pane.accounts.append(accountsList(row.section));
+        row.section.append(relinker.button(data.link_status));
     }
     function presentation() {
         return packControls(
@@ -414,8 +404,13 @@ export function mountSettings(
             perform,
             track,
             packView.signal,
-            wifi ? () => wifi?.open(true) : undefined,
+            wifi ? () => openWifi(true) : undefined,
         );
+    }
+    // Wi-Fi lives in Device: opening it shows that tab.
+    function openWifi(focus: boolean) {
+        tabs.select("device");
+        wifi?.open(focus);
     }
     function open(wifiOutage = false) {
         if (disposed || !panel.hidden) return;
@@ -425,15 +420,16 @@ export function mountSettings(
         content.hidden = diagnostic.hidden = true;
         gear.hidden = true;
         gear.setAttribute("aria-expanded", "true");
-        fields.replaceChildren();
+        tabs.reset();
+        notices.replaceChildren();
         packView = new AbortController();
         if (exchangeWifi) {
             wifi = mountWifi(exchangeWifi);
-            fields.append(wifi.element);
+            tabs.panels.device.append(wifi.element);
         }
         sections.length = 0;
         back.focus();
-        if (wifiOutage) wifi?.open(true);
+        if (wifiOutage) openWifi(true);
         void perform(
             async (signal) => {
                 const data = await loadSettings(actions, signal);
@@ -469,9 +465,7 @@ export function mountSettings(
                 (state.state === "setup" && state.muted)
             );
             // The republished error confirms the relink request.
-            if (relinkAsked && state.state === "error" && state.relink) {
-                relinkAsked = false;
-                relinkShown = true;
+            if (relinker.confirmed(state)) {
                 if (!pending) show(REPUBLISHED);
             }
         },

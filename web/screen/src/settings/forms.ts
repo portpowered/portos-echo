@@ -13,10 +13,47 @@ export function element<K extends keyof HTMLElementTagNameMap>(
     node.textContent = value;
     return node;
 }
-export function settingsSection(title: string, body: HTMLElement) {
+// A row's current value, read again whenever Settings may have changed it.
+const values = new WeakMap<HTMLElement, () => string>();
+export type Row = { hint?: string; value?: () => string };
+
+// A collapsed row, games' way: its title, its current value at the right and
+// a one-line description, so a tab reads without opening anything. A tap
+// opens the row's controls in place.
+export function rowSummary(title: string, { hint, value }: Row = {}) {
+    const summary = element("summary");
+    const name = element("span", title);
+    name.className = "settings-summary-title";
+    summary.append(name);
+    if (value) {
+        const shown = element("span", value());
+        shown.className = "settings-summary-value";
+        values.set(shown, value);
+        summary.append(shown);
+    }
+    if (hint) {
+        const line = element("span", hint);
+        line.className = "settings-summary-hint";
+        summary.append(line);
+    }
+    return summary;
+}
+export function refreshSummaries(root: ParentNode) {
+    for (const shown of root.querySelectorAll<HTMLElement>(
+        ".settings-summary-value",
+    )) {
+        const value = values.get(shown);
+        if (value) shown.textContent = value();
+    }
+}
+export function settingsSection(
+    title: string,
+    body: HTMLElement,
+    row: Row = {},
+) {
     const section = element("details");
     section.className = "settings-section";
-    section.append(element("summary", title), body);
+    section.append(rowSummary(title, row), body);
     return section;
 }
 
@@ -116,15 +153,11 @@ export function settingsForm(
     snapshot: Snapshot | SnapshotV2,
     save: Save<PatchV2>,
     track: Track,
-    extra?: {
-        rows: HTMLElement[];
-        addPatch: (patch: PatchV2) => void;
-        // The voice has its own form beside this one (the ChatGPT Voice part).
-        voiceElsewhere?: boolean;
-    },
+    // The voice has its own row in Voice & Assistant (the Voice form).
+    voiceElsewhere = false,
 ) {
     const form = element("form");
-    if (extra) form.setAttribute("aria-label", "ChatGPT");
+    form.setAttribute("aria-label", "Conversation");
     const values = snapshot.settings;
     const enabled = element("input");
     enabled.type = "checkbox";
@@ -144,7 +177,7 @@ export function settingsForm(
         required: true,
         value: values.agent.daily_request_cap,
     });
-    const voice = extra?.voiceElsewhere ? null : voiceRow(snapshot);
+    const voice = voiceElsewhere ? null : voiceRow(snapshot);
     const legacyCap =
         snapshot.version === 1 ? snapshot.settings.agent.max_tool_calls : null;
     const tools =
@@ -152,18 +185,16 @@ export function settingsForm(
             ? null
             : number("Tool calls per task", legacyCap, 1, 32, 1n);
     form.append(
-        ...(extra ? [] : [element("h2", "Conversation")]),
         field("Follow-up listening", enabled),
         seconds.label,
         ...(voice?.rows ?? []),
         field("Daily request cap", stepper(cap, 0n, CAP_MAX, 10n), cap),
         ...(tools ? [tools.label] : []),
-        ...(extra?.rows ?? []),
         element(
             "p",
             "Settings apply after the current reply finishes. Prompt edits apply to the next conversation.",
         ),
-        actions(element("button", "Save settings")),
+        actions(element("button", "Save conversation")),
     );
     function edits() {
         const patch: PatchV2 = {};
@@ -183,7 +214,6 @@ export function settingsForm(
             tools.input.valueAsNumber !== snapshot.settings.agent.max_tool_calls
         )
             (patch.agent ??= {}).max_tool_calls = tools.input.valueAsNumber;
-        extra?.addPatch(patch);
         return patch;
     }
     form.addEventListener("submit", (event) => {
@@ -211,11 +241,7 @@ export function promptForm(
     input.spellcheck = false;
     const prompt = field(`${kind}.md`, input);
     prompt.classList.add("settings-row-wide");
-    form.append(
-        element("h2", `${kind === "voice" ? "Voice" : "Runner"} instructions`),
-        prompt,
-        actions(element("button", `Save ${kind}.md`)),
-    );
+    form.append(prompt, actions(element("button", `Save ${kind}.md`)));
     let loaded = text;
     async function submit() {
         if (

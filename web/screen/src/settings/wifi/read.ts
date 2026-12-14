@@ -1,5 +1,6 @@
 import { settingsUrl } from "../api";
-import { element } from "../forms";
+import { element, refreshSummaries, rowSummary } from "../forms";
+import { confirmStrip } from "../layout/confirm";
 
 type WifiRequest =
     | { op: "status" | "scan" }
@@ -30,7 +31,12 @@ export function mountWifi(request: WifiExchange) {
     const section = element("details");
     section.className = "settings-section wifi-settings";
     section.hidden = true;
-    const summary = element("summary", "Wi-Fi");
+    let network = "";
+    const summary = rowSummary("Wi-Fi", {
+        hint: "The network this Echo uses.",
+        value: () => network,
+    });
+    const forgetting = confirmStrip("Forget network");
     const current = element("p");
     current.setAttribute("role", "status");
     const feedback = element("p");
@@ -46,6 +52,7 @@ export function mountWifi(request: WifiExchange) {
         summary,
         current,
         mutationFeedback,
+        forgetting.element,
         joinSlot,
         feedback,
         networks,
@@ -70,6 +77,9 @@ export function mountWifi(request: WifiExchange) {
             typeof status.ssid === "string"
                 ? `Current network: ${status.ssid} (${reachability})`
                 : "No current network (unreachable)";
+        network =
+            typeof status.ssid === "string" ? status.ssid : "Not connected";
+        refreshSummaries(section);
         return true;
     }
 
@@ -121,9 +131,12 @@ export function mountWifi(request: WifiExchange) {
             const forget = element("button", "Forget");
             forget.type = "button";
             forget.setAttribute("aria-label", `Forget ${row.ssid}`);
-            forget.addEventListener(
-                "click",
-                () => void mutate({ op: "forget", networkId }),
+            forget.addEventListener("click", () =>
+                forgetting.ask(
+                    `Forget ${row.ssid}? Joining it again needs its password.`,
+                    forget,
+                    () => void mutate({ op: "forget", networkId }),
+                ),
             );
             item.append(forget);
         }

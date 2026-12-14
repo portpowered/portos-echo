@@ -4,7 +4,7 @@ import {
     response,
     calls,
     open,
-    section,
+    openSection,
     v2Snapshot,
 } from "../../support/settings.mjs";
 
@@ -14,7 +14,7 @@ test("settings V2 keeps an explicit standard-speed edit after a failed save", as
     const page = await open(t, data, 200, {
         context: { viewport: { width: 960, height: 600 } },
     });
-    await section(page, "ChatGPT").tap();
+    await openSection(page, "Tasks and search");
     const fast = page.getByRole("combobox", { name: "Delegated speed" });
     assert.equal(await fast.inputValue(), "fast");
     await fast.selectOption("standard");
@@ -26,7 +26,7 @@ test("settings V2 keeps an explicit standard-speed edit after a failed save", as
         path: "test-results/screenshots/settings-fast-off-960x600.png",
     });
     const save = page.getByRole("button", {
-        name: "Save settings",
+        name: "Save tasks",
         exact: true,
     });
     const status = page.getByRole("status");

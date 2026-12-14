@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { open } from "../pack-session.mjs";
+import { openTab, section } from "../../support/settings-nav.mjs";
 
 export const api = "/_screen/pack-gallery/v1";
 const releases = "/portpowered/portos-echo/releases";
@@ -20,6 +21,8 @@ export const cards = (page) =>
         .getByRole("list", { name: "Release screen packs" })
         .getByRole("listitem");
 export const browse = (page) => page.locator(".pack-gallery > summary");
+// The manual install row, under the gallery in the Display tab.
+export const advanced = (page) => section(page, "Install from a link");
 
 export function gate() {
     let release;
@@ -105,6 +108,7 @@ export async function session(t, installed = "template@0.1.0") {
         gallery: handle,
     });
     await button(f.page, "Settings").click();
+    await openTab(f.page, "Display");
     return { ...f, behavior };
 }
 

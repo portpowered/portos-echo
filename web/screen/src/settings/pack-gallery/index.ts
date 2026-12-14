@@ -1,4 +1,4 @@
-import { element } from "../forms";
+import { element, rowSummary } from "../forms";
 import { InstallError, activate, galleryUrl } from "./install";
 
 interface ReleasePack {
@@ -148,7 +148,9 @@ export function packGallery(
     wifi.hidden = true;
     if (openWifi) wifi.addEventListener("click", openWifi);
     section.append(
-        element("summary", "Screen packs"),
+        rowSummary("Pack gallery", {
+            hint: "Browse and install packs from the latest release.",
+        }),
         label,
         status,
         wifi,

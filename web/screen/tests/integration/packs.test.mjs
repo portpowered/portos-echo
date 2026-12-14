@@ -13,6 +13,7 @@ import { chromium } from "playwright";
 import { archivePeer } from "./pack-peer.mjs";
 import { concurrentResources } from "./pack-resources.mjs";
 import { checkTemplateLayout } from "./pack-overlap.mjs";
+import { openSection } from "../support/settings-nav.mjs";
 
 const token = "synthetic-pack-pair";
 const id = "template@0.1.0";
@@ -240,6 +241,7 @@ async function jobFailed(f, reason) {
 }
 
 async function refresh(page) {
+    await openSection(page, "Screen pack");
     await page
         .getByRole("button", { name: /^(Load screen packs|Refresh packs)$/ })
         .click();
@@ -262,7 +264,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
             .count(),
         1,
     );
-    await page.getByText("Advanced", { exact: true }).click();
+    await openSection(page, "Install from a link");
     await page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
     await page.getByLabel("Pack SHA-256", { exact: true }).fill(f.sha256);
     await page
@@ -398,7 +400,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
     await playing(page, "idle.webm");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await refresh(page);
-    await page.getByText("Advanced", { exact: true }).click();
+    await openSection(page, "Install from a link");
     await page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
     await page.getByLabel("Pack SHA-256", { exact: true }).fill("0".repeat(64));
     await page

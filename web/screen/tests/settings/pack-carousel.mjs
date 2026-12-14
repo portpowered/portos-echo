@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calls } from "../browser.mjs";
 import { snapshot } from "../support/snapshot.mjs";
-import { response } from "../support/settings.mjs";
+import { openSection, response } from "../support/settings.mjs";
 import {
     base,
     empty,
@@ -30,11 +30,16 @@ const rail = (page) =>
 const selected = (page) => rail(page).getByRole("button", { pressed: true });
 const focused = (control) =>
     control.evaluate((node) => node === document.activeElement);
+// The page's width, and the rows' scroll width less their own width: 0 when
+// nothing in them scrolls sideways.
 const contained = (page) =>
-    page.evaluate(() => ({
-        page: document.documentElement.scrollWidth,
-        settings: document.querySelector(".settings-fields").scrollWidth,
-    }));
+    page.evaluate(() => {
+        const fields = document.querySelector(".settings-fields");
+        return {
+            page: document.documentElement.scrollWidth,
+            settings: fields.scrollWidth - fields.clientWidth,
+        };
+    });
 
 async function pickState(page, value, label) {
     assert.equal(await select(page).inputValue(), value);
@@ -183,6 +188,7 @@ test("packs: Next stops at the end and stages the exact authenticated save", asy
     const packs = [installed[0], installed[2]];
     const [first, last] = packs;
     const voice = page.getByLabel("voice.md", { exact: true });
+    await openSection(page, "Voice instructions");
     await voice.fill("Keep the unsaved voice edit");
     await load(page, catalog(packs, first.id));
     const from = (await calls(page)).length;
@@ -235,7 +241,7 @@ test("packs: a ten-pack catalog reveals its last active card without moving Sett
     const row = await layout(page);
     assert.equal(row.cards.length, 10);
     assert.ok(centered(row, row.cards[9]), JSON.stringify(row));
-    assert.deepEqual(await contained(page), { page: 1280, settings: 1280 });
+    assert.deepEqual(await contained(page), { page: 1280, settings: 0 });
     assert.equal(
         await select(page)
             .getByRole("option", { name: "Default", exact: true })
@@ -437,7 +443,7 @@ for (const viewport of [
             const swiped = await swipeAndTap(page);
             assert.deepEqual(await contained(page), {
                 page: viewport.width,
-                settings: viewport.width,
+                settings: 0,
             });
             assert.deepEqual(await newCalls(page, from), []);
             await saveResponse(page, 200, catalog(installed, installed[2].id));

@@ -4,11 +4,14 @@ import { verifyMuseSettings } from "./muse.mjs";
 import {
     calls,
     open,
+    openSection,
+    openTab,
     portosStatus,
     response,
     scopes,
     section,
     snapshot,
+    tab,
     tools,
     v2Snapshot,
 } from "../support/settings.mjs";
@@ -26,8 +29,6 @@ test("settings V2 displays configured options and submits only changed requested
     const page = await open(t, v2Snapshot());
     assert.equal(await page.getByRole("status").textContent(), "");
     const back = page.getByRole("button", { name: "Back", exact: true });
-    const openai = section(page, "ChatGPT");
-    const portos = section(page, "Port OS permissions");
     const unlink = page.getByRole("button", {
         name: "Remove Port OS link",
         exact: true,
@@ -37,20 +38,25 @@ test("settings V2 displays configured options and submits only changed requested
         assert.ok(height >= 64 && y + height <= 480);
     }
     await pixelSnapshot(page, "settings-v2-960x480");
+    // Back, then the selected category, then its first action.
     await back.press("Tab");
+    assert.equal(
+        await tab(page, "Accounts").evaluate(
+            (node) => node === document.activeElement,
+        ),
+        true,
+    );
+    await page.keyboard.press("Tab");
     assert.equal(
         await unlink.evaluate((node) => node === document.activeElement),
         true,
     );
-    await unlink.press("Tab");
-    await page.getByRole("button", { name: "Load screen packs" }).press("Tab");
-    await page.getByText("Screen packs", { exact: true }).press("Tab");
-    await page.getByText("Advanced", { exact: true }).press("Tab");
-    assert.equal(
-        await openai.evaluate((node) => node === document.activeElement),
-        true,
-    );
-    await openai.press("Enter");
+    // A row opens from the keyboard too.
+    await tab(page, "Accounts").press("ArrowDown");
+    const conversation = section(page, "Conversation");
+    await conversation.focus();
+    await conversation.press("Enter");
+    await openSection(page, "Tasks and search");
     for (const [label, value] of [
         ["ChatGPT voice", "maple"],
         ["Web search", "cached"],
@@ -58,8 +64,6 @@ test("settings V2 displays configured options and submits only changed requested
         ["Delegated reasoning effort", "low"],
         ["Follow-up window (seconds)", "15"],
         ["Daily request cap", "9223372036854775807"],
-        ["voice.md", "Voice instructions"],
-        ["runner.md", "Runner instructions"],
     ]) {
         assert.equal(
             await page.getByLabel(label, { exact: true }).inputValue(),
@@ -79,8 +83,17 @@ test("settings V2 displays configured options and submits only changed requested
             .allTextContents(),
         ["prompts"],
     );
-    await openai.press("Enter");
-    await portos.tap();
+    await openSection(page, "Voice instructions");
+    await openSection(page, "Runner instructions");
+    for (const [label, value] of [
+        ["voice.md", "Voice instructions"],
+        ["runner.md", "Runner instructions"],
+    ])
+        assert.equal(
+            await page.getByLabel(label, { exact: true }).inputValue(),
+            value,
+        );
+    await openSection(page, "Permissions");
     await pixelSnapshot(page, "settings-v2-portos-960x480");
     assert.equal(
         await page.getByLabel("endpoint_query", { exact: true }).isChecked(),
@@ -140,12 +153,6 @@ test("settings V2 displays configured options and submits only changed requested
         width: 72,
         height: 72,
     });
-    assert.equal(
-        await page
-            .locator(".settings-fields")
-            .evaluate((node) => node.scrollHeight > node.clientHeight),
-        true,
-    );
     await back.tap();
     assert.equal(
         await page
@@ -162,7 +169,7 @@ test("settings V2: the ChatGPT voice row picks the account voice or reads unavai
     unreadable.settings.codex.voice = "default";
     unreadable.allowed_voices = ["default"];
     let page = await open(t, unreadable);
-    await section(page, "ChatGPT").tap();
+    await openSection(page, "Conversation");
     assert.equal(
         await page.getByLabel("ChatGPT voice", { exact: true }).textContent(),
         "Unavailable",
@@ -172,14 +179,16 @@ test("settings V2: the ChatGPT voice row picks the account voice or reads unavai
         0,
     );
     const save = () =>
-        page.getByRole("button", { name: "Save settings", exact: true }).tap();
+        page
+            .getByRole("button", { name: "Save conversation", exact: true })
+            .tap();
     await save();
     assert.equal(
         await page.getByRole("status").textContent(),
         "No settings changed",
     );
     page = await open(t, v2Snapshot());
-    await section(page, "ChatGPT").tap();
+    await openSection(page, "Conversation");
     await page
         .getByLabel("ChatGPT voice", { exact: true })
         .selectOption("cove");
@@ -199,7 +208,8 @@ test("settings V2: the ChatGPT voice row picks the account voice or reads unavai
 
 test("settings: a select's arrow is drawn like the stepper buttons", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "ChatGPT").tap();
+    await openSection(page, "Conversation");
+    await openSection(page, "Tasks and search");
     const search = page.getByLabel("Web search", { exact: true });
     const look = await search.evaluate((select) => {
         const style = getComputedStyle(select);
@@ -224,14 +234,11 @@ test("settings: a select's arrow is drawn like the stepper buttons", async (t) =
 
 test("settings V2 observes replacement without resending a successful save", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "ChatGPT").tap();
+    const tasks = await openSection(page, "Tasks and search");
     const search = page.getByLabel("Web search", { exact: true });
     for (const label of ["Tool calls per task", "Task deadline (seconds)"])
         assert.equal(await page.getByLabel(label).count(), 0);
-    const cap = page.getByLabel("Daily request cap", { exact: true });
-    await cap.focus();
-    await cap.press("Tab");
-    await page.keyboard.press("Tab");
+    await tasks.press("Tab");
     assert.equal(
         await search.evaluate((node) => node === document.activeElement),
         true,
@@ -257,7 +264,7 @@ test("settings V2 observes replacement without resending a successful save", asy
         "Ultrafast needs GPT-6 Astra or GPT-6.1 Sol and costs more. Unsupported models run at standard.",
     );
     const save = page.getByRole("button", {
-        name: "Save settings",
+        name: "Save tasks",
         exact: true,
     });
     await save.tap();
@@ -357,7 +364,7 @@ test("settings V2 refuses invalid and unauthorized replies without falling back"
         );
         assert.equal(
             await page
-                .getByRole("button", { name: "Save settings", exact: true })
+                .getByRole("button", { name: "Save conversation", exact: true })
                 .count(),
             0,
         );
@@ -392,9 +399,10 @@ test("settings V2 shows Port OS approval and confirms unlink exactly once", asyn
     data.portos.server.granted_scopes = [];
     const page = await open(t, data);
     assert.equal(await page.getByRole("status").textContent(), "");
-    await section(page, "ChatGPT").tap();
+    await openSection(page, "Tasks and search");
     const model = page.getByLabel("Delegated model");
     await model.fill("unsaved-local-model");
+    await openTab(page, "Accounts");
     await response(page, { version: 2, operation: "link" }, 202);
     await page
         .getByRole("button", { name: "Link Port OS", exact: true })

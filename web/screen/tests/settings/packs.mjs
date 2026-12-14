@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { response } from "../support/settings.mjs";
+import { openSection, response } from "../support/settings.mjs";
 import { calls } from "../browser.mjs";
 import {
     base,
@@ -42,7 +42,7 @@ test("packs: explicit empty catalog, queued install, safe failure and pairing st
         0,
     );
     assert.equal((await calls(page)).at(-1).url, base + token);
-    await page.getByText("Advanced", { exact: true }).click();
+    await openSection(page, "Install from a link");
     const url = page.getByLabel("Pack HTTPS URL", { exact: true });
     const sha = page.getByLabel("Pack SHA-256", { exact: true });
     await url.fill("https://127.0.0.1/template.screenpack.tar.gz");
@@ -144,6 +144,7 @@ test("packs: authenticated preview, layout-only, selection and focus preserve vo
             rest_url: null,
         },
     ];
+    await openSection(page, "Voice instructions");
     await page
         .getByLabel("voice.md", { exact: true })
         .fill("Keep this unsaved edit");
@@ -277,7 +278,11 @@ test("packs: pending load disables writes, preserves keyboard focus and reports 
     assert.equal(await refresh.isDisabled(), true);
     assert.equal(
         await page
-            .getByRole("button", { name: "Save settings", exact: true })
+            .getByRole("button", {
+                name: "Save conversation",
+                exact: true,
+                includeHidden: true,
+            })
             .isDisabled(),
         true,
     );
@@ -379,7 +384,7 @@ test("packs: pending load disables writes, preserves keyboard focus and reports 
 test("packs: narrow and reference viewports retain scrollable native controls, contrast and touch targets", async (t) => {
     const page = await settingsPage(t);
     await load(page);
-    await page.getByText("Advanced", { exact: true }).click();
+    await openSection(page, "Install from a link");
     await page.getByLabel("Pack HTTPS URL", { exact: true }).waitFor();
     await page.getByLabel("Pack SHA-256", { exact: true }).waitFor();
     await page
@@ -392,7 +397,7 @@ test("packs: narrow and reference viewports retain scrollable native controls, c
         await page.setViewportSize(viewport);
         for (const control of await page
             .locator(
-                ".settings-packs :is(button, input, select, summary):visible",
+                ".settings-fields :is(button, input, select, summary):visible",
             )
             .all()) {
             await control.scrollIntoViewIfNeeded();
@@ -422,7 +427,7 @@ test("packs: narrow and reference viewports retain scrollable native controls, c
             );
         }
         const contrasts = await page
-            .locator(".settings-packs")
+            .locator(".settings-fields")
             .evaluate((root) => {
                 const luminance = (color) => {
                     const [r, g, b] = color

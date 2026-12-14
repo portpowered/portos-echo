@@ -4,7 +4,9 @@ import { calls as allCalls } from "../../browser.mjs";
 import {
     response,
     open,
+    openSection,
     portosStatus,
+    row as settingsRow,
     v2Snapshot,
 } from "../../support/settings.mjs";
 
@@ -19,13 +21,17 @@ test("paired Port OS endpoint form validates and saves only endpoint fields", as
             endpoint_enabled: false,
         });
         const page = await open(t, initial, 200, { context: { viewport } });
-        const row = page.getByRole("region", { name: "Port OS", exact: true });
+        // The endpoint is a Port OS component: its row is in the Port OS tab.
+        const row = settingsRow(page, "Endpoint");
         const name = row.getByLabel("Name in Port OS");
         const enabled = row.getByLabel("Connect this Echo to Port OS");
         const save = row.getByRole("button", { name: "Save Port OS endpoint" });
-        await row
-            .getByRole("button", { name: "Remove Port OS link" })
-            .press("Tab");
+        const summary = await openSection(page, "Endpoint");
+        assert.equal(
+            await summary.locator(".settings-summary-value").textContent(),
+            "Echo Show · Off",
+        );
+        await summary.press("Tab");
         assert.equal(
             await name.evaluate((input) => input === document.activeElement),
             true,
@@ -53,6 +59,10 @@ test("paired Port OS endpoint form validates and saves only endpoint fields", as
         await response(page, { version: 2, restart_pending: false });
         await save.press("Enter");
         await page.getByText("Saved Port OS endpoint settings.").waitFor();
+        assert.equal(
+            await summary.locator(".settings-summary-value").textContent(),
+            "Hall Echo · On",
+        );
         const calls = await allCalls(page);
         assert.deepEqual(
             calls
@@ -103,6 +113,7 @@ test("paired Port OS endpoint form validates and saves only endpoint fields", as
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .press("Enter");
+        await openSection(page, "Endpoint");
         await name.waitFor();
         assert.equal(await name.inputValue(), "Hall Echo");
         assert.equal(await enabled.isChecked(), true);

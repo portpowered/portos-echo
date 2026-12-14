@@ -54,7 +54,7 @@ export function settingsLook(page) {
         return {
             families: [
                 ...new Set(
-                    ["h1", "h2", "summary", "label", "input", save].map(first),
+                    ["h1", "h3", "summary", "label", "input", save].map(first),
                 ),
             ],
             manrope: [...document.fonts]

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { viewport as displayViewport } from "../companion-geometry.mjs";
 import { installJob, open, playing, refresh } from "../pack-session.mjs";
+import { openSection } from "../../support/settings-nav.mjs";
 
 export const id = "companion@0.2.3";
 export const template = "template@0.1.0";
@@ -43,7 +44,7 @@ export const save = (page) =>
     page.getByRole("button", { name: "Use screen pack", exact: true });
 
 export async function download(f, sha256) {
-    await f.page.getByText("Advanced", { exact: true }).click();
+    await openSection(f.page, "Install from a link");
     await f.page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
     await f.page.getByLabel("Pack SHA-256", { exact: true }).fill(sha256);
     await f.page

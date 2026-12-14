@@ -3,7 +3,9 @@ import { mkdir, readFile, readdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { installJob, playing, token } from "../pack-session.mjs";
+import { openSection, openTab } from "../../support/settings-nav.mjs";
 import {
+    advanced,
     api,
     browse,
     button,
@@ -45,6 +47,7 @@ async function paired(t) {
 }
 
 async function openGallery(page) {
+    await openTab(page, "Display");
     await browse(page).click();
     await status(page, "2 screen packs").waitFor();
 }
@@ -120,7 +123,8 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     await button(page, "Settings").click();
     await openGallery(page);
     await button(page, "Active Companion 0.2.3").waitFor();
-    await status(page, "Advanced").waitFor();
+    await advanced(page).waitFor();
+    await openSection(page, "Screen pack");
     await button(page, "Load screen packs").click();
     await status(page, "Screen packs loaded").waitFor();
     assert.equal(await selection(page).inputValue(), companion);
@@ -316,6 +320,7 @@ test("I08 Back stops browser polling while the admitted job and stored voice tex
     const { entered, leave } = stall(t, f);
     const draft = "Keep these synthetic voice instructions.";
     const voice = page.getByLabel("voice.md", { exact: true });
+    await openSection(page, "Voice instructions");
     await voice.fill(draft);
     await button(page, "Save voice.md").click();
     await status(
@@ -340,6 +345,7 @@ test("I08 Back stops browser polling while the admitted job and stored voice tex
     await button(page, "Settings").click();
     await openGallery(page);
     await button(page, "Active Companion 0.2.3").waitFor();
+    await openSection(page, "Voice instructions");
     await voice.waitFor();
     assert.equal(await voice.inputValue(), draft);
     assert.equal(posts.length, 1);
