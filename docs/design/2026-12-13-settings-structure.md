@@ -91,7 +91,7 @@ tab is a list of collapsed rows. A row shows its title, its current value at the
 a tap opens it in place. Account rows show their status and their Link / Remove action without opening. Empty tabs
 are not shown (a V1 bridge has no Port OS tab).
 
-```
+```text
 Settings                                                  ✕
 [Accounts]            ChatGPT ............ Linked  [Remove]
  Voice & Assistant      Sign in so the Echo can talk with your ChatGPT account.

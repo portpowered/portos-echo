@@ -199,12 +199,12 @@ test("B07 Back cancels a stalled browse and reopen reads a fresh catalog", async
 
 test("B08 the collapsed Advanced form keeps the manual request and refusal", async (t) => {
     const { page, peer, api: request } = await session(t);
-    const advanced = advanced(page);
+    const install = advanced(page);
     const url = page.getByLabel("Pack HTTPS URL", exact);
     const digest = page.getByLabel("Pack SHA-256", exact);
-    await advanced.waitFor();
+    await install.waitFor();
     assert.equal(await url.isVisible(), false);
-    await advanced.press("Enter");
+    await install.press("Enter");
     const active = (await request("/screen-packs/v1")).active;
     assert.equal(active, "template@0.1.0");
     await url.fill(peer.url);
