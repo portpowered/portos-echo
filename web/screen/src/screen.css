@@ -11,6 +11,8 @@
     --corner-gap: 16px;
     /* Settings' account actions (Link, Relink, Remove) share one width. */
     --account-action-width: 264px;
+    /* Settings' category rail. */
+    --settings-rail-width: 216px;
     color-scheme: dark;
     font-family: system-ui, sans-serif;
     background: #101827;
@@ -274,42 +276,129 @@ main.settings-open {
 .settings-panel :focus-visible {
     outline-color: var(--color-ring);
 }
-/* Settings is one column: from the title's left edge to Back's right edge.
-   The scroll area bleeds to the screen edges so focus rings and the open
-   section band have room, and pads its content back onto the column. */
+/* Settings is a category rail at the title's left edge and, beside it, the
+   selected category's rows up to Back's right edge (owner, 2026-12-13). */
+.settings-body {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    gap: var(--space-2);
+}
+.settings-rail {
+    display: flex;
+    flex: 0 0 var(--settings-rail-width);
+    flex-direction: column;
+    gap: var(--space-1);
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-2) 0;
+}
+/* A tab is a 64 px row: the selected one takes the open-row band and the
+   brand edge, the others stay quiet. */
+.settings-panel .settings-rail > button {
+    flex-shrink: 0;
+    min-height: 64px;
+    margin: 0;
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--color-muted-foreground);
+    font-size: 22px;
+    line-height: 28px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+.settings-panel .settings-rail > button[aria-selected="true"] {
+    background: var(--color-secondary);
+    color: var(--color-secondary-foreground);
+    box-shadow: inset 6px 0 0 var(--color-primary);
+}
+.settings-rail > button:focus-visible {
+    outline: 4px solid var(--color-ring);
+    outline-offset: -4px;
+}
+.settings-notices:empty {
+    display: none;
+}
+.settings-notices p {
+    color: var(--color-primary);
+}
+/* The scroll area bleeds to the screen's right edge so focus rings and the
+   open row band have room, and pads its content back onto the column. */
 .settings-fields {
     flex: 1 1 0;
     overflow: auto;
+    min-width: 0;
     min-height: 0;
-    margin-inline: calc(-1 * var(--corner-right));
-    padding: var(--space-2) var(--corner-right);
+    margin-right: calc(-1 * var(--corner-right));
+    padding: var(--space-2) var(--corner-right) var(--space-2) var(--space-4);
     /* Text ink that spills a pixel left of the column repaints with the
        fields, never as a stale dot when they scroll. */
     will-change: scroll-position;
 }
-.settings-panel > [role="status"]:empty + .settings-fields {
-    padding-top: 0;
-}
+/* Rows scroll with the page; no section caps its own height. */
 .settings-fields section {
-    padding-inline: 0;
-}
-.settings-fields > section {
     max-height: none;
+    padding-inline: 0;
 }
 .settings-section {
     border-bottom: var(--portos-control-border-size) solid var(--color-border);
 }
+/* A row: its title, its current value at the right and a chevron, with its
+   one-line description under them. */
 .settings-section summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0 var(--space-4);
     min-height: 64px;
-    margin-inline: calc(-1 * var(--corner-right));
-    padding: var(--space-4) var(--corner-right);
+    margin-inline: calc(-1 * var(--space-4)) calc(-1 * var(--corner-right));
+    padding: var(--space-3) var(--corner-right) var(--space-3) var(--space-4);
     font-size: 26px;
     font-weight: var(--text-section-heading-weight);
     letter-spacing: var(--text-section-heading-tracking);
+    list-style: none;
     cursor: pointer;
     touch-action: manipulation;
     /* The open band is the tap's feedback; no fading highlight over it. */
     -webkit-tap-highlight-color: transparent;
+}
+.settings-section summary::-webkit-details-marker {
+    display: none;
+}
+.settings-section summary::after {
+    content: "›";
+    grid-area: 1 / 3;
+    font-size: 36px;
+    line-height: 1;
+    color: var(--color-muted-foreground);
+}
+.settings-section[open] > summary::after {
+    transform: rotate(90deg);
+}
+.settings-summary-title {
+    grid-area: 1 / 1;
+    overflow-wrap: anywhere;
+}
+.settings-summary-value {
+    grid-area: 1 / 2;
+    max-width: 320px;
+    font-size: 22px;
+    font-weight: var(--font-weight-regular);
+    letter-spacing: normal;
+    text-align: right;
+    overflow-wrap: anywhere;
+    color: var(--color-muted-foreground);
+}
+.settings-summary-hint {
+    grid-area: 2 / 1 / 3 / 4;
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: var(--font-weight-regular);
+    letter-spacing: normal;
+    color: var(--color-muted-foreground);
 }
 .settings-section[open] summary {
     background: var(--color-secondary);
@@ -576,8 +665,9 @@ main.settings-open {
     outline-offset: 2px;
 }
 .settings-accounts > section {
-    padding: var(--space-1) 0;
+    padding: var(--space-1) 0 var(--space-3);
     margin-bottom: var(--space-2);
+    border-bottom: var(--portos-control-border-size) solid var(--color-border);
 }
 .settings-accounts > section > p {
     margin: 0;
@@ -594,6 +684,7 @@ main.settings-open {
 .settings-item-header > h3 {
     min-width: 0;
     margin: 0;
+    font-size: 26px;
     overflow-wrap: anywhere;
 }
 .settings-item-header > button {
@@ -617,7 +708,7 @@ main.settings-open {
     min-height: 64px;
     margin: var(--space-1) 0;
 }
-.settings-packs .pack-rail {
+.settings-fields .pack-rail {
     --pack-card-width: 48%;
     --pack-gap: var(--space-3);
     display: flex;
@@ -628,13 +719,13 @@ main.settings-open {
     scroll-snap-type: x mandatory;
 }
 /* Let the first and last card reach the same center as the middle cards. */
-.settings-packs .pack-rail::before,
-.settings-packs .pack-rail::after {
+.settings-fields .pack-rail::before,
+.settings-fields .pack-rail::after {
     content: "";
     flex: 0 0 calc((100% - var(--pack-card-width)) / 2 - var(--pack-gap));
 }
 /* A pack is a Port OS card; the selected one carries the brand edge. */
-.settings-packs .pack-card {
+.settings-fields .pack-card {
     flex: 0 0 var(--pack-card-width);
     display: grid;
     justify-items: center;
@@ -649,15 +740,15 @@ main.settings-open {
     color: var(--color-card-foreground);
     scroll-snap-align: center;
 }
-.settings-packs .pack-card:focus-visible {
+.settings-fields .pack-card:focus-visible {
     outline-offset: -6px;
 }
-.settings-packs .pack-card[aria-pressed="true"] {
+.settings-fields .pack-card[aria-pressed="true"] {
     border-color: var(--color-primary);
     box-shadow: inset 0 0 0 var(--portos-control-border-size)
         var(--color-primary);
 }
-.settings-packs .pack-preview {
+.settings-fields .pack-preview {
     display: grid;
     place-items: center;
     width: 100%;
@@ -665,36 +756,36 @@ main.settings-open {
     font-size: 20px;
     background: var(--color-card);
 }
-.settings-packs .pack-preview img {
+.settings-fields .pack-preview img {
     display: block;
     width: 160px;
     height: 160px;
     max-width: 100%;
     object-fit: contain;
 }
-.settings-packs .pack-marker {
+.settings-fields .pack-marker {
     visibility: hidden;
     font-size: 20px;
     color: var(--color-primary);
 }
-.settings-packs .pack-card[aria-pressed="true"] .pack-marker {
+.settings-fields .pack-card[aria-pressed="true"] .pack-marker {
     visibility: visible;
 }
-.settings-packs .pack-navigation {
+.settings-fields .pack-navigation {
     display: flex;
     gap: var(--space-3);
     justify-content: space-between;
 }
-.settings-packs .pack-navigation button {
+.settings-fields .pack-navigation button {
     min-width: 64px;
     min-height: 64px;
     padding: var(--space-3) var(--space-4);
 }
-.settings-packs .pack-navigation button[aria-disabled="true"] {
+.settings-fields .pack-navigation button[aria-disabled="true"] {
     background: var(--color-muted);
     color: var(--color-muted-foreground);
 }
-.settings-packs .pack-gallery-list {
+.settings-fields .pack-gallery-list {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
     gap: var(--space-3);
@@ -702,14 +793,14 @@ main.settings-open {
     padding: 0;
     list-style: none;
 }
-.settings-packs .pack-gallery-list:empty {
+.settings-fields .pack-gallery-list:empty {
     display: none;
 }
-.settings-packs .pack-gallery .pack-card {
+.settings-fields .pack-gallery .pack-card {
     border: var(--portos-control-border-size) solid var(--color-border);
 }
-.settings-packs .pack-gallery .pack-card h3,
-.settings-packs .pack-gallery .pack-card p {
+.settings-fields .pack-gallery .pack-card h3,
+.settings-fields .pack-gallery .pack-card p {
     margin: 0;
 }
 .screen-pack {

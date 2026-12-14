@@ -2,6 +2,7 @@ import { decodeSaved } from "../api";
 import { saveSettingsV2 } from "../api-v2";
 import { actions as formActions, element } from "../forms";
 import { museReasons, probeMuse } from "./api";
+import { confirmStrip } from "../layout/confirm";
 import type { MuseStatusV2 } from "../model";
 
 type Perform = (
@@ -26,11 +27,13 @@ export function museForm(
     test.type = "button";
     const unpair = element("button", "Unpair Muse");
     unpair.type = "button";
-    form.append(status, formActions(test, unpair));
+    const confirm = confirmStrip("Unpair");
+    form.append(status, formActions(test, unpair), confirm.element);
 
     function sync() {
         test.disabled = unpair.disabled = !accepted.configured;
         status.textContent = connectionStatus(accepted);
+        if (!accepted.configured) confirm.dismiss();
     }
     form.addEventListener("submit", (event) => event.preventDefault());
     test.addEventListener("click", () => {
@@ -58,6 +61,9 @@ export function museForm(
     });
     unpair.addEventListener("click", () => {
         if (unpair.disabled) return;
+        confirm.ask(UNPAIR, unpair, unpairNow);
+    });
+    function unpairNow() {
         void perform(
             async (signal) => {
                 decodeSaved(
@@ -74,16 +80,27 @@ export function museForm(
             "Unpairing Muse…",
             true,
         );
-    });
+    }
     sync();
     return {
         form,
         sync,
+        summary: () =>
+            !accepted.configured
+                ? "Not paired"
+                : accepted.reachability === "reachable"
+                  ? "Connected"
+                  : accepted.reachability === "unreachable"
+                    ? "Unreachable"
+                    : "Paired",
         forget() {},
         dirty: () => false,
         save: () => Promise.resolve(true),
     };
 }
+
+const UNPAIR =
+    "Unpair Muse? The assistant can't ask Muse until it is paired again on the bridge host.";
 
 function connectionStatus(status: MuseStatusV2): string {
     if (!status.configured)

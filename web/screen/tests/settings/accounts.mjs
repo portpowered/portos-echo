@@ -4,7 +4,10 @@ import { calls as allCalls } from "../browser.mjs";
 import {
     response,
     open,
+    openSection,
     portosStatus,
+    row as settingsRow,
+    tab,
     v2Snapshot,
 } from "../support/settings.mjs";
 import { snapshot as pixelSnapshot } from "../support/snapshot.mjs";
@@ -26,16 +29,11 @@ test("Port OS Settings shows legacy relink advice only for a true flag", async (
         );
         assert.equal(await advice.isVisible(), flag === true);
         const back = page.getByRole("button", { name: "Back", exact: true });
+        // Back, the Accounts tab, then Remove: the only action in view.
         await back.press("Tab");
+        await page.keyboard.press("Tab");
         assert.equal(
             await unlink.evaluate((node) => node === document.activeElement),
-            true,
-        );
-        await unlink.press("Tab");
-        assert.equal(
-            await page
-                .getByRole("button", { name: "Load screen packs" })
-                .evaluate((node) => node === document.activeElement),
             true,
         );
         assert.equal(
@@ -77,7 +75,7 @@ test("Port OS Settings rejects nonboolean advice and unexpected client identity"
     }
 });
 
-test("960×600 Settings starts with both Accounts, then Presentation", async (t) => {
+test("960×600 Settings opens on Accounts: both sign-ins, then the Display tab's packs", async (t) => {
     const data = v2Snapshot();
     data.portos.link_status = "link_required";
     const page = await open(t, data, 200, {
@@ -89,23 +87,15 @@ test("960×600 Settings starts with both Accounts, then Presentation", async (t)
         },
     });
     page.setDefaultTimeout(5000);
-    const sections = page.locator(".settings-fields > *");
-    assert.deepEqual(
-        await sections.evaluateAll((nodes) =>
-            nodes.slice(0, 2).map((node) => node.getAttribute("aria-label")),
-        ),
-        ["Accounts", "Presentation"],
+    assert.equal(
+        await tab(page, "Accounts").getAttribute("aria-selected"),
+        "true",
     );
     const accounts = page.getByRole("region", { name: "Accounts" });
-    const openAI = accounts.getByRole("region", { name: "OpenAI (GPT Live)" });
+    const openAI = accounts.getByRole("region", { name: "ChatGPT" });
     const portos = accounts.getByRole("region", { name: "Port OS" });
     await openAI.getByText("Not linked", { exact: true }).waitFor();
     await portos.getByText("Link required", { exact: true }).waitFor();
-    const presentation = page.getByRole("button", {
-        name: "Load screen packs",
-    });
-    const placement = await presentation.boundingBox();
-    assert.ok(placement.height >= 64 && placement.y + placement.height <= 600);
     await pixelSnapshot(page, "settings-accounts-960x600");
     const setOpenAI = (updates) =>
         page.evaluate((data) => {
@@ -190,7 +180,7 @@ test("960×600 Settings starts with both Accounts, then Presentation", async (t)
     }
     await verifyPresentation(page);
     console.log(
-        "960x600: Accounts above Presentation, one Link and a confirmed Remove beside each title, explicit pack save",
+        "960x600: Accounts first, one Link and a confirmed Remove beside each title; Display's explicit pack save",
     );
 });
 
@@ -251,7 +241,12 @@ async function confirmAccountUnlink(
 }
 
 async function verifyPresentation(page) {
-    const section = page.getByRole("region", { name: "Presentation" });
+    await openSection(page, "Screen pack");
+    const section = settingsRow(page, "Screen pack");
+    const load = await section
+        .getByRole("button", { name: "Load screen packs" })
+        .boundingBox();
+    assert.ok(load.height >= 64 && load.y + load.height <= 600);
     const catalog = {
         version: 1,
         revision: 1,
@@ -341,6 +336,11 @@ async function chooseDefault(page, section, catalog) {
     assert.equal(await choices.inputValue(), "default@0.3.0");
     await choices.selectOption({ label: "Default" });
     await section.getByRole("button", { name: "Use screen pack" }).tap();
+    // The row shows the pack the bridge resolved Default to.
+    assert.equal(
+        await section.locator(".settings-summary-value").textContent(),
+        "default 0.3.0",
+    );
     const saves = (await allCalls(page)).filter(
         ({ url }) => new URL(url).pathname === "/screen-packs/v1/selection",
     );
@@ -350,9 +350,10 @@ async function chooseDefault(page, section, catalog) {
     });
 }
 
-// Settings at 960x600 is one column: text starts on the title's left edge and
-// every right-side control, each section's save button included, ends on
-// the page's 936 column, inside Back's right-edge column.
+// Settings at 960x600 is the rail on the title's left edge and one content
+// column beside it: in every tab, text starts on the column's left edge and
+// every right-side control, each row's save button included, ends on the
+// page's 936 column, inside Back's right-edge column.
 for (const [state, portos, label, action] of [
     ["linked", "linked", "Linked", "Remove Port OS link"],
     ["unlinked", "unconfigured", "Unconfigured", "Link Port OS"],
@@ -372,31 +373,42 @@ for (const [state, portos, label, action] of [
         const row = page.getByRole("region", { name: "Port OS" });
         await row.getByText(label, { exact: true }).waitFor();
         await pixelSnapshot(page, "settings-portos-" + state);
-        const edges = await columnEdges(page);
-        // Back sits in the right-edge column, 12 px from the edge (948).
-        assert.deepEqual(edges.column, { left: 24, right: 948 });
         const off = (list, edge) =>
             list.filter(([, x]) => Math.abs(x - edge) > 1);
-        assert.deepEqual(off(edges.lefts, 24), [], "left edges");
-        assert.deepEqual(off(edges.rights, 936), [], "right edges");
-        assert.equal(new Set(edges.controls.map(Math.round)).size, 1);
-        const widths = new Set(edges.actions.map(([, width]) => width));
-        assert.deepEqual(
-            edges.actions.map(([name]) => name),
-            ["Remove OpenAI link", action],
-        );
-        assert.equal(widths.size, 1, JSON.stringify(edges.actions));
-        for (const [name, , centre] of edges.actions)
-            assert.ok(Math.abs(centre) <= 1, name + " centred on its title");
+        for (const name of await page.getByRole("tab").allTextContents()) {
+            await tab(page, name).click();
+            const edges = await columnEdges(page);
+            // Back sits in the right-edge column, 12 px from the edge (948).
+            assert.deepEqual(edges.column, { left: 24, right: 948 });
+            assert.deepEqual(off(edges.page, 24), [], "page left edges");
+            assert.ok(edges.content > 24 + 200, "content beside the rail");
+            assert.deepEqual(off(edges.lefts, edges.content), [], name);
+            assert.deepEqual(off(edges.rights, 936), [], name);
+            assert.ok(new Set(edges.controls.map(Math.round)).size <= 1);
+            if (name !== "Accounts") continue;
+            const widths = new Set(edges.actions.map(([, width]) => width));
+            assert.deepEqual(
+                edges.actions.map(([name]) => name),
+                ["Remove OpenAI link", action],
+            );
+            assert.equal(widths.size, 1, JSON.stringify(edges.actions));
+            for (const [name, , centre] of edges.actions)
+                assert.ok(
+                    Math.abs(centre) <= 1,
+                    name + " centred on its title",
+                );
+        }
+        await tab(page, "Display").click();
         const load = await page
             .getByRole("button", { name: "Load screen packs" })
             .boundingBox();
-        assert.deepEqual([load.x, load.x + load.width], [24, 936]);
+        assert.equal(load.x + load.width, 936);
     });
 
-// With every section open, the left text edge of each text block, the left
-// edge of each left-anchored block and of each row control, and the right edge
-// of each right-side control.
+// With every row open, the page's left edges (title, notices, rail), the
+// content column's left edge, the left text edge of each text block in it,
+// the left edge of each left-anchored block and of each row control, and the
+// right edge of each right-side control.
 async function columnEdges(page) {
     await page.evaluate(() => {
         for (const details of document.querySelectorAll(".settings-section"))
@@ -405,8 +417,8 @@ async function columnEdges(page) {
     const fields = ".settings-fields ";
     const [[, left]] = await edges(page, ".settings-panel h1", "textLeft");
     const [[, right]] = await edges(page, ".corner-control", "right");
-    const text =
-        ".settings-panel :is(h1, h2, h3, p, legend, .settings-row > label)";
+    const [[, content]] = await edges(page, ".settings-fields", "textLeft");
+    const text = fields + ":is(h2, h3, p, legend, .settings-row > label)";
     const blocks =
         ":is(section, form, fieldset, .settings-row, .settings-actions, textarea, button:not(.settings-item-header > *, .settings-stepper > *, .settings-actions > *))";
     const ends =
@@ -415,6 +427,11 @@ async function columnEdges(page) {
         ".settings-row:not(.settings-row-wide) > :last-child:not([type=checkbox])";
     return {
         column: { left, right },
+        content,
+        page: [
+            ...(await edges(page, ".settings-notices p", "textLeft")),
+            ...(await edges(page, ".settings-rail", "left")),
+        ],
         lefts: [
             ...(await edges(page, text, "textLeft")),
             ...(await edges(page, fields + "summary", "textLeft")),
@@ -493,7 +510,7 @@ test("API-key mode replaces OpenAI sign-in with a write-only key field", async (
             api_key: { configured: false },
         },
     });
-    const row = page.getByRole("region", { name: "OpenAI (GPT Live)" });
+    const row = page.getByRole("region", { name: "ChatGPT" });
     await row
         .getByText("Using an API key: no key saved", { exact: true })
         .waitFor();

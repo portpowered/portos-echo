@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { startScreenFixture } from "../../support/server-fixture.mjs";
+import { section } from "../../support/settings-nav.mjs";
 
 export async function verifyWifiPrompt(t, browser) {
     const fixture = await startScreenFixture(true);
@@ -61,7 +62,7 @@ export async function verifyWifiPrompt(t, browser) {
     await page.goto(fixture.pairedUrl);
     const home = page.getByRole("region", { name: "Screen presentation" });
     await page.locator('[data-ui-state="ready"]').waitFor();
-    const wifi = page.getByText("Wi-Fi", { exact: true });
+    const wifi = section(page, "Wi-Fi");
     async function waitForStatus(expected) {
         while (statusReads < expected) await statusRead.promise;
     }

@@ -83,6 +83,7 @@ status: active; documentation index
 - [Streaming vision on a Realtime API call](design/2026-12-07-streaming-vision.md)
 - [Wakes, loops and a shared media bus](design/2026-12-09-wakes-loops-media-bus.md)
 - [Implicit state machines and where a model checker pays](design/2026-12-09-state-machines-tla.md)
+- [Settings structured like a game's options menu](design/2026-12-13-settings-structure.md)
 - [The look rubric for new screens](design/look-rubric.md)
 - [The A2UI render checklist](design/a2ui-render-checklist.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)

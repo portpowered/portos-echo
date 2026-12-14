@@ -6,6 +6,7 @@ import {
     response,
     calls,
     open,
+    openSection,
     section,
     v2Snapshot,
 } from "../../support/settings.mjs";
@@ -26,7 +27,7 @@ test("settings V2 clock toggle saves only the clock and applies at once", async 
     const page = await open(t, withClock(true), 200, {
         context: { viewport: { width: 960, height: 600 } },
     });
-    await section(page, "Clock").tap();
+    await openSection(page, "Clock and date");
     const shown = page.getByRole("checkbox", { name: "Show clock and date" });
     const save = page.getByRole("button", { name: "Save clock", exact: true });
     const status = page.getByRole("status");
@@ -51,7 +52,7 @@ test("settings V2 clock toggle saves only the clock and applies at once", async 
 
 test("settings V2 shows a clock that is off and keeps an edit after a failed save", async (t) => {
     const page = await open(t, withClock(false));
-    await section(page, "Clock").tap();
+    await openSection(page, "Clock and date");
     const shown = page.getByRole("checkbox", { name: "Show clock and date" });
     assert.equal(await shown.isChecked(), false);
     await shown.check();
@@ -67,6 +68,6 @@ test("settings V2 shows a clock that is off and keeps an edit after a failed sav
 
 test("settings V2 has no clock section without a screen value", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "ChatGPT").waitFor();
-    assert.equal(await section(page, "Clock").count(), 0);
+    await section(page, "Conversation").waitFor({ state: "attached" });
+    assert.equal(await section(page, "Clock and date").count(), 0);
 });

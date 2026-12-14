@@ -45,6 +45,8 @@ const operationLabels: Record<Portos["operation_state"], string> = {
 export function mountPortos(
     parent: AccountRow,
     permissions: HTMLElement,
+    // Where the endpoint's pairing status shows: the Endpoint row.
+    endpoint: HTMLElement,
     actions: string,
     initial: SnapshotV2,
     perform: Perform,
@@ -81,9 +83,9 @@ export function mountPortos(
         operationStatus,
         challenge.instruction,
         challenge.code,
-        endpointStatus,
         challenge.popup,
     );
+    endpoint.prepend(endpointStatus);
     permissions.prepend(granted);
 
     function active() {

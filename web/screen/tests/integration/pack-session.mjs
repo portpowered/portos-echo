@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { archivePeer } from "./pack-peer.mjs";
+import { openSection } from "../support/settings-nav.mjs";
 
 export const token = "synthetic-pack-pair";
 // A test waiting for a pack to install waits for the install job's result: the
@@ -216,6 +217,7 @@ export async function playing(page, name, identity) {
 }
 
 export async function refresh(page) {
+    await openSection(page, "Screen pack");
     await page
         .getByRole("button", { name: /^(Load screen packs|Refresh packs)$/ })
         .click();

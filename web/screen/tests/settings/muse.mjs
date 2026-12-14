@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { response } from "../support/settings.mjs";
+import { openTab, response, section } from "../support/settings.mjs";
 
 // Muse pairs on the bridge host; the screen only reports, tests and unpairs.
 export async function verifyMuseSettings(page, calls) {
-    const summary = page
-        .getByText("Muse", { exact: true })
-        .and(page.locator("summary"));
+    const summary = section(page, "Muse");
+    await openTab(page, "Port OS");
+    assert.equal(
+        await summary.locator(".settings-summary-value").textContent(),
+        "Paired",
+    );
     await summary.focus();
     await page.keyboard.press("Enter");
     const form = page.getByRole("form", { name: "Muse connection" });
@@ -52,8 +55,24 @@ export async function verifyMuseSettings(page, calls) {
     await page
         .getByText("Muse is unavailable. Try again later.", { exact: true })
         .waitFor();
+    // Unpairing asks first; Escape keeps Muse paired and sends nothing.
+    const sent = (await calls(page)).length;
+    await unpair.press("Enter");
+    await page.getByText(/^Unpair Muse\? /).waitFor();
+    const cancel = form.getByRole("button", { name: "Cancel", exact: true });
+    assert.equal(
+        await cancel.evaluate((node) => node === document.activeElement),
+        true,
+    );
+    await cancel.press("Escape");
+    assert.equal(
+        await unpair.evaluate((node) => node === document.activeElement),
+        true,
+    );
+    assert.equal((await calls(page)).length, sent);
     await response(page, { version: 2, restart_pending: false });
     await unpair.press("Enter");
+    await form.getByRole("button", { name: "Unpair", exact: true }).click();
     await page
         .getByText(
             "Muse is not paired. Pair it on the bridge host with echo-bridge import-muse.",
@@ -66,6 +85,10 @@ export async function verifyMuseSettings(page, calls) {
     });
     assert.equal(await testConnection.isDisabled(), true);
     assert.equal(await unpair.isDisabled(), true);
+    assert.equal(
+        await summary.locator(".settings-summary-value").textContent(),
+        "Not paired",
+    );
     await page.getByRole("button", { name: "Back", exact: true }).click();
     assert.equal(
         await page.getByRole("button", { name: "Don't save" }).count(),

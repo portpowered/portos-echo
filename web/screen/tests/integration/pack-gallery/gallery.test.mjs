@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { refresh, token } from "../pack-session.mjs";
+import { openTab } from "../../support/settings-nav.mjs";
 import {
+    advanced,
     api,
     browse,
     button,
@@ -89,7 +91,9 @@ test("B03 offline link focuses Wi-Fi and Retry loads the release", async (t) => 
             .evaluate((summary) => summary === document.activeElement),
         true,
     );
-    await status(page, "Advanced").waitFor();
+    // Wi-Fi is in the Device tab; the gallery waits in Display.
+    await openTab(page, "Display");
+    await advanced(page).waitFor();
     await peer.resume();
     await button(page, "Retry").click();
     await status(page, "2 screen packs").waitFor();
@@ -108,7 +112,7 @@ test("B04 a missing index and malformed metadata have distinct safe feedback", a
         "The latest release does not include a screen-pack gallery.",
     ).waitFor();
     assert.equal(await cards(page).count(), 0);
-    await status(page, "Advanced").waitFor();
+    await advanced(page).waitFor();
     behavior.mode = "malformed";
     await button(page, "Retry").click();
     await status(
@@ -122,7 +126,7 @@ test("B04 a missing index and malformed metadata have distinct safe feedback", a
             .count(),
         0,
     );
-    await status(page, "Advanced").waitFor();
+    await advanced(page).waitFor();
     console.log("B04 missing=404 malformed=502 leaked_details=0");
 });
 
@@ -136,7 +140,7 @@ test("B05 a failed preview leaves the card and its action available", async (t) 
     await cards(page).scrollIntoViewIfNeeded();
     await status(page, "Preview unavailable").waitFor();
     await button(page, "Install Companion 0.2.3").waitFor();
-    await status(page, "Advanced").press("Enter");
+    await advanced(page).press("Enter");
     await page.getByLabel("Pack HTTPS URL", exact).waitFor();
     console.log("B05 preview=unavailable filtered=1 advanced_action=visible");
 });
@@ -195,12 +199,12 @@ test("B07 Back cancels a stalled browse and reopen reads a fresh catalog", async
 
 test("B08 the collapsed Advanced form keeps the manual request and refusal", async (t) => {
     const { page, peer, api: request } = await session(t);
-    const advanced = status(page, "Advanced");
+    const install = advanced(page);
     const url = page.getByLabel("Pack HTTPS URL", exact);
     const digest = page.getByLabel("Pack SHA-256", exact);
-    await advanced.waitFor();
+    await install.waitFor();
     assert.equal(await url.isVisible(), false);
-    await advanced.press("Enter");
+    await install.press("Enter");
     const active = (await request("/screen-packs/v1")).active;
     assert.equal(active, "template@0.1.0");
     await url.fill(peer.url);

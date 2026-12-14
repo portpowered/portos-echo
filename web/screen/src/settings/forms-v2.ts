@@ -1,6 +1,6 @@
 import { readingModes, searchModes, shownGroups, speeds } from "./api-v2";
 import { actions, element, field } from "./forms";
-import type { Save, Track } from "./forms";
+import type { Row, Save, Track } from "./forms";
 import type { PatchV2, SnapshotV2 } from "./api";
 
 function choices<T extends string>(
@@ -40,8 +40,18 @@ const speedLabels = {
 const SPEED_HINT =
     "Ultrafast needs GPT-6 Astra or GPT-6.1 Sol and costs more. Unsupported models run at standard.";
 
-export function openAIOptions(settings: SnapshotV2["settings"]) {
+const TASKS_HINT = "Changes apply after the current reply finishes.";
+
+// What the assistant may do beyond talking: search the web and hand longer
+// tasks to a delegated model, with the local tools it may use.
+export function tasksForm(
+    settings: SnapshotV2["settings"],
+    save: Save<PatchV2>,
+    track: Track,
+) {
     const { codex, home } = settings;
+    const form = element("form");
+    form.setAttribute("aria-label", "Tasks and search");
     const search = element("select");
     for (const mode of searchModes) search.append(element("option", mode));
     search.value = codex.web_search;
@@ -62,30 +72,43 @@ export function openAIOptions(settings: SnapshotV2["settings"]) {
     speedHint.className = "settings-hint";
     const local =
         home && choices("Local agent tools", shownGroups, home.agent_tools);
-    return {
-        rows: [
-            field("Web search", search),
-            field("Delegated model", model),
-            field("Delegated reasoning effort", effort),
-            field("Delegated speed", speed),
-            speedHint,
-            local?.fieldset ?? element("p", "Local agent tools unavailable"),
-        ],
-        addPatch(patch: PatchV2) {
-            const mode = searchModes.find((mode) => mode === search.value);
-            if (mode && mode !== codex.web_search)
-                (patch.codex ??= {}).web_search = mode;
-            if (model.value !== codex.delegate_model)
-                (patch.codex ??= {}).delegate_model = model.value;
-            if (effort.value !== codex.delegate_effort)
-                (patch.codex ??= {}).delegate_effort = effort.value;
-            const tier = speeds.find((tier) => tier === speed.value);
-            if (tier && tier !== codex.delegate_speed)
-                (patch.codex ??= {}).delegate_speed = tier;
-            if (local?.changed())
-                patch.home = { agent_tools: local.selected() };
-        },
-    };
+    const applies = element("p", TASKS_HINT);
+    applies.className = "settings-hint";
+    form.append(
+        field("Web search", search),
+        field("Delegated model", model),
+        field("Delegated reasoning effort", effort),
+        field("Delegated speed", speed),
+        speedHint,
+        local?.fieldset ?? element("p", "Local agent tools unavailable"),
+        applies,
+        actions(element("button", "Save tasks")),
+    );
+    // Read the saved values now: an accepted save has already updated them.
+    function edits() {
+        const patch: PatchV2 = {};
+        const mode = searchModes.find((mode) => mode === search.value);
+        if (mode && mode !== codex.web_search)
+            (patch.codex ??= {}).web_search = mode;
+        if (model.value !== codex.delegate_model)
+            (patch.codex ??= {}).delegate_model = model.value;
+        if (effort.value !== codex.delegate_effort)
+            (patch.codex ??= {}).delegate_effort = effort.value;
+        const tier = speeds.find((tier) => tier === speed.value);
+        if (tier && tier !== codex.delegate_speed)
+            (patch.codex ??= {}).delegate_speed = tier;
+        if (local?.changed()) patch.home = { agent_tools: local.selected() };
+        return patch;
+    }
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void save(edits());
+    });
+    track({
+        dirty: () => Object.keys(edits()).length > 0,
+        save: () => save(edits()),
+    });
+    return form;
 }
 
 export function portosForm(
@@ -156,7 +179,7 @@ function captionsSection(
     settings: SnapshotV2["settings"],
     save: Save<PatchV2>,
     track: Track,
-    wrap: (title: string, body: HTMLElement) => HTMLElement,
+    wrap: (title: string, body: HTMLElement, row: Row) => HTMLElement,
 ) {
     if (!settings.screen) return [];
     const saved = { ...settings.screen };
@@ -200,7 +223,15 @@ function captionsSection(
         void submit();
     });
     track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
-    return [wrap("Captions", form)];
+    return [
+        wrap("Captions", form, {
+            hint: "Subtitles of what the assistant says.",
+            value: () =>
+                saved.captions
+                    ? `On · readings ${readingLabels[saved.caption_readings].toLowerCase()}`
+                    : "Off",
+        }),
+    ];
 }
 
 type ScreenPatch = NonNullable<PatchV2["screen"]>;
@@ -213,7 +244,7 @@ function clockSection(
     settings: SnapshotV2["settings"],
     save: Save<PatchV2>,
     track: Track,
-    wrap: (title: string, body: HTMLElement) => HTMLElement,
+    wrap: (title: string, body: HTMLElement, row: Row) => HTMLElement,
 ) {
     if (!settings.screen) return [];
     const saved = { ...settings.screen };
@@ -243,7 +274,12 @@ function clockSection(
         void submit();
     });
     track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
-    return [wrap("Clock", form)];
+    return [
+        wrap("Clock and date", form, {
+            hint: "The time and date on the screen.",
+            value: () => (saved.clock ? "Shown" : "Hidden"),
+        }),
+    ];
 }
 
 // The screen's own options: captions, then the clock.

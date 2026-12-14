@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { settingsPage as basePage, response } from "../support/settings.mjs";
+import {
+    settingsPage as basePage,
+    openSection,
+    response,
+} from "../support/settings.mjs";
 
 export async function settingsPage(t) {
     let page;
@@ -11,7 +15,7 @@ export async function settingsPage(t) {
             path: `test-results/screenshots/${t.name.replace(/[^a-z0-9]/gi, "-")}.png`,
         });
     });
-    page = await basePage(t);
+    page = await basePage(t, "Screen pack");
     page.setDefaultTimeout(5000);
     return page;
 }
@@ -30,6 +34,7 @@ export const status = (page) => page.locator(".settings-panel [role=status]");
 export const refresh = (page) =>
     page.getByRole("button", { name: /^(Load screen packs|Refresh packs)$/ });
 export async function load(page, data = empty) {
+    await openSection(page, "Screen pack");
     await response(page, data);
     await refresh(page).click();
     assert.equal(await status(page).textContent(), "Screen packs loaded");

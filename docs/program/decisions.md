@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 12
+last modified: 2026, december, 13
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,16 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-13 the owner asked for the on-device Settings page to be restructured the way games structure
+their options menus, because things were hard to find and the rows open by default were hard to use.
+Settings is now a category rail: Accounts, Voice & Assistant, Display, Port OS, Device and Instructions,
+in that order. Each tab is a list of closed rows, and each row shows its current value and a one-line
+description. The ChatGPT sign-in sits in Accounts, apart from the ChatGPT configuration. The Port OS
+components (endpoint, permissions, Muse) have their own tab. The presentation layers (screen pack,
+gallery, captions, clock) are rows in Display. The long instruction editors come last. Unpairing Muse and
+forgetting a Wi-Fi network now ask first. See
+[the design](../design/2026-12-13-settings-structure.md).
 
 On 2026-12-12 the owner asked for a portrait on the left of a full landscape on Echo, with visible
 agent-requested waves. A full-size VRM stage with a stylesheet and a left anchor at mid-height keeps its

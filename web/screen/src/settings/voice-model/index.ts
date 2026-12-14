@@ -6,7 +6,7 @@ import {
     settingsForm,
     settingsSection,
 } from "../forms";
-import { openAIOptions } from "../forms-v2";
+import { tasksForm } from "../forms-v2";
 import type { Save, Track } from "../forms";
 import type { PatchV2, SnapshotV2 } from "../api";
 
@@ -118,7 +118,6 @@ export function voiceForm(
     const applies = element("p", APPLY_HINT);
     applies.className = "settings-hint";
     form.append(
-        element("h3", "Voice"),
         field("Voice model", protocol),
         voiceGroup,
         hint,
@@ -195,21 +194,46 @@ export function voiceForm(
     return form;
 }
 
-// The ChatGPT section: its Voice part (voice model and voice) first, then the
-// rest of the ChatGPT settings. Without a `live` value the voice stays a row
-// of the settings form.
-export function chatgptSection(
+// Voice & Assistant: how the assistant sounds (the voice model and its
+// voice), how a conversation runs, and what it may do beyond talking. Without
+// a `live` value the voice stays a row of the Conversation form.
+export function assistantSections(
     data: SnapshotV2,
     save: Save<PatchV2>,
     track: Track,
 ) {
-    const voice = voiceForm(data, save, track);
-    const form = settingsForm(data, save, track, {
-        ...openAIOptions(data.settings),
-        voiceElsewhere: !!voice,
-    });
-    if (!voice) return settingsSection("ChatGPT", form);
-    const body = element("section");
-    body.append(voice, form);
-    return settingsSection("ChatGPT", body);
+    const { live, codex, voice } = data.settings;
+    const form = voiceForm(data, save, track);
+    const voiceName = () =>
+        live?.protocol === "realtime" ? live.realtime_voice : codex.voice;
+    return [
+        ...(form && live
+            ? [
+                  settingsSection("Voice", form, {
+                      hint: "The voice model and the voice the assistant speaks in.",
+                      value: () =>
+                          `${protocolLabels[live.protocol]} · ${voiceName() === UNAVAILABLE ? "Unavailable" : title(voiceName())}`,
+                  }),
+              ]
+            : []),
+        settingsSection(
+            "Conversation",
+            settingsForm(data, save, track, !!form),
+            {
+                hint: "How long it keeps listening, and its daily request cap.",
+                value: () =>
+                    voice.session_listen_enabled
+                        ? `Follow-up ${voice.session_listen_seconds} s`
+                        : "Follow-up off",
+            },
+        ),
+        settingsSection(
+            "Tasks and search",
+            tasksForm(data.settings, save, track),
+            {
+                hint: "Web search and the model that takes longer tasks.",
+                value: () => `Web search ${codex.web_search}`,
+            },
+        ),
+    ];
 }

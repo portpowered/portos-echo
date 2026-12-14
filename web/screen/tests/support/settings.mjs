@@ -28,7 +28,8 @@ export async function response(page, body, status = 200) {
         { body, status },
     );
 }
-export async function settingsPage(t) {
+// A V1 Settings page, with the row most tests edit open (null for none).
+export async function settingsPage(t, row = "Conversation") {
     const page = await pageFor(t, query, true);
     await emit(page, frame(1));
     await response(page, snapshot);
@@ -39,6 +40,7 @@ export async function settingsPage(t) {
         await page.locator(".settings-panel [role=status]").textContent(),
         "",
     );
+    if (row) await openSection(page, row);
     return page;
 }
 
@@ -135,8 +137,8 @@ export async function open(
     return page;
 }
 
-export const section = (page, name) =>
-    page.getByText(name, { exact: true }).and(page.locator("summary"));
+import { openSection } from "./settings-nav.mjs";
+export { row, section, openSection, openTab, tab } from "./settings-nav.mjs";
 export async function portosStatus(page, updates) {
     await page.evaluate((updates) => {
         Object.assign(window.settingsV2Body.portos, updates);

@@ -4,6 +4,7 @@ import {
     response,
     calls,
     open,
+    openSection,
     section,
     v2Snapshot,
 } from "../../support/settings.mjs";
@@ -62,12 +63,16 @@ async function labels(select) {
     return select.locator("option").allTextContents();
 }
 
-// Owner, 2026-12-08: the voice sits with the voice model in the ChatGPT
-// section, and its choices follow the model: the account's voices for
+// Owner, 2026-12-08: the voice sits with the voice model in the Voice
+// row, and its choices follow the model: the account's voices for
 // GPT-Live, the Realtime API's voices for Realtime.
 test("settings V2 voice: choices follow the voice model and each pick saves to its owner", async (t) => {
     const page = await open(t, withLive({ ...gptLive }));
-    await section(page, "ChatGPT").tap();
+    const summary = await openSection(page, "Voice");
+    assert.equal(
+        await summary.locator(".settings-summary-value").textContent(),
+        "GPT-Live · Maple",
+    );
     const c = controls(page);
     assert.equal(await page.getByLabel("ChatGPT voice").count(), 0);
     assert.equal(await c.protocol.inputValue(), "live");
@@ -146,7 +151,7 @@ test("settings V2 voice: an unreadable ChatGPT voice is shown, not offered; Real
             data.allowed_voices = ["default"];
         }),
     );
-    await section(page, "ChatGPT").tap();
+    await openSection(page, "Voice");
     const c = controls(page);
     assert.deepEqual(await labels(c.voice), ["Unavailable"]);
     assert.equal(await c.voice.isDisabled(), true);
@@ -173,7 +178,8 @@ test("settings V2 voice: an unreadable ChatGPT voice is shown, not offered; Real
 
 test("settings V2 omits the voice form without a live value and refuses invalid ones", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "ChatGPT").tap();
+    assert.equal(await section(page, "Voice").count(), 0);
+    await openSection(page, "Conversation");
     assert.equal(await page.getByRole("form", { name: "Voice" }).count(), 0);
     assert.equal(
         await page.getByLabel("ChatGPT voice", { exact: true }).inputValue(),
