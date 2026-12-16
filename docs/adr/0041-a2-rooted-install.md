@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 15
+last modified: 2026, december, 16
 status: proposed
 ---
 
@@ -225,7 +225,8 @@ athena runs its scripts as before.
   hashes nothing. The repair probe then reports `installed`, config staging fails, and the projection is
   unavailable. No release older than the operation accepts cronos.
 - **`head -c`.** The trace projection uses `head -c` where it works and otherwise reads the regular file with
-  toolbox `dd`: whole 4 KiB blocks, then single bytes.
+  toolbox `dd`: whole 4 KiB blocks, then single bytes. It reads the prefix's last byte with `dd skip`, not
+  `tail -c 1`, because the host's uutils `tail` can print more than one byte from a pipe fed in parts.
 
 No frame, receipt, cursor or `--host` operation changed. An installed athena `bin/boot` validates nothing new.
 

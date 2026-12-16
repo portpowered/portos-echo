@@ -14,20 +14,24 @@ file_identity() {
 
 prefix_matches() {
   test "$offset" -eq 0 ||
-    test "$(take "$offset" <"$source" | tail -c 1 | wc -l)" -eq 1 || return 1
+    test "$(last_byte "$offset" <"$source" | wc -l)" -eq 1 || return 1
   hash=$(take "$offset" <"$source" | sha256sum) || return 1
   test "${hash%% *}" = "$digest"
 }
 
-# Copy the first $1 bytes of stdin, a regular file. Android 7.1's head has no
-# -c; there toolbox dd reads whole 4 KiB blocks, then single bytes.
+# Copy the first $1 bytes of stdin, a regular file, or only the last of them.
+# Android 7.1's head has no -c; there toolbox dd reads whole 4 KiB blocks, then
+# single bytes, and seeks to the last byte. A pipe fed that way can make
+# `tail -c 1` print more than one byte (uutils), so it never reads one.
 if head -c 0 </dev/null >/dev/null; then
   take() { head -c "$1"; }
+  last_byte() { head -c "$1" | tail -c 1; }
 else
   take() {
     { test "$(($1 / 4096))" -eq 0 || dd bs=4096 count="$(($1 / 4096))"; } &&
       { test "$(($1 % 4096))" -eq 0 || dd bs=1 count="$(($1 % 4096))"; }
   }
+  last_byte() { dd bs=1 skip="$(($1 - 1))" count=1; }
 fi
 
 # Android 7.1 has no sha256sum. There the installed A2 boot binary hashes
