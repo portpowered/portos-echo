@@ -204,6 +204,12 @@ existing remount, including the block read-only mark handling, applies unchanged
 `wlan0`, iptables with the xtables lock (`-w`) and `-restore --noflush`, and the resolver properties match the fork's
 cronos lockdown.
 
+### Device shell on 7.1
+
+cronos has no awk, and mksh arithmetic is 32-bit. The A2 disk preflight (`install-free`, `install-capacity`) and the
+wake-confirmation trace projection run with sh, sed and toybox only. Byte sums stay exact in nine-digit parts, with
+the same 2^53 limit and frames as before, so athena sees no change.
+
 Open, cronos only:
 
 - The Alexa takeover list is athena's (`echo_boot::alexa::PACKAGES`). cronos adds packages, rotation settings and
@@ -212,6 +218,8 @@ Open, cronos only:
 - Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034); the 7.1 path is
   unproven on a device.
+- 7.1's toybox has no `sha256sum` and no `head -c`. A2 staging's `VERIFY`, the A2 repair probe and the trace
+  projection's prefix check still call them.
 
 ## Deferred
 
