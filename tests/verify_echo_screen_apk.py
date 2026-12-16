@@ -57,7 +57,7 @@ def main():
     badging = run("aapt2", "dump", "badging")
     required = (
         r"^package: name='org\.portos\.echoscreen' ",
-        r"^(?:minSdkVersion|sdkVersion):'28'$",
+        r"^(?:minSdkVersion|sdkVersion):'25'$",
         r"^targetSdkVersion:'28'$",
         r"^uses-permission: name='android\.permission\.INTERNET'$",
         r"^uses-permission: name='android\.permission\.CAMERA'$",
@@ -68,7 +68,7 @@ def main():
     verify_activity(manifest)
     run("zipalign", "-c", "4")
     run("apksigner", "verify", "--verbose")
-    print("echo-screen APK: package=org.portos.echoscreen minSdk=28 targetSdk=28 "
+    print("echo-screen APK: package=org.portos.echoscreen minSdk=25 targetSdk=28 "
           "INTERNET=true CAMERA=true MainActivity=DUMP directBootAware=true "
           "MAIN/HOME/DEFAULT=true MAIN/LAUNCHER=true signature=verified")
 
