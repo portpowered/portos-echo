@@ -7,7 +7,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-#[path = "../../support/no_awk.rs"]
+#[path = "no_awk.rs"]
 pub mod no_awk;
 
 pub const TMP: &str = "codex-home/tmp";
@@ -41,7 +41,7 @@ const ADAPTER: &str = include_str!("../../../../../scripts/echo-install-setup.sh
 const CLASSES: &str = "codex-home/.tmp_bytes=0\ncodex-home/cache_bytes=0\ncodex-home/logs_*.sqlite_bytes=0\nbridge.log_rotations_bytes=0\nbridge.trace_rotations_bytes=0\n";
 
 pub fn probe(root: &Path, route: &[&str]) -> io::Result<Output> {
-    let path = no_awk::path(root)?;
+    let path = no_awk::path(root, false)?;
     let source = ADAPTER.replace(
         "setup_install_capacity /data/local ",
         "setup_install_capacity \"$FIXTURE_DATA\" ",

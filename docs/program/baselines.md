@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 10
+last modified: 2026, december, 15
 status: active; measured facts, each with its date and source
 ---
 
@@ -207,7 +207,7 @@ The device serial appears in none of the 41 saved artifacts.
 | Front end against 8149 | `libasp.so`, `libaspclient.so`, `libaudioflinger.so`, `vendor/lib/hw/audio.primary.mt8163.so`, `libwakewordserver_jni.so` byte-identical to the fork's `devices/cronos/probe.md5`; `libpryon.so` differs (md5 `9f0517ea…`) but exports every symbol in both the athena and cronos stub lists | 2026-12-15, `md5sum` on the device and in the unpacked NS65751 image, `readelf --dyn-syms` |
 | Wake word models | `ALEXA`, `AMAZON`, `COMPUTER`, `ECHO` in `/system/local/models/keyword/en-US/` | 2026-12-15, `ls` |
 | Root | the fork's root boot image built from NS65751's own `boot.img` (sha256 `599d2875…acc7`): `adb shell` is `uid=0` in `u:r:su:s0`, SELinux `Enforcing`; the policy has `type hassmic`, `permissive adbd`, the init→su transition, no `permissive hassmic` | 2026-12-15, `id`, `getenforce`, `magiskpolicy --print-rules` |
-| Shell tools | no `awk` and no `sha256sum`. toybox has `sed -E`, `find` with `-exec … {} +`, `-path`, `-maxdepth` and `-prune`, `stat -c`, `tail -c`, `tee`, `tr`, `wc`, `sort`, `md5sum`, `sha1sum`; its `head` takes only `-n`. `dd` and `ps` are toolbox's. `/system/bin/sh` is mksh R52 (2016/01/20) with no `printf` builtin | 2026-12-15, `/system/bin` links and toybox usage text in the unpacked NS65751 system image |
+| Shell tools | no `awk` and no `sha256sum`. toybox has `sed -E`, `find` with `-exec … {} +`, `-path`, `-maxdepth` and `-prune`, `stat -c`, `tail -c`, `tee`, `tr`, `wc`, `sort`, `md5sum`, `sha1sum`; its `head` takes only `-n` (usage `head [-n number] [file...]`). `dd` and `ps` are toolbox's; toolbox `dd` takes the NetBSD operands `bs`, `ibs`, `obs`, `count`, `skip`, `seek`, `if`, `of` and `conv`. `/system/bin/sh` is mksh R52 (2016/01/20) with no `printf` builtin | 2026-12-15, `/system/bin` links and toybox usage text in the unpacked NS65751 system image |
 | `df -k /data/local` | a header line, then `/dev/block/mmcblk0p16 3915824 461952 3453872 12% /data`: free KiB is field 4 of the last line | 2026-12-15, on the device |
 
 ## The test bench

@@ -308,7 +308,7 @@ done
 fn assert_device_probe(fixture: &Fixture, route: &str, carried: u64, filtered: u64, cache: u64) -> Result {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/echo-install-setup.sh");
     let output = Command::new("sh")
-        .env("PATH", crate::codex_tmp::no_awk::path(&fixture.0)?)
+        .env("PATH", crate::codex_tmp::no_awk::path(&fixture.0, false)?)
         .args(["-ec", ". \"$1\"; setup_install_capacity \"$2\" \"$3\"", "sh"])
         .arg(script)
         .arg(&fixture.0)

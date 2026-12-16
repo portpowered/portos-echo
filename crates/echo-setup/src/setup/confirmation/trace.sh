@@ -14,10 +14,40 @@ file_identity() {
 
 prefix_matches() {
   test "$offset" -eq 0 ||
-    test "$(head -c "$offset" "$source" | tail -c 1 | wc -l)" -eq 1 || return 1
-  hash=$(head -c "$offset" "$source" | sha256sum) || return 1
+    test "$(take "$offset" <"$source" | tail -c 1 | wc -l)" -eq 1 || return 1
+  hash=$(take "$offset" <"$source" | sha256sum) || return 1
   test "${hash%% *}" = "$digest"
 }
+
+# Copy the first $1 bytes of stdin, a regular file. Android 7.1's head has no
+# -c; there toolbox dd reads whole 4 KiB blocks, then single bytes.
+if head -c 0 </dev/null >/dev/null; then
+  take() { head -c "$1"; }
+else
+  take() {
+    { test "$(($1 / 4096))" -eq 0 || dd bs=4096 count="$(($1 / 4096))"; } &&
+      { test "$(($1 % 4096))" -eq 0 || dd bs=1 count="$(($1 % 4096))"; }
+  }
+fi
+
+# Android 7.1 has no sha256sum. There the installed A2 boot binary hashes
+# stdin, under the guard echo-setup uses to run it: a file of its own or a
+# second link to the current or previous release in root's directories.
+installed_sha256() {
+  test "$owner" = a2 || return 1
+  bin=$base/bin boot=$base/bin/boot
+  for dir in "$base" "$bin"; do
+    test ! -L "$dir" && test -d "$dir" && test "$(stat -c %u:%g:%a "$dir")" = 0:0:755 || return 1
+  done
+  test ! -L "$boot" && test -f "$boot" || return 1
+  case $(stat -c %u:%g:%h:%a "$boot") in
+    0:0:1:755) ;;
+    0:0:2:755) test "$boot" -ef "$bin/current" || test "$boot" -ef "$bin/previous" || return 1 ;;
+    *) return 1 ;;
+  esac
+  "$boot" install --sha256
+}
+command -v sha256sum >/dev/null || sha256sum() { installed_sha256; }
 
 # The Echo Show 5 (Android 7.1) has no awk, and the Echo Show 8's awk
 # (20121220) crashes on common constructs, so the scanner is a sed program.
@@ -161,6 +191,7 @@ valid_cursor() {
 }
 
 test "$#" -eq 3 && test ! -L "$1" && test -d "$1" || exit 1
+owner=$2
 case $2 in
   a2) base=$1/echo ;;
   legacy) base=$1/echo-bridge ;;
@@ -180,7 +211,7 @@ test "$(stat -L -c %d:%i:%u:%h:%a "$source")" = "$identity:9999:1:600" || exit 1
 size=$(stat -L -c %s "$source") || exit 1
 test "${#size}" -le 9 && test "$size" -ge "$offset" && test "$((size - offset))" -le 1048576 || exit 1
 prefix_matches || exit 1
-projection=$(head -c "$size" "$source" | tail -c "+$((offset + 1))" | project_rows "$((size - offset))") || exit 1
+projection=$(take "$size" <"$source" | tail -c "+$((offset + 1))" | project_rows "$((size - offset))") || exit 1
 prefix_matches && file_identity || exit 1
 final_size=$(stat -L -c %s "$source") || exit 1
 test "${#final_size}" -le 9 && test "$final_size" -ge "$size" && test "$((final_size - offset))" -le 1048576 || exit 1

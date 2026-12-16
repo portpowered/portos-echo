@@ -210,6 +210,25 @@ cronos has no awk, and mksh arithmetic is 32-bit. The A2 disk preflight (`instal
 wake-confirmation trace projection run with sh, sed and toybox only. Byte sums stay exact in nine-digit parts, with
 the same 2^53 limit and frames as before, so athena sees no change.
 
+cronos also has no `sha256sum`, and its `head` takes only `-n`. A2 never falls back to `sha1sum` or `md5sum`. Where
+the device lacks `sha256sum`, A2 hashes with its own binary: `echo-bridge install --sha256` prints the line
+`sha256sum` prints for stdin. Each device script defines a `sha256sum` function only when the command is missing, so
+athena runs its scripts as before.
+
+- **Staging.** The stage `mkdir` also reports `no-sha256sum`. The staged binary can hash only after it is itself
+  checked, so the host first pulls it back from the root-only stage and compares that copy with its own SHA-256
+  record. `VERIFY` then runs with `sha256sum` defined as the candidate: it hashes itself again, then the frame, and
+  then a staged config. If the copy differs, nothing on the device runs. On athena the staging command, its stdin
+  records and the frame are byte for byte what they were.
+- **An installed release.** The repair probe, `--force` config staging and the trace projection hash with the
+  installed `bin/boot`, behind the guard `echo-setup` already uses to run it. A `bin/boot` without the operation
+  hashes nothing. The repair probe then reports `installed`, config staging fails, and the projection is
+  unavailable. No release older than the operation accepts cronos.
+- **`head -c`.** The trace projection uses `head -c` where it works and otherwise reads the regular file with
+  toolbox `dd`: whole 4 KiB blocks, then single bytes.
+
+No frame, receipt, cursor or `--host` operation changed. An installed athena `bin/boot` validates nothing new.
+
 Open, cronos only:
 
 - The Alexa takeover list is athena's (`echo_boot::alexa::PACKAGES`). cronos adds packages, rotation settings and
@@ -218,8 +237,8 @@ Open, cronos only:
 - Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034); the 7.1 path is
   unproven on a device.
-- 7.1's toybox has no `sha256sum` and no `head -c`. A2 staging's `VERIFY`, the A2 repair probe and the trace
-  projection's prefix check still call them.
+- The echo-lab residue check in `install-capacity` still reads with `head -c`. It runs only when lab residue is
+  present. On cronos it then reports the residue as unverified, and the install stops.
 
 ## Deferred
 

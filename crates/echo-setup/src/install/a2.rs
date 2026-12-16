@@ -105,6 +105,7 @@ async fn fresh(
 
 /// Prints `repairable` only for an A2 release that never ran: its init hook is
 /// one `bin/boot` could not start from, and it kept no previous release.
+/// A hook nothing can hash reads as installed.
 pub(crate) fn repair_probe() -> String {
     let digests: Vec<_> = echo_contracts::a2::REPAIRABLE_HOOK_SHA256
         .iter()
@@ -112,12 +113,13 @@ pub(crate) fn repair_probe() -> String {
         .collect();
     let digests = digests.join("|");
     format!(
-        "h=/system/etc/init/portos-echo.rc; i=/data/local/echo/bin/.install; \
+        "h=/system/etc/init/portos-echo.rc; i=/data/local/echo/bin/.install; {}\
         test ! -L \"$h\" && test -f \"$h\" || {{ echo installed; exit 0; }}; \
         case \"$(sha256sum < \"$h\")\" in {digests}) ;; *) echo installed; exit 0;; esac; \
         if test -e /data/local/echo/bin/previous || test -L /data/local/echo/bin/previous \
         || test -e \"$i/previous.sha256\" || ! grep -q '\"previous_release\":null' \"$i/receipt.json\"; \
-        then echo installed; else echo repairable; fi"
+        then echo installed; else echo repairable; fi",
+        crate::adb::a2_sha256()
     )
 }
 
@@ -381,7 +383,10 @@ mod tests {
 
     type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
-    fn probe(root: &Path, hook: &str, receipt: &str, previous: bool) -> Outcome<String> {
+    /// With `boot`, the probe runs as on Android 7.1: no sha256sum on PATH,
+    /// and that script installed as `bin/boot`, owned by root as the shim says.
+    fn probe(root: &Path, hook: &str, receipt: &str, previous: bool, boot: Option<&str>) -> Outcome<String> {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
         let _ = fs::remove_dir_all(root);
         fs::create_dir_all(root.join("system/etc/init"))?;
         fs::create_dir_all(root.join("data/local/echo/bin/.install"))?;
@@ -390,13 +395,48 @@ mod tests {
         if previous {
             fs::write(root.join("data/local/echo/bin/previous"), b"retained")?;
         }
+        let mut command = Command::new("/bin/sh");
+        let mut shim = "";
+        if let Some(boot) = boot {
+            let tools = root.join("android-7.1-tools");
+            fs::create_dir(&tools)?;
+            for tool in ["grep", "stat"] {
+                symlink(Path::new("/usr/bin").join(tool), tools.join(tool))?;
+            }
+            command.env("PATH", tools);
+            for dir in ["data/local/echo", "data/local/echo/bin"] {
+                fs::set_permissions(root.join(dir), fs::Permissions::from_mode(0o755))?;
+            }
+            fs::write(root.join("data/local/echo/bin/boot"), boot)?;
+            fs::set_permissions(root.join("data/local/echo/bin/boot"), fs::Permissions::from_mode(0o755))?;
+            shim = r#"stat() { format=$2; shift 2; command stat -c "0:0:${format#%u:%g:}" "$@"; }; "#;
+        }
         let root = root.to_str().ok_or("fixture path")?;
         let script = super::repair_probe()
             .replace("/system/", &format!("{root}/system/"))
             .replace("/data/", &format!("{root}/data/"));
-        let output = Command::new("/bin/sh").arg("-c").arg(script).output()?;
+        let output = command.arg("-c").arg(format!("{shim}{script}")).output()?;
         assert!(output.status.success());
         Ok(String::from_utf8(output.stdout)?)
+    }
+
+    #[test]
+    fn a2_repair_probe_hashes_with_the_installed_boot_without_sha256sum() -> Outcome<()> {
+        let root = std::env::temp_dir().join(format!("echo-setup-repair-cronos-{}", std::process::id()));
+        // The host's sha256sum stands in for `install --sha256`, which
+        // echo-bridge-install tests; the real binary refuses anything else.
+        let hashing = "#!/bin/sh\n[ \"$*\" = 'install --sha256' ] || exit 2\nexec /usr/bin/sha256sum\n";
+        let older = "#!/bin/sh\nexit 2\n";
+        let edited = format!("{PRIOR_HOOK}    oneshot\n");
+        for (hook, boot, expected) in [
+            (PRIOR_HOOK, hashing, "repairable\n"),
+            (edited.as_str(), hashing, "installed\n"),
+            (PRIOR_HOOK, older, "installed\n"),
+        ] {
+            assert_eq!(probe(&root, hook, RECEIPT, false, Some(boot))?, expected);
+        }
+        fs::remove_dir_all(&root)?;
+        Ok(())
     }
 
     #[test]
@@ -410,7 +450,7 @@ mod tests {
             (PRIOR_HOOK, ran.as_str(), false, "installed\n"),
             (PRIOR_HOOK, RECEIPT, true, "installed\n"),
         ] {
-            assert_eq!(probe(&root, hook, receipt, previous)?, expected);
+            assert_eq!(probe(&root, hook, receipt, previous, None)?, expected);
         }
         fs::remove_dir_all(&root)?;
         Ok(())
