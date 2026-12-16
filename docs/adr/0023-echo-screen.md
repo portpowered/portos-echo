@@ -46,7 +46,8 @@ native renderer remain C1 and C2 work.
 Build with preinstalled SDK build-tools 35.0.0, platform android-34 and a JDK,
 without Gradle or SDK installation. Compile platform 34 does not raise the
 min API 25, target API 28 contract. The renderer-gone recovery needs API 26;
-on API 25 the WebView renders in the app process, so a renderer crash ends the app. CI uses an ignored build-directory signing key;
+on API 25 the WebView renders in the app process, so a renderer crash ends
+the app. CI uses an ignored build-directory signing key;
 durable installations need an operator keystore outside the repository.
 
 The existing unconditional `build-host` job and matching Make target build,
