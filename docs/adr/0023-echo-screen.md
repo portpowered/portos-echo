@@ -1,14 +1,15 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 23
+last modified: 2026, december, 15
 status: accepted
 ---
 
 # Maintained WebView screen client
 
 Following S3, `org.portos.echoscreen` is an ordinary Java Activity hosting the
-bridge's existing page. It uses API 28, JavaScript and DOM storage, immersive
+bridge's existing page. It runs from API 25 (Android 7.1, the Echo Show 5
+2nd gen) and targets API 28, with JavaScript and DOM storage, immersive
 display and keep-awake. Private preferences
 retain the last valid page URL; backup is disabled. No JavaScript bridge,
 credential export, page protocol change or third-party dependency is added.
@@ -44,7 +45,8 @@ native renderer remain C1 and C2 work.
 
 Build with preinstalled SDK build-tools 35.0.0, platform android-34 and a JDK,
 without Gradle or SDK installation. Compile platform 34 does not raise the
-min/target API 28 contract. CI uses an ignored build-directory signing key;
+min API 25, target API 28 contract. The renderer-gone recovery needs API 26;
+on API 25 the WebView renders in the app process, so a renderer crash ends the app. CI uses an ignored build-directory signing key;
 durable installations need an operator keystore outside the repository.
 
 The existing unconditional `build-host` job and matching Make target build,
