@@ -248,7 +248,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 
 - **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) and Echo Show 5 (2nd gen) on the
   firmware builds in [Supported hardware](docs/quickstart.md#supported-hardware). On the Echo Show 5, `echo-setup wifi`
-  is not supported yet; join Wi-Fi with the fork's tools before installing.
+  uses Android 7.1's Wi-Fi calls, which have not yet been run on a device.
 - **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
 - **Snapshots need the shutter open.** With the camera shutter closed, snapshots are refused (`SHUTTERED`).

@@ -198,6 +198,16 @@ The device serial appears in none of the 41 saved artifacts.
 | Speaker amplifier | card 0 `mt-snd-card`; control 83 in tinymix's list `Master TAS5805m Playback Volume` = 100 | Yes |
 | Event node numbers | `event0`–`event5` this boot; never a stable id, devices are found by name | — |
 
+## Echo Show 5 2nd gen, cronos (2026-12-15)
+
+| Fact | Value | Measured |
+| --- | --- | --- |
+| Model | Echo Show 5 (2nd gen), device `cronos`, MediaTek MT8163, Android 7.1 (SDK 25) | 2026-12-15, TWRP `adb devices -l`, `build.prop` |
+| Firmware | `ro.build.display.id` `NS65751`, `ro.build.version.incremental` `0013759593604` (Fire OS build 8892); the fork pins 8149 (`0013222532484`) | 2026-12-15, `build.prop` read in TWRP |
+| Front end against 8149 | `libasp.so`, `libaspclient.so`, `libaudioflinger.so`, `vendor/lib/hw/audio.primary.mt8163.so`, `libwakewordserver_jni.so` byte-identical to the fork's `devices/cronos/probe.md5`; `libpryon.so` differs (md5 `9f0517ea…`) but exports every symbol in both the athena and cronos stub lists | 2026-12-15, `md5sum` on the device and in the unpacked NS65751 image, `readelf --dyn-syms` |
+| Wake word models | `ALEXA`, `AMAZON`, `COMPUTER`, `ECHO` in `/system/local/models/keyword/en-US/` | 2026-12-15, `ls` |
+| Root | the fork's root boot image built from NS65751's own `boot.img` (sha256 `599d2875…acc7`): `adb shell` is `uid=0` in `u:r:su:s0`, SELinux `Enforcing`; the policy has `type hassmic`, `permissive adbd`, the init→su transition, no `permissive hassmic` | 2026-12-15, `id`, `getenforce`, `magiskpolicy --print-rules` |
+
 ## The test bench
 
 The bench is a Ring pan-tilt indoor camera next to the Echo, driven by the Port OS CLI (`port`, v0.1.27 or later)

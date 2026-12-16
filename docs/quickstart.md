@@ -31,7 +31,7 @@ SELinux domain. The installer only checks the running policy for that domain and
 `live SELinux policy lacks the hassmic domain; flash the root boot image built with the hassmic policy` when it is
 missing. It never changes the boot image, so uninstall leaves the root boot image in place.
 
-On cronos, `echo-setup wifi` is not supported yet. Join Wi-Fi with the fork's tools before installing.
+On cronos, `echo-setup wifi` falls back to Android 7.1's Wi-Fi calls; that path has not yet run on a device.
 [ADR 0041](adr/0041-a2-rooted-install.md#echo-show-5-2nd-gen-addendum-2026-12-15) records the details.
 
 ## Before installing

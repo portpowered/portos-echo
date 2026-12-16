@@ -210,7 +210,8 @@ Open, cronos only:
   a net-bounce broadcast. Fire OS persistent apps on 7.1 ignore `pm disable`, which is why the fork moves app
   folders off `/system`.
 - Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
-- `echo-setup wifi` uses the Android 9 `IWifiManager` signatures, which are absent on 7.1.
+- `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034); the 7.1 path is
+  unproven on a device.
 
 ## Deferred
 
