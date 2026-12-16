@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 15
 status: accepted
 ---
 
@@ -30,6 +30,37 @@ The device build uses the
 Android audio and Pryon backends. Its generated link inputs reproduce the
 required stock SONAMEs without firmware in the build or stand-ins in the
 release.
+
+## One binary for every Echo
+
+One armv7 build serves the Echo Show 8 2nd gen (`athena`, Fire OS on Android 9)
+and the Echo Show 5 2nd gen (`cronos`, Fire OS on Android 7.1). The two differ
+only in their pinned `devices/<codename>/board.c`: keypad, LED ring, mixer,
+mic layout and model name. Both boards are compiled into the binary, and the
+satellite picks one at start from `ro.product.device`.
+
+The vendored sources stay byte-identical. The build compiles a generated copy
+of each `board.c` whose single definition `const struct board board` is
+renamed `echo_board_<codename>`; any other count of that definition fails the
+build. Generated glue defines the `board` the satellite reads as an ELF alias
+of one writable, static `struct board`. Every vendored unit keeps seeing
+`extern const struct board board`, and the glue writes that storage through
+its own, non-const name exactly once, before the satellite runs. Nothing
+writes it afterwards, so the const promise holds for every reader. The
+satellite's `main` is compiled as `echo_hassmic_satellite`; the FFI entry is
+the glue's, which reads `ro.product.device`, copies that device's board and
+then calls it. A device the build has no board for (anything but exactly
+`athena` or `cronos`) exits with status 1 and a message naming the device,
+before any satellite code runs; it never falls back to athena. The host
+build stands in as `athena`. A host test selects each board and checks that
+unknown names, prefixes and the empty value are refused.
+
+The link stand-ins come from athena's stubs for both boards: cronos's
+`libpryon.syms` and `libz.syms` declare the same symbols, and its
+`libopus.syms` is never stood in. The Wi-Fi and screen helper dex files are
+built for API 25 (dex 037), which Android 7.1 loads. The Wi-Fi helper's
+hidden `IWifiManager` calls try Android 9's signature, with its trailing
+caller package, first and fall back to the Android 7.1 form.
 
 On Android, `hassmic -P wyoming -D` listens on
 `/data/misc/portos-echo-device/wyoming.sock`. The launcher gives the device

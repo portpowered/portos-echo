@@ -9,6 +9,8 @@ use std::{
 
 pub fn link(vendor: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
     let cc = compiler()?;
+    // One stub set serves every board: the fork's cronos libpryon.syms and libz.syms declare the
+    // same symbols as athena's, and its libopus.syms, which differs, is never stood in here.
     let stubs = vendor.join("devices/athena/stubs");
     stand_in(&cc, &stubs, out, "libpryon", |_| true)?;
     // Keep the pinned inflate imports without exporting the fork's old linker

@@ -2,13 +2,15 @@ use std::{env, error::Error, ffi::OsStr, fs, io::Write, path::Path};
 
 #[path = "build/android.rs"]
 mod android;
+#[path = "build/boards.rs"]
+mod boards;
 #[path = "build/entry.rs"]
 mod entry;
 #[path = "build/notices.rs"]
 mod notices;
 
 const HOST: &[&str] = &["audio_file.c", "wake_none.c", "sound_none.c", "whisper_none.c"];
-const ATHENA: &[&str] = &["audio_android.c", "wake_pryon.c", "sound_pryon.c", "whisper_pryon.c"];
+const ANDROID: &[&str] = &["audio_android.c", "wake_pryon.c", "sound_pryon.c", "whisper_pryon.c"];
 const LOCAL: &[&str] = &["bluetooth.c", "minimp3.c", "services.c", "random.c"];
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -20,8 +22,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = Path::new(&out);
     let target = env::var("TARGET")?;
     let linux = env::var("CARGO_CFG_TARGET_OS")? == "linux";
-    let athena = target == "armv7-linux-androideabi";
-    if !(linux || athena) {
+    // One Android build for every Echo in boards::BOARDS (athena and cronos): the same backends, the
+    // board chosen at start from ro.product.device.
+    let echo = target == "armv7-linux-androideabi";
+    if !(linux || echo) {
         return Err(format!("hassmic does not support {target}").into());
     }
 
@@ -50,14 +54,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         .opt_level(2);
 
     let main = entry::source(&vendor, out)?;
+    let boards = boards::boards(&vendor, out)?;
     notices::write(&vendor, &local, out)?;
+    // The satellite's own main is renamed; `echo_hassmic_main`, the entry Rust calls, is the board
+    // selection's (build/boards.rs), which picks `board` and then calls it.
     build
         .clone()
         .file(main)
-        .define("main", "echo_hassmic_main")
+        .files(boards)
+        .define("main", "echo_hassmic_satellite")
         .try_compile("echo_hassmic_entry")?;
-    compile_satellite(&mut build, &vendor, &local, out, if athena { HOST } else { ATHENA })?;
-    if athena {
+    compile_satellite(&mut build, &vendor, &local, out, if echo { HOST } else { ANDROID })?;
+    if echo {
         android::wifi_dex(Path::new(&manifest), out)?;
         android::screen_ui(&vendor, Path::new(&manifest), out)?;
         android::link(&vendor, out)?;
@@ -87,8 +95,10 @@ fn compile_satellite(
                 .file_name()
                 .and_then(OsStr::to_str)
                 .ok_or("missing hassmic filename")?;
-            // src/ui is the screen UI's own library (libhmui.so), never the satellite's.
+            // src/ui is the screen UI's own library (libhmui.so), never the satellite's. The
+            // boards under devices/ are compiled once each, renamed, by boards::boards.
             if !path.starts_with("src/ui")
+                && !path.starts_with("devices")
                 && !["main.c", "proto_wyoming.c"].contains(&basename)
                 && !other_backend.contains(&basename)
             {
