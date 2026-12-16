@@ -1,7 +1,6 @@
 //! T3 witness for the installer-authored projection, run by the host's sh.
 use super::*;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
 
 const SCRIPT: &str = include_str!("../../src/setup/confirmation/trace.sh");
 const HISTORY: &str = "{\"event\":\"reply.played\",\"outcome\":\"played\",\"run_id\":\"run-8\"}\n";
@@ -64,10 +63,7 @@ fn project(fixture: &Fixture, owner: &str, cursor: &str) -> Result<Output> {
         .args(["-s", "--"])
         .arg(&fixture.0)
         .args([owner, cursor])
-        .env(
-            "PATH",
-            std::env::join_paths([fixture.0.as_path(), Path::new("/usr/bin"), Path::new("/bin")])?,
-        )
+        .env("PATH", crate::codex_tmp::no_awk::path(&fixture.0)?)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -77,7 +73,9 @@ fn project(fixture: &Fixture, owner: &str, cursor: &str) -> Result<Output> {
         .take()
         .ok_or("missing observer stdin")?
         .write_all(SCRIPT.as_bytes())?;
-    Ok(child.wait_with_output()?)
+    let output = child.wait_with_output()?;
+    crate::codex_tmp::no_awk::assert_unused(&fixture.0);
+    Ok(output)
 }
 
 #[test]

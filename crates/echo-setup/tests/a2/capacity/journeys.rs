@@ -307,15 +307,14 @@ done
 #[cfg(target_os = "linux")]
 fn assert_device_probe(fixture: &Fixture, route: &str, carried: u64, filtered: u64, cache: u64) -> Result {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/echo-install-setup.sh");
-    let mut path = std::ffi::OsString::from(&fixture.0);
-    path.push(":/usr/bin:/bin");
     let output = Command::new("sh")
-        .env("PATH", path)
+        .env("PATH", crate::codex_tmp::no_awk::path(&fixture.0)?)
         .args(["-ec", ". \"$1\"; setup_install_capacity \"$2\" \"$3\"", "sh"])
         .arg(script)
         .arg(&fixture.0)
         .arg(route)
         .output()?;
+    crate::codex_tmp::no_awk::assert_unused(&fixture.0);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stdout)?,
