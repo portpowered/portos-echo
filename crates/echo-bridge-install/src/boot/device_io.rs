@@ -214,7 +214,7 @@ impl DeviceIo {
     }
 
     fn wifi_diagnostics(&self, enabled: bool) -> Result<()> {
-        const STAGE: &str = "set Athena Wi-Fi diagnostics";
+        const STAGE: &str = "set Echo Wi-Fi diagnostics";
         let value = if enabled { "true" } else { "false" };
         let output = self.command(
             "am",

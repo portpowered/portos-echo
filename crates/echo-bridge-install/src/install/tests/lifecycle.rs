@@ -4,6 +4,7 @@ use echo_boot::layout;
 use std::process::ExitCode;
 
 mod boot_effects;
+pub(in crate::install) mod boot_image;
 mod bridge_only;
 mod device_roles;
 mod device_state;

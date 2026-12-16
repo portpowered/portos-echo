@@ -18,7 +18,7 @@ echo-setup wifi join --ssid NAME [--password-file FILE] [WIFI OPTIONS]
 OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N --release-base URL
 WIFI OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N
 Default release matches this executable; never latest. Versions omit leading v.
-Native releases use A2 and require an already rooted Athena. Verified format 1 releases default to legacy.
+Native releases use A2 and require a rooted Echo Show 8 or 5 (2nd gen). Verified format 1 releases default to legacy.
 --force requires a readable --config FILE and replaces only the base config.
 Install and update keep an installed config: they refuse a different --config FILE without --force.
 --reclaim-caches removes regenerable caches after a verified bridge stop and rechecks /data.

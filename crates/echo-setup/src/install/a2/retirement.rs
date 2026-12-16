@@ -151,6 +151,11 @@ mod tests {
             (Some(pending("uninstall", "}")), "uninstall\n"),
             (Some(pending("uninstall", r#","purge":true}"#)), "uninstall --purge\n"),
             (Some(pending("rollback", "}")), "rollback\n"),
+            // A boot-image-policy model (cronos) records its policy owner before `fork`.
+            (
+                Some(pending("uninstall", "}").replace(r#","fork""#, r#","policy":"boot_image","fork""#)),
+                "uninstall\n",
+            ),
             (Some(pending("update", "}")), "none\n"),
             (
                 Some(pending("uninstall", "}").replace("retire\"", "policy\"")),
