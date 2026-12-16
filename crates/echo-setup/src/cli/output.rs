@@ -132,7 +132,7 @@ fn install_fix(error: &str) -> &'static str {
         }
         "reclaim_failed" => "Inspect installer status and retry or free space manually.",
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
-        "a2_root_required" => "Select an already rooted Athena with root adb.",
+        "a2_root_required" => "Select a rooted Echo Show 8 or 5 (2nd gen) with root adb.",
         "native_release_requires_a2" => "Use the native install path or select a verified format 1 release.",
         "native_update_requires_owner" => "Install the native release before updating, or select a format 1 release.",
         "a2_update_failed" => {

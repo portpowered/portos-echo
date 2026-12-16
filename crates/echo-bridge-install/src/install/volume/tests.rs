@@ -129,7 +129,7 @@ fn a_remount_that_fails_after_clearing_the_mark_puts_it_back() {
     let mut marks = Marks::default();
     assert_eq!(
         marks.remount(&mut kernel, Volume::Vendor, false),
-        Err("remount Athena volume")
+        Err("remount Echo volume")
     );
     assert!(kernel.readonly && kernel.marked && marks.0.is_empty());
     assert_eq!(
@@ -181,7 +181,7 @@ fn a_refusal_on_an_unmarked_device_leaves_every_block_device_alone() {
     let mut marks = Marks::default();
     assert_eq!(
         marks.remount(&mut kernel, Volume::Vendor, false),
-        Err("remount Athena volume")
+        Err("remount Echo volume")
     );
     marks.restore_all(&mut kernel);
     assert_eq!(kernel.calls, ["remount /vendor rw", "marked false"]);

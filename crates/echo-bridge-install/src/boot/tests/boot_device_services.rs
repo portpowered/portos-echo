@@ -204,7 +204,7 @@ fn boot_device_services_retries_pending_diagnostics_after_restart() {
         "fail",
         "am broadcast --user 0 -a com.amazon.android.service.wifidiags.SET_ENABLEWIFIDIAGS --ez val true",
     );
-    assert_eq!(device.restore(|_| ()), Err("set Athena Wi-Fi diagnostics"));
+    assert_eq!(device.restore(|_| ()), Err("set Echo Wi-Fi diagnostics"));
     assert_eq!(actions(&filter, "--ez val true"), 1);
     let pending: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
     assert_eq!(
