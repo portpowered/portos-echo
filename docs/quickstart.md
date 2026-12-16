@@ -1,17 +1,38 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 15
 status: active; Windows/Linux installer and Linux source guide
 ---
 
 # Run Echo on your Echo Show
 
-Echo uses the rooted Echo Show 8 (2nd gen, `athena`) as a voice assistant. On the Echo, `echo-bridge` is one
+Echo uses a rooted Echo Show 8 (2nd gen, `athena`) or Echo Show 5 (2nd gen, `cronos`) as a voice assistant.
+On the Echo, `echo-bridge` is one
 executable: its hassmic satellite role handles the microphone, speaker and wake word, and its core role runs the
 conversation with the pinned Codex inside it. A Windows or Linux x86_64 PC installs and maintains it. It need not
 stay in the audio path.
 Start with the [configuration guide](configuration.md), especially voice access and permissions.
+
+## Supported hardware
+
+The release installer accepts only these models and firmware builds, and refuses any other:
+
+| Model | Codename | Firmware (`getprop` property) |
+| --- | --- | --- |
+| Echo Show 8 (2nd gen, 2021) | `athena` | `ro.build.display.id` `PS75751.7809N` or `PS75741.7080N` |
+| Echo Show 5 (2nd gen, 2021) | `cronos` | `ro.build.version.incremental` `0013759593604` (NS65751) or `0013222532484` (NS65741, 8149) |
+
+On athena, the installer adds its SELinux rules to `/vendor/etc/selinux/precompiled_sepolicy` and puts the
+original back on uninstall. cronos has no such file; its policy lives in the boot image. Root cronos with the root
+boot image that part 1 of the [fork's](https://github.com/portpowered/echo-dot-assist) `scripts/install-boot.sh`
+builds from your Echo's own `boot.img`. It gives root adb, turns off dm-verity for `/system`, and adds the hassmic
+SELinux domain. The installer only checks the running policy for that domain and stops with
+`live SELinux policy lacks the hassmic domain; flash the root boot image built with the hassmic policy` when it is
+missing. It never changes the boot image, so uninstall leaves the root boot image in place.
+
+On cronos, `echo-setup wifi` is not supported yet. Join Wi-Fi with the fork's tools before installing.
+[ADR 0041](adr/0041-a2-rooted-install.md#echo-show-5-2nd-gen-addendum-2026-12-15) records the details.
 
 ## Before installing
 

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 15
 status: proposed
 ---
 
@@ -43,7 +43,7 @@ APK is passed to release assembly. Local and targeted builds can use disposable 
 
 ## Format 1 and A2 compatibility
 
-The native installer on Windows and Linux offers `install --install-path a2` for an already rooted Athena.
+The native installer on Windows and Linux offers `install --install-path a2` for an already rooted athena or cronos.
 The default on an unowned or fork-managed device remains the legacy bundle through coordinator A2 T5.
 An active A2 receipt resumes through the A2 owner. Conflicting ownership stops setup before either installer
 runs.
@@ -132,6 +132,85 @@ release that never ran: its init hook is one listed in `echo_contracts::a2::REPA
 no previous release, and no supervisor holds the boot lock. The result matches a fresh install of the staged
 release. Native `echo-setup install` uses it only in that state, then reboots; every other state goes
 through the installed `bin/boot`.
+
+## Echo Show 5 (2nd gen) addendum (2026-12-15)
+
+A2 also installs on the Echo Show 5 2nd gen (`cronos`). The device installer accepts only these
+(`ro.product.device`, build) pairs and refuses anything else as `unsupported Echo model or firmware`:
+
+| Model | Build property | Accepted values | Policy owner |
+| --- | --- | --- | --- |
+| `athena` (Echo Show 8 2nd gen, Android 9) | `ro.build.display.id` | `PS75751.7809N`, `PS75741.7080N` | vendor |
+| `cronos` (Echo Show 5 2nd gen, Android 7.1) | `ro.build.version.incremental` | `0013759593604` (NS65751), `0013222532484` (NS65741, 8149) | boot image |
+
+### Prerequisite: the root boot image
+
+cronos is neither A/B nor Treble. It has no `/vendor/etc/selinux/precompiled_sepolicy`, and its policy is
+`/sepolicy` in the boot ramdisk. Root it first with part 1 of the
+[fork's](https://github.com/portpowered/echo-dot-assist) `scripts/install-boot.sh`, which builds a root boot image
+from the device's own `boot.img`. That image runs a root adbd, drops `verify` from the fstab (so `/system` mounts
+without dm-verity and can be remounted read-write), and patches the ramdisk policy. The patch applies
+`devices/cronos/sepolicy.rules`, then `scripts/system/sepolicy-hassmic.rules`, then the su mirror from
+`scripts/system/sepolicy-mirror.sh`. A2 never builds, flashes or edits a boot image, and it does not need the
+fork's `/system` install of hassmic.
+
+### Policy in the boot image
+
+When the boot image owns the policy, A2 writes no policy file, creates no `/vendor` backup directory and never
+remounts `/vendor`. Before any effect, it runs the verified magiskpolicy with
+`--load /sys/fs/selinux/policy --print-rules`. It then requires the live policy to have:
+
+- `type hassmic`
+- `allow init su process` granting `transition`
+- `allow su hassmic process` granting `transition` and `dyntransition`
+- no `permissive hassmic`
+- no `allow hassmic … property_service`
+- no hassmic `process` grant of `dyntransition`, `setcurrent`, `setexec` or `ptrace`
+
+If anything is missing, the install stops with
+`live SELinux policy lacks the hassmic domain; flash the root boot image built with the hassmic policy`.
+
+The receipt records `"policy":"boot_image"`, placed before `fork` so echo-setup's retirement probe still matches
+the receipt's tail. Vendor receipts omit the field, so athena receipts keep their exact bytes. An older
+`bin/boot` refuses unknown receipt fields, but no older release accepts cronos, so every installer that can meet
+a cronos receipt can read it.
+
+The receipt keeps the same `policy` step on both models. On cronos, install and undo do no policy work at that
+step. Update and rollback rotations already leave the policy alone. Retirement records no policy preimage, makes
+no policy switch and leaves `/vendor` alone. `finish-retirement` verifies the hook and services as on athena, but
+not a policy preimage. A receipt whose policy owner differs from the running model's is refused.
+
+### Decision: the fork's hassmic domain stands in for `DOMAIN_RULES`
+
+The fork's hassmic domain meets the intent of A2's `DOMAIN_RULES`, so A2 does not reapply them on cronos:
+
+- `scripts/system/sepolicy-hassmic.rules` is textually A2's `DOMAIN_RULES`. A2 derived its rules from the pinned
+  fork (7e0c758).
+- `sepolicy-mirror.sh` does what A2's inbound rules do:
+  - gives hassmic su's attributes; the live `type hassmic { mlstrustedsubject netdomain appdomain domain }` is
+    that mirror
+  - copies each `allow X su` to `allow X hassmic`
+  - copies su's domain transitions, skipping permissive targets and names that are not plain identifiers
+- `devices/cronos/sepolicy.rules` plays the role of athena's `MODEL_RULES`. On cronos, su is permissive in the
+  stock policy.
+
+A2 checks the outcome rather than the text. The live check above holds the properties `confined()` holds after
+A2's own patch on athena.
+
+### /system and boot effects on 7.1
+
+`/system` is its own mount on cronos rather than `/`. With verity off it sits on the raw partition, so the
+existing remount, including the block read-only mark handling, applies unchanged. The boot role is unchanged:
+`wlan0`, iptables with the xtables lock (`-w`) and `-restore --noflush`, and the resolver properties match the fork's
+cronos lockdown.
+
+Open, cronos only:
+
+- The Alexa takeover list is athena's (`echo_boot::alexa::PACKAGES`). cronos adds packages, rotation settings and
+  a net-bounce broadcast. Fire OS persistent apps on 7.1 ignore `pm disable`, which is why the fork moves app
+  folders off `/system`.
+- Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
+- `echo-setup wifi` uses the Android 9 `IWifiManager` signatures, which are absent on 7.1.
 
 ## Deferred
 
