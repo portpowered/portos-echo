@@ -223,10 +223,11 @@ async fn t3_endpoint_unset_pairs_when_linked_while_running() {
         assert_eq!(before["warnings"], json!([]));
         assert!(gateway.received.try_recv().is_err());
         link(&grant).await;
+        advance(Duration::from_millis(250)).await; // the endpoint's link poll
         gateway.assert_upgrade(CLAIMED).await;
         let after = wait_warning(&settings, "This Echo is connected to Port OS.").await;
         assert_eq!(after["portos"]["endpoint_enabled"], true);
-        assert_installed(home.path(), &mock).await;
+        assert_eq!(read_install(home.path())["installation"]["deviceName"], "Echo Show");
         assert!(!home.path().join("settings/settings.toml").exists());
         settings.close().await;
         grant.close().await;
