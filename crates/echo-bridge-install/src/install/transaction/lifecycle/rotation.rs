@@ -65,6 +65,8 @@ pub(super) fn update(
         // Codex's tools are on by default (B2). The rotation has committed, so
         // a failure only leaves them off until the next update.
         let _ = super::payload::exec_table::enable(files, &p.root.join(layout::PRIVATE), &p.work);
+        // An old release's own default pack is a dead download now (best effort, as above).
+        let _ = super::payload::bundled_packs::prune(files, &p.root.join(layout::PRIVATE), &p.work);
         // The notes tools retired (B6): copy home/notes into the exec workspace
         // now, not at the previous release's next launch. Every launch retries
         // a failed copy, and home/notes stays in place.
