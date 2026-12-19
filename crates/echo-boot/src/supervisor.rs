@@ -69,9 +69,13 @@ pub trait HostOps {
     /// # Errors
     /// The selection journal could not be saved durably.
     fn save_selection(&mut self, selection: &Selection) -> Result<()>;
+    /// The inner error is a launch that failed (setup refused or timed out)
+    /// and left nothing running: the supervisor retries it on the role's
+    /// backoff.
+    ///
     /// # Errors
-    /// The launcher failed to validate, apply or start the role.
-    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<()>;
+    /// A failed launch whose process could not be stopped and reaped.
+    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>>;
     /// # Errors
     /// The role's process state could not be inspected.
     fn observe(&mut self, role: Role) -> Result<ChildStatus>;
@@ -290,7 +294,7 @@ impl Supervisor {
         }
         let slot = self.selection()?.slot();
         host.log(Log::Start(Role::Exec, slot));
-        match host.spawn(Role::Exec, slot, Role::Exec.identity()) {
+        match host.spawn(Role::Exec, slot, Role::Exec.identity())? {
             Ok(()) => self.exec.start(now),
             Err(error) => {
                 host.log(Log::Exit(Role::Exec, Stop::Shutdown, error));
@@ -312,16 +316,25 @@ impl Supervisor {
         }
         let slot = selection.slot();
         host.log(Log::Start(role, slot));
-        if let Err(error) = host.spawn(role, slot, role.identity()) {
-            host.log(Log::Exit(role, Stop::Shutdown, error));
-            if role == Role::Core {
-                let selection = self.selection()?;
-                selection.fail();
-                host.save_selection(selection)?;
-            }
-            return Err(error);
+        // A launch that left something running ends boot with the core's
+        // attempt open, so the next supervisor charges it once.
+        let Err(error) = host.spawn(role, slot, role.identity())? else {
+            self.life(role).start(host.now());
+            return Ok(());
+        };
+        // A refused or slow launch is retried on the role's backoff, as an
+        // exit is, and the other roles keep running. Ending boot instead let
+        // init restart it into the same slow launch, a spent try every few
+        // seconds (Echo Show 5, 2026-12-19).
+        host.log(Log::Exit(role, Stop::Shutdown, error));
+        let now = host.now();
+        self.life(role).retry(now, Duration::ZERO);
+        if role == Role::Core {
+            let selection = self.selection()?;
+            selection.fail();
+            host.save_selection(selection)?;
+            self.switch_if_needed(host)?;
         }
-        self.life(role).start(host.now());
         Ok(())
     }
 

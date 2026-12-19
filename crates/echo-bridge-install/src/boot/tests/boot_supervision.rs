@@ -258,13 +258,39 @@ fn boot_supervision_quick_exit_backoff_caps_and_recovers() {
     assert_eq!(host.times(Role::Core), [0]);
 }
 
+/// A slow or refused launch (a cold exec on the Echo Show 5 missed its
+/// deadline) is retried on the core's backoff and charged once per try, while
+/// the device role (Wi-Fi) stays up. Boot keeps running, so init does not
+/// restart it and the next supervisor does not charge the same try again.
+#[test]
+fn boot_supervision_retries_a_failed_launch_on_backoff_and_charges_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let mut host = Fake::new(&path, 3_100);
+    host.deny = Some((Role::Core, u64::MAX));
+    supervise(&mut host).unwrap();
+    assert_eq!(host.tries, [(0, 0), (0, 1), (3_000, 2)]);
+    assert_eq!(host.times(Role::Device), [0]);
+    assert_eq!(host.times(Role::Core), Vec::<u64>::new());
+    let timeouts = host
+        .logs
+        .iter()
+        .filter(|log| *log == "exit core Shutdown role setup timed out");
+    assert_eq!(timeouts.count(), 2);
+
+    let mut restarted = Fake::new(&path, 60_100);
+    supervise(&mut restarted).unwrap();
+    assert_eq!(restarted.tries, [(0, 2), (60_000, 0)]);
+    assert_eq!(restarted.times(Role::Core), [0]);
+}
+
 #[test]
 fn boot_supervision_bad_layout_and_privileges_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.json");
     let mut host = Fake::new(&path, 150);
-    host.deny = Some(Role::Core);
-    assert_eq!(supervise(&mut host), Err("denied role setup"));
+    host.stuck = Some(Role::Core);
+    assert_eq!(supervise(&mut host), Err("role did not exit"));
     assert_eq!(host.times(Role::Core), Vec::<u64>::new());
     assert_eq!(host.stops.iter().map(|stop| stop.1).collect::<Vec<_>>(), [Role::Device]);
 

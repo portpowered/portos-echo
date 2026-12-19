@@ -14,7 +14,12 @@ use rustix::{
 };
 
 const CHECK: Duration = Duration::from_millis(10);
-const LAUNCH: Duration = Duration::from_secs(2);
+/// From spawn to the launcher's self-stop: an exec of `bin/boot`, the slot
+/// checks and the credential drop. Warm it takes milliseconds; on the Echo
+/// Show 5 (slow eMMC, ~1 GB RAM, CPU busy with Amazon's apps) a cold exec of an
+/// 85 MB release missed 2 s three times in a row. 30 s still ends well inside
+/// the 60 s stability window that starts after it.
+const LAUNCH: Duration = Duration::from_secs(30);
 const GRACE: Duration = Duration::from_secs(2);
 const REAP: Duration = Duration::from_secs(2);
 
@@ -24,23 +29,27 @@ pub(super) struct RoleChild {
 }
 
 impl RoleChild {
-    pub(super) fn spawn(role: Role, slot: Slot, identity: Identity) -> Result<Self> {
+    /// The inner error is a failed launch that left nothing running; the outer
+    /// one is a failed launch whose process could not be reaped.
+    pub(super) fn spawn(role: Role, slot: Slot, identity: Identity) -> Result<Result<Self>> {
         let core = role == Role::Core;
-        let child = super::launcher::child(role, slot)
+        let Ok(child) = super::launcher::child(role, slot)
             .stdin(if core { Stdio::piped() } else { Stdio::null() })
             .stdout(if core { Stdio::piped() } else { Stdio::inherit() })
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|_| "spawn role launcher")?;
+        else {
+            return Ok(Err("spawn role launcher"));
+        };
         let mut role_child = Self {
             child,
             ready: Arc::new(OnceLock::new()),
         };
         if let Err(error) = role_child.admit(identity) {
             role_child.stop(Stop::Shutdown)?;
-            return Err(error);
+            return Ok(Err(error));
         }
-        Ok(role_child)
+        Ok(Ok(role_child))
     }
 
     fn pid(&self) -> Result<Pid> {

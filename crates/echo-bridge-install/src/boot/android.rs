@@ -187,12 +187,12 @@ impl HostOps for Android {
             .save(selection)
     }
 
-    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<()> {
+    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>> {
         if role == Role::Core {
             self.exec_wanted = layout_io::exec_configured();
         }
-        *self.child(role) = Some(RoleChild::spawn(role, slot, identity)?);
-        Ok(())
+        let launched = RoleChild::spawn(role, slot, identity)?;
+        Ok(launched.map(|child| *self.child(role) = Some(child)))
     }
 
     fn observe(&mut self, role: Role) -> Result<ChildStatus> {
