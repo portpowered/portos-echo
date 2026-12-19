@@ -329,3 +329,58 @@ async fn t3_screen_pack_interactive_queue_bound_serial_worker_and_shutdown_clean
     assert_eq!(std::fs::read_dir(home.path().join("screens"))?.count(), 0);
     peer.stop().await
 }
+
+/// A raw upload: the request helper's body is text, and an archive is not.
+async fn upload(addr: SocketAddr, query: &str, kind: &str, body: &[u8]) -> Result<u16> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut socket = tokio::net::TcpStream::connect(addr).await?;
+    let head = format!(
+        "POST /screen-packs/v1/archive?{query} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Content-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    socket.write_all(head.as_bytes()).await?;
+    socket.write_all(body).await?;
+    let mut reply = Vec::new();
+    socket.read_to_end(&mut reply).await?;
+    let reply = String::from_utf8_lossy(&reply);
+    Ok(reply.split_whitespace().nth(1).ok_or("missing status")?.parse()?)
+}
+
+#[tokio::test]
+async fn t3_screen_pack_upload_installs_a_bundled_archive_without_a_download() -> Result {
+    let home = tempfile::tempdir()?;
+    let mut server = mounted(home.path(), None).await?;
+    let addr = server.bound_addr;
+    let archive = archive()?;
+    let digest = hex::encode(Sha256::digest(&archive));
+    let paired = |sha: &str| format!("token={TOKEN}&sha256={sha}");
+    assert_eq!(upload(addr, &paired(&digest), "application/gzip", &archive).await?, 202);
+    assert_eq!(settled(addr, "1", "installed").await?["active"], "template@0.1.0");
+    // The same archive again is the same pack: installed, nothing changes.
+    assert_eq!(
+        upload(addr, &paired(&digest.to_uppercase()), "application/gzip", &archive).await?,
+        202
+    );
+    assert_eq!(settled(addr, "2", "installed").await?["revision"], 1);
+    assert_eq!(
+        upload(addr, &paired(&"0".repeat(64)), "application/gzip", &archive).await?,
+        202
+    );
+    assert_eq!(
+        settled(addr, "3", "failed").await?["jobs"][2]["reason"],
+        "checksum_mismatch"
+    );
+    for (query, kind, status) in [
+        (paired("00"), "application/gzip", 422),
+        (format!("token={TOKEN}"), "application/gzip", 422),
+        (format!("{}&sha256={digest}", paired(&digest)), "application/gzip", 422),
+        (paired(&digest), "application/json", 415),
+        (format!("sha256={digest}"), "application/gzip", 401),
+    ] {
+        assert_eq!(upload(addr, &query, kind, &archive).await?, status, "{query} {kind}");
+    }
+    assert_eq!(catalog(addr).await?["jobs"].as_array().map(Vec::len), Some(3));
+    server.shutdown().await?;
+    Ok(())
+}

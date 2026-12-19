@@ -104,6 +104,15 @@ export async function packPage(t, pack = manifest, vp9 = true, before) {
                                 ? { status: 200, blob: async () => new Blob() }
                                 : { status: 404 };
                         }
+                        // A script character's definition.
+                        if (url.includes("character.json?"))
+                            return window.characterDefinition
+                                ? {
+                                      status: 200,
+                                      json: async () =>
+                                          window.characterDefinition,
+                                  }
+                                : { status: 404 };
                         window.packRequests.push({
                             url,
                             cache: options.cache,

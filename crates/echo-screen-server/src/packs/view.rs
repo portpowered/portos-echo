@@ -102,11 +102,17 @@ impl PackCatalog {
     fn resolve(&self, selection: Option<&str>) -> Option<&Installed> {
         match selection {
             Some("") => None,
-            // No selection, or either default name: the newest "default" pack,
-            // else the newest pack from before the rename ("template").
-            None | Some(DEFAULT | LEGACY_DEFAULT) => self.newest(DEFAULT).or_else(|| self.newest(LEGACY_DEFAULT)),
+            // No selection: the newest default character, else the eyes.
+            None => self.newest(CHARACTER).or_else(|| self.eyes()),
+            // Either default name: the newest "default" pack, else the newest
+            // pack from before the rename ("template").
+            Some(DEFAULT | LEGACY_DEFAULT) => self.eyes(),
             Some(id) => self.installed.iter().find(|pack| pack.id == id),
         }
+    }
+
+    fn eyes(&self) -> Option<&Installed> {
+        self.newest(DEFAULT).or_else(|| self.newest(LEGACY_DEFAULT))
     }
 
     fn newest(&self, name: &str) -> Option<&Installed> {
@@ -119,6 +125,9 @@ impl PackCatalog {
 
 /// The name of the default eyes pack.
 pub const DEFAULT: &str = "default";
+/// The character an Echo shows until its owner picks a pack (Claudia); the
+/// eyes when she is not installed. A saved selection always wins.
+const CHARACTER: &str = "claudia";
 /// The default eyes' name before the rename; a saved selection of it still
 /// resolves, and an Echo with only this pack installed keeps its eyes.
 const LEGACY_DEFAULT: &str = "template";
@@ -407,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn pack_default_prefers_default_name_and_keeps_legacy_template() {
+    fn pack_default_is_claudia_then_the_eyes_and_keeps_legacy_template() {
         let home = tempfile::tempdir().unwrap();
         let root = home.path();
         install(root, "template@0.2.0", "template", "0.2.0");
@@ -430,5 +439,17 @@ mod tests {
         assert!(!catalog.selection_changes("template@0.2.0"));
         assert!(catalog.selection_changes("default"));
         assert!(!scan(root).unwrap().with_selection(None).selection_changes(DEFAULT));
+        // Claudia, once installed, is what an Echo shows until its owner
+        // picks; a saved pick of the eyes, or of anything else, still holds.
+        install(root, "claudia@0.1.0", "claudia", "0.1.0");
+        for (selection, active) in [
+            (None, "claudia@0.1.0"),
+            (Some("default"), "default@0.3.0"),
+            (Some("sample@9.0.0"), "sample@9.0.0"),
+        ] {
+            let value = scan(root).unwrap().with_selection(selection);
+            assert_eq!(value.active.as_deref(), Some(active), "{selection:?}");
+        }
+        assert!(scan(root).unwrap().with_selection(None).selection_changes(DEFAULT));
     }
 }

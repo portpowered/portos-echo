@@ -49,6 +49,9 @@ pub(super) async fn install(
         configure_private(&adb, scratch, options, key, deadline).await?;
     }
     startup(&adb, &version, deadline).await?;
+    // The bundle's packs go on before setup takes the screen, so even an Echo
+    // that never had Wi-Fi shows its character.
+    super::packs::seed(&adb, input, deadline, cancelled).await?;
     if native {
         prepare_screen(&adb, deadline, cancelled).await?;
     }

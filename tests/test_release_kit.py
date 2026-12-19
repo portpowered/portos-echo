@@ -20,6 +20,7 @@ import tempfile
 from unittest.mock import patch
 
 from release_asset_cases import companion_cases, path_diagnostic_cases
+import release_claudia_cases
 from test_echo_install import Sandbox, fake_adb, require, SENTINEL
 from test_screen_pack_assets import exclusion_cases, generate, independent_bundle, push_cases
 
@@ -284,8 +285,8 @@ def package_cases(default_pack, companion, witness):
         parsed = PACK.tomllib.loads(projected.decode())
         original = PACK.tomllib.loads((ROOT / "examples/bridge.echo.toml").read_text())
         original["codex"]["ca_file"] = "/data/local/echo-bridge/bin/cacert.pem"
-        original["screen"]["packs"] = parsed["screen"]["packs"]
         require(parsed == original, "projection changed unrelated config")
+        release_claudia_cases.bundle_cases(PACK, box.archive)
     for name, content, update in (("licenses/extra.txt", b"/home/example/private/file", True),
                                   ("licenses/secret.txt", b"seed", True),
                                   ("bin/cacert.pem", b"changed", False),
@@ -470,6 +471,9 @@ def main():
         return
     with tempfile.TemporaryDirectory(prefix="default-pack-witness-") as temporary:
         work = Path(temporary)
+        checkout, _ = release_claudia_cases.synthetic_claudia(work)
+        release_claudia_cases.pack_cases(PACK.package_packs, checkout)
+        release_claudia_cases.source_cases(PACK.package_packs, checkout)
         generated = work / "generated"
         generate(generated, name="default")
         push_cases(generated, name="default")
