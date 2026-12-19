@@ -129,7 +129,14 @@ test("pack page: a script character loads its entry once and stands left of the 
     await until(page, () => window.drawn.entries === 2);
     assert.deepEqual(scripts, ["/screen-packs/v1/sample@1.0.0/character.js"]);
     await page.setViewportSize({ width: 600, height: 800 });
-    await page.clock.runFor(16);
+    // The stage places her still when its ResizeObserver hears the new
+    // size, which happens at the page's next layout, not on the fake clock.
+    await until(
+        page,
+        () =>
+            document.querySelector(".pack-character > img").style.width ===
+            "600px",
+    );
     // Narrow, she has the whole page and her crop fills its width.
     await page.evaluate(() => {
         document.querySelector(".pack-character > img").hidden = false;
