@@ -9,10 +9,12 @@ pub const PORTOS_API_BASE: &str = "https://api.portoperatingsystem.com";
 /// The device gateway of [`PORTOS_API_BASE`].
 pub const PORTOS_GATEWAY_URL: &str = "wss://devices.portoperatingsystem.com/devices/{authLinkId}";
 
-/// Operator configuration for the opt-in Port OS endpoint transport.
+/// Operator configuration for the Port OS endpoint transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortosEndpoint {
-    pub enabled: bool,
+    /// `None`, the default, follows the Port OS link: the endpoint is on while
+    /// a Port OS grant is linked (owner, 2026-12-19). A set value wins.
+    pub enabled: Option<bool>,
     pub remote_mic: bool,
     pub device_name: String,
     pub gateway_url: Option<String>,
@@ -22,7 +24,7 @@ pub struct PortosEndpoint {
 impl Default for PortosEndpoint {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: None,
             remote_mic: false,
             device_name: "Echo Show".into(),
             gateway_url: None,
@@ -32,6 +34,12 @@ impl Default for PortosEndpoint {
 }
 
 impl PortosEndpoint {
+    /// Whether the endpoint is on while the Port OS grant is `linked` or not.
+    #[must_use]
+    pub fn enabled_when(&self, linked: bool) -> bool {
+        self.enabled.unwrap_or(linked)
+    }
+
     /// The gateway template for `api_base`: the configured one, else the Port OS
     /// gateway when `api_base` is the Port OS API. Any other API needs it configured.
     #[must_use]
@@ -82,7 +90,7 @@ pub(crate) fn validate_name(name: &str) -> Result<(), ConfigError> {
 pub(super) fn decode(value: toml::de::DeValue<'_>) -> Result<PortosEndpoint, ConfigError> {
     let mut fields = Fields::new(value, "portos_endpoint")?;
     let values = PortosEndpoint {
-        enabled: fields.optional("enabled")?.unwrap_or(false),
+        enabled: fields.optional("enabled")?,
         remote_mic: fields.optional("remote_mic")?.unwrap_or(false),
         device_name: fields
             .optional("device_name")?
@@ -104,7 +112,7 @@ pub struct SettingsEndpoint {
 impl SettingsEndpoint {
     pub(crate) fn apply_to(&self, endpoint: &mut PortosEndpoint) {
         if let Some(enabled) = self.enabled {
-            endpoint.enabled = enabled;
+            endpoint.enabled = Some(enabled);
         }
         if let Some(name) = &self.device_name {
             endpoint.device_name.clone_from(name);

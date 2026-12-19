@@ -212,7 +212,11 @@ impl SettingsService {
         let (runtime, control) = self.endpoint.take().unzip();
         if runtime.is_none()
             && let Some((reason, trace)) = self.unconfigured.zip(self.trace.as_mut())
-            && self.host.effective().portos_endpoint.enabled
+            && self
+                .host
+                .effective()
+                .portos_endpoint
+                .enabled_when(bridge_endpoint::sign_in::linked(current_grant().as_deref()))
         {
             let _ = trace.record("endpoint.unconfigured", None, serde_json::json!({ "reason": reason }));
         }

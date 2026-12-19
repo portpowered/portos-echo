@@ -55,7 +55,7 @@ impl Fixture {
         let timers = cron::reminders::test_timers(home, &trace, NOW.parse().unwrap());
         let owner = timers.clone();
         let grant = self.grant.grant.clone();
-        let (service, settings) = Settings::configured(home, &self.mock, &self.gateway, false);
+        let (service, settings) = Settings::configured(home, &self.mock, &self.gateway, Some(false));
         let (ready, inbox) = oneshot::channel();
         let settings = Settings::serve_with_owner(settings, |stop| {
             tokio::spawn(async move {

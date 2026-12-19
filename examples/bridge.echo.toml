@@ -101,6 +101,12 @@ url = "https://api.portoperatingsystem.com/mcp"
 auth = "portos_device_code"
 allow_tools = ["control", "endpoint_query", "endpoint_show", "endpoint_manage", "group_query", "group_manage", "guide", "subscription_list", "subscription_inspect", "subscription_cancel", "subscription_label_edit"]
 
+# Once linked to Port OS, this Echo also registers as a Port OS device. Unset, enabled follows
+# the link; false keeps it off (docs/configuration.md, "Port OS endpoint").
+# [portos_endpoint]
+# enabled = false
+# device_name = "Echo Show"
+
 # The screen app on the same device loads the page from loopback; nothing on the LAN reaches it.
 [screen]
 listen = "127.0.0.1:16900"

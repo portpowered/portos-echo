@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 18
+last modified: 2026, december, 19
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,13 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-19 the owner decided that a linked Echo registers as a Port OS device by default, so nobody has to
+edit `bridge.toml`. With `portos_endpoint.enabled` unset, the endpoint follows the Port OS link: it pairs once
+the grant is linked, including a link made on the Echo screen while the bridge runs, and stays off, with no
+warning, while unlinked. An explicit `false`, from the base file or the Settings toggle, keeps it off; `true`
+behaves as before. Settings show the effective value. The default name stays **Echo Show**: the Show 5's
+Android model property is an opaque code. See [Port OS endpoint](../configuration.md#port-os-endpoint).
 
 On 2026-12-18 the owner asked why a freshly installed Echo showed no character on the left, and asked for one
 pre-installed, preferably Claudia from portpowered/wifedive. The release's pinned default pack had never been

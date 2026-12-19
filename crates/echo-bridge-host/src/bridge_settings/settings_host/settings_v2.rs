@@ -148,7 +148,9 @@ impl SettingsHost {
         let accepted = self.snapshot(link)?;
         let config = self.store.effective();
         let mut warnings = accepted.warnings;
-        if config.portos_endpoint.enabled {
+        // The endpoint runtime replaces this with its status; without one, only
+        // an endpoint the operator turned on reports it unavailable.
+        if config.portos_endpoint.enabled == Some(true) {
             warnings.push(crate::bridge_settings::UNAVAILABLE.into());
         }
         let home = config.home.as_ref().map(|home| HomeSettingsV2 {
@@ -188,7 +190,7 @@ impl SettingsHost {
             },
             allowed_voices: accepted.allowed_voices,
             prompts: accepted.prompts,
-            portos: portos_status(config, &self.launch_scopes, grant),
+            portos: portos_status(config, &self.launch_scopes, grant, link == LinkStatusV1::Linked),
             muse: include_muse.then(|| self.muse_status()),
             bridge_version: accepted.bridge_version,
             restart_pending: accepted.restart_pending,
@@ -300,7 +302,7 @@ fn operation_error(message: &str) -> SettingsErrorV2 {
     }
 }
 
-fn portos_status(config: &BridgeConfig, launch_scopes: &[String], grant: GrantStatus) -> PortosStatusV2 {
+fn portos_status(config: &BridgeConfig, launch_scopes: &[String], grant: GrantStatus, linked: bool) -> PortosStatusV2 {
     let mut status = PortosStatusV2 {
         link_status: LinkStatusV2::Unconfigured,
         operation_state: PortosOperationStateV2::Idle,
@@ -310,7 +312,7 @@ fn portos_status(config: &BridgeConfig, launch_scopes: &[String], grant: GrantSt
         tool_choices: PortosToolV2::ALL.into(),
         server: None,
         challenge: None,
-        endpoint_enabled: Some(config.portos_endpoint.enabled),
+        endpoint_enabled: Some(config.portos_endpoint.enabled_when(linked)),
         endpoint_name: Some(config.portos_endpoint.device_name.clone()),
     };
     if let Some(server) = portos_server(config) {

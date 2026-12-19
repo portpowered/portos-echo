@@ -8,7 +8,7 @@ fn endpoint_overlay_keeps_operator_origins_and_sparse_siblings() {
          api_base='https://127.0.0.1'"
     ))
     .unwrap();
-    assert!(!base.portos_endpoint.enabled);
+    assert_eq!(base.portos_endpoint.enabled, None);
     assert!(!base.portos_endpoint.remote_mic);
     assert_eq!(base.portos_endpoint.device_name, "Echo Show");
 
@@ -16,13 +16,31 @@ fn endpoint_overlay_keeps_operator_origins_and_sparse_siblings() {
     let saved = saved.merge(&overlay("[portos_endpoint]\nenabled=true"));
     let persisted = saved.to_toml_string().unwrap();
     let effective = overlay(&persisted).apply_to(&base).unwrap();
-    assert!(effective.portos_endpoint.enabled);
+    assert_eq!(effective.portos_endpoint.enabled, Some(true));
     assert_eq!(effective.portos_endpoint.device_name, "Hall Echo");
     assert_eq!(effective.portos_endpoint.gateway_url, base.portos_endpoint.gateway_url);
     assert_eq!(effective.portos_endpoint.api_base, base.portos_endpoint.api_base);
     assert!(!effective.voice.session_listen_enabled);
     assert!(!persisted.contains("gateway_url"));
     assert!(!persisted.contains("api_base"));
+}
+
+/// Owner, 2026-12-19: a linked Echo registers as a Port OS device by default.
+#[test]
+fn an_unset_endpoint_follows_the_port_os_link_and_a_set_value_wins() {
+    let unset = BridgeConfig::from_toml_str(MINIMAL).unwrap();
+    assert!(!unset.portos_endpoint.enabled_when(false));
+    assert!(unset.portos_endpoint.enabled_when(true));
+    for value in [false, true] {
+        let section = format!("[portos_endpoint]\nenabled={value}");
+        let base = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n{section}")).unwrap();
+        let saved = overlay(&section).apply_to(&unset).unwrap();
+        for config in [base, saved] {
+            assert_eq!(config.portos_endpoint.enabled, Some(value));
+            assert_eq!(config.portos_endpoint.enabled_when(true), value);
+            assert_eq!(config.portos_endpoint.enabled_when(false), value);
+        }
+    }
 }
 
 #[test]
