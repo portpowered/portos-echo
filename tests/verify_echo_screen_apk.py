@@ -12,27 +12,44 @@ def element_blocks(tree, tag):
             re.findall(rf"(?m)^( +)E: {tag}(?=\s|$)[^\n]*\n((?:\1 +[^\n]*\n)*)", tree)]
 
 
+def named(blocks, name):
+    found = [body for body in blocks
+             if re.search(rf'android:name[^=]*="(?:org\.portos\.echoscreen)?\.{name}"', body)]
+    if len(found) != 1:
+        raise RuntimeError(f"APK is missing a unique {name}")
+    return found[0]
+
+
+def require_true(body, attribute, name):
+    if not re.search(rf'(?m)^ +A: android:{attribute}[^=]*=(?:true|\(type 0x12\)0xffffffff)$', body):
+        raise RuntimeError(f"APK {name} requires {attribute}=true")
+
+
 def verify_activity(manifest):
     manifest = manifest.replace("A: http://schemas.android.com/apk/res/android:", "A: android:")
-    activities = [body for body in element_blocks(manifest, "activity")
-                  if re.search(r'android:name[^=]*="(?:org\.portos\.echoscreen)?\.MainActivity"', body)]
-    if len(activities) != 1:
-        raise RuntimeError("APK is missing a unique MainActivity")
-    activity = activities[0]
+    activity = named(element_blocks(manifest, "activity"), "MainActivity")
     if not re.search(r'android:permission[^=]*="android\.permission\.DUMP"', activity):
         raise RuntimeError("APK launcher caller permission differs")
     for attribute in ("directBootAware", "exported"):
-        if not re.search(rf'(?m)^ +A: android:{attribute}[^=]*=(?:true|\(type 0x12\)0xffffffff)$', activity):
-            raise RuntimeError(f"APK MainActivity requires {attribute}=true")
+        require_true(activity, attribute, "MainActivity")
+    if element_blocks(activity, "intent-filter"):
+        raise RuntimeError("APK MainActivity must have no intent filter")
+    # HOME and LAUNCHER go through an alias any app may start; MainActivity ignores its extras.
+    alias = named(element_blocks(manifest, "activity-alias"), "Home")
+    if re.search(r"android:permission", alias):
+        raise RuntimeError("APK Home alias must not require a permission")
+    if not re.search(r'android:targetActivity[^=]*="(?:org\.portos\.echoscreen)?\.MainActivity"', alias):
+        raise RuntimeError("APK Home alias must target MainActivity")
+    require_true(alias, "exported", "Home alias")
     filters = []
-    for body in element_blocks(activity, "intent-filter"):
+    for body in element_blocks(alias, "intent-filter"):
         actions = element_blocks(body, "action")
         if len(actions) != 1 or not re.search(r'android:name[^=]*="android\.intent\.action\.MAIN"', actions[0]):
-            raise RuntimeError("APK MainActivity intent filter requires MAIN")
+            raise RuntimeError("APK Home alias intent filter requires MAIN")
         categories = re.findall(r'android:name[^=]*="android\.intent\.category\.([A-Z_]+)"', body)
         filters.append(sorted(categories))
     if sorted(filters) != [["DEFAULT", "HOME"], ["LAUNCHER"]]:
-        raise RuntimeError("APK MainActivity requires distinct HOME/DEFAULT and LAUNCHER filters")
+        raise RuntimeError("APK Home alias requires distinct HOME/DEFAULT and LAUNCHER filters")
 
 
 def main():
@@ -70,7 +87,7 @@ def main():
     run("apksigner", "verify", "--verbose")
     print("echo-screen APK: package=org.portos.echoscreen minSdk=25 targetSdk=28 "
           "INTERNET=true CAMERA=true MainActivity=DUMP directBootAware=true "
-          "MAIN/HOME/DEFAULT=true MAIN/LAUNCHER=true signature=verified")
+          "Home=unguarded MAIN/HOME/DEFAULT=true MAIN/LAUNCHER=true signature=verified")
 
 
 if __name__ == "__main__":

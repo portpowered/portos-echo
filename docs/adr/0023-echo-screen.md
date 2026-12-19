@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 15
+last modified: 2026, december, 19
 status: accepted
 ---
 
@@ -33,6 +33,17 @@ only the trusted current document. The marked page draws the grip and the
 five default band patterns from existing UI states. It shares the build check's
 document GET to detect a silent outage within five seconds. A valid paired
 frame clears the wait, including a replay of the frame already displayed.
+
+## HOME alias amendment (2026-12-19)
+
+On the Echo Show 5 (2nd gen), Amazon's launcher `com.amazon.paladin` starts the HOME intent while it is
+enabled. The DUMP guard on MainActivity refused it with a `SecurityException`, and the launcher crashed in its
+own startup every few minutes. The guard exists because an explicit launch carries the paired page URL in the
+`url` extra. MainActivity keeps the guard and loses its intent filters. The MAIN/HOME/DEFAULT and MAIN/LAUNCHER
+filters move to the activity alias `.Home`, which has no permission. MainActivity reads `url` only when the
+intent names `org.portos.echoscreen.MainActivity`, so an alias launch restores the saved URL whatever extras it
+carries. The alias takes the target's launch mode and Direct Boot flag. `tests/verify_echo_screen_apk.py` checks
+both components in the built APK.
 
 ## Deferred
 

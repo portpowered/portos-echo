@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 18
+last modified: 2026, december, 19
 status: current; describes release v0.2.0 plus main
 ---
 
@@ -182,7 +182,9 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
      Promotion stays an installer action.
    - disables Alexa's packages and the fork's home app, saving their states for uninstall, and installs the
      embedded, release-signed screen APK with `pm install -r` when its SHA-256 differs from the installed one. It
-     then launches `org.portos.echoscreen`, the only HOME.
+     then launches `org.portos.echoscreen`, the only HOME. A persistent `amazon.speech.sim` stays enabled
+     (2026-12-19, [ADR 0039](adr/0039-a2-boot-supervision.md)); HOME resolves to the screen's unguarded `.Home`
+     alias ([ADR 0023](adr/0023-echo-screen.md)).
    - starts the **device** role: `device -P wyoming -D -E` as uid 1000 in the `hassmic` SELinux domain, serving
      Wyoming on `/data/misc/portos-echo-device/wyoming.sock` (`system:3990`, 0750 directory, 0660 socket).
    - waits for Wi-Fi and resolvers (at most 10 s on first start), then runs clock sync as root and every 6 h.

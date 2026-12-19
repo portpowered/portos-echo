@@ -2,6 +2,7 @@ package org.portos.echoscreen;
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -124,8 +125,11 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
                         .putBoolean("camera_trusted", CameraPairing.parse(url) != null).apply();
             }
         };
-        String extra = intent.getStringExtra("url");
-        boolean supplied = intent.hasExtra("url");
+        // Any app may start the `.Home` alias, so its extras are ignored; MainActivity needs DUMP.
+        ComponentName target = intent.getComponent();
+        boolean supplied = target != null && ScreenConfig.guarded(target.getClassName())
+                && intent.hasExtra("url");
+        String extra = supplied ? intent.getStringExtra("url") : null;
         ScreenConfig config = ScreenConfig.select(supplied, extra == null ? null : new Secret(extra), store);
         if (supplied && config.url == null) preferences.edit().putBoolean("camera_trusted", false).apply();
         pairing = preferences.getBoolean("camera_trusted", false) ? CameraPairing.parse(config.url) : null;
