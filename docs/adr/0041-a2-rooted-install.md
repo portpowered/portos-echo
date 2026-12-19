@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 18
 status: proposed
 ---
 
@@ -43,7 +43,7 @@ APK is passed to release assembly. Local and targeted builds can use disposable 
 
 ## Format 1 and A2 compatibility
 
-The native installer on Windows and Linux offers `install --install-path a2` for an already rooted Athena.
+The native installer on Windows and Linux offers `install --install-path a2` for an already rooted athena or cronos.
 The default on an unowned or fork-managed device remains the legacy bundle through coordinator A2 T5.
 An active A2 receipt resumes through the A2 owner. Conflicting ownership stops setup before either installer
 runs.
@@ -57,8 +57,11 @@ directories when a deterministic failure restores the previous state. It retains
 preimages during takeover. Migration remaps installer-owned paths in the copied live and saved configurations.
 The release's A2 boot role owns screen installation and starts the core and local Wyoming device roles.
 
-Native setup retains the selected adb device over reboot. It parks the new install before reboot so a signed-out
-core cannot exhaust the boot attempts. Before account work it observes a different boot ID and verifies the
+Native setup retains the selected adb device over reboot. It parks the new install before reboot. That park once
+kept a signed-out core from exhausting the boot attempts; since `bridge.awaiting_signin` counts as healthy
+(2026-12-07), it only keeps setup in charge of the first start. Setup hands the bridge back before ChatGPT
+sign-in: see [First install without Wi-Fi](#first-install-without-wi-fi-2026-12-18). Before account work it
+observes a different boot ID and verifies the
 installed release and the identity of any running core. A2's private transport uses the boot role's supplied
 core credentials and park acknowledgement for account and credential operations. The existing prompt and
 forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the requested release stabilized as nobody
@@ -132,6 +135,145 @@ release that never ran: its init hook is one listed in `echo_contracts::a2::REPA
 no previous release, and no supervisor holds the boot lock. The result matches a fresh install of the staged
 release. Native `echo-setup install` uses it only in that state, then reboots; every other state goes
 through the installed `bin/boot`.
+
+## Echo Show 5 (2nd gen) addendum (2026-12-15)
+
+A2 also installs on the Echo Show 5 2nd gen (`cronos`). The device installer accepts only these
+(`ro.product.device`, build) pairs and refuses anything else as `unsupported Echo model or firmware`:
+
+| Model | Build property | Accepted values | Policy owner |
+| --- | --- | --- | --- |
+| `athena` (Echo Show 8 2nd gen, Android 9) | `ro.build.display.id` | `PS75751.7809N`, `PS75741.7080N` | vendor |
+| `cronos` (Echo Show 5 2nd gen, Android 7.1) | `ro.build.version.incremental` | `0013759593604` (NS65751), `0013222532484` (NS65741, 8149) | boot image |
+
+### Prerequisite: the root boot image
+
+cronos is neither A/B nor Treble. It has no `/vendor/etc/selinux/precompiled_sepolicy`, and its policy is
+`/sepolicy` in the boot ramdisk. Root it first with part 1 of the
+[fork's](https://github.com/portpowered/echo-dot-assist) `scripts/install-boot.sh`, which builds a root boot image
+from the device's own `boot.img`. That image runs a root adbd, drops `verify` from the fstab (so `/system` mounts
+without dm-verity and can be remounted read-write), and patches the ramdisk policy. The patch applies
+`devices/cronos/sepolicy.rules`, then `scripts/system/sepolicy-hassmic.rules`, then the su mirror from
+`scripts/system/sepolicy-mirror.sh`. A2 never builds, flashes or edits a boot image, and it does not need the
+fork's `/system` install of hassmic.
+
+### Policy in the boot image
+
+When the boot image owns the policy, A2 writes no policy file, creates no `/vendor` backup directory and never
+remounts `/vendor`. Before any effect, it runs the verified magiskpolicy with
+`--load /sys/fs/selinux/policy --print-rules`. It then requires the live policy to have:
+
+- `type hassmic`
+- `allow init su process` granting `transition`
+- `allow su hassmic process` granting `transition` and `dyntransition`
+- no `permissive hassmic`
+- no `allow hassmic … property_service`
+- no hassmic `process` grant of `dyntransition`, `setcurrent`, `setexec` or `ptrace`
+
+If anything is missing, the install stops with
+`live SELinux policy lacks the hassmic domain; flash the root boot image built with the hassmic policy`.
+
+The receipt records `"policy":"boot_image"`, placed before `fork` so echo-setup's retirement probe still matches
+the receipt's tail. Vendor receipts omit the field, so athena receipts keep their exact bytes. An older
+`bin/boot` refuses unknown receipt fields, but no older release accepts cronos, so every installer that can meet
+a cronos receipt can read it.
+
+The receipt keeps the same `policy` step on both models. On cronos, install and undo do no policy work at that
+step. Update and rollback rotations already leave the policy alone. Retirement records no policy preimage, makes
+no policy switch and leaves `/vendor` alone. `finish-retirement` verifies the hook and services as on athena, but
+not a policy preimage. A receipt whose policy owner differs from the running model's is refused.
+
+### Decision: the fork's hassmic domain stands in for `DOMAIN_RULES`
+
+The fork's hassmic domain meets the intent of A2's `DOMAIN_RULES`, so A2 does not reapply them on cronos:
+
+- `scripts/system/sepolicy-hassmic.rules` is textually A2's `DOMAIN_RULES`. A2 derived its rules from the pinned
+  fork (7e0c758).
+- `sepolicy-mirror.sh` does what A2's inbound rules do:
+  - gives hassmic su's attributes; the live `type hassmic { mlstrustedsubject netdomain appdomain domain }` is
+    that mirror
+  - copies each `allow X su` to `allow X hassmic`
+  - copies su's domain transitions, skipping permissive targets and names that are not plain identifiers
+- `devices/cronos/sepolicy.rules` plays the role of athena's `MODEL_RULES`. On cronos, su is permissive in the
+  stock policy.
+
+A2 checks the outcome rather than the text. The live check above holds the properties `confined()` holds after
+A2's own patch on athena.
+
+### /system and boot effects on 7.1
+
+`/system` is its own mount on cronos rather than `/`. With verity off it sits on the raw partition, so the
+existing remount, including the block read-only mark handling, applies unchanged. The boot role is unchanged:
+`wlan0`, iptables with the xtables lock (`-w`) and `-restore --noflush`, and the resolver properties match the fork's
+cronos lockdown.
+
+### Device shell on 7.1
+
+cronos has no awk, and mksh arithmetic is 32-bit. The A2 disk preflight (`install-free`, `install-capacity`) and the
+wake-confirmation trace projection run with sh, sed and toybox only. Byte sums stay exact in nine-digit parts, with
+the same 2^53 limit and frames as before, so athena sees no change.
+
+cronos also has no `sha256sum`, and its `head` takes only `-n`. A2 never falls back to `sha1sum` or `md5sum`. Where
+the device lacks `sha256sum`, A2 hashes with its own binary: `echo-bridge install --sha256` prints the line
+`sha256sum` prints for stdin. Each device script defines a `sha256sum` function only when the command is missing, so
+athena runs its scripts as before.
+
+- **Staging.** The stage `mkdir` also reports `no-sha256sum`. The staged binary can hash only after it is itself
+  checked, so the host first pulls it back from the root-only stage and compares that copy with its own SHA-256
+  record. `VERIFY` then runs with `sha256sum` defined as the candidate: it hashes itself again, then the frame, and
+  then a staged config. If the copy differs, nothing on the device runs. On athena the staging command, its stdin
+  records and the frame are byte for byte what they were.
+- **An installed release.** The repair probe, `--force` config staging and the trace projection hash with the
+  installed `bin/boot`, behind the guard `echo-setup` already uses to run it. A `bin/boot` without the operation
+  hashes nothing. The repair probe then reports `installed`, config staging fails, and the projection is
+  unavailable. No release older than the operation accepts cronos.
+- **`head -c`.** The trace projection uses `head -c` where it works and otherwise reads the regular file with
+  toolbox `dd`: whole 4 KiB blocks, then single bytes. It reads the prefix's last byte with `dd skip`, not
+  `tail -c 1`, because the host's uutils `tail` can print more than one byte from a pipe fed in parts.
+
+No frame, receipt, cursor or `--host` operation changed. An installed athena `bin/boot` validates nothing new.
+
+Open, cronos only:
+
+- The Alexa takeover list is athena's (`echo_boot::alexa::PACKAGES`). cronos adds packages, rotation settings and
+  a net-bounce broadcast. Fire OS persistent apps on 7.1 ignore `pm disable`, which is why the fork moves app
+  folders off `/system`.
+- Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
+- `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
+  works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.
+- The echo-lab residue check in `install-capacity` still reads with `head -c`. It runs only when lab residue is
+  present. On cronos it then reports the residue as unverified, and the install stops.
+
+### First install without Wi-Fi (2026-12-18)
+
+The first cronos install ran on an Echo that had never joined Wi-Fi. ChatGPT sign-in failed with
+`setup_account_failed`, and the install stayed parked: the pre-reboot park left `private/run/stop`, and the account
+error returned before setup removed it. Every role stayed parked, including the device role that serves
+`echo-setup wifi`, so Wi-Fi reported `wifi-unsupported` and nothing on the Echo could recover. The fix:
+
+- **Egress check.** Before step 3, A2 setup reads the parked `doctor`'s `egress` verdict, up to three times. On
+  `failed` it hands the bridge back (below), waits up to 60 s for the device role's Wi-Fi listener and stops with
+  `setup_wifi_required` (exit 1). The Echo then shows **Set up your Echo** with its Wi-Fi row, and
+  `echo-setup wifi join` works. An unknown verdict lets setup continue. Running `install` again resumes.
+- **Sign-in on the Echo screen.** By default, step 3 hands the bridge back and waits until the running core is
+  signed in: the operator taps **Sign in** on the Echo screen. With `--host-signin`, `install` and `update` keep
+  the parked sign-in from the PC, for an Echo whose screen cannot be operated. API-key mode stays parked for its
+  check.
+- **Hand-back.** It runs `stop` (park), `recarry` and `start`, all existing `--host` operations. `recarry` keeps the
+  fork's newer credentials, as the parked sign-in did. A failed host, API-key or Port OS link account step now runs
+  `start` before it reports, unless the operator cancelled or the account lock is unsettled. A link that fails or is
+  cut off is settled by the authored `stop`; before this, a link after an on-screen sign-in left the core stopped.
+- **Port OS code page.** Port OS returns `verification_uri` as `https://portoperatingsystem.com/oauth/device/verify`.
+  Setup accepts that page, `/oauth/device`, and the earlier `https://auth.portoperatingsystem.com/device`, each with
+  or without one trailing slash. It still refuses other hosts, userinfo, ports, queries and fragments.
+- **Account children.** A host sign-in child sets `PR_SET_PDEATHSIG` to `SIGKILL` after it drops to the core
+  identity, then checks that its parent is still the host operation. When the adb session ends, for example on
+  Ctrl+C, the child dies, so it cannot outlive the host operation and keep `bin/.install/account.lock` held.
+- **No previous slot.** The supervisor retries `current` instead of exiting when the third failed try finds no
+  `bin/previous` ([ADR 0039](0039-a2-boot-supervision.md)).
+
+No frame, receipt, cursor or journal format changed, and no `--host` operation was added. `install`'s journey on
+an Echo that is online is the same until step 3.
 
 ## Deferred
 

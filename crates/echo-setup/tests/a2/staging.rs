@@ -114,6 +114,7 @@ async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
     if let Some(driver) = driver {
         seed_device(&root, driver)?;
     }
+    options.sign_in = crate::cli::SignIn::Host; // The Echo-screen default: recovery.rs.
     let server = serve_release(&mut options, bundle_archive(&root, None)?).await?;
     fs::write(root.0.join("no-hassmic"), "")?;
     fs::write(root.0.join("capture-a2"), "")?;
@@ -227,7 +228,11 @@ fn assert_c1_dispatch(root: &Scratch) -> Test {
     assert!(position("getprop sys.boot_completed")? < position("--host prepare-screen")?);
     assert!(position("--host prepare-screen")? < position("--host ensure-signin")?);
     assert!(position("--host ensure-signin")? < position("--host link")?);
-    assert!(position("--host confirm-check")? < position("--host doctor")?);
+    let doctor = commands
+        .iter()
+        .rposition(|command| command.last().is_some_and(|arg| arg.contains("--host doctor")))
+        .ok_or("missing doctor")?;
+    assert!(position("--host confirm-check")? < doctor);
     assert_eq!(fs::read(root.0.join("forwards.json"))?, b"[]");
     Ok(())
 }
@@ -275,7 +280,11 @@ fn assert_fresh_order(calls: &[&String]) -> Test {
     assert!(index("--host ensure-signin")? < resume);
     assert!(index("--host ensure-signin")? < index("--host status")?);
     assert!(index("--host status")? < index("--host confirm-cursor")?);
-    assert!(index("--host confirm-check")? < index("--host doctor")?);
+    let doctor = calls
+        .iter()
+        .rposition(|call| call.contains("--host doctor"))
+        .ok_or("missing doctor")?;
+    assert!(index("--host confirm-check")? < doctor);
     Ok(())
 }
 

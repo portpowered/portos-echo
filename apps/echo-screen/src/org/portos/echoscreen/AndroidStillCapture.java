@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.util.Size;
+import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -33,9 +34,6 @@ import java.util.function.Consumer;
 
 /** Adapts Camera2 and the process-wide callback looper to a single JPEG capture. */
 final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
-    /** The warm-up preview: small, two buffers, every frame discarded. */
-    private static final int WARMUP_WIDTH = 640;
-    private static final int WARMUP_HEIGHT = 480;
     private static final byte STILL_QUALITY = 90;
     private static final int SCALED_QUALITY = 85;
     /** A full-view source is scaled down before the wire's 4 MiB limit applies. */
@@ -77,17 +75,59 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
 
     @Override public Iterable<Mode> modes(String id) throws Fault {
         if (cameras == null) return Collections.emptyList();
+        List<Mode> modes = new ArrayList<>();
+        for (Size size : sizes(cameras, id, ImageFormat.JPEG)) modes.add(new Mode(size.getWidth(), size.getHeight()));
+        return modes;
+    }
+
+    @Override public boolean legacy(String id) {
         try {
-            CameraCharacteristics properties = cameras.getCameraCharacteristics(id);
-            StreamConfigurationMap streams = properties.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            Size[] sizes = streams == null ? null : streams.getOutputSizes(ImageFormat.JPEG);
-            if (sizes == null) return Collections.emptyList();
-            List<Mode> modes = new ArrayList<>();
-            for (Size size : sizes) modes.add(new Mode(size.getWidth(), size.getHeight()));
-            return modes;
+            Integer level = cameras.getCameraCharacteristics(lens(cameras, id))
+                    .get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL);
+            return level != null && level == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
+        } catch (CameraAccessException | Fault | RuntimeException error) {
+            return false;
+        }
+    }
+
+    /** The camera to open for the requested id: the id itself when listed, else the front lens. */
+    static String lens(CameraManager cameras, String id) throws Fault {
+        if (cameras == null) throw new Fault(Failure.CAMERA);
+        try {
+            List<CameraChoice.Lens> lenses = new ArrayList<>();
+            for (String listed : cameras.getCameraIdList()) {
+                lenses.add(new CameraChoice.Lens(listed,
+                        cameras.getCameraCharacteristics(listed).get(CameraCharacteristics.LENS_FACING)));
+            }
+            String chosen = CameraChoice.lens(id, lenses);
+            if (chosen == null) throw new Fault(Failure.CAMERA);
+            return chosen;
         } catch (CameraAccessException error) {
             throw access(error.getReason());
         }
+    }
+
+    /** The output sizes the camera advertises for a format; empty when it advertises none. */
+    static List<Size> sizes(CameraManager cameras, String id, int format) throws Fault {
+        try {
+            StreamConfigurationMap streams = cameras.getCameraCharacteristics(lens(cameras, id))
+                    .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            Size[] sizes = streams == null ? null : streams.getOutputSizes(format);
+            return sizes == null ? Collections.<Size>emptyList() : Arrays.asList(sizes);
+        } catch (CameraAccessException error) {
+            throw access(error.getReason());
+        }
+    }
+
+    /** The preview size within 640x480 that the camera advertises for YUV (CameraChoice.preview). */
+    static Size preview(CameraManager cameras, String id) throws Fault {
+        List<int[]> offered = new ArrayList<>();
+        for (Size size : sizes(cameras, id, ImageFormat.YUV_420_888)) {
+            offered.add(new int[] {size.getWidth(), size.getHeight()});
+        }
+        int[] chosen = CameraChoice.preview(offered, CameraChoice.PREVIEW_WIDTH, CameraChoice.PREVIEW_HEIGHT);
+        if (chosen == null) throw new Fault(Failure.CAMERA);
+        return new Size(chosen[0], chosen[1]);
     }
 
     @Override public Reader reader(Mode mode, Runnable ready) {
@@ -101,8 +141,10 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
         }
     }
 
-    @Override public Resource warmup() {
-        ImageReader images = ImageReader.newInstance(WARMUP_WIDTH, WARMUP_HEIGHT, ImageFormat.YUV_420_888, 2);
+    /** The warm-up preview: small, two buffers, every frame discarded. */
+    @Override public Resource warmup(String id) throws Fault {
+        Size size = preview(cameras, id);
+        ImageReader images = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.YUV_420_888, 2);
         WarmupOutput output = new WarmupOutput(images);
         try {
             images.setOnImageAvailableListener(received -> {
@@ -120,8 +162,9 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
     }
 
     @Override public void open(String id, Consumer<Device> opened, BiConsumer<Device, Failure> failed) throws Fault {
+        String lens = lens(cameras, id);
         try {
-            cameras.openCamera(id, new CameraDevice.StateCallback() {
+            cameras.openCamera(lens, new CameraDevice.StateCallback() {
                 private DeviceHandle device;
 
                 private DeviceHandle handle(CameraDevice received) {
@@ -237,9 +280,10 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
                 Consumer<Session> failed) throws Fault {
             JpegReader jpeg = (JpegReader) reader;
             WarmupOutput preview = (WarmupOutput) warmup;
+            List<Surface> outputs = preview == null ? Collections.singletonList(jpeg.images.getSurface())
+                    : Arrays.asList(jpeg.images.getSurface(), preview.images.getSurface());
             try {
-                device.createCaptureSession(Arrays.asList(jpeg.images.getSurface(), preview.images.getSurface()),
-                        new CameraCaptureSession.StateCallback() {
+                device.createCaptureSession(outputs, new CameraCaptureSession.StateCallback() {
                     private SessionHandle session;
 
                     private SessionHandle handle(CameraCaptureSession received) {
@@ -269,6 +313,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
         private final CameraDevice device;
         private final CameraCaptureSession session;
         private final JpegReader jpeg;
+        /** Null when the JPEG runs alone. */
         private final WarmupOutput preview;
 
         SessionHandle(CameraDevice device, CameraCaptureSession session, JpegReader jpeg, WarmupOutput preview) {

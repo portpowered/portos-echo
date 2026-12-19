@@ -387,6 +387,44 @@ mod tests {
         assert!(!snapshot(&host).restart_pending);
     }
 
+    /// Owner, 2026-12-19: Settings show the endpoint following the Port OS link until
+    /// a choice is saved; a saved Off stays off while linked, after a reopen too.
+    #[test]
+    fn settings_show_the_endpoint_following_the_link_until_off_is_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let mut base =
+            BridgeConfig::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bridge.echo.toml")).unwrap();
+        base.home = Some(HomeConfig {
+            dir: root.path().join("home"),
+            agent_tools: AgentTools::default(),
+        });
+        let prompts = PromptTextsV1 {
+            voice: "Synthetic voice".into(),
+            runner: "Synthetic runner".into(),
+        };
+        let open = |overlay| SettingsHost::open(base.clone(), overlay, prompts.clone(), Vec::new()).unwrap();
+        let shown = |host: &mut SettingsHost, link| match host
+            .transaction(SettingsOperation::SnapshotV2 { include_muse: false }, link)
+        {
+            SettingsReply::SnapshotV2(snapshot) => snapshot.portos.endpoint_enabled,
+            _ => unreachable!("expected a V2 snapshot"),
+        };
+        let mut host = open(SettingsOverlay::default());
+        assert_eq!(shown(&mut host, LinkStatusV1::LinkRequired), Some(false));
+        assert_eq!(shown(&mut host, LinkStatusV1::Linked), Some(true));
+        let off = serde_json::json!({"version": 2, "settings": {"portos": {"endpoint_enabled": false}}});
+        let saved = host.transaction(
+            SettingsOperation::SaveV2(serde_json::from_value(off).unwrap()),
+            LinkStatusV1::Linked,
+        );
+        assert!(matches!(saved, SettingsReply::SavedV2(_)));
+        let persisted = std::fs::read_to_string(root.path().join("home/settings.toml")).unwrap();
+        assert_eq!(persisted, "[portos_endpoint]\nenabled = false\n");
+        assert_eq!(shown(&mut host, LinkStatusV1::Linked), Some(false));
+        let mut reopened = open(SettingsOverlay::from_toml_str(&persisted).unwrap());
+        assert_eq!(shown(&mut reopened, LinkStatusV1::Linked), Some(false));
+    }
+
     #[test]
     fn screen_settings_store_uncertain_portos_save_denies_pending_effects() {
         let root = tempfile::tempdir().unwrap();

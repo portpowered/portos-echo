@@ -17,11 +17,14 @@ public final class StreamCaptureTest {
 
     public static void main(String[] args) {
         fit();
+        fitShape();
         ticks();
+        fixedRate();
         expiry();
         failures();
         cancellation();
-        System.out.println("stream capture JVM: 4:3 fit steps quality then size, newest frame per tick, max duration,"
+        System.out.println("stream capture JVM: 4:3 fit steps quality then size from the advertised preview size,"
+                + " newest frame per tick at a fixed rate, max duration,"
                 + " stall=" + StreamCapture.Repeating.STALL + "ms, typed failures, release session>device>preview");
     }
 
@@ -49,6 +52,48 @@ public final class StreamCaptureTest {
         tried.clear();
         check(new StreamCapture.Fit(4096).frame(encoder, 125) == null && tried.size() == 7);
         check(new StreamCapture.Fit(49152).frame((width, height, quality) -> null, 125) == null);
+    }
+
+    /** The steps scale the preview size the camera advertised, keeping its shape and even sizes. */
+    private static void fitShape() {
+        List<String> tried = new ArrayList<>();
+        StreamCapture.Encoder small = encoder(320, 240, tried);
+        check(new StreamCapture.Fit(2000).frame(small, 125).width == 160);
+        check(tried.equals(Arrays.asList("320x240@80", "320x240@65", "320x240@50", "320x240@35", "240x180@50",
+                "160x120@50", "160x120@30")));
+        tried.clear();
+        StreamCapture.Frame wide = new StreamCapture.Fit(5000).frame(encoder(480, 270, tried), 125);
+        check(wide.width == 240 && wide.height == 134 && tried.get(4).equals("360x202@50"));
+    }
+
+    private static StreamCapture.Encoder encoder(int sourceWidth, int sourceHeight, List<String> tried) {
+        return new StreamCapture.Encoder() {
+            @Override public byte[] encode(int width, int height, int quality) {
+                tried.add(width + "x" + height + "@" + quality);
+                return new byte[width * height * quality / 400];
+            }
+            @Override public int width() { return sourceWidth; }
+            @Override public int height() { return sourceHeight; }
+        };
+    }
+
+    /** Encoding a frame takes time; ticks keep the interval's rate, and a tick that overran the next skips it. */
+    private static void fixedRate() {
+        Fake fake = new Fake();
+        fake.grabCost = 70;
+        fake.start(1000, 60000);
+        fake.configure();
+        for (int frame = 0; frame < 5; frame++) fake.images.add(fake.frame(frame));
+        List<Long> at = new ArrayList<>();
+        fake.grabbed = at;
+        fake.clock.advance(3000);
+        check(at.equals(Arrays.asList(1000L, 2000L, 3000L)));
+        fake.grabCost = 1500;
+        fake.clock.advance(1000);
+        fake.grabCost = 0;
+        fake.clock.advance(2500);
+        check(at.equals(Arrays.asList(1000L, 2000L, 3000L, 4000L, 6500L)) && fake.frames.size() == 5
+                && fake.ended.isEmpty());
     }
 
     /** One newest frame per interval goes to the sink; a missing image skips that tick. */
@@ -210,6 +255,8 @@ public final class StreamCaptureTest {
         boolean permitted = true;
         boolean failRepeat;
         boolean failGrab;
+        long grabCost;
+        List<Long> grabbed;
         int opens;
         int repeats;
         int grabs;
@@ -221,6 +268,8 @@ public final class StreamCaptureTest {
         final StreamCapture.Preview preview = new StreamCapture.Preview() {
             @Override public StreamCapture.Frame grab(StreamCapture.Fit fit) throws StillCapture.Fault {
                 check(fit.maxBytes == 49152);
+                if (grabbed != null) grabbed.add(clock.now);
+                clock.now += grabCost;
                 grabs++;
                 if (failGrab) throw new StillCapture.Fault(StillCapture.Failure.CAMERA);
                 return images.isEmpty() ? null : images.remove(images.size() - 1);
@@ -246,7 +295,10 @@ public final class StreamCaptureTest {
 
         @Override public boolean permitted() { return permitted; }
 
-        @Override public StreamCapture.Preview preview() { return preview; }
+        @Override public StreamCapture.Preview preview(String id) {
+            check("0".equals(id));
+            return preview;
+        }
 
         @Override public void open(String id, Consumer<StreamCapture.Device> opened,
                 BiConsumer<StreamCapture.Device, StillCapture.Failure> failed) {

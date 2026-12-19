@@ -32,6 +32,10 @@ pub const REQUIRED: &[&str] = &[
     "licenses/ca/NOTICE",
 ];
 
+/// The screen packs a release carries, which setup installs over adb
+/// (`install::packs`): `screenpacks/<name>-<version>.screenpack.tar.gz`.
+pub(crate) const SCREEN_PACKS: &str = "screenpacks/";
+
 pub(crate) const LEGACY_MEMBERS: &[&str] = &[
     "apk/echo-screen.apk",
     "scripts/echo-install.sh",
@@ -220,7 +224,15 @@ pub fn safe_name(name: &str) -> bool {
 }
 
 fn allowed_file(name: &str) -> bool {
-    name == "MANIFEST" || REQUIRED.contains(&name) || name.starts_with("licenses/")
+    name == "MANIFEST" || REQUIRED.contains(&name) || name.starts_with("licenses/") || screen_pack(name)
+}
+
+/// One pack archive directly under `screenpacks/`.
+pub(crate) fn screen_pack(name: &str) -> bool {
+    name.strip_prefix(SCREEN_PACKS)
+        .and_then(|file| file.strip_suffix(".screenpack.tar.gz"))
+        .is_some_and(|stem| !stem.is_empty() && !stem.contains('/'))
+        && safe_name(name)
 }
 
 #[cfg(test)]
@@ -262,5 +274,19 @@ mod tests {
             assert!(!safe_name(name));
         }
         assert!(safe_name("licenses/echo/0123/LICENSE-MIT"));
+    }
+
+    #[test]
+    fn bundle_members_include_carried_screen_packs_only() {
+        assert!(allowed_file("screenpacks/claudia-0.1.0.screenpack.tar.gz"));
+        for name in [
+            "screenpacks/.screenpack.tar.gz",
+            "screenpacks/a/b.screenpack.tar.gz",
+            "screenpacks/claudia.tar.gz",
+            "screenpacks/../claudia.screenpack.tar.gz",
+            "packs/claudia.screenpack.tar.gz",
+        ] {
+            assert!(!allowed_file(name), "{name}");
+        }
     }
 }

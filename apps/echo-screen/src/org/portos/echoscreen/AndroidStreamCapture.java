@@ -17,6 +17,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.Size;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Collections;
@@ -24,12 +25,11 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * Adapts Camera2 to the repeating stream: a 640x480 YUV preview (the sensor's full 4:3 view)
- * whose newest image is held, converted and encoded on the stream's tick. Pixels stay in memory.
+ * Adapts Camera2 to the repeating stream: a YUV preview of at most 640x480, the largest 4:3 size the
+ * camera advertises (its full view), whose newest image is held, converted and encoded on the
+ * stream's tick. Pixels stay in memory.
  */
 final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend {
-    private static final int WIDTH = 640;
-    private static final int HEIGHT = 480;
     private final Context context;
     private final CameraManager cameras;
     private final Handler handler = AndroidStillCapture.CallbackThread.HANDLER;
@@ -53,9 +53,12 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
         return context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
-    @Override public Preview preview() {
+    @Override public Preview preview(String id) throws StillCapture.Fault {
+        if (cameras == null) throw new StillCapture.Fault(StillCapture.Failure.CAMERA);
+        Size size = AndroidStillCapture.preview(cameras, id);
         // Three buffers: one held for the next tick, two for the camera and the newest arrival.
-        PreviewOutput output = new PreviewOutput(ImageReader.newInstance(WIDTH, HEIGHT, ImageFormat.YUV_420_888, 3));
+        PreviewOutput output = new PreviewOutput(ImageReader.newInstance(size.getWidth(), size.getHeight(),
+                ImageFormat.YUV_420_888, 3));
         try {
             output.images.setOnImageAvailableListener(received -> output.arrived(), handler);
             return output;
@@ -67,9 +70,9 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
 
     @Override public void open(String id, Consumer<Device> opened, BiConsumer<Device, StillCapture.Failure> failed)
             throws StillCapture.Fault {
-        if (cameras == null) throw new StillCapture.Fault(StillCapture.Failure.CAMERA);
+        String lens = AndroidStillCapture.lens(cameras, id);
         try {
-            cameras.openCamera(id, new CameraDevice.StateCallback() {
+            cameras.openCamera(lens, new CameraDevice.StateCallback() {
                 private DeviceHandle device;
 
                 private DeviceHandle handle(CameraDevice received) {
@@ -124,13 +127,15 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
             if (image == null) return null;
             held = null;
             byte[] nv21;
+            int width = images.getWidth();
+            int height = images.getHeight();
             try {
-                if (image.getWidth() != WIDTH || image.getHeight() != HEIGHT) return null;
-                nv21 = nv21(image);
+                if (image.getWidth() != width || image.getHeight() != height) return null;
+                nv21 = nv21(image, width, height);
             } finally {
                 image.close();
             }
-            JpegEncoder encoder = new JpegEncoder(nv21);
+            JpegEncoder encoder = new JpegEncoder(nv21, width, height);
             try {
                 return fit.frame(encoder, heldAt);
             } finally {
@@ -149,20 +154,32 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
     /** Encodes the full-size image directly and the smaller sizes from one filtered scale each. */
     private static final class JpegEncoder implements StreamCapture.Encoder {
         private final byte[] nv21;
+        private final int sourceWidth;
+        private final int sourceHeight;
         private Bitmap full;
 
-        JpegEncoder(byte[] nv21) {
+        JpegEncoder(byte[] nv21, int width, int height) {
             this.nv21 = nv21;
+            sourceWidth = width;
+            sourceHeight = height;
+        }
+
+        @Override public int width() {
+            return sourceWidth;
+        }
+
+        @Override public int height() {
+            return sourceHeight;
         }
 
         @Override public byte[] encode(int width, int height, int quality) {
             ByteArrayOutputStream output = new ByteArrayOutputStream(64 * 1024);
-            if (width == WIDTH && height == HEIGHT) {
-                YuvImage image = new YuvImage(nv21, ImageFormat.NV21, WIDTH, HEIGHT, null);
-                return image.compressToJpeg(new Rect(0, 0, WIDTH, HEIGHT), quality, output) ? output.toByteArray() : null;
+            if (width == sourceWidth && height == sourceHeight) {
+                YuvImage image = new YuvImage(nv21, ImageFormat.NV21, width, height, null);
+                return image.compressToJpeg(new Rect(0, 0, width, height), quality, output) ? output.toByteArray() : null;
             }
             if (full == null) {
-                byte[] jpeg = encode(WIDTH, HEIGHT, 95);
+                byte[] jpeg = encode(sourceWidth, sourceHeight, 95);
                 full = jpeg == null ? null : BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
                 if (full == null) return null;
             }
@@ -181,13 +198,13 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
     }
 
     /** NV21: the Y plane, then V and U interleaved, whatever the planes' strides. */
-    private static byte[] nv21(Image image) {
-        int size = WIDTH * HEIGHT;
+    private static byte[] nv21(Image image, int width, int height) {
+        int size = width * height;
         byte[] out = new byte[size + size / 2];
         Image.Plane[] planes = image.getPlanes();
-        copy(planes[0], WIDTH, HEIGHT, out, 0, 1);
-        copy(planes[2], WIDTH / 2, HEIGHT / 2, out, size, 2);
-        copy(planes[1], WIDTH / 2, HEIGHT / 2, out, size + 1, 2);
+        copy(planes[0], width, height, out, 0, 1);
+        copy(planes[2], width / 2, height / 2, out, size, 2);
+        copy(planes[1], width / 2, height / 2, out, size + 1, 2);
         return out;
     }
 

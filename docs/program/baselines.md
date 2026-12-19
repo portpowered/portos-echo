@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 10
+last modified: 2026, december, 15
 status: active; measured facts, each with its date and source
 ---
 
@@ -197,6 +197,20 @@ The device serial appears in none of the 41 saved artifacts.
 | Display | 1280 × 800, density 213 | Yes |
 | Speaker amplifier | card 0 `mt-snd-card`; control 83 in tinymix's list `Master TAS5805m Playback Volume` = 100 | Yes |
 | Event node numbers | `event0`–`event5` this boot; never a stable id, devices are found by name | — |
+
+## Echo Show 5 2nd gen, cronos (2026-12-15)
+
+| Fact | Value | Measured |
+| --- | --- | --- |
+| Model | Echo Show 5 (2nd gen), device `cronos`, MediaTek MT8163, Android 7.1 (SDK 25) | 2026-12-15, TWRP `adb devices -l`, `build.prop` |
+| Firmware | `ro.build.display.id` `NS65751`, `ro.build.version.incremental` `0013759593604` (Fire OS build 8892); the fork pins 8149 (`0013222532484`) | 2026-12-15, `build.prop` read in TWRP |
+| Front end against 8149 | `libasp.so`, `libaspclient.so`, `libaudioflinger.so`, `vendor/lib/hw/audio.primary.mt8163.so`, `libwakewordserver_jni.so` byte-identical to the fork's `devices/cronos/probe.md5`; `libpryon.so` differs (md5 `9f0517ea…`) but exports every symbol in both the athena and cronos stub lists | 2026-12-15, `md5sum` on the device and in the unpacked NS65751 image, `readelf --dyn-syms` |
+| Wake word models | `ALEXA`, `AMAZON`, `COMPUTER`, `ECHO` in `/system/local/models/keyword/en-US/` | 2026-12-15, `ls` |
+| Root | the fork's root boot image built from NS65751's own `boot.img` (sha256 `599d2875…acc7`): `adb shell` is `uid=0` in `u:r:su:s0`, SELinux `Enforcing`; the policy has `type hassmic`, `permissive adbd`, the init→su transition, no `permissive hassmic` | 2026-12-15, `id`, `getenforce`, `magiskpolicy --print-rules` |
+| Shell tools | no `awk` and no `sha256sum`. toybox has `sed -E`, `find` with `-exec … {} +`, `-path`, `-maxdepth` and `-prune`, `stat -c`, `tail -c`, `tee`, `tr`, `wc`, `sort`, `md5sum`, `sha1sum`; its `head` takes only `-n` (usage `head [-n number] [file...]`). `dd` and `ps` are toolbox's; toolbox `dd` takes the NetBSD operands `bs`, `ibs`, `obs`, `count`, `skip`, `seek`, `if`, `of` and `conv`. `/system/bin/sh` is mksh R52 (2016/01/20) with no `printf` builtin | 2026-12-15, `/system/bin` links and toybox usage text in the unpacked NS65751 system image |
+| `df -k /data/local` | a header line, then `/dev/block/mmcblk0p16 3915824 461952 3453872 12% /data`: free KiB is field 4 of the last line | 2026-12-15, on the device |
+| Camera | one lens, id `0`, front, orientation 270; Camera1 HAL, so Camera2 runs at LEGACY. JPEG sizes 320x240, 640x480, 1024x768, 1280x720, 1280x768, 1280x960, 1600x1200; YUV sizes 176x144 up to 1280x960, with 640x480; fixed focus, no flash | 2026-12-19, `dumpsys media.camera` |
+| Own camera through the screen app | JPEG and YUV in one session are accepted. Before branch `cronos-camera`: stills 1280x960 (about 230 KB, about 2.0 s), stream 9 frames of 640x480 (about 26 KB) in 10 s at a 1000 ms interval, as encode time added to every tick. On `cronos-camera`: 3 of 3 stills 1440x1080 from a 1600x1200 source (about 120 KB, about 2.2 s, warm-up ended by the 15-frame cap with `ae=unknown`); stream 640x480 frames 1000 ms apart at 1 fps and 500 ms apart at 2 fps, first frame after 0.7–1.3 s | 2026-12-19, bridge parked, a probe serving the camera link on 127.0.0.1:16900; sizes only, no image kept |
 
 ## The test bench
 

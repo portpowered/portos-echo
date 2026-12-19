@@ -218,7 +218,7 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
     } else if command.starts_with("umask 077; mkdir -p '/data/local/echo-setup-") {
         let bin = quoted(root, command)?;
         private_dir(bin.parent().ok_or_else(|| io::Error::other("missing fixture parent"))?)?;
-        private_dir(&bin)?;
+        private_dir(&bin).and_then(|()| super::no_sha256sum(root, command))?;
     } else if command.starts_with("chmod 755 '/data/local/echo-setup-") {
         fs::set_permissions(quoted(root, command)?, fs::Permissions::from_mode(0o755))?;
     } else if command.contains(" install --magiskpolicy ") {
@@ -317,6 +317,10 @@ pub(crate) fn push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
     } else {
         copy_tree(source, &remote)
     }
+}
+
+pub(crate) fn pull(root: &Path, remote: &str, local: &Path) -> io::Result<()> {
+    fs::copy(stage(root, remote)?, local).map(drop)
 }
 
 fn damage(root: &Path, remote: &Path, target: &str) -> io::Result<()> {

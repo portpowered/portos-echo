@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::Release};
+use super::super::{Mounts, Owner, Phase, Service, Volume, effects::mount, payload::Release};
 use super::{
     Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, files, handback,
     layout, park, parked_path, save,
@@ -11,6 +11,8 @@ const A2: [&str; 2] = ["portos_echo", "portos_echo_fw"];
 
 struct Retirement {
     work: PathBuf,
+    /// The vendor owner means A2 patched the policy and puts its preimage back.
+    policy: Owner,
     fork: bool,
     handback: bool,
     mounts: Mounts,
@@ -27,6 +29,7 @@ pub(super) fn run(
     purge: bool,
     record_boot: bool,
 ) -> Result<Outcome> {
+    owned_policy(ops, active)?;
     let _account = host::lock_existing_account(files, &p.work)?;
     let onboarding_park = files::exists(&parked_path(files))?;
     if onboarding_park {
@@ -42,12 +45,10 @@ pub(super) fn run(
     let work = p.work.join("retirement");
     let retirement = Retirement {
         work,
+        policy: active.policy,
         fork: active.fork.hook_present,
         handback,
-        mounts: Mounts {
-            system_readonly: ops.readonly(Volume::System)?,
-            vendor_readonly: ops.readonly(Volume::Vendor)?,
-        },
+        mounts: Mounts::inspect(ops, active.policy)?,
         a2_services: [ops.service(A2[0])?, ops.service(A2[1])?],
         onboarding_park,
     };
@@ -88,12 +89,16 @@ pub(super) fn run(
 
 impl Retirement {
     fn prepare(&self, files: &Files<'_>, p: &Paths, record_boot: bool) -> Result<()> {
-        files.trusted_file(&p.policy)?;
+        if self.policy == Owner::Vendor {
+            files.trusted_file(&p.policy)?;
+        }
         files.directory(&self.work, ROOT, 0o700)?;
         if record_boot {
             files.write(&self.work.join("boot-id"), boot_id(files)?.as_bytes(), ROOT, 0o600)?;
         }
-        record_preimage(files, &self.work.join("policy.sha256"), &p.saved_policy)?;
+        if self.policy == Owner::Vendor {
+            record_preimage(files, &self.work.join("policy.sha256"), &p.saved_policy)?;
+        }
         if self.fork {
             record_preimage(files, &self.work.join("hook.sha256"), &p.saved_hook)?;
         }
@@ -115,8 +120,11 @@ impl Retirement {
         }
         checkpoint(files, ops, p, pending, Step::InitHook)?;
         switch_hook(files, ops, p, self.fork)?;
+        // The step stays in the receipt; a boot image keeps its own policy.
         checkpoint(files, ops, p, pending, Step::Policy)?;
-        switch_policy(ops, p)?;
+        if self.policy == Owner::Vendor {
+            switch_policy(ops, p)?;
+        }
         checkpoint(files, ops, p, pending, Step::Mounts)?;
         self.restore_mounts(ops)?;
         checkpoint(files, ops, p, pending, Step::BootEffects)
@@ -133,7 +141,7 @@ impl Retirement {
         pending.phase = Phase::Restoring;
         save(files, p, &pending)?;
         let began = |step| pending.completed.contains(&step) || pending.in_flight == Some(step);
-        if began(Step::Policy) {
+        if self.policy == Owner::Vendor && began(Step::Policy) {
             restore_a2_policy(ops, p)?;
         }
         if began(Step::InitHook) {
@@ -163,10 +171,17 @@ impl Retirement {
     }
 
     fn restore_mounts(&self, ops: &mut impl Lifecycle) -> Result<()> {
-        let system = mount(ops, Volume::System, self.mounts.system_readonly);
-        let vendor = mount(ops, Volume::Vendor, self.mounts.vendor_readonly);
-        system.and(vendor)
+        self.mounts.restore(ops)
     }
+}
+
+/// Refuses a receipt naming another policy owner than the running model's:
+/// it is not this device's install.
+fn owned_policy(ops: &impl Lifecycle, receipt: &Receipt) -> Result<()> {
+    if receipt.policy != ops.policy_owner() {
+        return Err("install receipt names another policy owner");
+    }
+    Ok(())
 }
 
 pub(super) fn finish(
@@ -196,6 +211,7 @@ pub(super) fn finish(
     {
         return Err("no verified retirement to finish");
     }
+    owned_policy(ops, pending)?;
     let work = p.work.join("retirement");
     verify_reboot(files, &work, require_boot_record)?;
     check_restoration(files, ops, p, &work, pending)?;
@@ -220,7 +236,9 @@ fn check_restoration(
     {
         return Err("reboot into the restored install before finishing");
     }
-    verify_preimage(files, &work.join("policy.sha256"), &p.policy)?;
+    if pending.policy == Owner::Vendor {
+        verify_preimage(files, &work.join("policy.sha256"), &p.policy)?;
+    }
     if pending.fork.hook_present {
         verify_preimage(files, &work.join("hook.sha256"), &p.legacy_hook)?;
         super::super::effects::set_fork(ops, pending.fork.services, true)?;
@@ -261,11 +279,9 @@ fn finish_owned_files(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, pe
     // loaded), and its takeover disables the fork's HOME app again. Restore
     // from the journal before cleanup deletes it, or Android keeps no HOME.
     ops.restore_boot_effects(files)?;
-    let mounts = [ops.readonly(Volume::System)?, ops.readonly(Volume::Vendor)?];
-    let cleanup = clear_system_backups(ops, p);
-    let system = mount(ops, Volume::System, mounts[0]);
-    let vendor = mount(ops, Volume::Vendor, mounts[1]);
-    cleanup.and(system).and(vendor)?;
+    let mounts = Mounts::inspect(ops, pending.policy)?;
+    let cleanup = clear_system_backups(ops, p, mounts.vendor_readonly.is_some());
+    cleanup.and(mounts.restore(ops))?;
     ops.step(Step::Retire, false)?;
     ops.resume(files)?;
     files::remove(&p.root.join(layout::PRIVATE).join(layout::RUN).join(layout::FINISHED))?;
@@ -392,11 +408,14 @@ fn restore_a2_policy(ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn clear_system_backups(ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
+fn clear_system_backups(ops: &mut impl Lifecycle, p: &Paths, patched: bool) -> Result<()> {
     mount(ops, Volume::System, false)?;
     remove_retiring_hooks(p)?;
     let [system, vendor] = p.backup_directories()?;
     files::remove_empty_directory(system)?;
+    if !patched {
+        return Ok(());
+    }
     mount(ops, Volume::Vendor, false)?;
     files::remove(&p.saved_policy.with_file_name("a2.saved"))?;
     files::remove_empty_directory(vendor)

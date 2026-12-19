@@ -10,10 +10,12 @@ import android.net.wifi.SupplicantState;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.os.SystemClock;
+import android.os.WorkSource;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,8 +78,28 @@ public final class EchoWifi {
         return method.invoke(service, args);
     }
 
+    // Android 9 (athena) IWifiManager calls name the caller in a trailing String. Android 7.1's (cronos,
+    // read from its framework) are the same calls without it, except getScanResults(String) on both and
+    // startScan (scan). The newer form is tried first.
+    private static Object wifiCall(Object wifi, String name, Class<?>[] types, Object... args) throws Exception {
+        Class<?>[] named = Arrays.copyOf(types, types.length + 1);
+        named[types.length] = String.class;
+        java.lang.reflect.Method method;
+        Object[] values;
+        try {
+            method = wifi.getClass().getMethod(name, named);
+            values = Arrays.copyOf(args, args.length + 1);
+            values[args.length] = PACKAGE;
+        } catch (NoSuchMethodException older) {
+            method = wifi.getClass().getMethod(name, types);
+            values = args;
+        }
+        method.setAccessible(true);
+        return method.invoke(wifi, values);
+    }
+
     private static Link observe(Object wifi) throws Exception {
-        WifiInfo info = (WifiInfo) call(wifi, "getConnectionInfo", new Class<?>[]{String.class}, PACKAGE);
+        WifiInfo info = (WifiInfo) wifiCall(wifi, "getConnectionInfo", new Class<?>[0]);
         if (info == null || info.getSupplicantState() != SupplicantState.COMPLETED || info.getNetworkId() < 0) {
             return new Link(-1, null, false);
         }
@@ -125,7 +147,7 @@ public final class EchoWifi {
 
     private static JSONObject scan(Object wifi) throws Exception {
         long requested = SystemClock.elapsedRealtime();
-        boolean started = (Boolean) call(wifi, "startScan", new Class<?>[]{String.class}, PACKAGE);
+        boolean started = startScan(wifi);
         List<?> results = scanResults(wifi, requested, started);
         Map<String, Integer> saved = saved(wifi);
         JSONArray rows = new JSONArray();
@@ -138,6 +160,17 @@ public final class EchoWifi {
             if (rows.length() == 512) break;
         }
         return new JSONObject().put("networks", rows);
+    }
+
+    private static boolean startScan(Object wifi) throws Exception {
+        try {
+            return (Boolean) call(wifi, "startScan", new Class<?>[]{String.class}, PACKAGE);
+        } catch (NoSuchMethodException older) {
+            // Android 7.1: startScan(ScanSettings, WorkSource), void; nulls ask for a full scan.
+            Class<?>[] types = {Class.forName("android.net.wifi.ScanSettings"), WorkSource.class};
+            call(wifi, "startScan", types, null, null);
+            return true;
+        }
     }
 
     private static List<?> scanResults(Object wifi, long requested, boolean started) throws Exception {
@@ -198,7 +231,7 @@ public final class EchoWifi {
     }
 
     private static boolean remove(Object wifi, int id) throws Exception {
-        return (Boolean) call(wifi, "removeNetwork", new Class<?>[]{int.class, String.class}, id, PACKAGE);
+        return (Boolean) wifiCall(wifi, "removeNetwork", new Class<?>[]{int.class}, id);
     }
 
     private static Object forget(Object wifi, int id) throws Exception {
@@ -321,20 +354,20 @@ public final class EchoWifi {
             }
             if (update(saved) != saved.networkId) return false;
             boolean disabled = saved.status == WifiConfiguration.Status.DISABLED;
-            if (disabled && !(Boolean) call(wifi, "disableNetwork", new Class<?>[]{int.class, String.class},
-                saved.networkId, PACKAGE)) return false;
+            if (disabled && !(Boolean) wifiCall(wifi, "disableNetwork", new Class<?>[]{int.class},
+                saved.networkId)) return false;
             WifiConfiguration observed = profile(wifi, saved.networkId, saved.preSharedKey != null);
             return observed != null && Objects.equals(saved.preSharedKey, observed.preSharedKey)
                 && disabled == (observed.status == WifiConfiguration.Status.DISABLED);
         }
 
         private int update(WifiConfiguration config) throws Exception {
-            return (Integer) call(wifi, "addOrUpdateNetwork",
-                new Class<?>[]{WifiConfiguration.class, String.class}, config, PACKAGE);
+            return (Integer) wifiCall(wifi, "addOrUpdateNetwork",
+                new Class<?>[]{WifiConfiguration.class}, config);
         }
 
         private boolean disconnect() throws Exception {
-            call(wifi, "disconnect", new Class<?>[]{String.class}, PACKAGE);
+            wifiCall(wifi, "disconnect", new Class<?>[0]);
             return waitFor(wifi, 3000, link -> link.id < 0 && clearedRoute()) != null;
         }
 
@@ -347,9 +380,10 @@ public final class EchoWifi {
         }
 
         private boolean select(int id) throws Exception {
-            if (!(Boolean) call(wifi, "enableNetwork", new Class<?>[]{int.class, boolean.class, String.class},
-                id, true, PACKAGE)) return false;
-            call(wifi, "reconnect", new Class<?>[]{String.class}, PACKAGE);
+            if (!(Boolean) wifiCall(wifi, "enableNetwork", new Class<?>[]{int.class, boolean.class}, id, true)) {
+                return false;
+            }
+            wifiCall(wifi, "reconnect", new Class<?>[0]);
             return true;
         }
     }

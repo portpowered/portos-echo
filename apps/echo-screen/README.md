@@ -1,6 +1,6 @@
 # Echo Screen
 
-The single API-28 Activity opens the bridge's page URL and keeps the display
+The single Activity (min API 25, target API 28) opens the bridge's page URL and keeps the display
 awake. It is a Direct Boot-aware HOME candidate and remains an explicit launch
 target for the existing hassmic path. While the user is locked it shows
 `Waiting for bridge` and opens the saved configuration only after unlock.

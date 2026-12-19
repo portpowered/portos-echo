@@ -1,5 +1,7 @@
 //! Process entry and Wyoming protocol boundary for the pinned C satellite.
 
+#[cfg(test)]
+mod board_tests;
 mod core;
 mod listener;
 pub mod screen_ui;

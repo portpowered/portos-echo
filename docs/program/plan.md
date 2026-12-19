@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 19
 status: active; the program plan. It wins over the drafts in docs/design/
 ---
 
@@ -692,6 +692,8 @@ repository needs from Port OS is asked of the portos-backend coordinator, never 
 ### Echo endpoint registration (W6)
 
 The owner authorized one opt-in endpoint path in `el-w6-portos-endpoint-bridge` on 2026-11-21.
+Since 2026-12-19 a linked Echo registers by default; an explicit `portos_endpoint.enabled = false` keeps
+it off ([decisions](decisions.md)).
 Paired Settings v2 names and enables the installation. The existing Port OS link supplies one
 registered client, device-code approval and rotating DPoP-bound refresh token. Serialize refreshes
 through that grant owner and mint different MCP and endpoint access tokens. REST and the gateway

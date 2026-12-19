@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 13
+last modified: 2026, december, 19
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,35 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-19 the owner decided that a linked Echo registers as a Port OS device by default, so nobody has to
+edit `bridge.toml`. With `portos_endpoint.enabled` unset, the endpoint follows the Port OS link: it pairs once
+the grant is linked, including a link made on the Echo screen while the bridge runs, and stays off, with no
+warning, while unlinked. An explicit `false`, from the base file or the Settings toggle, keeps it off; `true`
+behaves as before. Settings show the effective value. The default name stays **Echo Show**: the Show 5's
+Android model property is an opaque code. See [Port OS endpoint](../configuration.md#port-os-endpoint).
+
+On 2026-12-18 the owner asked why a freshly installed Echo showed no character on the left, and asked for one
+pre-installed, preferably Claudia from portpowered/wifedive. The release's pinned default pack had never been
+published, so its download failed. Default packs no longer depend on a published release: the bundle carries the
+default eyes and Claudia under `screenpacks/`, and echo-setup uploads them over adb to the screen server's new
+`POST /screen-packs/v1/archive` as soon as the bridge starts, so an offline first boot shows her. With no
+selection the screen shows the newest `claudia`, then the default eyes; a chosen pack is kept. Her art and script
+stay under her notice: they are fetched unmodified at release-build time from the shared
+`portpowered/portos-characters` repository at the commit `release/claudia.json` pins (its v0.1.0, byte-identical to
+wifedive's), checked file by file, never committed here, and her pack carries the notice and a `LicenseRef` licence. A
+pack may hold a script only when the bridge trusts its SHA-256. Coordinator: the character source is that one
+file, so moving characters to a shared repository later is a one-file change. See
+[Screen packs](../screen-packs.md#pack-data-validation).
+
+On 2026-12-18 the owner asked that a user can finish Echo setup alone, on the Echo, after a first cronos
+install on an Echo that had never joined Wi-Fi stayed parked. Its ChatGPT sign-in failed, and the bridge's own
+Wi-Fi was unreachable. A2 `install` now checks the Echo's internet before ChatGPT sign-in. Offline, it starts the
+Echo software and stops with `setup_wifi_required`, and `quickstart.ps1` asks for Wi-Fi and resumes. By default,
+ChatGPT sign-in now happens on the Echo screen while the installer waits. `--host-signin` keeps the PC sign-in for
+an Echo whose screen cannot be operated (coordinator). A failed account step always starts the bridge again. A
+host sign-in dies with its adb session. With no previous release, boot retries the current one instead of exiting.
+See [ADR 0041](../adr/0041-a2-rooted-install.md#first-install-without-wi-fi-2026-12-18).
 
 On 2026-12-13 the owner asked for the on-device Settings page to be restructured the way games structure
 their options menus, because things were hard to find and the rows open by default were hard to use.
@@ -423,6 +452,8 @@ stay the same.
 
 | Date | Decision | By | Where it applies |
 | --- | --- | --- | --- |
+| 2026-12-15 | **On Android 7.1, A2 hashes with its own binary and keeps SHA-256.** The Echo Show 5 has no `sha256sum`, and `sha1sum` or `md5sum` would weaken the integrity check. The owner asked for no helper binary on the Echo and no new dependency. `echo-bridge install --sha256` hashes stdin. Before the staged candidate hashes, the host pulls it back and checks it. An installed release hashes with its `bin/boot`. Athena keeps its `sha256sum` and `head -c` paths (ADR 0041 addendum) | Owner (constraints); coordinator's direct subagent (design) | `echo-bridge-install`, `echo-setup` staging, repair probe and trace projection |
+| 2026-12-15 | **The Echo Show 5 2nd gen (`cronos`) is a supported A2 device, on its shipped NS65751 firmware.** The owner rooted one and asked for the port. It stays on NS65751 (`0013759593604`) rather than the fork's 8149 pin: the front-end files match 8149 byte for byte and `libpryon.so` exports every symbol we link (`docs/program/baselines.md`), so no system write or data wipe was needed. The root boot image is the fork's, built from the device's own `boot.img`. One `echo-bridge` binary carries both boards and picks one from `ro.product.device` (ADR 0034); the installer checks the boot image's policy instead of writing one (ADR 0041 addendum); the screen APK runs from API 25 (ADR 0023). The Alexa takeover list stays athena's until a device run shows what cronos needs | Owner (device, request, firmware); coordinator's direct subagents (design) | `echo-device-sys`, `echo-bridge-install`, `apps/echo-screen`, README, quickstart |
 | 2026-12-12 | **`test-unit-screen` is shortened without new compute: page coverage comes straight from V8's profiler, the A2UI e2e tests run beside the page tests, and CI installs the page's packages once.** The owner asked for PR CI under 5 min median; `test-unit-screen` ended last. The page harness took coverage through Playwright's `page.coverage`, which enables the debugger and fetches every parsed script's source: the 1.5 MB bundle went back over the protocol and into each page's coverage file (about 1.9 MB a page). The harness now asks the profiler for the same block coverage (`Profiler.startPreciseCoverage`, `callCount` and `detailed`) and keeps only the functions, which is all `tools/coverage.mjs` reads; the covered lines are unchanged. `tools/test.mjs` runs `tests/e2e/**` in its slot pool once the fixture build ends, with their 120 s timeout and the default pack, so `make test-unit-screen` no longer runs `make e2e-a2ui-tests` after it; that target still runs on its own. CI passes `SCREEN_PROVISIONED=1`, which skips the recipe's `npm ci` after the job's own install step; a local run still installs. No runner, job or dependency was added | Owner (request); direct subagent (approach) | `web/screen/tests/browser.mjs`, `web/screen/tools/test.mjs`, `Makefile`, `.github/workflows/ci.yml`, `xtask/src/ci_parity/` |
 | 2026-12-12 | **On the GPT-Live voice, the bridge picks a face from her own words.** The `live` voice has no function tools, so a face needed a hand-off to the runner that cost seconds. The owner approved reading her output transcript instead: a small, conservative English cue table maps laughter to `laughing`; "great", "awesome", "yay" to `happy`; "hmm", "let me think" to `thinking`; "wow", "oh!", "really?" to `surprised`; and "sorry", "unfortunately", "oh no" to `sad`. No model call. A face shows when the cue's words are heard on the captions' playout clock, for 2 s, at most one every 2 s; a barge-in ends it, a face asked for with `show_emotion` wins over it, and one the pack cannot draw is skipped. The trace keeps only the face and the cue's category (`emotion.auto`, `emotion.auto_skipped`), never her words. `[screen] faces_from_transcript` turns it off; it is on by default and never runs on the `realtime` protocol, whose voice shows faces itself. Direct subagent's calls: the key's place under `[screen]`, the cue table, `laughing` rather than `happy` for laughter, no cue on a bare "!", the 2 s hold and gap | Owner (request); direct subagent (table, timing) | `echo-bridge-world` `faces/transcript.rs`, `faces/cues.rs`; [emotes](../emotes.md#faces-from-her-words) |
 | 2026-12-12 | **A silent agent-first voice is retried with its answer as plain sentences, and the answer's shape is traced.** Two agent-first GPT-Live voices stayed silent on the Echo: a 415-character answer after a 33 s turn (dev.57) and a 2303-character answer after a 36 s turn (dev.59). On dev.59 the retry on a fresh peer was silent too, with the same items. Controlled rounds on dev.68 all spoke: 2307 characters at 10 s, 4 characters at 36 s, and 4226 characters at 38 s. So neither the answer's length nor the turn's age, alone or together, repeats it, and the fake cannot model the provider's choice. `call.agent_answered` now carries the answer's shape as numbers only: `bytes`, `lines`, `headings`, `list_items`, `table_rows`, `fences`, `urls`, `non_ascii`, `truncated` (cut at the 16 KiB item bound) and `items`. Never its text. The retry no longer resends identical items. Its answer item is the answer as plain sentences: code blocks, rules and link targets are dropped, headings and list markers removed, and table rows become their cells. It is cut at the last whole sentence under 1000 bytes, under its own instruction. `call.voice_retry` carries `plain_chars`. If the answer's shape is the trigger, the retry speaks; if not, nothing is lost. Coordinator's direct subagent's calls: the 1000-byte bound and the markers stripped | Coordinator (request); coordinator's direct subagent (measurement and change) | `bridge_codex::call_text::answer_shape`, `voice_retry` |

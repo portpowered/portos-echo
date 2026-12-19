@@ -54,10 +54,11 @@ run() {
 }
 src="$root/apps/echo-screen/src/org/portos/echoscreen"
 run 'manifest link' "$tools/aapt2" link -o "$work/base.apk" -I "$android_jar" \
-  --manifest "$root/apps/echo-screen/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 28
+  --manifest "$root/apps/echo-screen/AndroidManifest.xml" --min-sdk-version 25 --target-sdk-version 28
 run 'Java compilation' javac --release 8 -classpath "$android_jar" -d "$work/classes" "$src"/*.java
 run 'class archive' jar cf "$work/classes.jar" -C "$work/classes" .
-run 'dex compilation' d8 --min-api 28 --lib "$android_jar" --output "$work/dex" "$work/classes.jar"
+# API 25 (cronos, Android 7.1): d8 writes dex 037, which that runtime loads; API 28 would write 039.
+run 'dex compilation' d8 --min-api 25 --lib "$android_jar" --output "$work/dex" "$work/classes.jar"
 run 'dex packaging' jar uf "$work/base.apk" -C "$work/dex" classes.dex
 run 'zip alignment' "$tools/zipalign" -f 4 "$work/base.apk" "$work/aligned.apk"
 

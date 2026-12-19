@@ -15,11 +15,13 @@ pub struct InstalledConnection {
     pub(super) adb: Adb,
     screen: u16,
     pub(super) deadline: Instant,
-    account: super::account::AccountOwner,
+    pub(super) account: super::account::AccountOwner,
     launch: Option<String>,
     version: Option<String>,
     /// Installed `live.mode` and `live.credential_file`; never the credential.
     live: (AuthMode, Option<String>),
+    /// A2 signs in from the host, parked, instead of on the Echo screen.
+    pub(super) host_signin: bool,
 }
 
 impl InstalledConnection {
@@ -52,9 +54,18 @@ impl InstalledConnection {
                 launch,
                 version,
                 live: config.live()?,
+                host_signin: false,
             })
         })
         .await
+    }
+
+    /// Sign in to `ChatGPT` from the host (`--host-signin`). By default an A2
+    /// bridge is handed to the Echo, whose screen guides the sign-in.
+    #[must_use]
+    pub fn with_host_signin(mut self, host: bool) -> Self {
+        self.host_signin = host;
+        self
     }
 
     /// The installed credential mode; the bridge's own config owns it.

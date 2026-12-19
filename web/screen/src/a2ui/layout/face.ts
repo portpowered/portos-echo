@@ -92,7 +92,7 @@ function artwork(media: CanvasImageSource): Rect | undefined {
 function drawn(node: HTMLElement, box: Rect): Rect {
     for (const media of node.querySelectorAll<
         HTMLImageElement | HTMLVideoElement
-    >(":scope > :is(img, video):not(.pack-mouth, [hidden])")) {
+    >(":scope > :is(img, video):not(.pack-mouth, [hidden], [data-leaving])")) {
         const width =
             media instanceof HTMLVideoElement
                 ? media.videoWidth
@@ -120,6 +120,16 @@ function drawn(node: HTMLElement, box: Rect): Rect {
             : picture;
     }
     return box;
+}
+
+/** How wide the face is drawn, when it is a picture's artwork narrower than
+ *  the stage; none for a scenic stage, a model or a face not read yet. */
+export function faceWidth(host: HTMLElement): number | undefined {
+    const node = stageOf(host);
+    if (!node || node.hasAttribute("data-scenic")) return undefined;
+    const box = measure(node);
+    const face = box && drawn(node, box);
+    return box && face && face.width < box.width ? face.width : undefined;
 }
 
 /**

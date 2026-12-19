@@ -7,7 +7,7 @@ use super::{
     Install,
     files::{self, Files, ROOT},
     payload::{self, ASSETS, Release},
-    policy::{self, Tool},
+    policy::{self, Owner, Tool},
     wake::Wake,
 };
 
@@ -16,7 +16,7 @@ pub(super) mod lifecycle;
 mod receipt;
 pub(in crate::install) mod repair;
 
-use effects::{install_hook, install_policy, restore_hook, restore_mounts, restore_policy, set_fork};
+use effects::{Mounts, install_hook, install_policy, restore_hook, restore_mounts, restore_policy, set_fork};
 pub(super) use receipt::selected_slot;
 
 const HOOK: &str = "\
@@ -110,6 +110,10 @@ pub(super) struct Receipt {
     completed: Vec<Step>,
     pub(super) current_release: Option<String>,
     pub(super) previous_release: Option<String>,
+    /// Absent for the vendor owner. It sits before `fork`, so the retirement
+    /// probe of echo-setup still matches the receipt's tail.
+    #[serde(default, skip_serializing_if = "Owner::is_vendor")]
+    policy: Owner,
     fork: Fork,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     purge: bool,
@@ -199,6 +203,9 @@ pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: Install) -> R
     let stage = stage.ok_or("fresh install requires --stage")?;
     let tool = files.path(magiskpolicy.to_str().ok_or("invalid policy tool path")?);
     ops.verify_policy_tool(files, &tool)?;
+    if ops.policy_owner() == Owner::BootImage {
+        policy::verify_live(files, ops, &tool)?;
+    }
     let stage = files.path(stage.to_str().ok_or("invalid stage path")?);
     let next = paths.bin.join(layout::NEXT);
     let candidate = if host_stage {
@@ -237,6 +244,7 @@ fn activate(
         completed: Vec::new(),
         current_release: Some(plan.release.version.clone()),
         previous_release: None,
+        policy: plan.policy,
         fork: plan.fork,
         purge: false,
     };
@@ -262,6 +270,7 @@ fn activate(
 }
 
 struct Plan {
+    policy: Owner,
     fork: Fork,
     release: Release,
     staged_candidate: Option<PathBuf>,
@@ -269,11 +278,6 @@ struct Plan {
     mounts: Mounts,
     private_missing: bool,
     home_missing: bool,
-}
-
-struct Mounts {
-    system_readonly: bool,
-    vendor_readonly: bool,
 }
 
 impl Plan {
@@ -286,7 +290,10 @@ impl Plan {
     ) -> Result<Self> {
         paths.check_fresh()?;
         files.protected(paths.hook.parent().ok_or("missing init hook directory")?)?;
-        files.trusted_file(&paths.policy)?;
+        let policy = ops.policy_owner();
+        if policy == Owner::Vendor {
+            files.trusted_file(&paths.policy)?;
+        }
         let fork = Fork::inspect(files, ops, paths)?;
         let private = paths.root.join(layout::PRIVATE);
         let home = paths.root.join(layout::HOME);
@@ -299,14 +306,12 @@ impl Plan {
             payload::validate_retained_home(files, &home)?;
         }
         Ok(Self {
+            policy,
             fork,
             release,
             staged_candidate,
             wake: Wake::plan(files)?,
-            mounts: Mounts {
-                system_readonly: ops.readonly(Volume::System)?,
-                vendor_readonly: ops.readonly(Volume::Vendor)?,
-            },
+            mounts: Mounts::inspect(ops, policy)?,
             private_missing,
             home_missing,
         })
@@ -383,6 +388,8 @@ fn apply_step(files: &Files<'_>, ops: &mut impl System, p: &Paths, plan: &Plan, 
             }
             Ok(())
         }
+        // The boot image's policy was verified live before any effect.
+        Step::Policy if plan.policy == Owner::BootImage => Ok(()),
         Step::Policy => install_policy(files, ops, p, tool),
         Step::Slots => promote(files, p, plan),
         Step::ForkServices => {
@@ -445,6 +452,7 @@ fn undo_steps(ops: &mut impl System, p: &Paths, plan: &Plan, receipt: &Receipt) 
             Step::InitHook => restore_hook(ops, p)?,
             Step::ForkServices => set_fork(ops, plan.fork.services, true)?,
             Step::Slots => restore_slots(p, plan.staged_candidate.is_some())?,
+            Step::Policy if plan.policy == Owner::BootImage => (),
             Step::Policy => restore_policy(ops, p)?,
             Step::PrivateHome => {
                 if plan.home_missing {

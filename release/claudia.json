@@ -1,0 +1,16 @@
+{
+  "name": "claudia",
+  "version": "0.1.0",
+  "repository": "portpowered/portos-characters",
+  "commit": "09ce3b12361007042bfa5987a6fe55e9f8868c1e",
+  "directory": "characters/claudia",
+  "notice": "characters/claudia/NOTICE.md",
+  "license": "LicenseRef-Claudia-Art",
+  "files": {
+    "character.json": "8702c14fd705edc60b043410998cc9a5a76874f51ac990282d30852139a86322",
+    "character.js": "73295e70f08120b239f049b0f9e86111fd738fbcb202209fa0e40eab656fbed0",
+    "portrait.png": "e6aa71dfbcf1d3b4c066cb63dc30c067e5fddcd604fb6603d38d0699981ce955",
+    "poster.png": "25f151a8c3ffaaac71fb851fccd710d5b65db3d95636c609555555a47c28b955",
+    "NOTICE.md": "acba0ce6ccd7ccfe71b42dc021c484c0064e1e37fbb1a09012f58a3b73d58b20"
+  }
+}

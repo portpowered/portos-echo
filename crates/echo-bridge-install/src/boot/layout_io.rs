@@ -152,6 +152,19 @@ pub(super) fn candidate(slot: Slot) -> Result<(PathBuf, File)> {
     Ok((path, file))
 }
 
+/// Absence only; a present slot is still checked by `candidate`.
+pub(super) fn slot_present(slot: Slot) -> Result<bool> {
+    let root = Path::new(layout::ROOT);
+    let bin = root.join(layout::BIN);
+    check_directory(root)?;
+    check_directory(&bin)?;
+    match fs::symlink_metadata(bin.join(slot.name())) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("inspect install layout"),
+    }
+}
+
 fn candidate_file(bin: &Path, name: &str) -> Result<File> {
     let path = bin.join(name);
     check_candidate(&metadata(&path)?, bin, name)?;

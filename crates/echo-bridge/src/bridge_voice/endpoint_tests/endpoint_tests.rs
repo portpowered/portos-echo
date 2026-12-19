@@ -53,6 +53,13 @@ fn scopes() -> Vec<String> {
 }
 
 async fn registered(mock: &Mock, home: &Path) -> bridge_mcp::Runtime {
+    let owner = unlinked(mock, home).await;
+    setup_tests::link(&owner).await;
+    owner
+}
+
+/// The grant owner before its first link, with the bridge's registration seeded.
+async fn unlinked(mock: &Mock, home: &Path) -> bridge_mcp::Runtime {
     fs::create_dir_all(home.join("portos-endpoint")).unwrap();
     fs::write(
         home.join("portos-endpoint/registration.json"),
@@ -67,17 +74,7 @@ async fn registered(mock: &Mock, home: &Path) -> bridge_mcp::Runtime {
         state.metadata = Some(metadata);
         state.fault = Some((register.into(), 201, json!({"client_id":"synthetic-dcr"})));
     }
-    let owner = grant_owner(mock, home, EPOCH).await;
-    let mut operation = owner
-        .operator
-        .start(bridge_mcp::bridge_operations::Operation::Link)
-        .ok()
-        .unwrap();
-    let instructions = operation.progress.recv().await.unwrap();
-    assert!(matches!(instructions, echo_screen_contract::UiState::LinkCode { .. }));
-    advance(Duration::from_secs(5)).await;
-    assert_eq!(operation.result.await.unwrap().unwrap(), "linked");
-    owner
+    grant_owner(mock, home, EPOCH).await
 }
 
 async fn grant_owner(mock: &Mock, home: &Path, epoch: u64) -> bridge_mcp::Runtime {
@@ -115,11 +112,11 @@ struct Settings {
 
 impl Settings {
     async fn open(home: &Path, mock: &Mock, gateway: &Gateway, grant: Arc<Grant>) -> Self {
-        Self::with_base(home, mock, gateway, grant, false).await
+        Self::with_base(home, mock, gateway, grant, Some(false)).await
     }
 
-    async fn with_base(home: &Path, mock: &Mock, gateway: &Gateway, grant: Arc<Grant>, base_enabled: bool) -> Self {
-        let (service, send) = Self::configured(home, mock, gateway, base_enabled);
+    async fn with_base(home: &Path, mock: &Mock, gateway: &Gateway, grant: Arc<Grant>, enabled: Option<bool>) -> Self {
+        let (service, send) = Self::configured(home, mock, gateway, enabled);
         Self::serve(service, send, grant).await
     }
 
@@ -127,7 +124,7 @@ impl Settings {
         home: &Path,
         mock: &Mock,
         gateway: &Gateway,
-        base_enabled: bool,
+        base_enabled: Option<bool>,
     ) -> (SettingsService, mpsc::Sender<echo_screen_server::SettingsRequest>) {
         Self::with_camera(home, mock, gateway, base_enabled, None)
     }
@@ -136,7 +133,7 @@ impl Settings {
         home: &Path,
         mock: &Mock,
         gateway: &Gateway,
-        base_enabled: bool,
+        base_enabled: Option<bool>,
         camera: Option<Arc<dyn snapshot::CameraSource>>,
     ) -> (SettingsService, mpsc::Sender<echo_screen_server::SettingsRequest>) {
         let (owner, desired) = settings_owner(home, mock, base_enabled);
@@ -242,7 +239,7 @@ impl Settings {
     }
 }
 
-fn settings_owner(home: &Path, mock: &Mock, base_enabled: bool) -> (SettingsHost, echo_config::PortosEndpoint) {
+fn settings_owner(home: &Path, mock: &Mock, base_enabled: Option<bool>) -> (SettingsHost, echo_config::PortosEndpoint) {
     let mut config = BridgeConfig::from_toml_str(include_str!("../../../../../examples/bridge.echo.toml")).unwrap();
     config.home = Some(HomeConfig {
         dir: home.join("settings"),
@@ -251,8 +248,8 @@ fn settings_owner(home: &Path, mock: &Mock, base_enabled: bool) -> (SettingsHost
     config.mcp.scopes = scopes();
     config.portos_endpoint.api_base = Some(mock.base.replacen("http://", "https://", 1));
     config.portos_endpoint.gateway_url = Some("wss://127.0.0.1:1/devices/{authLinkId}".into());
-    if base_enabled {
-        config.portos_endpoint.enabled = true;
+    config.portos_endpoint.enabled = base_enabled;
+    if base_enabled == Some(true) {
         config.portos_endpoint.device_name = "Hall Echo".into();
     }
     config.mcp.server = vec![McpServer {

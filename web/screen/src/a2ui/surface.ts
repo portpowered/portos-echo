@@ -16,9 +16,9 @@ import type { UiState } from "../model";
 import type { StreamEvents } from "../transport";
 import { setCameraBase } from "./camera/session";
 import { echoCatalog } from "./catalog";
-import { GALLERY_EVENT, type EchoGallery } from "./gallery";
+import { GALLERY_EVENT } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
-import { pauseAll, playAll, resume, watch, type Playable } from "./media";
+import { watch } from "./media";
 import { facer } from "./layout/face";
 import { capture, glide, reveal, type Before } from "./layout/motion";
 import {
@@ -36,6 +36,7 @@ import { ingest } from "./basic/ingest";
 import { setImagePairing } from "./basic/image";
 import { shape } from "./basic/pictures";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
+import { controls } from "./voice/controls";
 import { showTimers, takeTimers, timerOnly } from "./wakes/projection";
 import {
     VERSION,
@@ -63,28 +64,18 @@ const COVERED = new Set([
     "connect",
     "connect_done",
 ]);
-/** ChatGPT's sign-in: a side card of the page's own (page.ts), laid in the
- *  same slot as a side surface, with the face beside it. */
-export const SIGNIN = new Set(["setup", "open_ai_relink", "open_ai_signin"]);
-const IDLE = new Set(["ready", "connected"]);
+/** Setup and the sign-ins, ChatGPT's and Port OS's link code: a side card of
+ *  the page's own (page.ts), laid in the same slot as a side surface, with
+ *  the face beside it. */
+export const SIGNIN = new Set([
+    "setup",
+    "open_ai_relink",
+    "open_ai_signin",
+    "link_code",
+]);
 const REDUCED = "(prefers-reduced-motion: reduce)";
-const GALLERY_TAG = "echo-gallery";
-/** Voice paging (`screen_control` `scroll_down` and `scroll_up`). */
-const SCROLLS: Record<string, number> = {
-    "surface.scrollDown": 1,
-    "surface.scrollUp": -1,
-};
 /** A scroll is reported at once, then at most this often while it goes on. */
 const SCROLL_REPORT_MS = 5000;
-
-/** Scroll the open surface by one panel height; true when it moved. */
-function scrollPanel(node: HTMLElement, direction: number): boolean {
-    const panel = node.querySelector<HTMLElement>("a2ui-surface");
-    if (!panel) return false;
-    const before = panel.scrollTop;
-    panel.scrollTop = before + direction * panel.clientHeight;
-    return panel.scrollTop !== before;
-}
 
 /** Wait until every Lit element under `node` has drawn; rejects on a fault. */
 async function settle(node: Node): Promise<void> {
@@ -116,7 +107,6 @@ export function mountA2ui(
     let disposed = false;
     let state = "ready";
     let open: Open | undefined;
-    const held = new Set<Playable>();
     function post(body: Body | undefined): void {
         if (!body || disposed) return;
         void fetch(target, {
@@ -137,6 +127,7 @@ export function mountA2ui(
             },
         });
     }
+    const voice = controls(report);
     let styled = false;
     const processor = new MessageProcessor(
         [screenCatalog(), echoCatalog()],
@@ -365,7 +356,7 @@ export function mountA2ui(
             document.querySelector<HTMLElement>(".corner-control")?.focus();
         open.node.remove();
         open = undefined;
-        held.clear();
+        voice.clear();
         shown();
     }
     const created = processor.onSurfaceCreated(show);
@@ -407,65 +398,14 @@ export function mountA2ui(
         heard = undefined;
         for (const id of [...processor.getSurfaces().keys()]) drop(id);
     }
-    // Media pauses while the user speaks and resumes when the turn is over:
-    // at rest, or once the Echo has answered. A call that connects while the
-    // user still speaks keeps it paused, so its sound never joins their words.
-    function media(next: string, previous: string): void {
-        if (!open) return;
-        if (next === "listening") {
-            for (const element of pauseAll(open.node)) held.add(element);
-            if (held.size)
-                report("echo.media", open.id, {
-                    state: "paused",
-                    reason: "listening",
-                });
-        } else if (
-            IDLE.has(next) &&
-            held.size &&
-            (next === "ready" || previous === "speaking")
-        ) {
-            for (const element of held)
-                if (element.isConnected && element.paused) resume(element);
-            held.clear();
-            report("echo.media", open.id, { state: "resumed" });
-        }
-    }
-    // The bridge's own renderer functions (design 4.4): a voice "next" or
-    // "previous" for the gallery, "pause" or "play" for the surface's media,
-    // "scroll down" or "scroll up" for a long page. Answered here, never by
-    // web_core.
+    // The bridge's own renderer functions (design 4.4), answered by the page
+    // (voice/controls.ts), never by web_core.
     function ownFunction(call: Body): boolean {
         const name = (call.callFunction as Body | undefined)?.["@call"];
-        const step = { "gallery.next": 1, "gallery.previous": -1 }[
-            String(name)
-        ];
-        const scroll = SCROLLS[String(name)];
-        if (!step && !scroll && name !== "media.pause" && name !== "media.play")
-            return false;
         const surfaceId = String(call.surfaceId);
         const node = open?.id === surfaceId ? open.node : undefined;
-        let value = !!node;
-        if (node && scroll) value = scrollPanel(node, scroll);
-        else if (node && step)
-            value =
-                node.querySelector<EchoGallery>(GALLERY_TAG)?.step(step) ??
-                false;
-        else if (node && name === "media.pause") {
-            held.clear();
-            if (pauseAll(node).length)
-                report("echo.media", surfaceId, {
-                    state: "paused",
-                    reason: "voice",
-                });
-        } else if (node) {
-            const resumed = held.size > 0;
-            held.clear();
-            if (playAll(node))
-                report("echo.media", surfaceId, {
-                    state: resumed ? "resumed" : "playing",
-                    reason: "voice",
-                });
-        }
+        const value = voice.answer(name, surfaceId, node);
+        if (value === undefined) return false;
         post({
             version: VERSION,
             rendererFunctionResponse: {
@@ -480,7 +420,8 @@ export function mountA2ui(
     const unwatch = rearrange(host, () => arrange());
     return {
         update(next: UiState): void {
-            if (next.state !== state) media(next.state, state);
+            if (open && next.state !== state)
+                voice.turn(open, next.state, state);
             const covered = COVERED.has(state);
             state = next.state;
             shown();

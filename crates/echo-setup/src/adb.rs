@@ -129,6 +129,12 @@ impl Adb {
         Ok(())
     }
 
+    pub(crate) async fn pull(&self, remote: &str, local: &Path) -> Result<()> {
+        self.call(&["pull".into(), remote.into(), local.as_os_str().to_owned()])
+            .await
+            .map(drop)
+    }
+
     pub async fn forward(&self, arguments: &[OsString]) -> Result<String> {
         let mut argv = vec![OsString::from("forward")];
         argv.extend_from_slice(arguments);
@@ -276,9 +282,23 @@ fn text_safe(bytes: &[u8]) -> bool {
     !bytes.iter().any(|byte| matches!(byte, b'\r' | 0x1a))
 }
 
+const BIN: &str = "/data/local/echo/bin";
+const BOOT: &str = "/data/local/echo/bin/boot";
+
 pub(crate) fn a2_command(operation: &str) -> String {
-    const BIN: &str = "/data/local/echo/bin";
-    const BOOT: &str = "/data/local/echo/bin/boot";
+    format!("{}exec {BOOT} install --host {operation}", boot_guard())
+}
+
+/// Android 7.1 has no `sha256sum`. There a function of that name hashes stdin
+/// with the installed `bin/boot`, under the same guard; elsewhere it is unset.
+pub(crate) fn a2_sha256() -> String {
+    format!(
+        "command -v sha256sum >/dev/null || sha256sum() {{ {}{BOOT} install --sha256; }}; ",
+        boot_guard()
+    )
+}
+
+fn boot_guard() -> String {
     // `boot` is one file, or a second link to the current or previous release
     // in the same root-owned directory; never a link from anywhere else.
     format!(
@@ -287,8 +307,7 @@ pub(crate) fn a2_command(operation: &str) -> String {
         test ! -L {BOOT} && test -f {BOOT} || exit 1; \
         case \"$(stat -c %u:%g:%h:%a {BOOT})\" in 0:0:1:755) ;; \
         0:0:2:755) test {BOOT} -ef {BIN}/current || test {BOOT} -ef {BIN}/previous || exit 1 ;; \
-        *) exit 1 ;; esac; \
-        exec {BOOT} install --host {operation}"
+        *) exit 1 ;; esac; "
     )
 }
 

@@ -7,6 +7,7 @@ on:
       - 'scripts/package-dist.py'
       - 'scripts/install.sh'
       - 'scripts/install.ps1'
+      - 'scripts/quickstart.ps1'
       - 'tests/test_release*.py'
       - 'tests/test_echo_install*.py'
       - 'Cargo.lock'

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 12
+last modified: 2026, december, 19
 status: active; accepted bridge configuration reference
 ---
 
@@ -102,8 +102,12 @@ changing the base alone does not win over a saved screen value.
 
 ### Port OS endpoint
 
-The endpoint preference defaults to off with the name **Echo Show**. From paired Settings, open
-**Port OS**, edit **Name in Port OS** or **Connect this Echo to Port OS**, and save. Names must
+The endpoint is named **Echo Show** by default. With `enabled` unset it follows the Port OS link: a
+linked Echo registers as a Port OS device (owner, 2026-12-19), including a link made on the Echo
+screen while the bridge runs, and an unlinked one stays off. `enabled = false`, in the base file or
+saved from Settings, keeps it off; `enabled = true` turns it on and shows **Link** until the Echo is
+linked. Settings show the effective value. From paired Settings, open **Port OS**, edit **Name in
+Port OS** or **Connect this Echo to Port OS**, and save; a saved value replaces following the link. Names must
 contain 1 to 64 Unicode characters, including at least one non-whitespace character and no control
 characters. The bridge saves these preferences without restarting a conversation.
 Use the existing **Port OS** link to approve the Echo once. Both MCP and the endpoint use
@@ -115,7 +119,7 @@ linked again; the bridge then registers a new client.
 
 ```toml
 [portos_endpoint]
-enabled = false
+# enabled = false  # unset: on while linked to Port OS
 remote_mic = false
 device_name = "Echo Show"
 gateway_url = "wss://gateway.example.invalid/devices/{authLinkId}"
@@ -683,7 +687,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `mcp.server[].bearer_file` | Optional literal file path; required with bearer_file auth. Store credential privately. | restart / no |
 | `mcp.server[].allow_tools` | Array of exact tool-name strings, defaults to all eleven Port OS tools for device-code auth and empty for other auth modes. An explicit empty array disables all tools. | withdraw immediately, other changes at boundary / yes |
 | `portos_endpoint` | Optional Port OS endpoint table. | see individual keys |
-| `portos_endpoint.enabled` | Boolean, default false. Opts in once the endpoint service prerequisites are available. | save / yes |
+| `portos_endpoint.enabled` | Boolean, default unset. Unset, the endpoint is on while the Port OS grant is linked; `false` keeps it off and `true` keeps it on. | save / yes |
 | `portos_endpoint.remote_mic` | Boolean, default false. Enable only when the Wyoming peer supports the correlated remote capture handshake. | restart / no |
 | `portos_endpoint.device_name` | Defaults to `Echo Show`. A nonblank name of 1 to 64 Unicode characters without controls. | save / yes |
 | `portos_endpoint.gateway_url` | Optional WSS template ending in `/devices/{authLinkId}`. Defaults to the Port OS device gateway when the API base is the Port OS API. | restart / no |

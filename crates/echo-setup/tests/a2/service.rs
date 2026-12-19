@@ -117,6 +117,9 @@ fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
             serde_json::json!({"version":1,"link_status":fs::read_to_string(root.join("link-state")).unwrap_or_else(|_| "link_required".into())}).to_string()
         } else {
             let signed_out = root.join("needs-signin").exists();
+            if signed_out {
+                signin_on_echo(root)?;
+            }
             serde_json::json!({"status":"running", "wyoming":if signed_out { "disconnected" } else { "connected" }, "live":"idle", "relink_required":signed_out, "kill_switch":false}).to_string()
         };
         write!(
@@ -124,6 +127,23 @@ fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )?;
+    }
+}
+
+/// The operator signs in on the Echo screen after this many signed-out health
+/// replies: the bridge reports signed in from the next one.
+fn signin_on_echo(root: &std::path::Path) -> io::Result<()> {
+    let counter = root.join("signin-after-health");
+    let Ok(count) = fs::read_to_string(&counter) else {
+        return Ok(());
+    };
+    match count.trim().parse::<u32>() {
+        Ok(0 | 1) => {
+            fs::remove_file(&counter)?;
+            fs::remove_file(root.join("needs-signin"))
+        }
+        Ok(left) => fs::write(&counter, (left - 1).to_string()),
+        Err(_) => Err(io::Error::other("invalid sign-in counter")),
     }
 }
 

@@ -1,4 +1,9 @@
-use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
+use std::{
+    ffi::OsString,
+    io::{Read, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod android;
@@ -25,7 +30,8 @@ Usage: echo-bridge install --magiskpolicy ABSOLUTE_PATH [--stage ABSOLUTE_PATH] 
        echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]
        echo-bridge install --repair --stage ABSOLUTE_PATH --host-stage --no-reboot
        echo-bridge install --rollback [--no-reboot]
-       echo-bridge install --uninstall [--purge] [--no-reboot]";
+       echo-bridge install --uninstall [--purge] [--no-reboot]
+       echo-bridge install --sha256 < FILE";
 
 struct Install {
     magiskpolicy: PathBuf,
@@ -53,6 +59,14 @@ enum Action<'a> {
 
 pub fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let args: Vec<_> = args.into_iter().collect();
+    if let [flag] = args.as_slice()
+        && flag == "--sha256"
+    {
+        return report(
+            sha256(std::io::stdin().lock(), std::io::stdout().lock()),
+            std::io::stderr(),
+        );
+    }
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     if let Some((head, tail)) = args.split_first()
         && (head == "--host" || head == "--host-child")
@@ -85,6 +99,25 @@ fn report_install(result: echo_boot::Result<String>, mut stdout: impl Write, std
             .and_then(|outcome| writeln!(stdout, "echo-bridge install: {outcome}").map_err(|_| "write install result")),
         stderr,
     )
+}
+
+/// Android 7.1 has no `sha256sum`, so A2's device scripts hash with this
+/// binary there. The line is the one `sha256sum` prints for stdin.
+fn sha256(mut input: impl Read, mut output: impl Write) -> echo_boot::Result<()> {
+    use sha2::{Digest as _, Sha256};
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let read = match input.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            read => read.map_err(|_| "read hash input")?,
+        };
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    writeln!(output, "{}  -", hex::encode(hasher.finalize())).map_err(|_| "write hash")
 }
 
 fn report(result: echo_boot::Result<()>, mut stderr: impl Write) -> ExitCode {
@@ -184,4 +217,31 @@ fn execute(request: Request<'_>) -> echo_boot::Result<String> {
         Request::Lifecycle(Action::Rollback, _) => (),
     }
     Err("requires Android root")
+}
+
+#[cfg(test)]
+mod sha256_tests {
+    #[test]
+    fn sha256_prints_the_sha256sum_line_for_stdin() {
+        for (input, digest) in [
+            (
+                &b""[..],
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                b"abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+        ] {
+            let mut output = Vec::new();
+            assert_eq!(super::sha256(input, &mut output), Ok(()));
+            assert_eq!(output, format!("{digest}  -\n").into_bytes());
+        }
+    }
+
+    #[test]
+    fn sha256_takes_no_operands() {
+        let args = ["--sha256", "/data/local/file"].map(std::ffi::OsString::from);
+        assert!(super::parse(&args).is_none());
+    }
 }

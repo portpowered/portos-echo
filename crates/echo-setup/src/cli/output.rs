@@ -71,7 +71,7 @@ fn fix(error: &str) -> &'static str {
         "setup_cancelled" => "Setup cancelled. Installed files remain. Run install again to resume setup.",
         "setup_timeout" => "Setup timed out. Run install again to resume setup.",
         "setup_chatgpt_timeout" | "setup_chatgpt_code_expired" => {
-            "ChatGPT sign-in did not complete before its deadline. Installed files remain. Run install again for a fresh ChatGPT code."
+            "ChatGPT sign-in did not complete before its deadline. Installed files remain, and the Echo screen still offers sign-in. Finish it there, or run install again for a fresh ChatGPT code."
         }
         "setup_portos_timeout" | "setup_portos_code_expired" => {
             "Port OS linking did not complete before its deadline. Installed files remain. Run install again for a fresh Port OS code."
@@ -106,6 +106,12 @@ fn fix(error: &str) -> &'static str {
 
 fn install_fix(error: &str) -> &'static str {
     match error {
+        "setup_wifi_required" => {
+            "The Echo cannot reach the internet. It is running its setup screen: join Wi-Fi there, or run echo-setup wifi join --ssid NAME (the password is read from stdin). Then run install again to finish."
+        }
+        "setup_carry_failed" => {
+            "Earlier ChatGPT and Port OS sign-ins could not be carried into this release; the Echo is running. Run install again, or sign in on the Echo screen."
+        }
         "setup_voice_unready" => {
             "The bridge started but did not report voice ready (bridge.ready) before the deadline, so no wake was asked for. Installed files and config remain. Run doctor, then run the same command again."
         }
@@ -132,9 +138,15 @@ fn install_fix(error: &str) -> &'static str {
         }
         "reclaim_failed" => "Inspect installer status and retry or free space manually.",
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
-        "a2_root_required" => "Select an already rooted Athena with root adb.",
+        "a2_root_required" => "Select a rooted Echo Show 8 or 5 (2nd gen) with root adb.",
         "native_release_requires_a2" => "Use the native install path or select a verified format 1 release.",
         "native_update_requires_owner" => "Install the native release before updating, or select a format 1 release.",
+        _ => a2_fix(error),
+    }
+}
+
+fn a2_fix(error: &str) -> &'static str {
+    match error {
         "a2_update_failed" => {
             "A2 could not promote the verified release. Check device status and the installer recovery record."
         }
@@ -158,6 +170,9 @@ fn install_fix(error: &str) -> &'static str {
         "a2_version_mismatch" => "The running or installed A2 release differs from the requested version.",
         "a2_boot_timeout" => "A2 startup timed out. Run status and doctor before resuming setup.",
         "a2_doctor_failed" => "Run doctor for the failed device checks, then run install again to resume.",
+        "screen_packs_failed" | "screen_packs_refused" | "screen_packs_invalid" | "screen_packs_timeout" => {
+            "The Echo did not install the release's screen packs. Run status, then run the same command again; installed packs are kept."
+        }
         _ => "Check device connectivity and prerequisites, then run install again.",
     }
 }

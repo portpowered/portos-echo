@@ -184,10 +184,50 @@ async fn t3_endpoint_pair_starts_from_enabled_base_configuration() {
         mock.enable_endpoint_audience().unwrap();
         let mut grant = registered(&mock, home.path()).await;
         let mut gateway = Gateway::open(&mock).await;
-        let settings = Settings::with_base(home.path(), &mock, &gateway, grant.grant.clone(), true).await;
+        let settings = Settings::with_base(home.path(), &mock, &gateway, grant.grant.clone(), Some(true)).await;
         gateway.assert_upgrade(CLAIMED).await;
         assert_eq!(settings.snapshot().await["portos"]["endpoint_enabled"], true);
         assert_installed(home.path(), &mock).await;
+        assert!(!home.path().join("settings/settings.toml").exists());
+        settings.close().await;
+        grant.close().await;
+    })
+    .await;
+}
+
+/// Link the grant owner through the fake's device code.
+pub(super) async fn link(owner: &bridge_mcp::Runtime) {
+    let link = bridge_mcp::bridge_operations::Operation::Link;
+    let mut operation = owner.operator.start(link).ok().unwrap();
+    let instructions = operation.progress.recv().await.unwrap();
+    assert!(matches!(instructions, echo_screen_contract::UiState::LinkCode { .. }));
+    advance(Duration::from_secs(5)).await;
+    assert_eq!(operation.result.await.unwrap().unwrap(), "linked");
+}
+
+/// Owner, 2026-12-19: with `enabled` unset the endpoint follows the Port OS link. It stays
+/// off, with no warning, until a link made while the bridge runs pairs it without a restart.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_unset_pairs_when_linked_while_running() {
+    bridge_mcp::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut grant = unlinked(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = Settings::with_base(home.path(), &mock, &gateway, grant.grant.clone(), None).await;
+        advance(Duration::from_secs(61)).await;
+        let before = settings.snapshot().await;
+        assert_eq!(before["portos"]["link_status"], "link_required");
+        assert_eq!(before["portos"]["endpoint_enabled"], false);
+        assert_eq!(before["warnings"], json!([]));
+        assert!(gateway.received.try_recv().is_err());
+        link(&grant).await;
+        advance(Duration::from_millis(250)).await; // the endpoint's link poll
+        gateway.assert_upgrade(CLAIMED).await;
+        let after = wait_warning(&settings, "This Echo is connected to Port OS.").await;
+        assert_eq!(after["portos"]["endpoint_enabled"], true);
+        assert_eq!(read_install(home.path())["installation"]["deviceName"], "Echo Show");
         assert!(!home.path().join("settings/settings.toml").exists());
         settings.close().await;
         grant.close().await;

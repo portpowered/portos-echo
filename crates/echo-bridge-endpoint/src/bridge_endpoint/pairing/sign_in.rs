@@ -13,7 +13,8 @@ use std::{
 };
 use tokio::{sync::watch, time::sleep};
 
-/// How often the endpoint looks for a different committed sign-in.
+/// How often the endpoint looks for a different committed sign-in, or for a
+/// linked grant while it follows the link.
 const POLL: Duration = Duration::from_millis(250);
 
 /// The sign-in a restart is measured from.
@@ -97,6 +98,21 @@ impl Parking {
     /// The sign-in a parked endpoint waits to see replaced.
     pub(super) fn since(&self) -> Since {
         self.retired.clone()
+    }
+}
+
+/// Whether this Echo holds a linked Port OS grant: what an unset
+/// `portos_endpoint.enabled` follows.
+pub(crate) fn linked(grant: Option<&Grant>) -> bool {
+    grant.is_some_and(|grant| grant.link_status() == echo_screen_contract::settings_v1::LinkStatusV1::Linked)
+}
+
+/// An endpoint that follows the link stays `off` until the grant is linked,
+/// so a link made on the screen starts it without a restart.
+pub(super) async fn await_link(current_grant: &impl Fn() -> Option<Arc<Grant>>, off: impl Fn()) {
+    while !linked(current_grant().as_deref()) {
+        off();
+        sleep(POLL).await;
     }
 }
 

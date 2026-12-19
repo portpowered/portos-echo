@@ -1,8 +1,10 @@
 import { holdRepeat } from "./stepper";
 
-// A small on-screen keyboard for the settings panel: the Echo has no input
-// method, so focusing a field shows nothing. It never sets inputmode, so a real
-// keyboard keeps working if one is ever installed.
+// A small on-screen keyboard for the settings panel. No Echo has a usable input
+// method: the Show 8 has none, and the Show 5's only one is Amazon's voice
+// dictation pad, which covers the screen and types nothing. So every field in
+// Settings asks for no system keyboard (inputmode "none", set before the tap
+// focuses it) and this one opens instead. A hardware keyboard still types.
 type Field = HTMLInputElement | HTMLTextAreaElement;
 type Layer = "letters" | "symbols";
 
@@ -41,6 +43,20 @@ const NAMED: Record<string, [label: string, name: string]> = {
     done: ["Done", "Done"],
 };
 
+// The keyboard page a field opens on: digits for a numeric field. The field's
+// own inputmode becomes "none", so the hint is kept beside it. A number field
+// (a stepper's) asks for none either; its buttons edit it.
+function quiet(field: EventTarget | null) {
+    if (
+        !(field instanceof HTMLInputElement) &&
+        !(field instanceof HTMLTextAreaElement)
+    )
+        return;
+    if (field.inputMode === "none") return;
+    if (field.inputMode === "numeric") field.dataset.keys = "symbols";
+    field.inputMode = "none";
+}
+
 function editable(node: unknown): node is Field {
     return (
         node instanceof HTMLTextAreaElement ||
@@ -63,6 +79,7 @@ export function mountKeyboard(panel: HTMLElement, fields: HTMLElement) {
     function close() {
         target = undefined;
         board.hidden = true;
+        panel.classList.remove("keyboard-open");
     }
     function changed(field: Field, inputType: string, data: string | null) {
         field.dispatchEvent(
@@ -130,12 +147,13 @@ export function mountKeyboard(panel: HTMLElement, fields: HTMLElement) {
     }
     function open(field: Field) {
         if (target !== field) {
-            layer = field.inputMode === "numeric" ? "symbols" : "letters";
+            layer = field.dataset.keys === "symbols" ? "symbols" : "letters";
             shift = false;
             draw();
         }
         target = field;
         board.hidden = false;
+        panel.classList.add("keyboard-open");
         // The keyboard takes its height from the fields area, never overlays it.
         field.scrollIntoView({ block: "nearest" });
     }
@@ -171,8 +189,17 @@ export function mountKeyboard(panel: HTMLElement, fields: HTMLElement) {
     // Opening moves the fields under the finger, so the click that ends the
     // same tap can land on another element; `fresh` makes that click harmless.
     let fresh = false;
-    panel.addEventListener("pointerdown", () => (fresh = false), true);
+    panel.addEventListener(
+        "pointerdown",
+        (event) => {
+            fresh = false;
+            // Before the tap focuses the field, so no system keyboard opens.
+            quiet(event.target);
+        },
+        true,
+    );
     fields.addEventListener("focusin", (event) => {
+        quiet(event.target);
         if (!editable(event.target)) return;
         open(event.target);
         fresh = true;

@@ -92,7 +92,7 @@ pub(super) async fn fixture_with_link(
     camera: Option<Arc<dyn snapshot::CameraSource>>,
     remote_mic: bool,
 ) -> (Settings, BufReader<DuplexStream>, Arc<Notify>, Arc<Notify>) {
-    let (service, send_settings) = Settings::with_camera(home, mock, gateway, false, camera);
+    let (service, send_settings) = Settings::with_camera(home, mock, gateway, Some(false), camera);
     let (app, server) = tokio::io::duplex(16384);
     let ready = Arc::new(Notify::new());
     let signal = ready.clone();

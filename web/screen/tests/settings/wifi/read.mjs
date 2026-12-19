@@ -1,57 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emit, pageFor } from "../../browser.mjs";
+import { emit } from "../../browser.mjs";
 import { frame } from "../../fixtures.mjs";
-import { openSection, section, snapshot } from "../../support/settings.mjs";
-
-const query =
-    "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair";
-
-async function wifiPage(t, status, scan, openSettings = true) {
-    const page = await pageFor(t, query, true, async (page) => {
-        await page.evaluate(
-            ({ status, scan, snapshot }) => {
-                const meta = document.createElement("meta");
-                meta.name = "echo-wifi";
-                meta.content = "v1";
-                document.head.append(meta);
-                window.responseBody = snapshot;
-                window.postStatus = 200;
-                window.wifiCalls = [];
-                window.wifiResults = { status, scan };
-                const fetch = window.fetch;
-                window.fetch = (url, options) => {
-                    if (new URL(url).pathname !== "/_screen/wifi")
-                        return fetch(url, options);
-                    const frame = JSON.parse(options.body);
-                    window.wifiCalls.push({
-                        url: url.href,
-                        method: options.method,
-                        frame,
-                    });
-                    const op = frame.data.op;
-                    if (op === "join" && window.deferWifiJoin)
-                        return window.deferWifiJoin.promise;
-                    return Promise.resolve({
-                        ok: true,
-                        json: async () => ({
-                            type: "wifi-result",
-                            data: { version: 1, op, ...window.wifiResults[op] },
-                        }),
-                    });
-                };
-            },
-            { status, scan, snapshot },
-        );
-    });
-    if (openSettings) {
-        await page
-            .getByRole("button", { name: "Settings", exact: true })
-            .click();
-        await page.locator('.settings-fields[aria-busy="false"]').waitFor();
-    }
-    return page;
-}
+import { openSection, section } from "../../support/settings.mjs";
+import { wifiPage } from "../../support/wifi.mjs";
 
 test("S01–S03 Wi-Fi shows current status, ordered signal, empty scans and retry", async (t) => {
     const page = await wifiPage(

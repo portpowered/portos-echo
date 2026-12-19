@@ -8,7 +8,7 @@ export function renderSetup(
     openWifi: () => void,
 ): HTMLElement {
     const panel = element("div");
-    panel.className = "settings-panel settings-accounts";
+    panel.className = "settings-panel settings-accounts setup-steps";
     const header = element("header");
     header.className = "settings-header";
     header.append(element("h2", "Set up your Echo"));
