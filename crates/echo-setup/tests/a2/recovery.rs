@@ -310,6 +310,12 @@ async fn t3_a2_host_signin_failure_hands_the_supervisor_back() -> Test {
         .iter()
         .position(|op| op == "ensure-signin")
         .ok_or("missing sign-in")?;
-    assert_eq!(operations[signin + 1..], ["stop", "start"]);
+    // The sign-in's screen observation reads the pairing concurrently, so
+    // only the supervisor operations have a fixed order.
+    let after: Vec<_> = operations[signin + 1..]
+        .iter()
+        .filter(|op| *op != "setup-pairing")
+        .collect();
+    assert_eq!(after, ["stop", "start"]);
     Ok(())
 }

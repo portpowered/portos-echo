@@ -47,6 +47,7 @@ impl Fixture {
         for directory in ["temp", "bin", "release", "empty"] {
             fs::create_dir_all(root.join(directory))?;
         }
+        let root = long_path(&root)?;
         let fake = env!("CARGO_BIN_EXE_echo-setup-test-adb");
         fs::copy(fake, root.join("bin/adb.exe"))?;
         fs::copy(fake, root.join("release").join(SETUP))?;
@@ -157,6 +158,13 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// The long form of a path: a runner's `TEMP` may be 8.3 (`RUNNER~1`), and PowerShell resolves
+/// the paths it passes on to their long names.
+fn long_path(path: &Path) -> Result<PathBuf> {
+    let canonical = fs::canonicalize(path)?.to_string_lossy().into_owned();
+    Ok(PathBuf::from(canonical.strip_prefix(r"\\?\").unwrap_or(&canonical)))
 }
 
 fn locate(shell: &str) -> Result<PathBuf> {
