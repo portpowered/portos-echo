@@ -17,7 +17,7 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     if command.starts_with("umask 077; mkdir -p '/data/local/echo-setup-")
         || command.starts_with("chmod 755 '/data/local/echo-setup-")
     {
-        return Ok(true);
+        return no_sha256sum(root, command).map(|()| true);
     }
     if command.starts_with("if test -f /data/local/echo/bin/echo-screen.apk;") {
         writeln!(
@@ -71,6 +71,15 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     };
     installed(root, operation)?;
     Ok(true)
+}
+
+/// The staging probe's reply, folded into the stage `mkdir`: Android 7.1 has
+/// no `sha256sum`.
+pub(super) fn no_sha256sum(root: &Path, command: &str) -> io::Result<()> {
+    if command.starts_with("umask 077; mkdir ") && root.join("no-sha256sum").exists() {
+        writeln!(io::stdout(), "no-sha256sum")?;
+    }
+    Ok(())
 }
 
 /// The stage an update runs with the staged candidate's own installer.
@@ -182,6 +191,7 @@ fn installed(root: &Path, operation: &str) -> io::Result<()> {
         ),
         "startup" | "status" => status_reply(root),
         "start" | "request-park" => Ok(()),
+        "recarry" => writeln!(io::stdout(), "echo-install: recarried 0"),
         "prepare-screen" if root.join("screen-prepare-fails").exists() => std::process::exit(1),
         "prepare-screen" => writeln!(io::stdout(), "screen ready"),
         "ensure-signin" | "signin" | "link" | "api-key-status" | "stop" => {

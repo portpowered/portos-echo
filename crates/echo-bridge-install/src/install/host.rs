@@ -324,10 +324,25 @@ fn child_succeeded(operation: &str, limit: Duration) -> Result<bool> {
     }
 }
 
+/// An account child dies with its host operation. adb ends that operation
+/// when its session closes (Ctrl+C on the host), and a sign-in left behind
+/// would keep the inherited account lock and the parked supervisor's
+/// account owner. A credential change clears the death signal, so it is set
+/// after the identity drop, and a parent already gone refuses to start.
+fn guard_parent(parent: Option<process::Pid>) -> Result<()> {
+    process::set_parent_process_death_signal(Some(process::Signal::KILL)).map_err(|_| "guard account parent")?;
+    if parent.is_some() && process::getppid() == parent {
+        Ok(())
+    } else {
+        Err("account operation orphaned")
+    }
+}
+
 fn run_child(args: &[&str]) -> Result<()> {
     let [operation @ ("status" | "signin" | "link" | "api-key-status" | "egress")] = args else {
         return Err("invalid account operation");
     };
+    let parent = process::getppid().filter(|pid| *pid != process::Pid::INIT);
     let identity = Role::Core.identity();
     let groups: Vec<_> = identity.groups.iter().copied().map(Gid::from_raw).collect();
     set_thread_groups(&groups).map_err(|_| "set installer groups")?;
@@ -335,6 +350,7 @@ fn run_child(args: &[&str]) -> Result<()> {
     set_thread_res_gid(Gid::from_raw(identity.real_gid), gid, gid).map_err(|_| "set installer gid")?;
     let uid = Uid::from_raw(identity.uid);
     set_thread_res_uid(uid, uid, uid).map_err(|_| "set installer uid")?;
+    guard_parent(parent)?;
     let command = |program: &str| {
         let mut command = Command::new(program);
         command
@@ -374,4 +390,19 @@ fn run_child(args: &[&str]) -> Result<()> {
     }
     let _error = bridge.exec();
     Err("execute A2 account operation")
+}
+
+#[cfg(test)]
+mod tests {
+    use rustix::process;
+
+    #[test]
+    fn account_child_refuses_to_outlive_its_host_operation() {
+        assert_eq!(super::guard_parent(None), Err("account operation orphaned"));
+        let elsewhere = process::Pid::from_raw(i32::MAX);
+        assert_eq!(super::guard_parent(elsewhere), Err("account operation orphaned"));
+        assert_eq!(super::guard_parent(process::getppid()), Ok(()));
+        assert_eq!(process::parent_process_death_signal(), Ok(Some(process::Signal::KILL)));
+        assert_eq!(process::set_parent_process_death_signal(None), Ok(()));
+    }
 }

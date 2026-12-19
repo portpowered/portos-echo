@@ -62,6 +62,12 @@ fn clock_sync() -> Result<(), &'static str> {
 }
 
 fn device(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+    // Boot's device role dies with the supervisor that started it.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    if let Err(stage) = boot::guard_device_role() {
+        let _ = writeln!(std::io::stderr(), "echo-bridge device: {stage}");
+        return ExitCode::from(2);
+    }
     match echo_device::run_with_wifi(args, echo_bridge::device_wifi::HANDLER) {
         Ok(never) => match never {},
         Err(error) => {

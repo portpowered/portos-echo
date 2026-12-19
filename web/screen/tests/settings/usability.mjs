@@ -276,6 +276,8 @@ test("settings usability: the on-screen keyboard types Hi! at the caret and the 
     assert.equal(await prompt.getAttribute("inputmode"), null);
     await prompt.click();
     assert.equal(await board.isVisible(), true);
+    // The tap asked for no system keyboard: the Echo's own would cover this.
+    assert.equal(await prompt.getAttribute("inputmode"), "none");
     await prompt.evaluate((node) => {
         window.inputs = [];
         node.addEventListener("input", (event) =>
@@ -362,6 +364,7 @@ test("settings usability: the on-screen keyboard types Hi! at the caret and the 
     await openSection(page, "Conversation");
     const cap = page.getByLabel("Daily request cap", { exact: true });
     await cap.click();
+    assert.equal(await cap.getAttribute("inputmode"), "none");
     await cap.evaluate((node) => node.select());
     await key(page, "4").click();
     await key(page, "2").click();

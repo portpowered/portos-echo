@@ -32,7 +32,12 @@ pub enum Stop {
 pub enum Log<'a> {
     Start(Role, Slot),
     Exit(Role, Stop, &'a str),
-    Fallback { current: &'a Digest, previous: &'a Digest },
+    Fallback {
+        current: &'a Digest,
+        previous: &'a Digest,
+    },
+    /// Tries ran out on a first install, which keeps no previous release.
+    NoFallback(&'a Digest),
     FirewallReady,
     FirewallUnhealthy(&'a str),
     DeviceService(&'static str),
@@ -53,15 +58,24 @@ pub trait HostOps {
     /// # Errors
     /// The candidate could not be validated or hashed.
     fn candidate(&mut self, slot: Slot) -> Result<Digest>;
+    /// Whether the slot's file exists; its checks run in `candidate`.
+    ///
+    /// # Errors
+    /// The install layout could not be inspected.
+    fn slot_present(&mut self, slot: Slot) -> Result<bool>;
     /// # Errors
     /// The persisted journal could not be read or decoded.
     fn load_selection(&mut self) -> Result<Option<Selection>>;
     /// # Errors
     /// The selection journal could not be saved durably.
     fn save_selection(&mut self, selection: &Selection) -> Result<()>;
+    /// The inner error is a launch that failed (setup refused or timed out)
+    /// and left nothing running: the supervisor retries it on the role's
+    /// backoff.
+    ///
     /// # Errors
-    /// The launcher failed to validate, apply or start the role.
-    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<()>;
+    /// A failed launch whose process could not be stopped and reaped.
+    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>>;
     /// # Errors
     /// The role's process state could not be inspected.
     fn observe(&mut self, role: Role) -> Result<ChildStatus>;
@@ -280,7 +294,7 @@ impl Supervisor {
         }
         let slot = self.selection()?.slot();
         host.log(Log::Start(Role::Exec, slot));
-        match host.spawn(Role::Exec, slot, Role::Exec.identity()) {
+        match host.spawn(Role::Exec, slot, Role::Exec.identity())? {
             Ok(()) => self.exec.start(now),
             Err(error) => {
                 host.log(Log::Exit(Role::Exec, Stop::Shutdown, error));
@@ -302,16 +316,25 @@ impl Supervisor {
         }
         let slot = selection.slot();
         host.log(Log::Start(role, slot));
-        if let Err(error) = host.spawn(role, slot, role.identity()) {
-            host.log(Log::Exit(role, Stop::Shutdown, error));
-            if role == Role::Core {
-                let selection = self.selection()?;
-                selection.fail();
-                host.save_selection(selection)?;
-            }
-            return Err(error);
+        // A launch that left something running ends boot with the core's
+        // attempt open, so the next supervisor charges it once.
+        let Err(error) = host.spawn(role, slot, role.identity())? else {
+            self.life(role).start(host.now());
+            return Ok(());
+        };
+        // A refused or slow launch is retried on the role's backoff, as an
+        // exit is, and the other roles keep running. Ending boot instead let
+        // init restart it into the same slow launch, a spent try every few
+        // seconds (Echo Show 5, 2026-12-19).
+        host.log(Log::Exit(role, Stop::Shutdown, error));
+        let now = host.now();
+        self.life(role).retry(now, Duration::ZERO);
+        if role == Role::Core {
+            let selection = self.selection()?;
+            selection.fail();
+            host.save_selection(selection)?;
+            self.switch_if_needed(host)?;
         }
-        self.life(role).start(host.now());
         Ok(())
     }
 
@@ -365,6 +388,16 @@ impl Supervisor {
 
     fn switch_if_needed(&mut self, host: &mut impl HostOps) -> Result<()> {
         if !self.selection()?.needs_fallback() {
+            return Ok(());
+        }
+        if !host.slot_present(Slot::Previous)? {
+            // Refusing would leave nothing to run, and init would restart boot
+            // into the same refusal every few seconds. The device role keeps
+            // running (Wi-Fi), and the core retries on its restart backoff.
+            let selection = self.selection()?;
+            selection.retry_current();
+            host.save_selection(selection)?;
+            host.log(Log::NoFallback(selection.current()));
             return Ok(());
         }
         self.stop_all(host, Stop::SwitchSlot)?;

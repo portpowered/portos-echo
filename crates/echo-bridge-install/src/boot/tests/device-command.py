@@ -23,6 +23,8 @@ if (root / "fail").exists() and (root / "fail").read_text().split() == [tool.nam
 
 if tool.name == "dumpsys":
     assert args == ["package", args[-1]]
+    flags = "SYSTEM HAS_CODE PERSISTENT" if args[-1] in state.get("persistent", []) else "SYSTEM HAS_CODE"
+    print(f"    pkgFlags=[ {flags} ]\n    privatePkgFlags=[ PRIVILEGED ]")
     print(f"  User 0: installed=true enabled={packages[args[-1]]}")
 elif tool.name == "pm":
     if stage == "list":

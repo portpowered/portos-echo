@@ -141,25 +141,30 @@ setup_confirmation() {
 }
 
 setup_disk_command() {
+  # Field 4 of the last line after df's header, without awk (Android 7.1 has none).
   cat <<'DISK'
-report=$(df -k /data/local 2>/dev/null) || exit 1
-printf '%s\n' "$report" | awk 'NR > 1 { value=$4 } END {
-  if (value !~ /^[0-9]+$/) exit 1
-  print value
-}'
+report=$(df -k /data/local 2>/dev/null) && last=${report##*'
+'} && [ "$last" != "$report" ] && set -f && set -- $last && case ${4-} in ('' | *[!0-9]*) false ;; esac || exit 1
+printf '%s\n' "$4"
 DISK
 }
 
 setup_capacity_sum() {
-  # Stay within awk's exactly representable integer range.
-  awk '
-    $0 == "complete" { complete++; next }
-    $0 !~ /^[0-9]+$/ || complete { bad=1; next }
-    { bytes += $0 }
-    END {
-      if (complete != 1 || bad || bytes >= 9007199254740992) exit 1
-      printf "%.0f\n", bytes
-    }'
+  # Sum one size per line before one complete marker. mksh arithmetic is 32-bit,
+  # so nine-digit limbs keep the sum exact. Sums from 2^53 fail, as with awk.
+  high=0 low=0 complete=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $complete:$line in 0:complete) complete=1 && continue ;; 1:* | 0: | 0:*[!0-9]*) return 1 ;; esac
+    line=${line#"${line%%[!0]*}"} part=0
+    [ "${#line}" -le 16 ] || return 1
+    if [ "${#line}" -gt 9 ]; then part=${line%?????????} line=${line#"${line%?????????}"}; fi
+    line=${line#"${line%%[!0]*}"}
+    low=$((low + ${line:-0})) high=$((high + part))
+    if [ "$low" -ge 1000000000 ]; then low=$((low - 1000000000)) high=$((high + 1)); fi
+    [ "$high" -lt 9007199 ] || { [ "$high" = 9007199 ] && [ "$low" -lt 254740992 ]; } || return 1
+  done
+  [ "$complete" = 1 ] || return 1
+  if [ "$high" = 0 ]; then printf '%s\n' "$low"; else printf '%s%09d\n' "$high" "$low"; fi
 }
 
 setup_capacity_tree() (
@@ -216,39 +221,34 @@ setup_lab_capacity() (
 
 setup_capacity_classes() (
   class_root=$1
-  {
-    setup_private_carry_policy | while read -r kind class pattern; do
-      # Keep the historical diagnostics. The new tmp tree may contain links.
-      [ "$pattern" != codex-home/tmp ] || continue
-      entry=$class_root/$pattern
-      bytes=0
-      if [ "$kind" = d ]; then
-        if [ ! -L "$entry" ] && [ -d "$entry" ]; then
-          bytes=$(setup_capacity_tree "$entry") || exit 1
+  sums='' policy=$(setup_private_carry_policy) || return 1
+  for wanted in tmp cache sqlite logs trace; do
+    value=$({
+      while read -r kind class pattern; do
+        # Keep the historical diagnostics. The new tmp tree may contain links.
+        [ "$class" = "$wanted" ] && [ "$pattern" != codex-home/tmp ] || continue
+        entry=$class_root/$pattern
+        bytes=0
+        if [ "$kind" = d ]; then
+          if [ ! -L "$entry" ] && [ -d "$entry" ]; then bytes=$(setup_capacity_tree "$entry") || exit 1; fi
+        else
+          parent=${entry%/*}
+          if [ -d "$parent" ]; then
+            bytes=$({
+              find "$parent" -maxdepth 1 -type f -name "${entry##*/}" -exec stat -c %s {} + &&
+                printf 'complete\n'
+            } | setup_capacity_sum) || exit 1
+          fi
         fi
-      else
-        parent=${entry%/*}
-        if [ -d "$parent" ]; then
-          bytes=$({
-            find "$parent" -maxdepth 1 -type f -name "${entry##*/}" -exec stat -c %s {} + &&
-              printf 'complete\n'
-          } | setup_capacity_sum) || exit 1
-        fi
-      fi
-      printf '%s %s\n' "$class" "$bytes"
-    done && printf 'complete\n'
-  } | awk '
-    $0 == "complete" { complete++; next }
-    { bytes[$1] += $2 }
-    END {
-      if (complete != 1) exit 1
-      split("tmp cache sqlite logs trace", classes, " ")
-      for (i=1; i<=5; i++) {
-        value = bytes[classes[i]]
-        if (value >= 9007199254740992) exit 1
-        printf "%.0f%s", value, (i == 5 ? "\n" : " ")
-      }
-    }'
+        printf '%s\n' "$bytes"
+      done <<EOF
+$policy
+EOF
+      printf 'complete\n'
+    } | setup_capacity_sum) || return 1
+    sums="$sums${sums:+ }$value"
+  done
+  printf '%s\n' "$sums"
 )
 
 setup_capacity_private() (

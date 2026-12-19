@@ -238,9 +238,9 @@ pub(super) fn doctor(files: &Files<'_>) -> Result<String> {
         .now()
         .wall
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| "read Athena clock")?
+        .map_err(|_| "read Echo clock")?
         .as_secs();
-    let free = rustix::fs::statvfs(layout::ROOT).map_err(|_| "read Athena disk")?;
+    let free = rustix::fs::statvfs(layout::ROOT).map_err(|_| "read Echo disk")?;
     let space = free.f_bavail.saturating_mul(free.f_frsize) / 1024;
     let egress = child_succeeded("egress", Duration::from_secs(7))?;
     let user = if roles.nobody() { "nobody" } else { "unavailable" };

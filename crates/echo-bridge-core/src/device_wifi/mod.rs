@@ -95,16 +95,23 @@ pub fn relay(path: Option<&Path>) -> echo_screen_server::WifiRelay {
     })
 }
 
-/// Read only the association status for the setup presentation.
-pub async fn setup_step(path: Option<&Path>) -> echo_screen_contract::Step {
-    use echo_screen_contract::Step;
+/// Read only the association status for the setup presentation. `None` is no
+/// answer: the helper was busy or unavailable, missed the deadline or replied
+/// with something unreadable. Only the device's own reading is a step.
+pub async fn setup_step(path: Option<&Path>) -> Option<echo_screen_contract::Step> {
     let bytes = wire::encode_request(&Request::Status);
-    let reply = relay_request(path, &bytes).await;
-    let data = reply.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    match data.as_ref().map(|frame| &frame["data"]) {
-        Some(data) if data["error"] == "wifi-unsupported" => Step::Unavailable,
-        Some(data) if data["ok"] == true && data["ssid"].is_string() => Step::Done,
-        _ => Step::Todo,
+    step(relay_request(path, &bytes).await.as_deref())
+}
+
+fn step(reply: Option<&[u8]>) -> Option<echo_screen_contract::Step> {
+    use echo_screen_contract::Step;
+    let frame = serde_json::from_slice::<Value>(reply?).ok()?;
+    let data = &frame["data"];
+    match (&data["ok"], data.get("ssid"), &data["error"]) {
+        (Value::Bool(false), _, error) if error == "wifi-unsupported" => Some(Step::Unavailable),
+        (Value::Bool(true), Some(Value::String(_)), _) => Some(Step::Done),
+        (Value::Bool(true), Some(Value::Null), _) => Some(Step::Todo),
+        _ => None,
     }
 }
 
@@ -200,6 +207,43 @@ fn valid_status(fields: serde_json::Map<String, Value>, target: Option<&str>) ->
 #[cfg(test)]
 mod address_tests {
     use super::*;
+
+    #[test]
+    fn only_a_device_reading_is_a_setup_step() {
+        use echo_screen_contract::Step;
+        let reply = |data: Value| serde_json::to_vec(&serde_json::json!({"type":"wifi-result","data":data})).unwrap();
+        for (data, expected) in [
+            (
+                serde_json::json!({"version":1,"op":"status","ok":true,"ssid":"Fixture A","reachable":true}),
+                Some(Step::Done),
+            ),
+            (
+                serde_json::json!({"version":1,"op":"status","ok":true,"ssid":"Fixture A","reachable":false}),
+                Some(Step::Done),
+            ),
+            (
+                serde_json::json!({"version":1,"op":"status","ok":true,"ssid":null,"reachable":false}),
+                Some(Step::Todo),
+            ),
+            (
+                serde_json::json!({"version":1,"op":"status","ok":false,"error":"wifi-unsupported"}),
+                Some(Step::Unavailable),
+            ),
+            (
+                serde_json::json!({"version":1,"op":"status","ok":false,"error":"wifi-unavailable"}),
+                None,
+            ),
+            (
+                serde_json::json!({"version":1,"op":"status","ok":false,"error":"wifi-busy"}),
+                None,
+            ),
+            (serde_json::json!({"version":1,"op":"status","ok":true}), None),
+        ] {
+            assert_eq!(step(Some(&reply(data.clone()))), expected, "{data}");
+        }
+        assert_eq!(step(None), None);
+        assert_eq!(step(Some(b"not json")), None);
+    }
 
     #[test]
     fn wifi_address_refuses_loopback_unspecified_and_ipv6() {

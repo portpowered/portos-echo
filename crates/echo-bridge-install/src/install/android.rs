@@ -28,6 +28,7 @@ use super::{
 };
 
 mod fork_tree;
+mod model;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
@@ -35,6 +36,8 @@ const POLICY_DEADLINE: Duration = Duration::from_secs(30);
 pub(super) struct Android {
     runtime: Runtime,
     marks: Marks,
+    /// Who owns this model's policy file.
+    policy: policy::Owner,
     /// The boot lock, held from parking a supervisor that was not running
     /// until resuming, so init cannot start one in between.
     pub(super) supervisor: Option<File>,
@@ -56,7 +59,7 @@ impl Kernel for Host<'_> {
     }
 
     fn remount(&mut self, target: &str, flags: MountFlags) -> Result<()> {
-        mount_remount(target, flags, "").map_err(|_| "remount Athena volume")
+        mount_remount(target, flags, "").map_err(|_| "remount Echo volume")
     }
 
     fn marked(&mut self, device: (u32, u32)) -> Result<bool> {
@@ -75,7 +78,7 @@ impl Kernel for Host<'_> {
             &[option, device],
             1024,
             DEADLINE,
-            "set Athena block device read-only mark",
+            "set Echo block device read-only mark",
         )
         .map(drop)
     }
@@ -121,19 +124,17 @@ pub(super) fn set_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
 
 impl Android {
     pub(super) fn open() -> Result<Self> {
-        let android = Self {
+        let mut android = Self {
             runtime: Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|_| "open installer command loop")?,
             marks: Marks::default(),
+            policy: policy::Owner::Vendor,
             supervisor: None,
         };
-        let model = android.property("ro.product.device")?;
-        let build = android.property("ro.build.display.id")?;
-        if model != "athena" || !matches!(build.trim(), "PS75751.7809N" | "PS75741.7080N") {
-            return Err("unsupported Athena firmware");
-        }
+        let owner = model::supported(|key| android.property(key))?;
+        android.policy = owner;
         let enforcing = fs::read_to_string("/sys/fs/selinux/enforce").map_err(|_| "inspect SELinux enforcement")?;
         if enforcing.trim() != "1" {
             return Err("A2 requires enforcing SELinux");
@@ -248,7 +249,11 @@ impl Tool for Android {
 
     fn policy(&mut self, tool: &Path, args: &[&Path], print: bool) -> Result<String> {
         let cap = if print { 32 * 1024 * 1024 } else { 4096 };
-        self.command(tool, args, cap, POLICY_DEADLINE, "apply Athena policy")
+        self.command(tool, args, cap, POLICY_DEADLINE, "apply Echo policy")
+    }
+
+    fn policy_owner(&self) -> policy::Owner {
+        self.policy
     }
 }
 

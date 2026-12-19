@@ -172,6 +172,10 @@ impl HostOps for Android {
         layout_io::digest(slot)
     }
 
+    fn slot_present(&mut self, slot: Slot) -> Result<bool> {
+        layout_io::slot_present(slot)
+    }
+
     fn load_selection(&mut self) -> Result<Option<Selection>> {
         self.layout.as_ref().ok_or("supervisor layout unavailable")?.load()
     }
@@ -183,12 +187,12 @@ impl HostOps for Android {
             .save(selection)
     }
 
-    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<()> {
+    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>> {
         if role == Role::Core {
             self.exec_wanted = layout_io::exec_configured();
         }
-        *self.child(role) = Some(RoleChild::spawn(role, slot, identity)?);
-        Ok(())
+        let launched = RoleChild::spawn(role, slot, identity)?;
+        Ok(launched.map(|child| *self.child(role) = Some(child)))
     }
 
     fn observe(&mut self, role: Role) -> Result<ChildStatus> {
@@ -217,6 +221,11 @@ impl HostOps for Android {
                     previous.as_str()
                 )
             }
+            Log::NoFallback(current) => writeln!(
+                log,
+                "echo-bridge boot: no previous release; retrying current={}",
+                current.as_str()
+            ),
             Log::FirewallReady => writeln!(log, "echo-bridge boot: firewall ready"),
             Log::FirewallUnhealthy(stage) => writeln!(log, "echo-bridge boot: firewall unhealthy: {stage}"),
             Log::DeviceService(stage) => writeln!(log, "echo-bridge boot: {stage}"),

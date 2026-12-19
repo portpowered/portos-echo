@@ -1,4 +1,7 @@
+use std::{path::Path, time::Duration};
+
 use echo_boot::{Selection, Slot};
+use echo_core_api::{Clock, SystemClock};
 
 use super::{
     Files, Operation, Paths, Phase, ROOT, RebootFailure, Receipt, Result, Service, Step, System, files, layout,
@@ -17,6 +20,8 @@ pub(in crate::install) use rotation::faults;
 
 /// The A2 supervisor's init service (`bin/boot boot run`).
 pub(in crate::install) const SUPERVISOR_SERVICE: &str = "portos_echo";
+/// The time a committed rotation spends reading the releases into the page cache.
+const WARM: Duration = Duration::from_secs(20);
 /// Init's A2 services in restart order: the firewall writer (`bin/boot boot
 /// firewall`) first, so the supervisor resumes against the new rules.
 const BOOT_SERVICES: [&str; 2] = ["portos_echo_fw", SUPERVISOR_SERVICE];
@@ -27,6 +32,11 @@ pub(in crate::install) trait Lifecycle: System {
     fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()>;
     fn resume(&mut self, files: &Files<'_>) -> Result<()>;
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()>;
+    /// Reads a release file once, until `deadline` on the monotonic clock, so
+    /// the supervisor's next launch finds it cached. Returns the bytes read.
+    fn warm(&mut self, path: &Path, deadline: Duration) -> u64 {
+        files::warm(path, deadline, || SystemClock.now().monotonic)
+    }
     /// Restarts a running init service so it runs the file its fixed command
     /// names now. Init on the device restarts in one step.
     fn restart_service(&mut self, name: &'static str) -> Result<()> {
@@ -214,6 +224,21 @@ fn restart_boot_services(ops: &mut impl Lifecycle) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The supervisor launches each role through `bin/boot` and then runs
+/// `bin/current`. On the Echo Show 5 (slow eMMC, ~1 GB RAM) a cold first launch
+/// after an update missed the 2 s admit deadline of supervisors before
+/// 2026-12-19 three times, and boot fell back; once cached, the same release
+/// started. `bin/boot` is the previous release's supervisor, so the update that
+/// lengthens that deadline still runs the short one. Callers read both here,
+/// `bin/boot` first, after a committed rotation and before anything resumes
+/// the supervisor. A slow or failed read only leaves the rest cold.
+fn warm_releases(ops: &mut impl Lifecycle, p: &Paths) {
+    let deadline = SystemClock.now().monotonic + WARM;
+    for name in [layout::BOOT, layout::CURRENT] {
+        ops.warm(&p.bin.join(name), deadline);
+    }
 }
 
 fn parked_path(files: &Files<'_>) -> std::path::PathBuf {

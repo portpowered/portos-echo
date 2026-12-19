@@ -216,6 +216,9 @@ public final class ScreenTest {
         equal(ScreenConfig.DIAGNOSTIC, "url=[redacted]");
         equal(ScreenConfig.TOP, 16);
         equal(ScreenConfig.BOTTOM, 10);
+        equal(ScreenConfig.guarded("org.portos.echoscreen.MainActivity"), true);
+        equal(ScreenConfig.guarded("org.portos.echoscreen.Home"), false);
+        equal(ScreenConfig.guarded(null), false);
         Port port = new Port();
         ScreenLoad load = new ScreenLoad(port);
         load.start(() -> ScreenConfig.select(false, null, new Store()));
@@ -232,7 +235,7 @@ public final class ScreenTest {
         equal(port.shown, 0);
         equal(port.message, "Screen URL is invalid");
         equal(port.pending == null, true);
-        System.out.println("screen-config: restore=true; top=16; bottom=10; url=[redacted]");
+        System.out.println("screen-config: restore=true; top=16; bottom=10; url=[redacted]; alias-url=ignored");
     }
 
     private static void chrome() {

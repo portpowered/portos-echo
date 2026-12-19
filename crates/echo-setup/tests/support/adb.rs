@@ -6,10 +6,15 @@ use std::path::PathBuf;
 
 #[path = "../a2/adb.rs"]
 mod a2;
+#[path = "../quickstart/fake.rs"]
+mod quickstart;
 #[path = "../a2/adb/text_mode.rs"]
 mod text_mode;
 
 fn main() -> io::Result<()> {
+    if let Some(root) = std::env::var_os("ECHO_SETUP_TEST_QUICKSTART") {
+        return quickstart::run(Path::new(&root));
+    }
     #[cfg(target_os = "linux")]
     if let Some(operation) = std::env::var_os("ECHO_SETUP_TEST_STAGE_CHILD") {
         return a2::driver::stage_child(&operation);
@@ -59,6 +64,8 @@ fn main() -> io::Result<()> {
         forward(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "push") {
         record_push(&root, Path::new(&args[1]), &args[2].to_string_lossy())?;
+    } else if args.first().is_some_and(|v| v == "pull") {
+        pull(&root, &args[1].to_string_lossy(), Path::new(&args[2]))?;
     } else {
         std::process::exit(1);
     }
@@ -96,7 +103,9 @@ fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
         return a2::driver::push(root, source, target);
     }
     if target.starts_with("/data/local/echo-setup-") && source.is_file() {
-        if target.ends_with("/.release-input") {
+        if target.ends_with("/bin/echo-bridge") {
+            fs::copy(source, root.join("pushed-candidate"))?;
+        } else if target.ends_with("/.release-input") {
             fs::copy(source, root.join("staged-input"))?;
         } else if target.ends_with("/.host-config") {
             fs::copy(source, root.join("staged-config"))?;
@@ -118,6 +127,22 @@ fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Reads back a pushed candidate; `pull-damaged` flips its first byte.
+fn pull(root: &Path, remote: &str, local: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if a2::driver::find(root).is_some() {
+        return a2::driver::pull(root, remote, local);
+    }
+    if !remote.ends_with("/bin/echo-bridge") {
+        std::process::exit(1);
+    }
+    let mut bytes = fs::read(root.join("pushed-candidate"))?;
+    if root.join("pull-damaged").exists() {
+        bytes[0] ^= 1;
+    }
+    fs::write(local, bytes)
 }
 
 fn read_input(root: &Path) -> io::Result<Vec<u8>> {

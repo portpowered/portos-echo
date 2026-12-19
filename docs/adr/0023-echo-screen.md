@@ -1,14 +1,15 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 23
+last modified: 2026, december, 19
 status: accepted
 ---
 
 # Maintained WebView screen client
 
 Following S3, `org.portos.echoscreen` is an ordinary Java Activity hosting the
-bridge's existing page. It uses API 28, JavaScript and DOM storage, immersive
+bridge's existing page. It runs from API 25 (Android 7.1, the Echo Show 5
+2nd gen) and targets API 28, with JavaScript and DOM storage, immersive
 display and keep-awake. Private preferences
 retain the last valid page URL; backup is disabled. No JavaScript bridge,
 credential export, page protocol change or third-party dependency is added.
@@ -33,6 +34,17 @@ five default band patterns from existing UI states. It shares the build check's
 document GET to detect a silent outage within five seconds. A valid paired
 frame clears the wait, including a replay of the frame already displayed.
 
+## HOME alias amendment (2026-12-19)
+
+On the Echo Show 5 (2nd gen), Amazon's launcher `com.amazon.paladin` starts the HOME intent while it is
+enabled. The DUMP guard on MainActivity refused it with a `SecurityException`, and the launcher crashed in its
+own startup every few minutes. The guard exists because an explicit launch carries the paired page URL in the
+`url` extra. MainActivity keeps the guard and loses its intent filters. The MAIN/HOME/DEFAULT and MAIN/LAUNCHER
+filters move to the activity alias `.Home`, which has no permission. MainActivity reads `url` only when the
+intent names `org.portos.echoscreen.MainActivity`, so an alias launch restores the saved URL whatever extras it
+carries. The alias takes the target's launch mode and Direct Boot flag. `tests/verify_echo_screen_apk.py` checks
+both components in the built APK.
+
 ## Deferred
 
 The fork's drawer, words layer and configurable light designs are outside the
@@ -44,7 +56,9 @@ native renderer remain C1 and C2 work.
 
 Build with preinstalled SDK build-tools 35.0.0, platform android-34 and a JDK,
 without Gradle or SDK installation. Compile platform 34 does not raise the
-min/target API 28 contract. CI uses an ignored build-directory signing key;
+min API 25, target API 28 contract. The renderer-gone recovery needs API 26;
+on API 25 the WebView renders in the app process, so a renderer crash ends
+the app. CI uses an ignored build-directory signing key;
 durable installations need an operator keystore outside the repository.
 
 The existing unconditional `build-host` job and matching Make target build,

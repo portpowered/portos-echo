@@ -26,8 +26,10 @@ def main(out, source=None):
             ["javac", "--release", "8", "-classpath", android, "-d", work, source],
             check=True,
         )
+        # API 25, the oldest Echo (cronos, Android 7.1): d8 then writes dex 037,
+        # which its runtime loads; API 28 would write dex 039, which it does not.
         subprocess.run(
-            [*d8, "--min-api", "28", "--lib", android, "--output", out,
+            [*d8, "--min-api", "25", "--lib", android, "--output", out,
              *sorted(Path(work).glob("*.class"))],
             check=True,
         )

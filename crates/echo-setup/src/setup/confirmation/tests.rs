@@ -113,42 +113,13 @@ fn incomplete_or_private_frames_fail_closed_even_after_played_evidence() -> Resu
     Ok(())
 }
 
-/// The Echo's /system/bin/awk (version 20121220) segfaults or stops with "illegal
-/// jump type" on user functions, `return`, `substr()`, unary `!` and unary minus.
-/// Hosted CI runs a modern awk, so refuse them in every awk program of the script.
+/// The Echo Show 5 (Android 7.1) has no awk, and the Echo Show 8's awk
+/// (20121220) crashes on common constructs. The T3 projection witness runs the
+/// script with an awk stub; this check also runs where that witness does not.
 #[test]
-fn trace_awk_programs_avoid_constructs_the_echo_awk_cannot_run() {
-    let mut programs = Vec::new();
-    let mut lines = trace::SCRIPT.lines();
-    while let Some(line) = lines.next() {
-        if line.contains("awk ") && line.ends_with('\'') {
-            let mut program = String::new();
-            for line in lines.by_ref() {
-                program.push_str(line.split('\'').next().unwrap_or_default());
-                program.push('\n');
-                if line.contains('\'') {
-                    break;
-                }
-            }
-            programs.push(program);
-        }
-    }
-    assert_eq!(programs.len(), 2);
-    for program in &programs {
-        let words: Vec<_> = program
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .collect();
-        for word in ["function", "func", "return", "substr"] {
-            assert!(!words.contains(&word), "awk {word}");
-        }
-        let bytes = program.as_bytes();
-        for (at, &byte) in bytes.iter().enumerate() {
-            let next = bytes.get(at + 1).copied().unwrap_or(b' ');
-            assert!(byte != b'!' || matches!(next, b'=' | b'~'), "awk unary !");
-            let operand = next.is_ascii_alphanumeric() || matches!(next, b'_' | b'$' | b'(');
-            let before = bytes[..at].iter().rev().find(|b| !b.is_ascii_whitespace()).copied();
-            let unary = before.is_none_or(|before| b"=(,?:<>&|+*%".contains(&before));
-            assert!(byte != b'-' || !operand || !unary, "awk unary -");
-        }
+fn trace_script_calls_no_awk() {
+    for line in trace::SCRIPT.lines().filter(|line| !line.trim_start().starts_with('#')) {
+        let mut words = line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        assert!(!words.any(|word| word == "awk"), "{line}");
     }
 }

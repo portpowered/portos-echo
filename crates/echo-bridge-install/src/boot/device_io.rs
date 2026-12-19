@@ -2,7 +2,7 @@ use std::{io::Write, path::PathBuf, time::Duration};
 
 use echo_boot::{
     Result,
-    alexa::{Journal, PACKAGES, PackageState, SETTINGS},
+    alexa::{Journal, KEPT_WHEN_PERSISTENT, PACKAGES, PackageState, SETTINGS},
     layout,
 };
 use tokio::runtime::{Builder, Runtime};
@@ -82,7 +82,9 @@ impl DeviceIo {
             "list enabled Alexa packages",
         )?;
         for &name in PACKAGES {
-            if listed(&enabled, name)
+            // A kept package an earlier takeover disabled is no longer listed; it is handed back.
+            let journaled = KEPT_WHEN_PERSISTENT.contains(&name) && journal.packages.contains_key(name);
+            if (listed(&enabled, name) || journaled)
                 && let Err(stage) = self.disable_package(journal, name)
             {
                 log(stage);
@@ -97,7 +99,11 @@ impl DeviceIo {
     }
 
     fn disable_package(&self, journal: &mut Journal, name: &str) -> Result<()> {
-        let previous = match self.package_state(name)? {
+        let (state, persistent) = self.package(name)?;
+        if persistent && KEPT_WHEN_PERSISTENT.contains(&name) {
+            return self.hand_back(journal, name);
+        }
+        let previous = match state {
             0 => PackageState::Default,
             1 => PackageState::Enabled,
             _ => return Ok(()),
@@ -107,18 +113,46 @@ impl DeviceIo {
         self.change_package(name, "disable-user", 3)
     }
 
+    /// Returns a kept persistent package to the state an earlier takeover journaled, then forgets it.
+    fn hand_back(&self, journal: &mut Journal, name: &str) -> Result<()> {
+        let Some(&previous) = journal.packages.get(name) else {
+            return Ok(());
+        };
+        self.restore_package(name, previous)?;
+        journal.packages.remove(name);
+        self.save(journal)
+    }
+
+    fn restore_package(&self, name: &str, previous: PackageState) -> Result<()> {
+        match previous {
+            PackageState::Default => self.change_package(name, "default-state", 0),
+            PackageState::Enabled => self.change_package(name, "enable", 1),
+        }
+    }
+
     fn package_state(&self, name: &str) -> Result<u8> {
+        Ok(self.package(name)?.0)
+    }
+
+    /// The user 0 enabled state and whether the package carries the `PERSISTENT` flag.
+    fn package(&self, name: &str) -> Result<(u8, bool)> {
         const STAGE: &str = "read Alexa package state";
         let dump = self.command("dumpsys", &["package", name], STAGE)?;
         let user = dump
             .lines()
             .find_map(|line| line.trim_start().strip_prefix("User 0:"))
             .ok_or(STAGE)?;
-        user.split_ascii_whitespace()
+        let state = user
+            .split_ascii_whitespace()
             .find_map(|part| part.strip_prefix("enabled="))
             .and_then(|value| value.parse().ok())
             .filter(|state| *state <= 4)
-            .ok_or(STAGE)
+            .ok_or(STAGE)?;
+        let persistent = dump
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("pkgFlags=["))
+            .any(|flags| flags.split_ascii_whitespace().any(|flag| flag == "PERSISTENT"));
+        Ok((state, persistent))
     }
 
     fn change_package(&self, name: &str, action: &str, expected: u8) -> Result<()> {
@@ -173,11 +207,7 @@ impl DeviceIo {
         };
         let mut failed = false;
         for (name, previous) in journal.packages.clone() {
-            let (action, expected) = match previous {
-                PackageState::Default => ("default-state", 0),
-                PackageState::Enabled => ("enable", 1),
-            };
-            match self.change_package(&name, action, expected) {
+            match self.restore_package(&name, previous) {
                 Ok(()) => {
                     journal.packages.remove(&name);
                     self.save(&journal)?;
@@ -214,7 +244,7 @@ impl DeviceIo {
     }
 
     fn wifi_diagnostics(&self, enabled: bool) -> Result<()> {
-        const STAGE: &str = "set Athena Wi-Fi diagnostics";
+        const STAGE: &str = "set Echo Wi-Fi diagnostics";
         let value = if enabled { "true" } else { "false" };
         let output = self.command(
             "am",

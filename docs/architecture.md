@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 12
+last modified: 2026, december, 19
 status: current; describes release v0.2.0 plus main
 ---
 
@@ -177,11 +177,14 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
    ([echo-boot](../crates/echo-boot/src/lib.rs) policy, [boot](../crates/echo-bridge-install/src/boot/mod.rs) effects):
    - picks the slot: it records an attempt before each `current` start; the core must print `bridge.ready`, or
      `bridge.awaiting_signin` while it waits for ChatGPT sign-in on the screen, and stay up 60 s to clear failed
-     tries. After three failed tries it validates and runs `previous` instead.
+     tries. After three failed tries it validates and runs `previous` instead. With no `previous` slot, as after
+     a first install, it keeps `current` on trial at two failed tries and starts it again.
      Promotion stays an installer action.
    - disables Alexa's packages and the fork's home app, saving their states for uninstall, and installs the
      embedded, release-signed screen APK with `pm install -r` when its SHA-256 differs from the installed one. It
-     then launches `org.portos.echoscreen`, the only HOME.
+     then launches `org.portos.echoscreen`, the only HOME. A persistent `amazon.speech.sim` stays enabled
+     (2026-12-19, [ADR 0039](adr/0039-a2-boot-supervision.md)); HOME resolves to the screen's unguarded `.Home`
+     alias ([ADR 0023](adr/0023-echo-screen.md)).
    - starts the **device** role: `device -P wyoming -D -E` as uid 1000 in the `hassmic` SELinux domain, serving
      Wyoming on `/data/misc/portos-echo-device/wyoming.sock` (`system:3990`, 0750 directory, 0660 socket).
    - waits for Wi-Fi and resolvers (at most 10 s on first start), then runs clock sync as root and every 6 h.
@@ -981,7 +984,8 @@ sequenceDiagram
 The screen binds before account admission, so an auth failure keeps the relink presentation available without
 connecting Wyoming. A failed account read retries once with the last-good `auth.json`
 ([last-known-good boot state](#last-known-good-boot-state)). A core that never reaches `bridge.ready` and 60 s of
-uptime spends a try; the third failed try makes the supervisor run the previous slot. A core that waits for
+uptime spends a try; the third failed try makes the supervisor run the previous slot, or retry `current` when
+there is none. A core that waits for
 ChatGPT sign-in prints `bridge.awaiting_signin` instead, which counts as healthy for supervision only: it takes
 no last-good copy, and `bridge.ready` still follows the sign-in.
 

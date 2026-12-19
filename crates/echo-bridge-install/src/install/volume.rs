@@ -1,4 +1,4 @@
-//! Athena volume remounts, including the kernel's block read-only mark.
+//! Echo volume remounts, including the kernel's block read-only mark.
 //!
 //! Athena's init marks the vendor partition read-only in the block layer
 //! when it mounts it, and the kernel refuses a writable remount while that
@@ -48,12 +48,12 @@ impl Marks {
         flags.set(MountFlags::RDONLY, readonly);
         if kernel.remount(&mount.target, flags).is_err() {
             if readonly {
-                return Err("remount Athena volume");
+                return Err("remount Echo volume");
             }
             self.clear_and_remount(kernel, volume, &mount, flags)?;
         }
         if kernel.mount(volume)?.flags.contains(MountFlags::RDONLY) != readonly {
-            return Err("verify Athena remount");
+            return Err("verify Echo remount");
         }
         if readonly {
             self.restore(kernel, volume);
@@ -70,16 +70,14 @@ impl Marks {
     ) -> Result<()> {
         // A refusal with no mark has another cause; leave the device alone.
         if !kernel.marked(mount.device)? {
-            return Err("remount Athena volume");
+            return Err("remount Echo volume");
         }
         let device = kernel.block_device(mount.device)?;
         // Record first, so every later exit puts the mark back.
         self.0.push((volume, device.clone()));
-        let cleared = kernel.set_mark(&device, false).and_then(|()| {
-            kernel
-                .remount(&mount.target, flags)
-                .map_err(|_| "remount Athena volume")
-        });
+        let cleared = kernel
+            .set_mark(&device, false)
+            .and_then(|()| kernel.remount(&mount.target, flags).map_err(|_| "remount Echo volume"));
         if cleared.is_err() {
             // The volume is still read-only, so the mark can go back now.
             self.restore(kernel, volume);
@@ -123,7 +121,7 @@ impl Marks {
 }
 
 pub(super) fn mount_state(volume: Volume) -> Result<Mount> {
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").map_err(|_| "read Athena mounts")?;
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").map_err(|_| "read Echo mounts")?;
     parse_mount(&mountinfo, volume)
 }
 
@@ -142,7 +140,7 @@ fn parse_mount(mountinfo: &str, volume: Volume) -> Result<Mount> {
             ((mount == prefix) || (mount == "/" && volume == Volume::System)).then_some((device, mount, flags))
         })
         .max_by_key(|(_, mount, _)| mount.len())
-        .ok_or("unsupported Athena mounts")?;
+        .ok_or("unsupported Echo mounts")?;
     let mut flags = MountFlags::empty();
     for option in options.split(',') {
         flags |= match option {
@@ -158,24 +156,24 @@ fn parse_mount(mountinfo: &str, volume: Volume) -> Result<Mount> {
             "sync" => MountFlags::SYNCHRONOUS,
             "dirsync" => MountFlags::DIRSYNC,
             "rw" | "seclabel" => MountFlags::empty(),
-            _ => return Err("unsupported Athena mount option"),
+            _ => return Err("unsupported Echo mount option"),
         };
     }
     Ok(Mount {
         target: mount.to_owned(),
         flags,
-        device: device_number(device).ok_or("unsupported Athena mounts")?,
+        device: device_number(device).ok_or("unsupported Echo mounts")?,
     })
 }
 
 pub(super) fn marked((major, minor): (u32, u32)) -> Result<bool> {
     match fs::read_to_string(format!("/sys/dev/block/{major}:{minor}/ro"))
-        .map_err(|_| "inspect Athena block device")?
+        .map_err(|_| "inspect Echo block device")?
         .trim()
     {
         "0" => Ok(false),
         "1" => Ok(true),
-        _ => Err("inspect Athena block device"),
+        _ => Err("inspect Echo block device"),
     }
 }
 
@@ -184,13 +182,13 @@ pub(super) fn marked((major, minor): (u32, u32)) -> Result<bool> {
 /// block device the mount uses.
 pub(super) fn block_device((major, minor): (u32, u32)) -> Result<PathBuf> {
     let uevent = fs::read_to_string(format!("/sys/dev/block/{major}:{minor}/uevent"))
-        .map_err(|_| "inspect Athena block device")?;
-    let path = Path::new("/dev/block").join(device_name(&uevent).ok_or("inspect Athena block device")?);
-    let meta = fs::symlink_metadata(&path).map_err(|_| "inspect Athena block device")?;
+        .map_err(|_| "inspect Echo block device")?;
+    let path = Path::new("/dev/block").join(device_name(&uevent).ok_or("inspect Echo block device")?);
+    let meta = fs::symlink_metadata(&path).map_err(|_| "inspect Echo block device")?;
     if !meta.file_type().is_block_device()
         || (rustix::fs::major(meta.rdev()), rustix::fs::minor(meta.rdev())) != (major, minor)
     {
-        return Err("unexpected Athena block device");
+        return Err("unexpected Echo block device");
     }
     Ok(path)
 }

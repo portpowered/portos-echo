@@ -8,6 +8,8 @@ final class ScreenConfig {
     static final int BOTTOM = 10;
     static final String WAITING = "Waiting for bridge";
     static final String DIAGNOSTIC = "url=[redacted]";
+    /** The DUMP-guarded component. HOME and LAUNCHER arrive through the unguarded `.Home` alias. */
+    static final String GUARDED = "org.portos.echoscreen.MainActivity";
     final Secret url;
     final String message;
 
@@ -31,6 +33,11 @@ final class ScreenConfig {
             this.top = top;
             this.bottom = bottom;
         }
+    }
+
+    /** Only an intent addressed to the guarded component may supply the page URL. */
+    static boolean guarded(String component) {
+        return GUARDED.equals(component);
     }
 
     static Chrome chrome(boolean legacyHome, boolean fullPanel, boolean trustedDocument) {

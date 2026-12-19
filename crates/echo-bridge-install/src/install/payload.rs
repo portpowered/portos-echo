@@ -295,6 +295,8 @@ pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result
     check_home_dir(files, target).map(|_| ())
 }
 
+#[path = "payload/bundled_packs.rs"]
+pub(super) mod bundled_packs;
 #[path = "payload/exec_table.rs"]
 pub(super) mod exec_table;
 #[path = "payload/private_carry.rs"]

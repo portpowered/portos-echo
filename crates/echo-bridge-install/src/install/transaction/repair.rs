@@ -51,8 +51,8 @@ pub(in crate::install) fn run(files: &Files<'_>, ops: &mut impl System, stage: &
     Ok("repaired")
 }
 
-/// Holds the boot lock when no supervisor, and no role it started, holds it.
-/// `Ok(None)` means one does.
+/// Holds the boot lock when no supervisor holds it. Its roles die with it
+/// (`boot::launcher::guard_parent`). `Ok(None)` means one does.
 pub(in crate::install) fn supervisor_down(files: &Files<'_>) -> Result<Option<File>> {
     let path = files
         .path(layout::ROOT)

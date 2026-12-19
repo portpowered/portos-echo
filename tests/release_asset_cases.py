@@ -104,7 +104,7 @@ def pre_setup_cases(assets, archive, verify):
     rows = sums.read_text().splitlines(keepends=True)
     for row in rows:
         name = row.split()[1]
-        if name.startswith('echo-setup-') or name == 'install.ps1':
+        if name.startswith('echo-setup-') or name in ('install.ps1', 'quickstart.ps1'):
             (assets / name).unlink()
     base = {archive.name, 'install.sh', next(assets.glob('default-*.screenpack.tar.gz')).name}
     rows = {row.split()[1]: row for row in rows if row.split()[1] in base}

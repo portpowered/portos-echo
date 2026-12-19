@@ -7,6 +7,9 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[path = "no_awk.rs"]
+pub mod no_awk;
+
 pub const TMP: &str = "codex-home/tmp";
 pub const API_HOME: &str = "codex-home-api-key";
 pub const API_TMP: &str = "codex-home-api-key/tmp";
@@ -38,8 +41,7 @@ const ADAPTER: &str = include_str!("../../../../../scripts/echo-install-setup.sh
 const CLASSES: &str = "codex-home/.tmp_bytes=0\ncodex-home/cache_bytes=0\ncodex-home/logs_*.sqlite_bytes=0\nbridge.log_rotations_bytes=0\nbridge.trace_rotations_bytes=0\n";
 
 pub fn probe(root: &Path, route: &[&str]) -> io::Result<Output> {
-    let mut path = root.as_os_str().to_owned();
-    path.push(":/usr/bin:/bin");
+    let path = no_awk::path(root, false)?;
     let source = ADAPTER.replace(
         "setup_install_capacity /data/local ",
         "setup_install_capacity \"$FIXTURE_DATA\" ",
@@ -61,7 +63,9 @@ pub fn probe(root: &Path, route: &[&str]) -> io::Result<Output> {
             .ok_or_else(|| io::Error::other("missing probe stdin"))?,
         "{source}\nsetup_observation \"$@\""
     )?;
-    child.wait_with_output()
+    let output = child.wait_with_output()?;
+    no_awk::assert_unused(root);
+    Ok(output)
 }
 
 pub fn assert_frame(output: &Output, free: u64, carry: u64, [primary, api]: [bool; 2]) -> io::Result<()> {

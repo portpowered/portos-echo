@@ -9,8 +9,8 @@ pub(crate) const RELEASE_BASE: &str = "https://github.com/portpowered/portos-ech
 pub mod output;
 
 pub const HELP: &str = "echo-setup --help | --version
-echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [--reclaim-caches] [OPTIONS]
-echo-setup update [--version VERSION | --from-dir DIR] [--config FILE --force] [--openai-api-key-file FILE] [OPTIONS]
+echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [--host-signin] [--reclaim-caches] [OPTIONS]
+echo-setup update [--version VERSION | --from-dir DIR] [--config FILE --force] [--openai-api-key-file FILE] [--host-signin] [OPTIONS]
 echo-setup status|rollback|doctor [OPTIONS]
 echo-setup uninstall [--purge] [OPTIONS]
 echo-setup wifi status [WIFI OPTIONS]
@@ -18,12 +18,14 @@ echo-setup wifi join --ssid NAME [--password-file FILE] [WIFI OPTIONS]
 OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N --release-base URL
 WIFI OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N
 Default release matches this executable; never latest. Versions omit leading v.
-Native releases use A2 and require an already rooted Athena. Verified format 1 releases default to legacy.
+Native releases use A2 and require a rooted Echo Show 8 or 5 (2nd gen). Verified format 1 releases default to legacy.
 --force requires a readable --config FILE and replaces only the base config.
 Install and update keep an installed config: they refuse a different --config FILE without --force.
 --reclaim-caches removes regenerable caches after a verified bridge stop and rechecks /data.
 --openai-api-key-file writes the key to live.credential_file and skips ChatGPT sign-in;
 the applied config must set [live] mode = api_key. The key is never printed.
+A2 hands ChatGPT sign-in to the Echo screen and waits; --host-signin signs in from this PC instead.
+Install stops with setup_wifi_required while the Echo cannot reach the internet; the Echo keeps running.
 Downloads require HTTPS; explicit http://127.0.0.1:PORT mirrors are for local tests.
 Exit 0: completed; 1: prerequisite/integrity/device failure; 2: usage; 3: setup timeout.
 Expired provider codes also exit 3. Run install again to resume with a fresh code.
@@ -43,6 +45,15 @@ pub enum InstallPath {
     Legacy,
 }
 
+/// Where an A2 install or update signs in to `ChatGPT`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    /// The bridge runs and the operator signs in on the Echo screen.
+    Echo,
+    /// `--host-signin`: the bridge parks and the code is shown on this PC.
+    Host,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReclaimCaches {
     Skip,
@@ -59,6 +70,7 @@ pub struct Options {
     pub reclaim_caches: ReclaimCaches,
     /// Local key file path only; the key itself is read later into `Secret`.
     pub openai_api_key_file: Option<PathBuf>,
+    pub sign_in: SignIn,
     pub adb: Option<PathBuf>,
     // Device identifiers deliberately implement neither Debug nor Display.
     pub serial: Option<OsString>,
@@ -106,6 +118,7 @@ impl Options {
                 "--json" => result.json = true,
                 "--purge" => result.purge = true,
                 "--force" => result.force = true,
+                "--host-signin" => result.sign_in = SignIn::Host,
                 "--reclaim-caches" => result.reclaim_caches = ReclaimCaches::Requested,
                 _ => result.value(flag, arguments.next().ok_or(Failure("usage"))?)?,
             }
@@ -124,6 +137,7 @@ impl Options {
             force: false,
             reclaim_caches: ReclaimCaches::Skip,
             openai_api_key_file: None,
+            sign_in: SignIn::Echo,
             adb: None,
             serial: None,
             json: false,
@@ -176,6 +190,7 @@ impl Options {
             || (self.install_path.is_some() && self.command != "install")
             || (self.force && (!install || self.config.is_none()))
             || (self.reclaim_caches == ReclaimCaches::Requested && self.command != "install")
+            || (self.sign_in == SignIn::Host && !install)
             || (!install
                 && [
                     "--version",
@@ -242,6 +257,8 @@ mod tests {
             vec!["install", "--openai-api-key-file"],
             vec!["install", "--openai-api-key-file", "--json"],
             vec!["install", "--openai-api-key-file", "a", "--openai-api-key-file", "b"],
+            vec!["status", "--host-signin"],
+            vec!["install", "--host-signin", "--host-signin"],
             vec![
                 "install",
                 "--config",
@@ -263,6 +280,10 @@ mod tests {
         for command in ["install", "update"] {
             let options = parse(&[command, "--openai-api-key-file", "key ü ' ; $.txt"])?;
             assert_eq!(options.openai_api_key_file, Some(PathBuf::from("key ü ' ; $.txt")));
+        }
+        for command in ["install", "update"] {
+            assert!(parse(&[command])?.sign_in == SignIn::Echo);
+            assert!(parse(&[command, "--host-signin"])?.sign_in == SignIn::Host);
         }
         for command in ["install", "update"] {
             let forced = parse(&[command, "--config", "c", "--force", "--openai-api-key-file", "k"])?;

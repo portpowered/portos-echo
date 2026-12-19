@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 19
 status: accepted for the A2 boot role
 ---
 
@@ -26,6 +26,12 @@ deadline finds the child already exited, the attempt spends a try. The third
 failed try prevents further current starts.
 After reaping the old pair, the supervisor validates `bin/previous`, records
 its selection and logs the two digests. Promotion remains an installer action.
+When there is no `bin/previous`, as after a first install, the third failed try
+cannot fall back. The supervisor then keeps `current`, records it at two failed
+tries with no attempt and logs `no previous release`. The next start is still on
+trial, so it never reads as stable, and a release that later runs with a
+previous slot falls back as before. It never exits, so init does not
+crash-loop on a journal it cannot satisfy (2026-12-18).
 A root-only journal is atomically replaced and synced in `bin/.boot`.
 
 Device runs the A1 satellite with `device -P wyoming -D -E` and the existing
@@ -55,8 +61,37 @@ to 300 s. Core keeps its stdin pipe until shutdown, when closing it lets the
 existing shutdown path run. A stop marker at `private/run/stop` cancels the
 attempt and parks both roles. The supervisor reaps the child groups before
 writing `private/run/finished` as nobody. Removing the stop marker clears
-the acknowledgement and resumes supervision. The inherited supervisor lock
-prevents overlapping launches while an old child still holds it.
+the acknowledgement and resumes supervision. The supervisor lock admits one
+supervisor. It is close-on-exec, so no role holds it: a role orphaned with an
+inherited lock once kept every later supervisor out until a reboot. Each child
+instead dies with the supervisor that started it. Roles other than the device
+role set the parent-death signal after their last credential change. The
+device role's exec into its SELinux domain clears it, so the satellite sets it
+again from `ECHO_BOOT_SUPERVISOR` after that exec.
+
+Launch deadline and orphaned satellites (2026-12-19): the launcher must reach
+its pause within 30 s, not 2 s. On the Echo Show 5 (slow eMMC, ~1 GB RAM, CPU
+busy with Amazon's apps) a cold launch after an update missed 2 s three times
+in a minute and boot fell back; once cached, the same release started. A launch
+that fails setup or misses the deadline is stopped and retried on that role's
+backoff, as an exit is, while the other roles keep running. A core launch
+spends one try, journaled before anything could restart boot, so the next
+supervisor does not charge it again. Only a launch whose process cannot be
+reaped still ends boot. `bin/boot` trails `bin/current` by one release, so the
+update that brings the longer deadline still runs the old one. After a
+committed rotation, before anything resumes the supervisor, the installer
+therefore reads `bin/boot` and then `bin/current` once into the page cache,
+for at most 20 s, and never fails on it. The Alexa takeover also runs from
+`bin/boot`, so the persistent SpeechUi hand-back below applies from the update
+after the one that ships it.
+The satellite's switch to group 3990 around binding its sockets changes its
+effective group, which clears the death signal again; a killed supervisor left
+the satellite running with its Wyoming socket lease, and the next device role
+failed with `Wyoming socket already owned`. The satellite now sets the signal
+again after that switch, and sends it to itself if the supervisor exited
+meanwhile. The second process with the satellite's command line is its log
+reader, forked before the sockets exist, so it holds no lease. The supervisor
+adopts it as subreaper, and it ends when the satellite's log pipe closes.
 
 The timing, group choices and stop mechanism follow the fork's MIT-licensed
 [satellite supervisor](https://github.com/portpowered/echo-dot-assist/blob/7e0c758/scripts/system/main.sh)
@@ -94,6 +129,19 @@ flag after a successful broadcast. A missing journal or completed restore
 issues no Android commands. Older journals with saved packages or settings
 are treated as pending. The package and settings data come from the MIT fork
 whose notice ships with the existing `echo-bridge notices` output.
+
+Persistent SpeechUi (2026-12-19): the takeover does not disable a package in
+`echo_boot::alexa::KEPT_WHEN_PERSISTENT`, today only `amazon.speech.sim`, when
+`dumpsys package` lists `PERSISTENT` in its `pkgFlags`. Android keeps a
+persistent app running whatever its enabled state. On the Echo Show 5 the
+disabled SpeechUi could not find its own services and crashed every 1–3
+minutes with a "has stopped" dialog. In its default state it stopped crashing
+and recorded nothing. A journal entry from an earlier takeover is restored
+(`default-state` or `enable`, as journaled), then removed, so restore and
+uninstall have nothing left to do for it. The journal format is unchanged.
+Other persistent packages, such as `com.amazon.bishop` and `com.amazon.whad`,
+stay disabled; they do not crash. A non-persistent `amazon.speech.sim` is
+still disabled.
 
 Startup compares the SHA-256 of `bin/echo-screen.apk` with the installed base
 APK. It runs `pm install -r` for a changed or missing installation and launches

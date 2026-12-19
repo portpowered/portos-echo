@@ -1,8 +1,12 @@
 # Echo Screen
 
-The single API-28 Activity opens the bridge's page URL and keeps the display
+The single Activity (min API 25, target API 28) opens the bridge's page URL and keeps the display
 awake. It is a Direct Boot-aware HOME candidate and remains an explicit launch
-target for the existing hassmic path. While the user is locked it shows
+target for the existing hassmic path. An explicit launch of `.MainActivity` needs
+`android.permission.DUMP`. HOME and LAUNCHER resolve to the `.Home` alias, which
+carries no permission so that any launcher can start it. The Activity reads the
+`url` extra only from an intent addressed to `.MainActivity`; the alias's extras
+are ignored (2026-12-19: the Echo Show 5's Amazon launcher crashed on the guard). While the user is locked it shows
 `Waiting for bridge` and opens the saved configuration only after unlock.
 JavaScript and DOM storage are enabled. Media may start without a touch, so a
 video asked for by voice can play and resume. The top frame stays on the paired

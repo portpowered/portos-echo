@@ -1,13 +1,44 @@
-//! Athena's model rules and confined domain are derived from the pinned
+//! The athena model rules and confined domain are derived from the pinned
 //! echo-dot-assist installer (7e0c758, MIT, see `third_party/hassmic/LICENSE`).
+//! On boot-image-policy models (cronos) the fork's root boot image carries the
+//! same domain in its ramdisk policy, and A2 only verifies the live policy.
 
 use std::path::Path;
 
 use echo_boot::Result;
+use serde::{Deserialize, Serialize};
 
 use super::files::{self, Files, ROOT};
 
 pub(super) const PATH: &str = "/vendor/etc/selinux/precompiled_sepolicy";
+/// The policy the running kernel enforces.
+const LIVE: &str = "/sys/fs/selinux/policy";
+const BOOT_IMAGE_REFUSAL: &str =
+    "live SELinux policy lacks the hassmic domain; flash the root boot image built with the hassmic policy";
+
+/// Who owns the policy file A2 depends on. Receipts written for the
+/// vendor owner omit the field, so athena receipts keep their bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Owner {
+    /// A2 patches `/vendor/etc/selinux/precompiled_sepolicy` and restores
+    /// its preimage on retirement (athena).
+    #[default]
+    Vendor,
+    /// The root boot image's ramdisk carries the policy. A2 writes no policy
+    /// file and verifies the live policy instead (cronos).
+    BootImage,
+}
+
+impl Owner {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip_serializing_if passes a reference"
+    )]
+    pub(super) fn is_vendor(&self) -> bool {
+        *self == Self::Vendor
+    }
+}
 macro_rules! pin {
     ($digest:literal) => {
         const SHA256: &str = $digest;
@@ -55,6 +86,45 @@ pub(super) fn rules_digest() -> Result<String> {
 pub(super) trait Tool {
     fn policy(&mut self, tool: &Path, args: &[&Path], print: bool) -> Result<String>;
     fn verify_policy_tool(&self, files: &Files<'_>, tool: &Path) -> Result<()>;
+    /// The policy owner of the running model.
+    fn policy_owner(&self) -> Owner;
+}
+
+/// Refuses unless the live policy already carries what A2's own rules add:
+/// init may enter su, su may enter hassmic, and hassmic stays confined.
+pub(super) fn verify_live(files: &Files<'_>, ops: &mut impl Tool, tool: &Path) -> Result<()> {
+    let rules = ops.policy(
+        tool,
+        &[Path::new("--load"), &files.path(LIVE), Path::new("--print-rules")],
+        true,
+    )?;
+    live_rules(&rules)
+}
+
+fn live_rules(rules: &str) -> Result<()> {
+    if !grants(rules, "init", "su", &["transition"])
+        || !grants(rules, "su", "hassmic", &["transition", "dyntransition"])
+    {
+        return Err(BOOT_IMAGE_REFUSAL);
+    }
+    confined(rules).map_err(|_| BOOT_IMAGE_REFUSAL)
+}
+
+/// Whether `allow source target process` rules grant every permission.
+fn grants(rules: &str, source: &str, target: &str, wanted: &[&str]) -> bool {
+    let granted: Vec<_> = rules
+        .lines()
+        .filter_map(
+            |line| match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
+                ["allow", s, t, "process", permissions @ ..] if *s == source && *t == target => {
+                    Some(permissions.to_vec())
+                }
+                _ => None,
+            },
+        )
+        .flatten()
+        .collect();
+    wanted.iter().all(|permission| granted.contains(permission))
 }
 
 pub(super) fn verify_policy_tool(files: &Files<'_>, path: &Path) -> Result<()> {
@@ -198,8 +268,35 @@ mod tests {
 
     use super::super::{
         report_install,
-        tests::{Fixture, snapshot},
+        tests::{Fixture, lifecycle::boot_image::BOOT_IMAGE_RULES, snapshot},
     };
+    use super::{BOOT_IMAGE_REFUSAL, live_rules};
+
+    #[test]
+    fn t3_a2_device_install_boot_image_policy_requires_the_hassmic_domain() {
+        assert_eq!(live_rules(BOOT_IMAGE_RULES), Ok(()));
+        for (from, to) in [
+            ("type hassmic { mlstrustedsubject netdomain appdomain domain }\n", ""),
+            (
+                "allow init su process { transition noatsecure siginh rlimitinh }",
+                "allow init su process noatsecure",
+            ),
+            ("{ dyntransition transition", "{ transition"),
+            ("permissive adbd", "permissive hassmic"),
+            (
+                "read write open }",
+                "read write open }\nallow hassmic default_prop property_service set",
+            ),
+            (
+                "allow hassmic hassmic_data_file",
+                "allow hassmic su process dyntransition\nallow hassmic x",
+            ),
+        ] {
+            let rules = BOOT_IMAGE_RULES.replace(from, to);
+            assert_ne!(rules, BOOT_IMAGE_RULES, "{from}");
+            assert_eq!(live_rules(&rules), Err(BOOT_IMAGE_REFUSAL), "{from}");
+        }
+    }
 
     // T1 exercises the installer with a scratch tree and in-process effects.
     // Keep the existing selector for the activation suite and review witness.

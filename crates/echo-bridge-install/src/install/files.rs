@@ -7,6 +7,7 @@ use std::{
         fs::{DirBuilderExt, MetadataExt},
     },
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use echo_boot::{Result, layout};
@@ -267,6 +268,24 @@ pub(super) fn read_text(file: File, limit: u64) -> Result<String> {
         return Err("install data exceeds limit");
     }
     Ok(text)
+}
+
+/// Reads `path` to its end, or until `deadline` on the `now` clock, so its
+/// pages are in the page cache. A missing file or a read error stops early:
+/// the read is only a hint. Returns the bytes read.
+pub(in crate::install) fn warm(path: &Path, deadline: Duration, now: impl Fn() -> Duration) -> u64 {
+    let Ok(mut file) = File::open(path) else {
+        return 0;
+    };
+    let mut buffer = vec![0; 1 << 20];
+    let mut read = 0;
+    while now() < deadline {
+        match file.read(&mut buffer).map(u64::try_from) {
+            Ok(Ok(count @ 1..)) => read += count,
+            _ => break,
+        }
+    }
+    read
 }
 
 pub(super) fn digest(mut file: File) -> Result<String> {

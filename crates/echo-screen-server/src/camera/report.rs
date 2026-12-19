@@ -25,8 +25,9 @@ const AE: [&str; 7] = [
     "precapture",
     "unknown",
 ];
-/// Why the warm-up ended: exposure settled, the frame cap, or the still's time reserve.
-const WARMUP: [&str; 3] = ["converged", "frames", "reserve"];
+/// Why the warm-up ended: exposure settled, the frame cap, or the still's time reserve. `none`: a
+/// LEGACY camera refused the warm-up beside the JPEG, so the JPEG ran alone with no warm-up.
+const WARMUP: [&str; 4] = ["converged", "frames", "reserve", "none"];
 
 /// Times are milliseconds since the app started this capture.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -174,6 +175,13 @@ mod tests {
         for text in rejected {
             assert_eq!(CaptureReport::parse(&text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn camera_capture_report_accepts_a_legacy_still_taken_without_warm_up() {
+        let text = REPORT.replace("warmup=converged;frames=7", "warmup=none;frames=0");
+        let report = CaptureReport::parse(&text).unwrap();
+        assert_eq!((report.warmup, report.frames), ("none", 0));
     }
 
     #[test]

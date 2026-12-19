@@ -1,6 +1,7 @@
 # Port OS Echo: ChatGPT on Amazon Echo Show
 
-Port OS Echo puts ChatGPT on an Amazon Echo Show 8 (2nd gen, 2021, codename `athena`) in place of Alexa.
+Port OS Echo puts ChatGPT on an Amazon Echo Show 8 (2nd gen, 2021, codename `athena`) or Echo Show 5 (2nd gen,
+2021, codename `cronos`) in place of Alexa.
 Read [why and how it works](https://portoperatingsystem.com/blog/chatgpt-on-alexa/) or follow the
 [step-by-step guide](https://portoperatingsystem.com/blog/how-to-put-chatgpt-on-an-echo-show/).
 
@@ -15,15 +16,20 @@ handles the conversation inside the bridge. Your PC installs and maintains the r
 
 ## Quick start
 
-Use a rooted Echo Show 8 (2nd generation, 2021, codename `athena`) with Wi-Fi and a Linux or Windows x86_64
-PC with Android platform-tools. The [Athena rooting guide][athena] covers the supported firmware and root steps.
+Use a rooted Echo Show 8 (2nd generation, 2021, codename `athena`) or Echo Show 5 (2nd generation, 2021, codename
+`cronos`) with Wi-Fi and a Linux or Windows x86_64 PC with Android platform-tools. The [Athena rooting guide][athena]
+covers athena's supported firmware and root steps. On cronos, follow the [cronos device guide][cronos] up to its root
+boot image: the fork's `scripts/install-boot.sh` builds it from your Echo's own `boot.img`, and its SELinux policy
+must carry the hassmic domain the installer checks. The fork's hassmic install is not needed. Supported cronos builds
+are listed in [Supported hardware](docs/quickstart.md#supported-hardware).
 
 1. Connect the rooted Echo over USB with root adb enabled; `adb devices` lists exactly one device.
 2. Run the paired bootstrap for the latest release. It downloads `echo-setup`, checks it against the release's
    `SHA256SUMS` and runs `install`, which verifies the release bundle, pushes the bridge and waits for the Echo
    to reboot.
-   - Windows PowerShell:
-     `irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex`
+   - Windows PowerShell, the whole install in one script that also finds adb, waits for the Echo, joins Wi-Fi and
+     offers to resume: `irm https://github.com/portpowered/portos-echo/releases/latest/download/quickstart.ps1 | iex`
+     (`install.ps1` in the same place is the minimal bootstrap)
    - Linux: `curl -fsSLO https://github.com/portpowered/portos-echo/releases/latest/download/install.sh`, then
      `sh install.sh`
 3. Open the ChatGPT URL printed in the terminal on a phone or PC and enter its code. Use a ChatGPT account with
@@ -42,6 +48,7 @@ Windows command and how to pass your own `bridge.toml`. Releases before v0.2.0 (
 [Root your Echo and install hassmic](#1-root-your-echo-and-install-hassmic) first.
 
 [athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
+[cronos]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/cronos/README.md
 
 **See it working:** [demo video on YouTube](https://www.youtube.com/shorts/Dgh7j3M_-kc).
 
@@ -114,6 +121,7 @@ The [advanced quickstart](docs/quickstart.md) documents the fork's configuration
 | --- | --- |
 | `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | Native host installers |
 | `install.sh`, `install.ps1` | Bootstraps that verify and run the matching installer |
+| `quickstart.ps1` | The whole Windows install: adb, device and model checks, verified installer, Wi-Fi, resume |
 | `echo-<version>-armv7.tar.gz` | `echo-bridge`, one executable with the hassmic satellite, Codex and the screen APK built in, plus the CA bundle, example configuration and licenses |
 | `default-<version>.screenpack.tar.gz`, `companion-0.2.3.screenpack.tar.gz` | Character packs |
 | `screenpacks.json`, `<pack>-<version>.screenpack.tar.gz`, `<pack>-<version>.preview.png` | The screen-pack gallery index with the archives and previews it lists |
@@ -240,12 +248,14 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 
 ## Known limits
 
-- **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) on the supported Athena firmware.
+- **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) and Echo Show 5 (2nd gen) on the
+  firmware builds in [Supported hardware](docs/quickstart.md#supported-hardware). On the Echo Show 5, `echo-setup wifi`
+  uses Android 7.1's Wi-Fi calls, which have not yet been run on a device.
 - **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
 - **Snapshots need the shutter open.** With the camera shutter closed, snapshots are refused (`SHUTTERED`).
 - **Transcripts stay on the Echo.** Audio and text still pass through OpenAI to run the conversation.
-- **Early software.** Tested on one Echo Show 8.
+- **Early software.** Tested on one Echo Show 8. The Echo Show 5 install is not yet verified on a device.
 
 ## Build from source
 

@@ -137,7 +137,9 @@ function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
                 clock: ".pack-clock",
                 date: ".pack-date",
                 status: ".pack-status",
-                card: ".details[data-pack-slot]",
+                // A prompt's card in the pack's slot, or the side card the
+                // link code shares with ChatGPT's sign-in (2026-12-18).
+                card: ".details[data-pack-slot], .signin-card",
             }).map(([key, selector]) => {
                 const node = host.querySelector(selector);
                 const box = node?.getBoundingClientRect();
@@ -345,6 +347,21 @@ function checkGeometry(sample, expectedCenter, card) {
     }
 }
 
+// Beside the link code's side card, ChatGPT's (2026-12-18), the character
+// moves left, whole, clear of the card, which yields to her width; the card
+// may cover the clock and date.
+function checkBeside(sample) {
+    const { art, center, heightPercent, slots, intersections } = sample;
+    assert.ok(
+        art && heightPercent >= 94 && heightPercent <= 100,
+        diagnostic(sample),
+    );
+    assert.ok(art.left >= 0 && art.right <= viewport.width, diagnostic(sample));
+    assert.ok(slots.card && !slots.status, diagnostic(sample));
+    assert.ok(center < slots.card.left, diagnostic(sample));
+    assert.equal(intersections.card, 0, diagnostic(sample));
+}
+
 async function checkNative(page, { text, buttons }) {
     for (const label of text ?? [])
         await page.getByText(label, { exact: true }).waitFor();
@@ -424,16 +441,21 @@ export async function checkHeldLinkCode(f) {
     }
     await checkNative(page, link);
     assert.deepEqual(f.outside, []);
-    // Collect both complete replay traces before reporting a center excursion.
+    // Collect both complete replay traces before reporting a center excursion:
+    // held, she stays where she stands beside the card. She glides there
+    // once her clip is shown (the card laid again), a 280 ms glide.
+    const still = rows.at(-1).center;
+    const settled = rows[0].observedAt + 400;
     const excursions = rows.filter(
-        ({ center }) => Math.abs(center - cardCenter) > 32,
+        ({ center, observedAt }) =>
+            observedAt > settled && Math.abs(center - still) > 32,
     );
     assert.equal(
         excursions.length,
         0,
-        `held Link Code center excursions beyond ${cardCenter.toFixed(2)} ±32 CSS px: ${excursions.map(({ replay, center }) => `${replay}/${center?.toFixed(2)}`).join(", ")}`,
+        `held Link Code center excursions beyond ${still.toFixed(2)} ±32 CSS px: ${excursions.map(({ replay, center }) => `${replay}/${center?.toFixed(2)}`).join(", ")}`,
     );
-    for (const sample of samples) checkGeometry(sample, cardCenter, true);
+    for (const sample of samples) checkBeside(sample);
 }
 
 async function checkEntry(f, frame) {
@@ -447,13 +469,13 @@ async function checkEntry(f, frame) {
     const { rows, samples } = await playbackTrace(entry);
     for (const row of rows) console.log(`LINK_ENTRY ${diagnostic(row)}`);
     checkHandoffs(rows, ["setup-enter.webm", "setup.webm"]);
-    checkGeometry(rows.at(-2), cardCenter, true);
-    checkGeometry(rows.at(-1), cardCenter, true);
+    checkBeside(rows.at(-2));
+    checkBeside(rows.at(-1));
+    // She glides there from the middle of the page.
     assert.ok(
-        Math.abs(rows[0].center - viewport.width / 2) <= 32,
+        samples.some(({ center }) => center > rows.at(-1).center + 32),
         diagnostic(rows[0]),
     );
-    assert.ok(samples.some(({ center }) => center > 480 && center < 590));
 }
 
 async function checkReturnHome(f, screenshots) {
@@ -489,11 +511,13 @@ export async function checkCompanionDisplay(f, group) {
         await playing(f.page, `${clip}.webm`, id);
         const art = await settledArt(f.page);
         console.log(`B6 state=${frame.state} ${diagnostic(art)}`);
-        checkGeometry(
-            art,
-            presentation.text ? cardCenter : viewport.width / 2,
-            Boolean(presentation.text),
-        );
+        if (presentation === link) checkBeside(art);
+        else
+            checkGeometry(
+                art,
+                presentation.text ? cardCenter : viewport.width / 2,
+                Boolean(presentation.text),
+            );
         await checkNative(f.page, presentation);
         if (!["approval", "error"].includes(frame.state)) {
             await f.page.screenshot({

@@ -54,9 +54,11 @@ enum Status {
     ClearFailed,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Desired {
     name: Option<String>,
+    /// `enabled` is unset: pair only while the Port OS grant is linked.
+    follow: bool,
     unlink: u64,
 }
 
@@ -67,12 +69,14 @@ pub struct Control {
 
 impl Control {
     pub fn accept(&self, config: &echo_config::PortosEndpoint) {
-        let name = config.enabled.then(|| config.device_name.clone());
+        let name = (config.enabled != Some(false)).then(|| config.device_name.clone());
+        let follow = config.enabled.is_none();
         self.desired.send_if_modified(|desired| {
-            if desired.name == name {
+            if desired.name == name && desired.follow == follow {
                 return false;
             }
             desired.name = name;
+            desired.follow = follow;
             true
         });
     }
@@ -151,8 +155,8 @@ impl Runtime {
         transport: Transport,
         initial: &echo_config::PortosEndpoint,
     ) -> (Self, Control) {
-        let (desired_send, desired) = watch::channel(Desired { name: None, unlink: 0 });
-        let (status, status_view) = watch::channel(if initial.enabled {
+        let (desired_send, desired) = watch::channel(Desired::default());
+        let (status, status_view) = watch::channel(if initial.enabled == Some(true) {
             Status::Connecting
         } else {
             Status::Off
@@ -216,7 +220,7 @@ impl Runtime {
             }
             let name = parking.admit(desired.name.as_deref(), retired, std::mem::take(&mut signed_in));
             self.bound.set(parking.since());
-            let active = self.activate(name.as_deref(), &mut store, &current_grant);
+            let active = self.activate(name.as_deref(), desired.follow, &mut store, &current_grant);
             let result = tokio::select! {
                 biased;
                 result = &mut work => Some(result),
@@ -262,10 +266,14 @@ impl Runtime {
     async fn activate(
         &self,
         name: Option<&str>,
+        follow: bool,
         store: &mut Option<Arc<EndpointRegistration>>,
         current_grant: &impl Fn() -> Option<Arc<Grant>>,
     ) {
         if let Some(name) = name {
+            if follow {
+                sign_in::await_link(current_grant, || self.off()).await;
+            }
             self.status.send_replace(Status::Connecting);
             let paired = match self.store(store) {
                 Ok(store) => self.pair(name, &store, current_grant).await,
@@ -278,16 +286,20 @@ impl Runtime {
             });
             self.status.send_replace(status);
         } else {
-            self.own.send_replace(None);
-            self.status.send_if_modified(|status| {
-                if matches!(status, Status::Off | Status::ClearFailed) {
-                    return false;
-                }
-                *status = Status::Off;
-                true
-            });
+            self.off();
         }
         pending::<()>().await;
+    }
+
+    fn off(&self) {
+        self.own.send_replace(None);
+        self.status.send_if_modified(|status| {
+            if matches!(status, Status::Off | Status::ClearFailed) {
+                return false;
+            }
+            *status = Status::Off;
+            true
+        });
     }
 
     async fn pair(
@@ -478,22 +490,5 @@ fn endpoint_api(config: &BridgeConfig) -> Option<String> {
 }
 
 #[cfg(test)]
-mod exchange_schedule {
-    /// A failing exchange waits 1 s, doubling to a one-minute cap for as long
-    /// as it fails: the schedule `Attempts::backoff` gave before A7.
-    #[test]
-    fn exchange_retry_waits_one_second_doubling_to_a_minute() {
-        let mut failures = super::Attempts::default();
-        let mut backoff = super::EXCHANGE_BACKOFF;
-        let delays: Vec<_> = (0..200)
-            .map(|_| {
-                failures.failed("server_error");
-                let delay = backoff.next_delay();
-                assert_eq!(delay, failures.backoff());
-                delay.as_secs()
-            })
-            .collect();
-        assert_eq!(delays[..8], [1, 2, 4, 8, 16, 32, 60, 60]);
-        assert!(delays[8..].iter().all(|&delay| delay == 60));
-    }
-}
+#[path = "exchange_tests.rs"]
+mod exchange_schedule;

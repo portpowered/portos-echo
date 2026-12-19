@@ -1,6 +1,7 @@
 import { settingsUrl } from "../api";
 import { element, refreshSummaries, rowSummary } from "../forms";
 import { confirmStrip } from "../layout/confirm";
+import { namedJoin, scannedJoin } from "./join-form";
 
 type WifiRequest =
     | { op: "status" | "scan" }
@@ -47,6 +48,11 @@ export function mountWifi(request: WifiExchange) {
     networks.setAttribute("aria-label", "Available networks");
     const retry = element("button", "Scan again");
     retry.type = "button";
+    const other = element("button", "Other network");
+    other.type = "button";
+    const scanActions = element("div");
+    scanActions.className = "wifi-actions";
+    scanActions.append(retry, other);
     const joinSlot = element("div");
     section.append(
         summary,
@@ -56,7 +62,7 @@ export function mountWifi(request: WifiExchange) {
         joinSlot,
         feedback,
         networks,
-        retry,
+        scanActions,
     );
     const controller = new AbortController();
     let scanning = false;
@@ -144,31 +150,18 @@ export function mountWifi(request: WifiExchange) {
     }
 
     function offerJoin(row: Network) {
+        offer(scannedJoin(row.ssid, row.secured, joinNetwork));
+    }
+
+    function offer({ form, first }: { form: HTMLElement; first: HTMLElement }) {
         if (mutating) return;
-        const form = element("form");
-        const submit = element("button", `Join ${row.ssid}`);
-        submit.type = "submit";
-        const password = element("input");
-        if (row.secured) {
-            const label = element("label", `Password for ${row.ssid}`);
-            password.type = "password";
-            password.autocomplete = "off";
-            password.required = true;
-            password.maxLength = 64;
-            label.append(password);
-            form.append(label);
-        }
-        form.append(submit);
-        form.addEventListener("submit", (event) => {
-            event.preventDefault();
-            if (mutating) return;
-            const value = password.value;
-            password.value = "";
-            void mutate({ op: "join", ssid: row.ssid, password: value });
-        });
         mutationFeedback.textContent = "";
         joinSlot.replaceChildren(form);
-        (row.secured ? password : submit).focus();
+        first.focus();
+    }
+
+    function joinNetwork(ssid: string, password: string) {
+        if (!mutating) void mutate({ op: "join", ssid, password });
     }
 
     async function mutate(
@@ -215,6 +208,7 @@ export function mountWifi(request: WifiExchange) {
 
     section.addEventListener("toggle", () => void scan(false));
     retry.addEventListener("click", () => void scan(true));
+    other.addEventListener("click", () => offer(namedJoin(joinNetwork)));
     current.textContent = "Reading Wi-Fi status…";
     void observe().then((supported) => {
         if (!controller.signal.aborted) section.hidden = !supported;

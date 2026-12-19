@@ -4,6 +4,7 @@ use echo_boot::layout;
 use std::process::ExitCode;
 
 mod boot_effects;
+pub(in crate::install) mod boot_image;
 mod bridge_only;
 mod device_roles;
 mod device_state;
@@ -52,6 +53,10 @@ impl Lifecycle for Fake {
 
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()> {
         boot_effects::restore(self, files)
+    }
+
+    fn warm(&mut self, path: &Path, deadline: std::time::Duration) -> u64 {
+        slot_moves::warm(self, path, deadline)
     }
 }
 

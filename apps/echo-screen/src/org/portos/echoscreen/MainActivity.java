@@ -2,6 +2,7 @@ package org.portos.echoscreen;
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -11,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -56,6 +58,10 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // No system input method opens over the page, which brings its own keyboard. The
+        // Echo Show 5's only one is a voice dictation pad that covers the screen and types
+        // nothing. A hardware keyboard still types: its keys reach the focused WebView.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.BLACK);
         // Raw physical pixels: hassmic's grip and light band overlay the app.
@@ -119,8 +125,11 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
                         .putBoolean("camera_trusted", CameraPairing.parse(url) != null).apply();
             }
         };
-        String extra = intent.getStringExtra("url");
-        boolean supplied = intent.hasExtra("url");
+        // Any app may start the `.Home` alias, so its extras are ignored; MainActivity needs DUMP.
+        ComponentName target = intent.getComponent();
+        boolean supplied = target != null && ScreenConfig.guarded(target.getClassName())
+                && intent.hasExtra("url");
+        String extra = supplied ? intent.getStringExtra("url") : null;
         ScreenConfig config = ScreenConfig.select(supplied, extra == null ? null : new Secret(extra), store);
         if (supplied && config.url == null) preferences.edit().putBoolean("camera_trusted", false).apply();
         pairing = preferences.getBoolean("camera_trusted", false) ? CameraPairing.parse(config.url) : null;
@@ -256,40 +265,11 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
         web.getSettings().setMediaPlaybackRequiresUserGesture(NavigationGuard.MEDIA_NEEDS_GESTURE);
         web.getSettings().setSupportMultipleWindows(NavigationGuard.MULTIPLE_WINDOWS);
         web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
-        web.setWebViewClient(new WebViewClient() {
-            // minSdk 28: WebView calls this overload; its default would fall back to the String one.
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String target = request.getUrl() == null ? null : request.getUrl().toString();
-                return !NavigationGuard.allows(url.expose(), target, request.isForMainFrame());
-            }
-            @Override public void onPageStarted(WebView view, String location, Bitmap icon) {
-                if (view != web) return;
-                trustedDocument = null;
-                markedPageOwned = false;
-                refreshChrome();
-            }
-            @Override public void onReceivedError(WebView view, WebResourceRequest request,
-                    WebResourceError error) {
-                load.error(attempt, request.isForMainFrame());
-            }
-            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
-                    WebResourceResponse response) {
-                load.error(attempt, request.isForMainFrame());
-            }
-            @Override public void onPageFinished(WebView view, String location) {
-                if (view != web) return;
-                if (url.expose().equals(location)) trustedDocument = url;
-                load.finished(attempt);
-                refreshChrome();
-            }
-            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                if (view == web) {
-                    discard(view);
-                    load.rendererGone(attempt);
-                }
-                return true;
-            }
-        });
+        // API 26 added the renderer-gone callback and its RenderProcessGoneDetail; only a client
+        // made there names them. On API 25 (Android 7.1) WebView renders in this process by
+        // default, so a lost renderer ends the app rather than reaching a callback.
+        web.setWebViewClient(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new RendererClient(url, attempt) : new PageClient(url, attempt));
         frame.addView(web, fill());
         message.bringToFront();
         web.loadUrl(url.expose());
@@ -306,6 +286,61 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     @Override public void showPage() {
         message.setVisibility(View.GONE);
         if (web != null) web.setVisibility(View.VISIBLE);
+    }
+
+    /** One load attempt's client: navigation policy, errors and the trusted document. */
+    private class PageClient extends WebViewClient {
+        final Secret url;
+        final long attempt;
+
+        PageClient(Secret url, long attempt) {
+            this.url = url;
+            this.attempt = attempt;
+        }
+
+        // API 24 and later: WebView calls this overload; its default would fall back to the String one.
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            String target = request.getUrl() == null ? null : request.getUrl().toString();
+            return !NavigationGuard.allows(url.expose(), target, request.isForMainFrame());
+        }
+
+        @Override public void onPageStarted(WebView view, String location, Bitmap icon) {
+            if (view != web) return;
+            trustedDocument = null;
+            markedPageOwned = false;
+            refreshChrome();
+        }
+
+        @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            load.error(attempt, request.isForMainFrame());
+        }
+
+        @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                WebResourceResponse response) {
+            load.error(attempt, request.isForMainFrame());
+        }
+
+        @Override public void onPageFinished(WebView view, String location) {
+            if (view != web) return;
+            if (url.expose().equals(location)) trustedDocument = url;
+            load.finished(attempt);
+            refreshChrome();
+        }
+    }
+
+    /** API 26 and later: a crashed or killed renderer retries the load instead of ending the app. */
+    private final class RendererClient extends PageClient {
+        RendererClient(Secret url, long attempt) {
+            super(url, attempt);
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (view == web) {
+                discard(view);
+                load.rendererGone(attempt);
+            }
+            return true;
+        }
     }
 
     @Override protected void onDestroy() {

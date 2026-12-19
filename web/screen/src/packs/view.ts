@@ -6,6 +6,7 @@ import { Lips, lipsFollow, mouthStills, type MouthSet } from "./mouth";
 import { mediaStage, type StageEvent } from "./media";
 import { applyLayout, drawnBox, type Layout } from "./layout";
 import { vrmStage } from "./vrm-stage";
+import { scriptStage, type Definition } from "./script-stage";
 import type { StreamEvents } from "../transport";
 
 // `/_screen/stage` beside the paired actions URL, with the same pairing.
@@ -18,8 +19,32 @@ export function stageUrl(actions: string): string {
 interface Manifest {
     format: 1;
     // `vrm`: the character is a live VRM model (ADR 0054), not clips.
-    character?: Character & { mouth?: MouthSet; vrm?: string };
+    // `script`: its `character.json`, whose trusted script draws it.
+    character?: Character & { mouth?: MouthSet; vrm?: string; script?: string };
     layout?: Layout;
+}
+
+// A script character's `character.json`; the server checked it and its files.
+async function readDefinition(
+    url: string,
+    signal: AbortSignal,
+): Promise<Definition> {
+    const response = await fetch(url, {
+        signal,
+        cache: "no-store",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+    });
+    if (response.status !== 200) throw new Error("Pack unavailable");
+    const definition = (await response.json()) as Definition;
+    if (
+        definition.format !== 1 ||
+        definition.kind !== "script" ||
+        typeof definition.entry !== "string" ||
+        typeof definition.states?.idle !== "string"
+    )
+        throw new Error("Invalid character");
+    return definition;
 }
 
 export function mountPacks(
@@ -32,7 +57,11 @@ export function mountPacks(
     let pending: AbortController | undefined;
     let cleanup: (() => void) | undefined;
     let player: Player | undefined;
-    let character: ReturnType<typeof vrmStage> | undefined;
+    // A character the page animates: it takes every frame and the voice.
+    let character:
+        | ReturnType<typeof vrmStage>
+        | ReturnType<typeof scriptStage>
+        | undefined;
     let lips: Lips | undefined;
     let layout: ReturnType<typeof applyLayout> | undefined;
     let state: UiState = { state: "ready", message: "" };
@@ -132,6 +161,10 @@ export function mountPacks(
                 still.src = asset(manifest.character.rest);
                 await still.decode();
             }
+            const script = manifest.character?.script;
+            const definition = script
+                ? await readDefinition(asset(script), controller.signal)
+                : undefined;
             // A mouth set that cannot be drawn leaves the speaking clip.
             const mouth =
                 manifest.character?.mouth && !manifest.character.vrm
@@ -160,13 +193,30 @@ export function mountPacks(
             }
             let media: ReturnType<typeof mediaStage> | undefined;
             let vrm: ReturnType<typeof vrmStage> | undefined;
+            let drawn: ReturnType<typeof scriptStage> | undefined;
             cleanup = () => {
                 media?.dispose();
                 vrm?.dispose();
+                drawn?.dispose();
                 ownedLayout.dispose();
                 css.remove();
             };
-            if (manifest.character?.vrm && still) {
+            if (definition && still) {
+                drawn = character = scriptStage(
+                    host,
+                    still,
+                    definition,
+                    asset,
+                    report,
+                );
+                const owned = drawn;
+                // The voice opens the mouth as far as each shape does.
+                lips = new Lips(
+                    () => true,
+                    (shape) => owned.mouth(shape),
+                );
+                layout.stage();
+            } else if (manifest.character?.vrm && still) {
                 vrm = character = vrmStage(
                     host,
                     still,
@@ -192,7 +242,11 @@ export function mountPacks(
                         clear();
                         redraw();
                     },
-                    () => lips?.revealed(player?.showing ?? ""),
+                    () => {
+                        lips?.revealed(player?.showing ?? "");
+                        // The page lays a side card beside the face it shows.
+                        host.dispatchEvent(new Event("pack-revealed"));
+                    },
                     report,
                 );
                 const ownedMedia = media;

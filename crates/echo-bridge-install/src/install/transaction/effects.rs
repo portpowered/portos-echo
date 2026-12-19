@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use echo_boot::{Result, layout};
 
-use super::{Files, HOOK, Paths, Plan, ROOT, Release, Service, Services, System, Volume, files, policy};
+use super::{Files, HOOK, Owner, Paths, Plan, ROOT, Release, Service, Services, System, Volume, files, policy};
 
 pub(super) fn install_policy(files: &Files<'_>, ops: &mut impl System, p: &Paths, tool: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -95,10 +95,38 @@ pub(super) fn restore_policy(ops: &mut impl System, p: &Paths) -> Result<()> {
     Ok(())
 }
 
+pub(super) struct Mounts {
+    pub(super) system_readonly: bool,
+    /// `None` when the boot image owns the policy: A2 never touches /vendor.
+    pub(super) vendor_readonly: Option<bool>,
+}
+
+impl Mounts {
+    pub(super) fn inspect(ops: &mut impl System, policy: Owner) -> Result<Self> {
+        let system_readonly = ops.readonly(Volume::System)?;
+        let vendor_readonly = if policy == Owner::Vendor {
+            Some(ops.readonly(Volume::Vendor)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            system_readonly,
+            vendor_readonly,
+        })
+    }
+
+    /// Puts each volume A2 touched back as it was.
+    pub(super) fn restore(&self, ops: &mut impl System) -> Result<()> {
+        let system = mount(ops, Volume::System, self.system_readonly);
+        let vendor = self
+            .vendor_readonly
+            .map_or(Ok(()), |readonly| mount(ops, Volume::Vendor, readonly));
+        system.and(vendor)
+    }
+}
+
 pub(super) fn restore_mounts(ops: &mut impl System, plan: &Plan) -> Result<()> {
-    let system = mount(ops, Volume::System, plan.mounts.system_readonly);
-    let vendor = mount(ops, Volume::Vendor, plan.mounts.vendor_readonly);
-    system.and(vendor)
+    plan.mounts.restore(ops)
 }
 
 pub(super) fn mount(ops: &mut impl System, volume: Volume, readonly: bool) -> Result<()> {

@@ -13,6 +13,7 @@ pub(crate) mod a2;
 pub mod api_key;
 pub(crate) mod bridge_config;
 mod disk_preflight;
+mod packs;
 mod policy;
 mod reclaim;
 mod stage;
@@ -340,7 +341,9 @@ async fn guide_installed(
         .checked_add(std::time::Duration::from_secs(options.timeout_seconds))
         .ok_or(Failure("setup_timeout"))?;
     let connection =
-        crate::setup::InstalledConnection::selected(adb.clone(), deadline, start, Some(version.to_owned())).await?;
+        crate::setup::InstalledConnection::selected(adb.clone(), deadline, start, Some(version.to_owned()))
+            .await?
+            .with_host_signin(options.sign_in == crate::cli::SignIn::Host);
     if let Some(key) = key {
         if adb.owner() == InstallPath::A2 {
             connection.stop().await?;

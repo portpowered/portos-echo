@@ -21,6 +21,9 @@ pub use wake::{WakeAttempt, WakeEvidence};
 use crate::{Failure, Result, adb::Adb, cli::InstallPath};
 use std::time::Duration;
 
+/// How often setup reads health while the Echo screen guides sign-in.
+const SIGNIN_POLL: Duration = Duration::from_secs(2);
+
 impl InstalledConnection {
     /// Guide an installed bridge through exclusive signin, runtime/link and a
     /// fresh wake/run attempt. All operations retain this connection's selected
@@ -51,16 +54,7 @@ impl InstalledConnection {
         cancelled: &crate::Cancellation,
     ) -> Result<()> {
         let started = tokio::time::Instant::now();
-        if self.auth_mode() == crate::install::api_key::AuthMode::ApiKey {
-            // No ChatGPT sign-in exists in api_key mode. The bridge must still
-            // report its configured mode; a refused key is not resumable here.
-            self.verify_api_key(cancelled).await?;
-            if self.runtime(cancelled).await?.relink_required {
-                return Err(Failure("setup_api_key_rejected"));
-            }
-        } else {
-            self.chatgpt(now_unix, started, &mut present, cancelled).await?;
-        }
+        self.sign_in(now_unix, started, &mut present, cancelled).await?;
         let forwards = self.forward().await?;
         let required = cancelled
             .until(async {
@@ -71,9 +65,14 @@ impl InstalledConnection {
         let required = forwards.close().await.and(required)?;
         if required {
             let now = now_unix.saturating_add(started.elapsed().as_secs());
-            account::guide(self, AccountCommand::Link, self.deadline, now, &mut present, cancelled)
+            // A link that fails or is cut off (for example by a refused screen
+            // frame) is settled by stopping the bridge; hand it back after that.
+            let linked = account::guide(self, AccountCommand::Link, self.deadline, now, &mut present, cancelled)
                 .await
-                .map_err(|error| AccountCommand::Link.context(error))?;
+                .map_err(|error| AccountCommand::Link.context(error));
+            if let Err(error) = linked {
+                return Err(self.hand_back(error).await);
+            }
         }
         if !self.runtime(cancelled).await?.runtime_ready() {
             return Err(Failure("setup_relink_required"));
@@ -97,6 +96,49 @@ impl InstalledConnection {
         Ok(())
     }
 
+    async fn sign_in(
+        &self,
+        now_unix: u64,
+        started: tokio::time::Instant,
+        present: &mut impl FnMut(&Prompt) -> Result<()>,
+        cancelled: &crate::Cancellation,
+    ) -> Result<()> {
+        if self.auth_mode() == crate::install::api_key::AuthMode::ApiKey {
+            // No ChatGPT sign-in exists in api_key mode. The bridge must still
+            // report its configured mode; a refused key is not resumable here.
+            self.verify_api_key(cancelled).await?;
+            if self.runtime(cancelled).await?.relink_required {
+                return Err(Failure("setup_api_key_rejected"));
+            }
+            Ok(())
+        } else if self.adb.owner() == InstallPath::A2 && !self.host_signin {
+            self.on_device(cancelled).await
+        } else {
+            self.chatgpt(now_unix, started, present, cancelled).await
+        }
+    }
+
+    /// The Echo's own setup card signs in: hand the bridge over, then wait
+    /// until it reports a signed-in, admitted runtime. Nothing parks while
+    /// the operator signs in, so the device role keeps serving Wi-Fi, and an
+    /// interrupted wait leaves no account owner on the device.
+    async fn on_device(&self, cancelled: &crate::Cancellation) -> Result<()> {
+        self.recover_account().await?;
+        cancelled.until(async { Ok(()) }).await?;
+        crate::install::a2::hand_over(&self.adb, self.deadline).await?;
+        let version = self.expected_version()?;
+        cancelled
+            .until(crate::install::a2::startup(&self.adb, version, self.deadline))
+            .await?;
+        let forwards = self.forward().await?;
+        let signed = cancelled.until(signed_in(&forwards, self.deadline)).await;
+        forwards
+            .close()
+            .await
+            .and(signed)
+            .map_err(|error| AccountCommand::EnsureSignin.context(error))
+    }
+
     async fn authenticate(
         &self,
         command: AccountCommand,
@@ -109,11 +151,33 @@ impl InstalledConnection {
         self.recover_account().await?;
         cancelled.until(async { Ok(()) }).await?;
         self.stop().await?;
-        account::guide(self, command, self.deadline, now_unix, present, cancelled)
+        let signed = account::guide(self, command, self.deadline, now_unix, present, cancelled)
             .await
-            .map_err(|error| command.context(error))?;
+            .map_err(|error| command.context(error));
+        if let Err(error) = signed {
+            return Err(self.hand_back(error).await);
+        }
         cancelled.until(async { Ok(()) }).await?;
         self.start().await
+    }
+
+    /// A failed A2 account step (sign-in or Port OS link) resumes the
+    /// supervisor once its account work is settled: an account command that
+    /// fails or is dropped is settled by the authored stop. The signed-out core then waits for sign-in on the screen
+    /// (`bridge.awaiting_signin` keeps its slot healthy, decisions 2026-12-07),
+    /// and the device role serves `echo-setup wifi` again, so a sign-in that
+    /// failed for lack of Wi-Fi can be fixed and resumed. A cancelled or
+    /// unsettled attempt keeps the onboarding park (ADR 0041). A hand-back
+    /// that fails takes priority: the supervisor is still parked.
+    async fn hand_back(&self, error: Failure) -> Failure {
+        if self.adb.owner() != InstallPath::A2 || error == Failure("setup_cancelled") || self.account.unsettled() {
+            return error;
+        }
+        // The setup deadline may have passed already; resuming is cleanup.
+        match tokio::time::timeout(Duration::from_secs(20), self.adb.script("start")).await {
+            Ok(Ok((true, _))) => error,
+            _ => Failure("start_failed"),
+        }
     }
 
     async fn chatgpt(
@@ -142,13 +206,14 @@ impl InstalledConnection {
         self.stop().await?;
         let result = cancelled.until(self.account(AccountCommand::ApiKeyStatus)).await;
         self.recover_account().await?;
-        result.map_err(|error| {
-            if error == Failure("setup_cancelled") {
+        if let Err(error) = result {
+            let error = if error == Failure("setup_cancelled") {
                 error
             } else {
                 Failure("setup_api_key_unconfirmed")
-            }
-        })?;
+            };
+            return Err(self.hand_back(error).await);
+        }
         cancelled.until(async { Ok(()) }).await?;
         self.start().await
     }
@@ -167,6 +232,24 @@ impl InstalledConnection {
     pub(crate) async fn stop(&self) -> Result<()> {
         stop(&self.adb, self.deadline).await
     }
+}
+
+/// Poll health until the bridge is signed in and admits voice. Health stays
+/// `relink_required` while the Echo's setup card waits for `ChatGPT`.
+async fn signed_in(forwards: &ForwardSession, deadline: tokio::time::Instant) -> Result<()> {
+    wake::bounded(deadline, async {
+        loop {
+            match forwards.health(deadline).await {
+                Ok(health) if health.kill_switch => return Err(Failure("setup_kill_switch")),
+                Ok(health) if health.runtime_ready() => return Ok(()),
+                // The bridge restarts after sign-in; its listener comes back.
+                Ok(_) | Err(Failure("setup_observation_failed")) => {}
+                Err(error) => return Err(error),
+            }
+            tokio::time::sleep(SIGNIN_POLL).await;
+        }
+    })
+    .await
 }
 
 /// Poll health until the bridge admits voice (`bridge.ready` sets Wyoming

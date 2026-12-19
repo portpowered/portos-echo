@@ -48,8 +48,8 @@ interface StreamCapture {
     interface Backend {
         boolean permitted();
 
-        /** The preview output; it keeps only the newest image. */
-        Preview preview();
+        /** The preview output at a size the camera advertises; it keeps only the newest image. */
+        Preview preview(String id) throws StillCapture.Fault;
 
         void open(String id, Consumer<Device> opened, BiConsumer<Device, StillCapture.Failure> failed)
                 throws StillCapture.Fault;
@@ -72,16 +72,26 @@ interface StreamCapture {
     /** Encodes one image; null when it cannot. */
     interface Encoder {
         byte[] encode(int width, int height, int quality);
+
+        /** The image's own size, which the fit's steps scale from. */
+        default int width() {
+            return CameraChoice.PREVIEW_WIDTH;
+        }
+
+        default int height() {
+            return CameraChoice.PREVIEW_HEIGHT;
+        }
     }
 
     /**
-     * Steps JPEG quality down, then size, until a frame fits the budget. Every size is 4:3, so the
-     * view never crops. Each frame starts one step above the last fit, so the quality can recover.
+     * Steps JPEG quality down, then size, until a frame fits the budget. Each size keeps the image's
+     * shape (3/4, then 1/2 of it), so the view never crops; a 640x480 image steps to 480x360 and
+     * 320x240. Each frame starts one step above the last fit, so the quality can recover.
      */
     final class Fit {
+        /** Scale numerator, denominator and JPEG quality. */
         static final int[][] STEPS = {
-            {640, 480, 80}, {640, 480, 65}, {640, 480, 50}, {640, 480, 35}, {480, 360, 50}, {320, 240, 50},
-            {320, 240, 30},
+            {1, 1, 80}, {1, 1, 65}, {1, 1, 50}, {1, 1, 35}, {3, 4, 50}, {1, 2, 50}, {1, 2, 30},
         };
         final int maxBytes;
         private int last;
@@ -92,12 +102,16 @@ interface StreamCapture {
 
         Frame frame(Encoder encoder, long sampledAt) {
             for (int step = Math.max(0, last - 1); step < STEPS.length; step++) {
-                int[] size = STEPS[step];
-                byte[] jpeg = encoder.encode(size[0], size[1], size[2]);
+                int[] scale = STEPS[step];
+                // Even sizes: the encoder's YUV source subsamples chroma 2x2.
+                int width = encoder.width() * scale[0] / scale[1] & ~1;
+                int height = encoder.height() * scale[0] / scale[1] & ~1;
+                if (width < 2 || height < 2) return null;
+                byte[] jpeg = encoder.encode(width, height, scale[2]);
                 if (jpeg == null || jpeg.length < 1) return null;
                 if (jpeg.length <= maxBytes) {
                     last = step;
-                    return new Frame(jpeg, size[0], size[1], sampledAt);
+                    return new Frame(jpeg, width, height, sampledAt);
                 }
             }
             last = STEPS.length - 1;
@@ -135,6 +149,8 @@ interface StreamCapture {
             private Device device;
             private Session session;
             private long lastFrame;
+            /** When the next tick is due: ticks keep the interval's rate whatever a frame costs to encode. */
+            private long due;
 
             Operation(Request request, Sink sink) {
                 this.request = request;
@@ -153,7 +169,7 @@ interface StreamCapture {
                         return;
                     }
                     // Released last-in first-out: session, device, then the preview output.
-                    preview = backend.preview();
+                    preview = backend.preview(id);
                     lifetime.keep(preview);
                     scheduler.postDelayed(expired, request.maxMs);
                     backend.open(id, this::opened, this::deviceFailed);
@@ -182,6 +198,7 @@ interface StreamCapture {
                 step(() -> {
                     acquired.repeat();
                     lastFrame = scheduler.now();
+                    due = lastFrame + request.interval;
                     scheduler.postDelayed(tick, request.interval);
                 });
             }
@@ -197,7 +214,10 @@ interface StreamCapture {
                         finish(StillCapture.Failure.CAMERA);
                         return;
                     }
-                    if (live()) scheduler.postDelayed(tick, request.interval);
+                    // A tick that ran past the next one skips it rather than bunching frames.
+                    due += request.interval;
+                    if (due <= now) due = now + request.interval;
+                    if (live()) scheduler.postDelayed(tick, due - now);
                 });
             }
 

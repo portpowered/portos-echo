@@ -25,7 +25,10 @@ pub(super) struct Fake<'a> {
     pub current_receipt: &'static str,
     pub current: String,
     pub previous: Option<String>,
-    pub deny: Option<Role>,
+    /// Fails this role's launches, leaving nothing running, before this time.
+    pub deny: Option<(Role, u64)>,
+    /// Fails this role's launch with a process left that cannot be reaped.
+    pub stuck: Option<Role>,
     pub exits: Vec<(u64, Role)>,
     pub report_exit_time: bool,
     pub parked: Option<(u64, u64)>,
@@ -71,6 +74,7 @@ impl<'a> Fake<'a> {
             current: "a".repeat(64),
             previous: Some("b".repeat(64)),
             deny: None,
+            stuck: None,
             exits: vec![],
             report_exit_time: false,
             parked: None,
@@ -243,6 +247,10 @@ impl HostOps for Fake<'_> {
         Digest::parse(hex)
     }
 
+    fn slot_present(&mut self, slot: Slot) -> Result<bool> {
+        Ok(slot == Slot::Current || self.previous.is_some())
+    }
+
     fn load_selection(&mut self) -> Result<Option<Selection>> {
         match fs::read(self.state) {
             Ok(bytes) => Selection::decode(&bytes).map(Some),
@@ -260,9 +268,15 @@ impl HostOps for Fake<'_> {
         Ok(())
     }
 
-    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<()> {
-        if self.deny == Some(role) {
-            return Err("denied role setup");
+    fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>> {
+        if self.stuck == Some(role) {
+            return Err("role did not exit");
+        }
+        if self
+            .deny
+            .is_some_and(|(denied, until)| denied == role && self.time < until)
+        {
+            return Ok(Err("role setup timed out"));
         }
         let ready = role == Role::Core && (self.ready_current || slot == Slot::Previous);
         let line = if ready && slot == Slot::Current {
@@ -275,7 +289,7 @@ impl HostOps for Fake<'_> {
         let child = FakeChild::spawn(self.state, line, self.now())?;
         assert!(self.child(role).replace(child).is_none());
         self.starts.push((self.time, role, slot, identity));
-        Ok(())
+        Ok(Ok(()))
     }
 
     fn observe(&mut self, role: Role) -> Result<ChildStatus> {
@@ -304,6 +318,7 @@ impl HostOps for Fake<'_> {
             Log::Start(role, slot) => format!("start {} {}", role.name(), slot.name()),
             Log::Exit(role, why, status) => format!("exit {} {why:?} {status}", role.name()),
             Log::Fallback { current, previous } => format!("fallback {} {}", current.as_str(), previous.as_str()),
+            Log::NoFallback(current) => format!("no fallback {}", current.as_str()),
             Log::FirewallReady => "firewall ready".into(),
             Log::FirewallUnhealthy(stage) => format!("firewall unhealthy: {stage}"),
             Log::DeviceService(stage) => stage.into(),

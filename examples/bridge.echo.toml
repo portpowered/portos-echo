@@ -101,6 +101,12 @@ url = "https://api.portoperatingsystem.com/mcp"
 auth = "portos_device_code"
 allow_tools = ["control", "endpoint_query", "endpoint_show", "endpoint_manage", "group_query", "group_manage", "guide", "subscription_list", "subscription_inspect", "subscription_cancel", "subscription_label_edit"]
 
+# Once linked to Port OS, this Echo also registers as a Port OS device. Unset, enabled follows
+# the link; false keeps it off (docs/configuration.md, "Port OS endpoint").
+# [portos_endpoint]
+# enabled = false
+# device_name = "Echo Show"
+
 # The screen app on the same device loads the page from loopback; nothing on the LAN reaches it.
 [screen]
 listen = "127.0.0.1:16900"
@@ -109,9 +115,10 @@ pairing_token_file = "/data/local/echo-bridge/private/screen-pairing.txt"
 # Raise it when the mouth leads the voice, lower it when the mouth trails.
 # mouth_delay_ms = 40
 # Optional pinned screen-pack archives require [home]. Downloads are bridge-owned.
-# Release packaging replaces the version and zero SHA placeholder with generated pins.
-# For source use, replace sha256 from that release's SHA256SUMS, or set packs = [].
-packs = [{ url = "https://github.com/portpowered/portos-echo/releases/download/v0.3.0/default-0.3.0.screenpack.tar.gz", sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }]
+# The default packs (Claudia, then the eyes) come in the release bundle, and
+# echo-setup installs them, so none is pinned here. Add packs from a URL as
+# [{ url = "https://...screenpack.tar.gz", sha256 = "<64 hex>" }].
+packs = []
 
 # Created by the bridge with mode 0700, and the files in it with mode 0600, whatever the umask.
 [audit]

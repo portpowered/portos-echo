@@ -60,14 +60,18 @@ pub(super) fn read_owned(files: &Files<'_>, p: &Paths, owned: impl FnOnce(&str) 
     }
     let hook = files::read_text(files.trusted_file(&p.hook)?, 4096)?;
     slot(files, p, layout::CURRENT)?;
+    // A2 keeps a policy preimage only where it patched the vendor policy.
+    let patched = receipt.policy == super::Owner::Vendor;
     if !owned(&hook)
         || files::exists(&p.legacy_hook)?
-        || !files::exists(&p.saved_policy)?
+        || files::exists(&p.saved_policy)? != patched
         || files::exists(&p.saved_hook)? != receipt.fork.hook_present
     {
         return Err("conflicting active install ownership");
     }
-    files.trusted_file(&p.saved_policy)?;
+    if patched {
+        files.trusted_file(&p.saved_policy)?;
+    }
     if receipt.fork.hook_present {
         files.trusted_file(&p.saved_hook)?;
     }
