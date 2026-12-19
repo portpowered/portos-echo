@@ -192,7 +192,11 @@ export function mountPacks(
                         clear();
                         redraw();
                     },
-                    () => lips?.revealed(player?.showing ?? ""),
+                    () => {
+                        lips?.revealed(player?.showing ?? "");
+                        // The page lays a side card beside the face it shows.
+                        host.dispatchEvent(new Event("pack-revealed"));
+                    },
                     report,
                 );
                 const ownedMedia = media;

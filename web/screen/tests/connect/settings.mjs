@@ -130,7 +130,7 @@ test("Settings pops up the ChatGPT sign-in QR beside its code", async (t) => {
     const dialog = page.getByRole("dialog", { name: "Sign in to ChatGPT" });
     await dialog.waitFor();
     assert.equal(
-        await dialog.locator(".openai-code").textContent(),
+        await dialog.locator(".device-code").textContent(),
         "LOCAL-ONE",
     );
     assert.deepEqual(await dialog.locator("p").allTextContents(), [
@@ -156,7 +156,7 @@ test("Settings pops up the ChatGPT sign-in QR beside its code", async (t) => {
     await page.clock.runFor(500);
     await dialog.waitFor();
     assert.equal(
-        await dialog.locator(".openai-code").textContent(),
+        await dialog.locator(".device-code").textContent(),
         "LOCAL-TWO",
     );
     await page.clock.runFor(120000);

@@ -32,7 +32,8 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
         );
         const heading = presentation.getByRole("heading");
         // An emote is never text: no heading, name or frames (owner, 2026-12-04).
-        const textless = ["ready", "connected", "emotion"];
+        // A device code is ChatGPT's card, which has no title (2026-12-18).
+        const textless = ["ready", "connected", "emotion", "link_code"];
         if (textless.includes(state.state))
             assert.equal(await heading.count(), 0);
         else
@@ -41,7 +42,7 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
                 label(state.state.replaceAll("_", " ")),
             );
         assert.equal(
-            await page.locator("section").getAttribute("data-seq"),
+            await presentation.getAttribute("data-seq"),
             `${index + 1}`,
         );
         if (state.state === "link_code")
@@ -117,7 +118,9 @@ test("home at 960x600: bottom clock rolls over, prompts have space, and Settings
         assert.equal(await clock.count(), 0);
         const card = page.locator(".details");
         const box = await card.boundingBox();
-        assert.ok(box.y >= 0 && box.y + box.height <= home.y);
+        // The link code's side card runs to the screen's foot, as ChatGPT's.
+        const foot = state.state === "link_code" ? 600 : home.y;
+        assert.ok(box.y >= 0 && box.y + box.height <= foot);
         assert.deepEqual(
             await card.locator("p").allTextContents(),
             state.state === "link_code"

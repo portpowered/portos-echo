@@ -16,6 +16,13 @@ import { facer } from "./a2ui/layout/face";
 import { lay, signinSlot, theme, unlay } from "./a2ui/layout/place";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The side card's name, by its state; ChatGPT's prompt and code share one. */
+const CARD_LABELS: Record<string, string> = {
+    setup: "Set up your Echo",
+    open_ai_relink: "ChatGPT sign-in",
+    open_ai_signin: "ChatGPT sign-in",
+    link_code: "Link Port OS",
+};
 
 function text(tag: string, value: string): HTMLElement {
     const node = document.createElement(tag);
@@ -64,6 +71,10 @@ export function startPage(root: HTMLElement, href: string): () => void {
     // Back from Settings, or a new window size: the card is laid again.
     const watch = new ResizeObserver(() => placeCard());
     watch.observe(content);
+    // A clip that draws the face aside (a pack's link-code `setup`) moves
+    // it again once shown, so the face is never pushed off the page.
+    const replay = () => card?.isConnected && glides(placeCard, reduced());
+    content.addEventListener("pack-revealed", replay);
     const FAILURE = "Action could not be sent";
     // Only a failed action reports, and the report clears itself: the ready
     // state emits no newer frame that would clear it.
@@ -148,7 +159,8 @@ export function startPage(root: HTMLElement, href: string): () => void {
         stopConnect?.();
         stopConnect = undefined;
         const state = frame.state;
-        // ChatGPT's sign-in, first its prompt, then its code: one side card.
+        // Setup and the sign-ins, ChatGPT's (first its prompt, then its code)
+        // and Port OS's link code: one side card.
         const recovery = SIGNIN.has(state.state);
         const previous = content.dataset.uiState;
         const leftCard = !recovery && SIGNIN.has(previous ?? "");
@@ -199,12 +211,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
             // The same card, its words changed, from the prompt to the code.
             card = document.createElement("section");
             card.className = "signin-card";
-            card.setAttribute(
-                "aria-label",
-                state.state === "setup"
-                    ? "Set up your Echo"
-                    : "ChatGPT sign-in",
-            );
+            card.setAttribute("aria-label", CARD_LABELS[state.state] ?? "");
             card.tabIndex = -1;
             card.append(details, controls);
             theme(content, card);
@@ -254,6 +261,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
                             frame,
                         ),
                     );
+                // An expired code keeps its words to say so; only its QR goes.
                 stopExpiry = renderLinkCode(details, state);
                 break;
             case "open_ai_signin": {
@@ -274,7 +282,10 @@ export function startPage(root: HTMLElement, href: string): () => void {
                     controls.replaceChildren();
                     placeCard();
                 });
-                if (state.muted) details.append(text("p", "Microphone muted"));
+                if (state.muted)
+                    (
+                        details.querySelector(".device-code-words") ?? details
+                    ).append(text("p", "Microphone muted"));
                 break;
             }
             case "open_ai_relink": {

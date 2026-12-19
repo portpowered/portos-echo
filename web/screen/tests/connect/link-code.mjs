@@ -44,62 +44,6 @@ const linkCode = (complete) =>
         expires_at_unix: NOW + 540,
     });
 
-test("link_code shows a QR of the complete URI, else of the verification URI, and the code", async (t) => {
-    const page = await pageFor(t, undefined, false, undefined, {
-        viewport: { width: 960, height: 600 },
-    });
-    await page.clock.setSystemTime(NOW * 1000);
-    for (const [seq, complete, url] of [
-        [1, COMPLETE, COMPLETE],
-        [2, undefined, VERIFY],
-    ]) {
-        await emit(page, frame(seq, linkCode(complete)));
-        assert.equal(
-            await page.getByRole("button", { name: "Cancel" }).count(),
-            0,
-        );
-        assert.equal(await page.locator("svg").count(), 1);
-        assert.equal(await page.locator(".details .link-qr svg").count(), 1);
-        // The words stay as they were: the code, where to type it, the expiry.
-        assert.deepEqual(await page.locator(".details p").allTextContents(), [
-            "DEMO-CODE",
-            VERIFY,
-            "Expires in 9 min",
-        ]);
-        const expected = expectedModules(url);
-        assert.deepEqual(await drawnModules(page), expected);
-        // Modules of at least 4 px inside the 4-module quiet zone, in the card.
-        const qr = await page.locator(".link-qr svg").boundingBox();
-        assert.ok(qr.width / (expected.count + 8) >= 4, `QR ${qr.width} px`);
-        assert.equal(Math.round(qr.width), Math.round(qr.height));
-        const card = await page.locator(".details").boundingBox();
-        assert.ok(qr.x >= card.x && qr.x + qr.width <= card.x + card.width);
-        assert.ok(qr.y >= card.y && qr.y + qr.height <= card.y + card.height);
-        // Beside the words, whole: nothing scrolls or clips the code.
-        const words = await page.locator(".details p").last().boundingBox();
-        assert.ok(qr.x >= words.x + words.width, "QR beside the words");
-        assert.equal(
-            await page
-                .locator(".details")
-                .evaluate((node) => node.scrollHeight <= node.clientHeight),
-            true,
-        );
-        assert.ok(qr.y + qr.height <= 600);
-    }
-
-    // A stale code is never left to scan; the words stay to say it expired.
-    await page.clock.runFor(540000);
-    assert.equal(await page.locator(".link-qr").count(), 0);
-    assert.deepEqual(await page.locator(".details p").allTextContents(), [
-        "DEMO-CODE",
-        VERIFY,
-        "Expired",
-    ]);
-    await emit(page, frame(3));
-    assert.equal(await page.locator(".link-qr").count(), 0);
-    assert.deepEqual(await calls(page), []);
-});
-
 /** The sign-in card's boxes, rounded to CSS px: [x, y, width, height]. */
 const card = (page) =>
     page.evaluate(() => {
@@ -109,7 +53,7 @@ const card = (page) =>
             return [x, y, width, height].map(Math.round);
         };
         const card = document.querySelector(".signin-card");
-        const code = card.querySelector(".openai-code");
+        const code = card.querySelector(".device-code");
         return {
             card: box(card),
             qr: box(card.querySelector(".link-qr svg")),
@@ -129,6 +73,55 @@ const card = (page) =>
             ),
         };
     });
+
+test("link_code shows a QR of the complete URI, else of the verification URI, and the code, on ChatGPT's card", async (t) => {
+    const page = await pageFor(t, undefined, false, undefined, {
+        viewport: { width: 960, height: 600 },
+    });
+    await page.clock.setSystemTime(NOW * 1000);
+    for (const [seq, complete, url] of [
+        [1, COMPLETE, COMPLETE],
+        [2, undefined, VERIFY],
+    ]) {
+        await emit(page, frame(seq, linkCode(complete)));
+        const signin = page.getByRole("region", { name: "Link Port OS" });
+        assert.equal(await signin.getByRole("button").count(), 0);
+        assert.equal(await page.locator("svg").count(), 1);
+        assert.equal(await signin.locator(".details .link-qr svg").count(), 1);
+        // ChatGPT's card, its look and its parts: no title, the QR, then the
+        // code, where to type it and the expiry.
+        assert.equal(await page.locator("h1").count(), 0);
+        assert.deepEqual(await page.locator(".details p").allTextContents(), [
+            "DEMO-CODE",
+            VERIFY,
+            "Expires in 9 min",
+        ]);
+        const expected = expectedModules(url);
+        assert.deepEqual(await drawnModules(page), expected);
+        const { qr, words, code, fits } = await card(page);
+        assert.deepEqual(code, ["28px", "700", "text"]);
+        // Modules of at least 4 px inside the 4-module quiet zone, whole.
+        assert.ok(qr[2] / (expected.count + 8) >= 4, `QR ${qr[2]} px`);
+        assert.equal(qr[2], qr[3]);
+        assert.ok(
+            words.every(([, y]) => y >= qr[1] + qr[3]),
+            "words under",
+        );
+        assert.equal(fits, true);
+    }
+
+    // A stale code is never left to scan; the words stay to say it expired.
+    await page.clock.runFor(540000);
+    assert.equal(await page.locator(".link-qr").count(), 0);
+    assert.deepEqual(await page.locator(".details p").allTextContents(), [
+        "DEMO-CODE",
+        VERIFY,
+        "Expired",
+    ]);
+    await emit(page, frame(3));
+    assert.equal(await page.locator(".link-qr").count(), 0);
+    assert.deepEqual(await calls(page), []);
+});
 
 test("ChatGPT's sign-in is one side card: first its prompt, then the QR at its top, the code, the address and the countdown small under it", async (t) => {
     const page = await pageFor(t, undefined, false, undefined, {
@@ -330,68 +323,144 @@ test("only a setup-started Port OS challenge can be cancelled", async (t) => {
     });
 });
 
-// The Echo Show 5's 960x480 screen and the Show 8's 960x600: the setup card,
-// ChatGPT's sign-in card and the link code's card each show whole, nothing
-// under the screen's edge or scrolled out of its box.
-test("setup, sign-in and link-code cards fit 960x480 and 960x600", async (t) => {
-    for (const height of [480, 600]) {
+// Sized from the screen it is on, not from a device name: the Echo Show 5's
+// 960x480 and less its system bars (about 428 to 454 px), the Show 8's
+// 960x600 and a portrait screen. The setup card and the one device-code card,
+// ChatGPT's and Port OS's alike, each show whole: nothing under the screen's
+// edge or scrolled out of its box, the QR whole at 4 px a module or more,
+// the words and the buttons beside or under it, never on it.
+const SIZES = [
+    [960, 428],
+    [960, 440],
+    [960, 454],
+    [960, 480],
+    [960, 600],
+    [600, 960],
+];
+
+async function whole(page, box, label) {
+    const { width, height } = page.viewportSize();
+    const at = await box.boundingBox();
+    assert.ok(at.x >= 0 && at.x + at.width <= width, label);
+    assert.ok(at.y >= 0 && at.y + at.height <= height, label);
+    const hidden = await box.evaluate((node) =>
+        [node, ...node.querySelectorAll("*")].some(
+            (part) => part.scrollHeight > part.clientHeight + 1,
+        ),
+    );
+    assert.equal(hidden, false, `${label}: scrolled at ${width}x${height}`);
+    return at;
+}
+
+const inside = (a, b) =>
+    a.x >= b.x - 0.5 &&
+    a.y >= b.y - 0.5 &&
+    a.x + a.width <= b.x + b.width + 0.5 &&
+    a.y + a.height <= b.y + b.height + 0.5;
+const apart = (a, b) =>
+    a.x + a.width <= b.x + 0.5 ||
+    b.x + b.width <= a.x + 0.5 ||
+    a.y + a.height <= b.y + 0.5 ||
+    b.y + b.height <= a.y + 0.5;
+
+async function deviceCard(page, name, url, label) {
+    const region = page.getByRole("region", { name });
+    const box = await whole(page, region, label);
+    const qr = await region.locator(".link-qr svg").boundingBox();
+    const modules = expectedModules(url).count + 8;
+    assert.ok(qr.width / modules >= 4, `${label}: QR ${qr.width} px`);
+    assert.ok(inside(qr, box), `${label}: QR inside`);
+    for (const part of [
+        ...(await region.locator(".details p").all()),
+        ...(await region.getByRole("button").all()),
+    ]) {
+        const at = await part.boundingBox();
+        assert.ok(inside(at, box) && apart(at, qr), `${label}: ${at.y}`);
+    }
+    for (const button of await region.getByRole("button").all())
+        assert.ok((await button.boundingBox()).height >= 44, label);
+    return { box, qr };
+}
+
+test("the setup card and the device-code card fit 960x428 to 960x600 and a portrait screen", async (t) => {
+    const signin = `${VERIFY}/codex/device`;
+    const link = `${VERIFY}/oauth/device/?user_code=DEMO-CODE`;
+    const shapes = {};
+    for (const [width, height] of SIZES) {
+        const size = `${width}x${height}`;
         const page = await pageFor(t, undefined, true, undefined, {
-            viewport: { width: 960, height },
+            viewport: { width, height },
         });
         await page.clock.setSystemTime(NOW * 1000);
-        const whole = async (box, label) => {
-            const at = await box.boundingBox();
-            assert.ok(at.y >= 0 && at.y + at.height <= height, label);
-            const hidden = await box.evaluate((node) =>
-                [node, ...node.querySelectorAll("*")].some(
-                    (part) => part.scrollHeight > part.clientHeight + 1,
-                ),
-            );
-            assert.equal(hidden, false, `${label}: scrolled at ${height}`);
-            return at;
-        };
-        const setup = (wifi) =>
-            JSON.stringify({
-                state: "setup",
-                wifi,
-                chatgpt: "todo",
-                portos: "todo",
-                muted: false,
-            });
         for (const [seq, wifi] of [
             [1, "done"],
             [2, "todo"],
         ]) {
-            await emit(page, frame(seq, setup(wifi)));
+            const setup = {
+                state: "setup",
+                ...{ wifi, chatgpt: "todo", portos: "todo", muted: false },
+            };
+            await emit(page, frame(seq, JSON.stringify(setup)));
             const card = page.getByRole("region", { name: "Set up your Echo" });
-            const box = await whole(card, `setup ${wifi}`);
+            const box = await whole(page, card, `setup ${size}`);
             for (const button of await card.getByRole("button").all()) {
                 const at = await button.boundingBox();
-                assert.ok(at.y + at.height <= box.y + box.height, wifi);
-                assert.ok(at.height >= 44, `${wifi}: ${at.height} px`);
+                assert.ok(inside(at, box) && at.height >= 44, size);
             }
         }
+        const code = {
+            user_code: "DEMO-CODE",
+            expires_at_unix: NOW + 540,
+            attempt_id: "attempt-1",
+        };
+        const chatgpt = { state: "open_ai_signin", muted: false };
         await emit(
             page,
             frame(
                 3,
                 JSON.stringify({
-                    state: "open_ai_signin",
-                    attempt_id: "attempt-1",
-                    user_code: "DEMO-CODE",
-                    verification_uri: VERIFY,
-                    expires_at_unix: NOW + 540,
-                    muted: false,
+                    ...chatgpt,
+                    ...code,
+                    verification_uri: signin,
                 }),
             ),
         );
-        await whole(
-            page.getByRole("region", { name: "ChatGPT sign-in" }),
-            "sign-in",
+        const a = await deviceCard(
+            page,
+            "ChatGPT sign-in",
+            signin,
+            `ChatGPT ${size}`,
         );
-        await emit(page, frame(4, linkCode(COMPLETE)));
-        const code = await whole(page.locator(".details"), "link code");
-        const qr = await page.locator(".link-qr svg").boundingBox();
-        assert.ok(qr.y + qr.height <= code.y + code.height, `QR at ${height}`);
+        // A setup-started Port OS code, its address as long as Port OS's own.
+        await emit(
+            page,
+            frame(
+                4,
+                JSON.stringify({ ...JSON.parse(linkCode(link)), ...code }),
+            ),
+        );
+        const b = await deviceCard(
+            page,
+            "Link Port OS",
+            link,
+            `Port OS ${size}`,
+        );
+        // One card: the same box, the QR as large and in the same column
+        // as ChatGPT's (its words' height may move it up or down).
+        assert.deepEqual(
+            [b.box.x, b.box.y, b.box.width, b.box.height, b.qr.x, b.qr.width],
+            [a.box.x, a.box.y, a.box.width, a.box.height, a.qr.x, a.qr.width],
+        );
+        const words = await page.locator(".device-code-words").boundingBox();
+        shapes[size] = words.x >= b.qr.x + b.qr.width ? "beside" : "under";
     }
+    // A short screen sets the words beside the QR; a tall card, under it.
+    assert.deepEqual(shapes, {
+        "960x428": "beside",
+        "960x440": "beside",
+        "960x454": "beside",
+        "960x480": "beside",
+        "960x600": "under",
+        "600x960": "under",
+    });
 });

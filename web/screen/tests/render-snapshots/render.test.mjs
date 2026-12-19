@@ -105,7 +105,10 @@ const STATES = [
         16,
     ],
 ];
-const CARDS = ["link-code", "approval", "error"];
+const CARDS = ["approval", "error"];
+// A device code is ChatGPT's side card (2026-12-18): untitled, beside a
+// face that moves aside, over the clock and date as every side card is.
+const SIDE = ["link-code"];
 // A connection's sign-in shows its words in the card, titled by itself.
 const CONNECT = ["connect", "connect-done", "connect-failed"];
 
@@ -141,7 +144,13 @@ async function checkState(page, name, label) {
         `${label} ${name}: no state text`,
     );
     const native = await surfaces(page);
-    assert.ok(native.gear && native.clock && native.date, `${name} chrome`);
+    const side = SIDE.includes(name);
+    if (side) native.side = await page.locator(".signin-card").boundingBox();
+    assert.ok(
+        native.gear && (side || (native.clock && native.date)),
+        `${name} chrome`,
+    );
+    assert.ok(native.side || !side, `${name} side card`);
     assert.equal(
         !!native.card,
         CARDS.includes(name) || CONNECT.includes(name),
@@ -150,8 +159,11 @@ async function checkState(page, name, label) {
     assert.equal(!!native.heading, CARDS.includes(name), `${name} heading`);
     // Time and date share one centre line along the bottom.
     const centre = (box) => box.x + box.width / 2;
-    assert.ok(Math.abs(centre(native.clock) - width / 2) <= 1, `${name} clock`);
-    assert.ok(Math.abs(centre(native.date) - width / 2) <= 1, `${name} date`);
+    for (const key of ["clock", "date"])
+        assert.ok(
+            !native[key] || Math.abs(centre(native[key]) - width / 2) <= 1,
+            `${name} ${key}`,
+        );
     const faces = await faceBoxes(page);
     const boxes = Object.entries(native);
     for (const [surface, box] of boxes) {
