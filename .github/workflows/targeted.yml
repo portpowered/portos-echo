@@ -389,6 +389,7 @@ jobs:
             dist/echo-setup-*-windows-x86_64.exe
             dist/install.sh
             dist/install.ps1
+            dist/quickstart.ps1
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

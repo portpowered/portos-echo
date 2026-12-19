@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 15
+last modified: 2026, december, 18
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -64,11 +64,41 @@ All device and account commands below are operator actions. Factory workers only
 
 ### Install a release with echo-setup
 
-Run the paired bootstrap for the latest release. It downloads `echo-setup`, checks it against the release's
-`SHA256SUMS` and runs `install --version VERSION` with the release's own version; `install` verifies the release
-bundle itself.
+On Windows PowerShell, one command does the whole install:
 
-On Windows PowerShell:
+```powershell
+irm https://github.com/portpowered/portos-echo/releases/latest/download/quickstart.ps1 | iex
+```
+
+`quickstart.ps1` finds adb (on PATH or in the default Android SDK folders) and, if there is none, prints the
+[platform-tools](https://developer.android.com/tools/releases/platform-tools) download link and stops. It waits
+for one ready adb device, refuses a model other than `athena` or `cronos`, then downloads `echo-setup` and checks
+it against the release's `SHA256SUMS`. You only answer its prompts:
+
+1. The Wi-Fi network name and password, when the Echo is not on Wi-Fi. The Wi-Fi command needs the Echo software,
+   so on a first install it asks after `install` has put the software on the Echo and ChatGPT sign-in has failed
+   without a network. The password goes to `echo-setup wifi join` on stdin only: never on the command line, in a
+   file or on the screen. Pass `-Ssid NAME` to skip the name prompt; there is no password option.
+2. The ChatGPT and Port OS codes, approved in a browser, and **Computer**, said near the Echo.
+3. `Run install again with the same options to resume?` after a timeout or an expired code (`echo-setup` exit 3),
+   or after joining Wi-Fi. Other failures stop with `echo-setup`'s message and its fix.
+
+It ends with the installed version and whether the bridge runs. For an unpacked release or an `echo-release-<sha>`
+GitHub Actions artifact, run the copy inside it. It checks `echo-setup-VERSION-windows-x86_64.exe` and
+`echo-VERSION-armv7.tar.gz` against that folder's `SHA256SUMS`, unpacks the bundle into a private temporary
+folder and runs `install --from-dir`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\quickstart.ps1 -ReleaseDir .
+```
+
+`-Version VERSION`, `-Config FILE`, `-OpenAIApiKeyFile FILE`, `-Adb PATH` and `-Serial DEVICE` work as they do for
+`echo-setup`; `-Help` lists them. With `irm | iex`, set `ECHO_SETUP_CONFIG` and `ECHO_SETUP_OPENAI_API_KEY_FILE`
+first, as below.
+
+`install.ps1` is the minimal paired bootstrap. It downloads `echo-setup`, checks it against the release's
+`SHA256SUMS` and runs `install --version VERSION` with the release's own version, and nothing else. `install`
+verifies the release bundle itself. On Windows PowerShell:
 
 ```powershell
 irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex
@@ -91,7 +121,7 @@ shown below. Pass it to the Linux bootstrap with
 
 ```powershell
 $env:ECHO_SETUP_CONFIG = (Resolve-Path .\bridge.toml).Path
-irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex
+irm https://github.com/portpowered/portos-echo/releases/latest/download/quickstart.ps1 | iex
 ```
 
 To check the installer by hand instead, download `echo-setup-VERSION-windows-x86_64.exe` or

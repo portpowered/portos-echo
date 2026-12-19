@@ -120,7 +120,7 @@ class ReleaseBox(Sandbox):
 
 def asset_names(version):
     return (f"echo-{version}-armv7.tar.gz", f"echo-setup-{version}-linux-x86_64",
-            f"echo-setup-{version}-windows-x86_64.exe", "install.sh", "install.ps1",
+            f"echo-setup-{version}-windows-x86_64.exe", "install.sh", "install.ps1", "quickstart.ps1",
             f"default-{version}.screenpack.tar.gz", "companion-0.2.3.screenpack.tar.gz")
 
 

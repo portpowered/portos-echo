@@ -30,6 +30,8 @@ REQUIRED = {
     "examples/prompts/runner.md", "LICENSE", "NOTICE", "licenses/codex/LICENSE",
     "licenses/codex/NOTICE", "licenses/ca/MPL-2.0.txt", "licenses/ca/NOTICE",
 }
+# Release scripts stamped with their release version; install.sh alone predates echo-setup.
+BOOTSTRAPS = ("install.sh", "install.ps1", "quickstart.ps1")
 SETUP_SCRIPTS = {"scripts/echo-install-release.sh", "scripts/echo-install-setup.sh"}
 LEGACY_MEMBERS = {"apk/echo-screen.apk", "scripts/echo-install.sh"}
 PERSONAL = re.compile(rb'''(?:^|[\s\x00"'=])(?:/home/[^/\s]+/|/Users/[^/\s]+/|[A-Za-z]:[\\/]Users[\\/])''', re.I)
@@ -157,7 +159,7 @@ def installer_names(release):
 
 
 def checksum_assets(archive, release, pack_asset, has_setup=True):
-    setup = (*installer_names(release), "install.sh", "install.ps1") if has_setup else ("install.sh",)
+    setup = (*installer_names(release), *BOOTSTRAPS) if has_setup else ("install.sh",)
     return (archive.name, *setup, pack_asset)
 
 
@@ -212,7 +214,7 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
     for name, binary in zip(installer_names(release), installers, strict=True):
         shutil.copyfile(binary, out / name)
         (out / name).chmod(0o755)
-    for name in ("install.sh", "install.ps1"):
+    for name in BOOTSTRAPS:
         wrapper = (ROOT / "scripts" / name).read_bytes().replace(b"@ECHO_VERSION@", release.encode())
         (out / name).write_bytes(wrapper)
     (out / "SHA256SUMS").write_text("".join(
@@ -242,7 +244,7 @@ def verify(archive, checksums, *, require_companion=False):
         art = screen_pack_payload(companion, "companion", COMPANION_VERSION)
         exclude_screen_pack("companion", art, (payload["bin/echo-bridge"],))
         exclude_companion_from_apk(art, apk)
-    for name in (("install.sh", "install.ps1") if has_setup else ("install.sh",)):
+    for name in (BOOTSTRAPS if has_setup else ("install.sh",)):
         if PRIVATE.search((checksums.parent / name).read_bytes()):
             raise BundleError("private path in installer")
     for name in installer_names(release) if has_setup else ():
@@ -315,7 +317,7 @@ def verify_asset_digests(archive, checksums, release, has_setup, require_compani
     pack_name = "template" if f"template-{release}.screenpack.tar.gz" in actual else "default"
     pack_asset = f"{pack_name}-{release}.screenpack.tar.gz"
     names = checksum_assets(archive, release, pack_asset, has_setup)
-    if not has_setup and any(os.path.lexists(checksums.parent / name) for name in (*installer_names(release), "install.ps1")):
+    if not has_setup and any(os.path.lexists(checksums.parent / name) for name in (*installer_names(release), *BOOTSTRAPS[1:])):
         raise BundleError("invalid setup asset membership")
     companion = checksums.parent / COMPANION_ASSET
     if require_companion or COMPANION_ASSET in actual or os.path.lexists(companion):

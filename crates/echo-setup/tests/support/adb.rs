@@ -6,10 +6,15 @@ use std::path::PathBuf;
 
 #[path = "../a2/adb.rs"]
 mod a2;
+#[path = "../quickstart/fake.rs"]
+mod quickstart;
 #[path = "../a2/adb/text_mode.rs"]
 mod text_mode;
 
 fn main() -> io::Result<()> {
+    if let Some(root) = std::env::var_os("ECHO_SETUP_TEST_QUICKSTART") {
+        return quickstart::run(Path::new(&root));
+    }
     #[cfg(target_os = "linux")]
     if let Some(operation) = std::env::var_os("ECHO_SETUP_TEST_STAGE_CHILD") {
         return a2::driver::stage_child(&operation);

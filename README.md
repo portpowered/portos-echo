@@ -27,8 +27,9 @@ are listed in [Supported hardware](docs/quickstart.md#supported-hardware).
 2. Run the paired bootstrap for the latest release. It downloads `echo-setup`, checks it against the release's
    `SHA256SUMS` and runs `install`, which verifies the release bundle, pushes the bridge and waits for the Echo
    to reboot.
-   - Windows PowerShell:
-     `irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex`
+   - Windows PowerShell, the whole install in one script that also finds adb, waits for the Echo, joins Wi-Fi and
+     offers to resume: `irm https://github.com/portpowered/portos-echo/releases/latest/download/quickstart.ps1 | iex`
+     (`install.ps1` in the same place is the minimal bootstrap)
    - Linux: `curl -fsSLO https://github.com/portpowered/portos-echo/releases/latest/download/install.sh`, then
      `sh install.sh`
 3. Open the ChatGPT URL printed in the terminal on a phone or PC and enter its code. Use a ChatGPT account with
@@ -120,6 +121,7 @@ The [advanced quickstart](docs/quickstart.md) documents the fork's configuration
 | --- | --- |
 | `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | Native host installers |
 | `install.sh`, `install.ps1` | Bootstraps that verify and run the matching installer |
+| `quickstart.ps1` | The whole Windows install: adb, device and model checks, verified installer, Wi-Fi, resume |
 | `echo-<version>-armv7.tar.gz` | `echo-bridge`, one executable with the hassmic satellite, Codex and the screen APK built in, plus the CA bundle, example configuration and licenses |
 | `default-<version>.screenpack.tar.gz`, `companion-0.2.3.screenpack.tar.gz` | Character packs |
 | `screenpacks.json`, `<pack>-<version>.screenpack.tar.gz`, `<pack>-<version>.preview.png` | The screen-pack gallery index with the archives and previews it lists |
