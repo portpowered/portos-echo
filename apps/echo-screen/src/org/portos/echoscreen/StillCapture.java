@@ -29,8 +29,17 @@ interface StillCapture {
         Iterable<Mode> modes(String id) throws Fault;
         Reader reader(Mode mode, Runnable ready);
         /** A small preview output whose frames are discarded; it only runs auto-exposure. */
-        Resource warmup();
+        Resource warmup(String id) throws Fault;
         void open(String id, Consumer<Device> opened, BiConsumer<Device, Failure> failed) throws Fault;
+
+        /**
+         * Whether the camera runs at the LEGACY hardware level (a Camera1 HAL behind the shim). Only
+         * there may a session with the JPEG and the warm-up output be refused, and is the JPEG then
+         * configured alone.
+         */
+        default boolean legacy(String id) {
+            return false;
+        }
     }
 
     interface Resource extends AutoCloseable {
@@ -42,6 +51,7 @@ interface StillCapture {
     }
 
     interface Device extends Resource {
+        /** A null warm-up configures the JPEG output alone. */
         void configure(Reader reader, Resource warmup, Consumer<Session> ready, Consumer<Session> failed)
                 throws Fault;
     }
@@ -60,7 +70,7 @@ interface StillCapture {
         /** Repeat preview requests on the warm-up output until the still is exposed. */
         void warm(Frame frame) throws Fault;
 
-        /** Stop the warm-up and take the one still. */
+        /** Stop the warm-up, if one runs, and take the one still. */
         void expose(Exposed exposed, Runnable failed) throws Fault;
     }
 
@@ -108,6 +118,9 @@ interface StillCapture {
             private Device device;
             private Session session;
             private Resource warmup;
+            /** LEGACY refused the JPEG beside the warm-up: the JPEG runs alone and the still is taken at once. */
+            private boolean alone;
+            private boolean legacy;
             private boolean exposing;
             private boolean exposed;
             private Result taken;
@@ -141,11 +154,12 @@ interface StillCapture {
                     }
                     capture.sourceWidth = mode.width;
                     capture.sourceHeight = mode.height;
+                    legacy = backend.legacy(id);
                     if (!live()) return;
                     // Released last-in first-out: session, device, warm-up output, then the JPEG reader.
                     reader = backend.reader(mode, this::image);
                     lifetime.keep(reader);
-                    warmup = backend.warmup();
+                    warmup = backend.warmup(id);
                     lifetime.keep(warmup);
                     if (!live()) return;
                     scheduler.postDelayed(deadline, Math.max(0, expires - scheduler.now()));
@@ -174,6 +188,10 @@ interface StillCapture {
                 session = acquired;
                 lifetime.keep(acquired);
                 capture.configured = elapsed();
+                if (alone) {
+                    step(() -> still("none"));
+                    return;
+                }
                 scheduler.postDelayed(reserve, Math.max(0, expires - STILL_RESERVE - scheduler.now()));
                 step(() -> acquired.warm(this::warmed));
             }
@@ -214,6 +232,12 @@ interface StillCapture {
 
             private void sessionFailed(Session failed) {
                 if (session != failed) Lifetime.release(failed);
+                if (legacy && !alone && session == null && device != null && live()) {
+                    // The warm-up output stays held until the end, unused, so release order is unchanged.
+                    alone = true;
+                    step(() -> device.configure(reader, null, this::configured, this::sessionFailed));
+                    return;
+                }
                 fail(Failure.CAMERA);
             }
 
@@ -429,8 +453,11 @@ interface StillCapture {
 
     /** A JPEG source size and the size sent, which is smaller only when the app scales. */
     final class Mode {
-        /** The sensor is 4:3; this source scales to the largest 4:3 frame the wire allows. */
-        static final Mode FULL_VIEW = new Mode(2560, 1920, 1440, 1080);
+        /** The largest 4:3 frame the wire allows: a full 4:3 view is sent at this size. */
+        static final int VIEW_WIDTH = 1440;
+        static final int VIEW_HEIGHT = 1080;
+        /** The largest source decoded to scale: 2560x1920 is proven within the 3 s window. */
+        static final long SOURCE_BUDGET = 2560L * 1920;
         final int width;
         final int height;
         final int outputWidth;
@@ -451,11 +478,19 @@ interface StillCapture {
             return width != outputWidth || height != outputHeight;
         }
 
-        /** The full field of view when the camera offers it, otherwise the largest size sent unscaled. */
+        /**
+         * The full 4:3 field of view when the camera offers it: the smallest 4:3 size of at least
+         * 1440x1080 within the source budget, sent at 1440x1080. Otherwise the largest size sent unscaled.
+         */
         static Mode choose(Iterable<Mode> modes) {
+            Mode view = null;
             for (Mode mode : modes) {
-                if (mode.width == FULL_VIEW.width && mode.height == FULL_VIEW.height) return FULL_VIEW;
+                long area = (long) mode.width * mode.height;
+                if (mode.width * 3 != mode.height * 4 || mode.width < VIEW_WIDTH || mode.height < VIEW_HEIGHT
+                        || area > SOURCE_BUDGET) continue;
+                if (view == null || area < (long) view.width * view.height) view = mode;
             }
+            if (view != null) return new Mode(view.width, view.height, VIEW_WIDTH, VIEW_HEIGHT);
             return largest(modes);
         }
 

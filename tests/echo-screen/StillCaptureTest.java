@@ -25,9 +25,11 @@ public final class StillCaptureTest {
         reportOrder();
         failures();
         cancellation();
+        legacyAlone();
         System.out.println("still capture JVM: full-view mode, zero opens on refusal, warm-up ends on converged/"
                 + "frames=" + StillCapture.SingleShot.FRAME_CAP + "/reserve=" + StillCapture.SingleShot.STILL_RESERVE
-                + "ms, signed report fields, typed failures, deadline, release session>device>warmup>reader");
+                + "ms, signed report fields, typed failures, deadline, release session>device>warmup>reader, LEGACY"
+                + " JPEG alone when the warm-up is refused");
     }
 
     private static void modes() {
@@ -47,6 +49,24 @@ public final class StillCaptureTest {
                 new StillCapture.Mode(1440, 1080), new StillCapture.Mode(1920, 1081), best)) == best);
         check(StillCapture.Mode.choose(Arrays.asList(new StillCapture.Mode(0, 100),
                 new StillCapture.Mode(10, 1200))) == null);
+        // An Echo Show 5's LEGACY JPEG sizes (its Camera1 picture sizes): the full 4:3 view scales from 1600x1200.
+        List<StillCapture.Mode> legacy = new ArrayList<>();
+        for (int[] size : new int[][] {{320, 240}, {640, 480}, {1024, 768}, {1280, 720}, {1280, 768}, {1280, 960},
+                {1600, 1200}}) {
+            legacy.add(new StillCapture.Mode(size[0], size[1]));
+        }
+        StillCapture.Mode view = StillCapture.Mode.choose(legacy);
+        check(view.width == 1600 && view.height == 1200 && view.outputWidth == 1440 && view.outputHeight == 1080
+                && view.scaled());
+        legacy.remove(6);
+        StillCapture.Mode under = StillCapture.Mode.choose(legacy);
+        check(under.width == 1280 && under.height == 960 && !under.scaled());
+        // The nearest 4:3 source wins; a source of exactly 1440x1080 is sent as it is.
+        StillCapture.Mode nearest = StillCapture.Mode.choose(Arrays.asList(new StillCapture.Mode(2048, 1536),
+                new StillCapture.Mode(1920, 1440), new StillCapture.Mode(4096, 3072)));
+        check(nearest.width == 1920 && nearest.height == 1440 && nearest.outputWidth == 1440);
+        check(!StillCapture.Mode.choose(Arrays.asList(new StillCapture.Mode(1440, 1080),
+                new StillCapture.Mode(1600, 1200))).scaled());
         byte[] jpeg = {(byte) 255, (byte) 216, (byte) 255, (byte) 217};
         check(StillCapture.Result.jpeg(jpeg, 1920, 1080, 125).jpeg == jpeg);
         check(StillCapture.Result.jpeg(jpeg, 1921, 1080, 125).failure == StillCapture.Failure.CAMERA);
@@ -218,6 +238,35 @@ public final class StillCaptureTest {
         check(fake.opens == 5 && fake.exposures == 2 && fake.reads == 1 && fake.closed.equals(RELEASED));
     }
 
+    /** LEGACY refused the JPEG beside the warm-up: the JPEG is configured alone and taken at once; a second refusal fails. */
+    private static void legacyAlone() {
+        Fake fake = new Fake();
+        fake.legacy = true;
+        fake.start("0", 3000);
+        fake.clock.advance(100);
+        fake.deviceReady.accept(fake.device);
+        fake.sessionFailed.accept(fake.session);
+        check(fake.results.isEmpty() && fake.closed.equals(Arrays.asList("session")) && fake.configured.size() == 2
+                && fake.configured.get(0) != null && fake.configured.get(1) == null);
+        fake.clock.advance(200);
+        fake.sessionReady.accept(fake.session);
+        check(fake.warms == 0 && fake.exposures == 1);
+        fake.take(null);
+        StillCapture.Result alone = fake.assertJpeg(1920, 1080);
+        check(alone.capture.warmup.equals("none") && alone.capture.frames == 0 && alone.capture.configured == 300
+                && alone.capture.settled == 300);
+        check(fake.closed.equals(concat(Arrays.asList("session"), RELEASED)) && fake.clock.delayed.isEmpty());
+
+        fake.closed.clear();
+        fake.start("0", 3000);
+        fake.deviceReady.accept(fake.device);
+        fake.sessionFailed.accept(fake.session);
+        fake.sessionFailed.accept(fake.session);
+        fake.assertFailure(StillCapture.Failure.CAMERA);
+        check(fake.closed.equals(concat(Arrays.asList("session", "session"), Arrays.asList("device", "warmup",
+                "reader"))) && fake.exposures == 1);
+    }
+
     private static List<String> concat(List<String> first, List<String> second) {
         List<String> joined = new ArrayList<>(first);
         joined.addAll(second);
@@ -271,6 +320,8 @@ public final class StillCaptureTest {
         boolean full;
         boolean failDeviceClose;
         boolean failWarm;
+        boolean legacy;
+        final List<StillCapture.Resource> configured = new ArrayList<>();
         int opens;
         int warms;
         int exposures;
@@ -287,7 +338,8 @@ public final class StillCaptureTest {
         final StillCapture.Device device = new StillCapture.Device() {
             @Override public void configure(StillCapture.Reader reader, StillCapture.Resource warmup,
                     Consumer<StillCapture.Session> ready, Consumer<StillCapture.Session> failed) {
-                check(reader != null && warmup != null);
+                check(reader != null && (warmup != null || legacy));
+                configured.add(warmup);
                 sessionReady = ready;
                 sessionFailed = failed;
             }
@@ -332,8 +384,13 @@ public final class StillCaptureTest {
             };
         }
 
-        @Override public StillCapture.Resource warmup() {
+        @Override public StillCapture.Resource warmup(String id) {
+            check("0".equals(id));
             return () -> closed.add("warmup");
+        }
+
+        @Override public boolean legacy(String id) {
+            return legacy;
         }
 
         @Override public void open(String id, Consumer<StillCapture.Device> opened,
