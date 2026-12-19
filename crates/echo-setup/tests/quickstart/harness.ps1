@@ -1,6 +1,11 @@
 # T3 quickstart harness: scripted prompts, recorded sleeps, local release files. No network, adb or device.
 Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 $QuickstartRoot = $env:ECHO_SETUP_TEST_QUICKSTART
+if ([IO.File]::Exists((Join-Path $QuickstartRoot 'utf8-console'))) {
+    # A UTF-8 console (chcp 65001) whose encoding carries a BOM, as on hosted runners, and a UTF-8 pipeline.
+    [Console]::InputEncoding = [Text.Encoding]::UTF8
+    $OutputEncoding = [Text.Encoding]::UTF8
+}
 
 function Read-Host {
     param([Parameter(Position = 0)][string]$Prompt, [switch]$AsSecureString)

@@ -355,13 +355,31 @@ function ConvertTo-EchoArgument {
     return '"' + $quoted + '"'
 }
 
+# Process.Start wraps redirected stdin in a writer that emits its encoding's preamble at once. With a UTF-8
+# console (chcp 65001) that is a BOM ahead of the password. Give the writer UTF-8 without one: pwsh takes it
+# directly; Windows PowerShell only reads the console's input encoding, so swap that around Start. A console
+# encoding with a preamble is UTF-8, so the swap keeps code page 65001 and the console is unchanged.
+function Start-EchoRawInput {
+    param([Diagnostics.ProcessStartInfo]$Info)
+    $plain = [Text.UTF8Encoding]::new($false)
+    if ($Info.PSObject.Properties['StandardInputEncoding']) {
+        $Info.StandardInputEncoding = $plain
+        return [Diagnostics.Process]::Start($Info)
+    }
+    $console = $null
+    try { $console = [Console]::InputEncoding } catch [IO.IOException] { }
+    if (-not $console -or $console.GetPreamble().Length -eq 0) { return [Diagnostics.Process]::Start($Info) }
+    [Console]::InputEncoding = $plain
+    try { return [Diagnostics.Process]::Start($Info) } finally { [Console]::InputEncoding = $console }
+}
+
 function Invoke-EchoSecretInput {
     param([string]$File, [string[]]$Arguments, [Security.SecureString]$Secret)
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     $info.Arguments = (@($Arguments | ForEach-Object { ConvertTo-EchoArgument $_ }) -join ' ')
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
-    $process = [Diagnostics.Process]::Start($info)
+    $process = Start-EchoRawInput $info
     $pointer = [IntPtr]::Zero
     $characters = New-Object char[] ($Secret.Length + 1)
     $bytes = $null

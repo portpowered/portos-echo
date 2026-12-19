@@ -217,8 +217,11 @@ fn t3_quickstart_without_adb_names_platform_tools_and_runs_nothing() -> Result {
 /// without Wi-Fi, join Wi-Fi over stdin, resume with the same options and report status.
 #[test]
 fn t3_quickstart_release_dir_joins_wifi_after_a_timed_out_install_and_resumes() -> Result {
-    for shell in SHELLS {
+    for (shell, utf8) in SHELLS.into_iter().flat_map(|shell| [(shell, false), (shell, true)]) {
         let fixture = Fixture::new()?;
+        if utf8 {
+            fs::write(fixture.0.join("utf8-console"), "")?;
+        }
         let timeout = "echo-setup: setup_chatgpt_timeout. ChatGPT sign-in did not complete before its deadline.";
         fixture.replies(&json!({
             "devices": [devices(""), devices("SYNTHETIC-A\tdevice\r\nSYNTHETIC-B\tdevice"), devices(DEVICE)],
@@ -251,7 +254,11 @@ fn t3_quickstart_release_dir_joins_wifi_after_a_timed_out_install_and_resumes() 
         assert_resumed_calls(&fixture, &config)?;
         let bundle = format!("{} {}", digest(b"synthetic manifest"), digest(b"synthetic bridge"));
         assert_eq!(fixture.lines("bundles"), [bundle.clone(), bundle]);
-        assert_eq!(fixture.lines("stdin-digests"), [digest(PASSWORD.as_bytes())]);
+        assert_eq!(
+            fixture.lines("stdin-digests"),
+            [digest(PASSWORD.as_bytes())],
+            "{shell} (UTF-8 console: {utf8}) sent other password bytes"
+        );
         let model = ["-s", "SYNTHETIC-DEVICE", "shell", "getprop", "ro.product.device"];
         assert!(fixture.calls("adb")?.iter().any(|call| call == &model));
         assert_password_absent(&fixture.0, &output)?;
