@@ -63,9 +63,15 @@ const COVERED = new Set([
     "connect",
     "connect_done",
 ]);
-/** ChatGPT's sign-in: a side card of the page's own (page.ts), laid in the
- *  same slot as a side surface, with the face beside it. */
-export const SIGNIN = new Set(["setup", "open_ai_relink", "open_ai_signin"]);
+/** Setup and the sign-ins, ChatGPT's and Port OS's link code: a side card of
+ *  the page's own (page.ts), laid in the same slot as a side surface, with
+ *  the face beside it. */
+export const SIGNIN = new Set([
+    "setup",
+    "open_ai_relink",
+    "open_ai_signin",
+    "link_code",
+]);
 const IDLE = new Set(["ready", "connected"]);
 const REDUCED = "(prefers-reduced-motion: reduce)";
 const GALLERY_TAG = "echo-gallery";

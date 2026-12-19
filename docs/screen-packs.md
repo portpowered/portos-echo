@@ -199,8 +199,10 @@ Layouts require a percent viewport `safe_area` (`x`, `y`, `width`, `height`),
 `stage` (`anchor: {x,y}`, positive `scale` up to 2, `background: #RRGGBB`).
 Areas must fit the viewport. Slots have percent `x`/`y`, optional `color` and
 `font_scale` from 0.5 to 2. An optional `css` references an in-pack stylesheet.
-A card's text (`link_code`, `approval`, `error`) is at least 20 px, with or without
-`font_scale`. While a card would run into the clock or date, both are hidden. A
+A card's text (`approval`, `error`) is at least 20 px, with or without
+`font_scale`. The `link_code` slot and `.pack-link-code` are still accepted but no
+longer used: the link code shows on the page's own side card, the one ChatGPT's
+sign-in uses, with the face beside it. While a card would run into the clock or date, both are hidden. A
 finished sign-in's line that would cross the character (the rest still's opaque
 pixels) moves beside it, on the `status` slot's side and at its height.
 

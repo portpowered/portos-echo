@@ -21,7 +21,7 @@
 // laid here as a side surface is (`lay`, `signinSlot`).
 
 import { mark } from "../basic/pictures";
-import { slide } from "./face";
+import { faceWidth, slide } from "./face";
 
 export interface Rect {
     x: number;
@@ -60,9 +60,9 @@ export const GAP = 12;
 export const BAND = 106;
 /** An A2UI side card's left edge, as a share of the presentation's width
  *  (owner 2026-12-05): 432 px of the Echo's 960, so the card is 516 px wide
- *  and lies over part of the face, above it. A native card (a link code, an
- *  approval) keeps the pack's own card slot (packs/layout.ts); ChatGPT's
- *  sign-in card takes this slot too. */
+ *  and lies over part of the face, above it. A native card (an approval, an
+ *  error) keeps the pack's own card slot (packs/layout.ts); the sign-in
+ *  cards, ChatGPT's and the link code's, take this slot too. */
 export const SIDE_START = 45;
 /** A narrower side slot is no slot: the surface takes the whole screen. */
 export const SIDE_MIN = 280;
@@ -206,8 +206,15 @@ export function signinSlot(host: HTMLElement): Rect | undefined {
     const area = measure(host);
     if (!area) return undefined;
     const right = column(window.innerWidth);
+    // The card yields to a face wider than the free space (a figure's), so
+    // the face beside it stays clear of it, while it keeps SIDE_MIN.
+    const face = faceWidth(host);
+    const left = Math.min(
+        Math.max(sideLeft(area), face ? area.x + face + 2 * GAP : 0),
+        right.x + right.width - SIDE_MIN,
+    );
     return (
-        side(window.innerHeight, sideLeft(area), right, false) ??
+        side(window.innerHeight, left, right, false) ??
         side(window.innerHeight, area.x + GAP, right, false)
     );
 }

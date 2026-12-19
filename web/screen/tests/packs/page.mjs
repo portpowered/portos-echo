@@ -444,9 +444,9 @@ test("pack page: layout clock/link coordinates, safe-area approval containment a
         verification_uri: "local",
         expires_at_unix: 100,
     });
-    const code = await page.locator(".pack-link-code").boundingBox();
-    assert.equal(Math.round(code.x), 333);
-    assert.equal(Math.round(code.y), 240);
+    // The link code is ChatGPT's side card, not the pack's card slot.
+    await page.getByRole("region", { name: "Link Port OS" }).waitFor();
+    assert.equal(await page.locator(".pack-link-code").count(), 0);
     await send(page, 3, {
         state: "approval",
         id: "local",

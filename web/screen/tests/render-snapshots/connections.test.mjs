@@ -249,8 +249,8 @@ test("connections: the sign-in screens pass the look check", async (t) => {
                 state.state === "link_code" ? "setup" : "idle",
             );
             await look(page, `${packName} connect-${name}`, {
-                // The connect screen hides the captions strip.
-                captions: state.state !== "connect",
+                // A code to scan hides the captions strip (screen.css).
+                captions: !["connect", "link_code"].includes(state.state),
                 qr:
                     state.authorization_url ??
                     state.verification_uri_complete ??

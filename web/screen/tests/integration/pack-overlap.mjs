@@ -122,13 +122,17 @@ export async function checkTemplateLayout(
         ["rgb(16, 24, 39)", "rgb(16, 24, 39)"],
     );
 
+    // The link code is ChatGPT's side card (2026-12-18), beside the face
+    // rather than in the pack's slot: untitled, clear of Settings.
+    assert.equal(await page.locator(".pack-link-code").count(), 0);
     await observe(
         "Link Code",
         [
-            ["stage", stage],
-            ["status", heading],
             ["settings", settings],
-            ["link code slot", page.locator(".pack-link-code")],
+            [
+                "link code card",
+                page.locator(".screen-presentation > .signin-card"),
+            ],
         ],
         violations,
     );
@@ -163,6 +167,11 @@ export async function checkTemplateLayout(
                 : { message: text }),
         });
         await playing(page, clip);
+        // The face glides back from beside the link code's side card.
+        await page.waitForFunction(
+            () =>
+                !document.querySelector(".pack-stage")?.getAnimations().length,
+        );
         const card = page.locator(slot);
         const message = card.getByText(text, { exact: true });
         const buttons = controls.map((name) => [
