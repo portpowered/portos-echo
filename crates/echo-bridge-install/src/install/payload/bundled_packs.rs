@@ -12,7 +12,7 @@ use super::super::files::{self, CORE, Files, open_dir, read_at, read_text};
 use super::CONFIG_LIMIT;
 
 const STAGED: &str = "packs-config";
-const RELEASES: &str = "https://github.com/portpowered/portos-echo/releases/download/v";
+const RELEASES: &str = "https://github.com/portpowered/portos-echo/releases/download/v"; // lint-rules: allow-literal release URL prefix, matched as text only, never fetched
 const HEADER: &str = "[[screen.packs]]";
 
 /// A release's own default pack: `<RELEASES><tag>/default-<version>.screenpack.tar.gz`.
@@ -124,9 +124,9 @@ mod tests {
     use super::{bundled, without_bundled};
 
     const ECHO: &str = include_str!("../../../../../examples/bridge.echo.toml");
-    const OLD: &str = "https://github.com/portpowered/portos-echo/releases/download/v0.0.0-cronos.3/default-0.0.0-cronos.3.screenpack.tar.gz";
+    const OLD: &str = "https://github.com/portpowered/portos-echo/releases/download/v0.0.0-cronos.3/default-0.0.0-cronos.3.screenpack.tar.gz"; // lint-rules: allow-literal pack URL fixture, parsed only, never fetched
     const GALLERY: &str =
-        "https://github.com/portpowered/portos-echo/releases/download/v0.2.0/redhair-0.1.5.screenpack.tar.gz";
+        "https://github.com/portpowered/portos-echo/releases/download/v0.2.0/redhair-0.1.5.screenpack.tar.gz"; // lint-rules: allow-literal pack URL fixture, parsed only, never fetched
 
     fn pack(url: &str, note: &str) -> String {
         format!(
@@ -167,11 +167,11 @@ mod tests {
         assert!(bundled(OLD));
         for url in [
             GALLERY,
-            "https://github.com/portpowered/portos-echo/releases/download/v1/default-.screenpack.tar.gz",
-            "https://github.com/portpowered/portos-echo/releases/download/v1/x/default-1.screenpack.tar.gz",
-            "https://github.com/portpowered/portos-echo/releases/download/1/default-1.screenpack.tar.gz",
-            "https://github.com/other/portos-echo/releases/download/v1/default-1.screenpack.tar.gz",
-            "https://example.com/default-1.screenpack.tar.gz",
+            "https://github.com/portpowered/portos-echo/releases/download/v1/default-.screenpack.tar.gz", // lint-rules: allow-literal non-matching URL fixture, parsed only
+            "https://github.com/portpowered/portos-echo/releases/download/v1/x/default-1.screenpack.tar.gz", // lint-rules: allow-literal non-matching URL fixture, parsed only
+            "https://github.com/portpowered/portos-echo/releases/download/1/default-1.screenpack.tar.gz", // lint-rules: allow-literal non-matching URL fixture, parsed only
+            "https://github.com/other/portos-echo/releases/download/v1/default-1.screenpack.tar.gz", // lint-rules: allow-literal non-matching URL fixture, parsed only
+            "https://example.com/default-1.screenpack.tar.gz", // lint-rules: allow-literal non-matching URL fixture, parsed only
         ] {
             assert!(!bundled(url), "{url}");
         }
