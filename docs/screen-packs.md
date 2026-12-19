@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 18
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
@@ -184,6 +184,31 @@ with any of those is refused.
 "character": {"rest": "rest.png", "vrm": "character.vrm"}
 ```
 
+A character may also be a script character in Port OS's character pack format, as Claudia is:
+`script` names an in-pack `character.json` (`format: 1`, `kind: "script"`, an `entry` script, a
+`frame`, `states` with at least `idle`, optional `gestures`, and `assets` naming each file's size
+and SHA-256, which must match). It takes no `vrm`, `states`, `emotes` or `mouth` of its own: the
+page maps the screen's states, emotes and voice onto the definition's. A pack may carry a `.js`
+file only when its SHA-256 is one the bridge was built to trust (`packs/manifest/script.rs`,
+tied to `release/claudia.json` by a test), so no archive brings code of its own. A pack whose
+art is not under this repository's licence names it in `license` (an SPDX expression or
+`LicenseRef-…`) and its notice in `notice`, an in-pack `.txt` file.
+
+```json
+{"format": 1, "name": "claudia", "version": "0.1.0", "license": "LicenseRef-Claudia-Art",
+ "notice": "NOTICE.txt", "character": {"rest": "poster.png", "script": "character.json"}}
+```
+
+The page loads the entry once, mounts it in the stage's character viewport (the whole page, or
+its left 60% on a page wider than 5:4, so the setup card and side tiles keep the right) and shows
+the rest still where the first frame will be until the script reports it drawn. It sends the
+screen's state through the definition's `states`: idle as `idle`; wake, connecting, listening
+and approval as `listening`; thinking, speaking and error as themselves; muted as `idle`; a
+screen that cannot talk yet (setup before Wi-Fi or ChatGPT) as `asleep`, greyed as every stage
+is; and `waking` on the way out of `asleep` to anything but speaking. Thinking and speaking
+settle as a VRM figure's do. An emote is the gesture of that name in `gestures`, or none; the
+voice's mouth shapes open her mouth (closed 0, half 0.35, open 0.85, vowels 0.45–0.8).
+
 A clip character may carry a `mouth` set for [lip sync](#lip-sync): PNG/WebP stills
 `closed`, `half` and `open`, all three required, and any of the optional vowel
 stills `a`, `i`, `u`, `e`, `o`. Each still is the whole character at the size of
@@ -232,7 +257,8 @@ screen_pack = "template@0.1.0"
 session_listen_enabled = true
 ```
 
-- Omitted: choose the newest installed `default`, then the newest `template`, then the built-in page.
+- Omitted: choose the newest installed `claudia`, then the newest `default`, then the newest
+  `template`, then the built-in page. An install that already chose a pack keeps it.
 - Empty string: explicitly disable packs.
 - A bare name: select an exact local name, with `default` and `template` reserved for automatic
   default pack resolution.
@@ -307,6 +333,14 @@ At most four interactive jobs may be unfinished at once; saturation returns
 Jobs are transient, with no automatic retry or selection write. A failed job
 keeps installed data and the current selection intact. Shutdown cancels active
 work, joins validation and discards queued requests.
+
+`POST /screen-packs/v1/archive?token=<pairing-token>&sha256=<digest>` takes the
+archive itself as an `application/gzip` body of at most 65 MiB, and answers as
+install does: 202 with a job, 422 `invalid_sha256`, 413, 415 or 503. The archive
+takes the same checks as a download. echo-setup installs the packs a release
+bundle carries this way, over its adb forward (`install/packs.rs`), right after
+the bridge starts and before setup takes the screen, so an Echo that never had
+Wi-Fi shows its default character. Installing an archive again leaves it as it is.
 
 ## Reload notifications
 
@@ -621,10 +655,16 @@ frame. The `happy` emote returns to the centered idle pose used by `rest.png`.
 Keep any new clips silent and within the size limits above.
 
 `make dist DIST_VERSION=0.3.0` generates a separate
-`default-0.3.0.screenpack.tar.gz`, adds its exact digest to `SHA256SUMS`, and pins
-that version's release URL and digest in the runtime archive's example config
-before computing `MANIFEST`. For source installs, use a published pack URL and
-its digest from the same release's `SHA256SUMS`, or set `packs = []`.
+`default-0.3.0.screenpack.tar.gz` and adds its exact digest to `SHA256SUMS`. The
+runtime archive carries it and Claudia's pack under `screenpacks/`, digested in
+`MANIFEST`, and its example config pins no pack (`packs = []`): echo-setup installs
+the carried packs, so neither a published release nor a network is needed.
+Claudia's art and script are never in this repository. `scripts/package_packs.py`
+fetches them unmodified from the repository and commit `release/claudia.json`
+names, checks each file against that pin and her `character.json`, and packs them
+with her notice's Claudia section (`NOTICE.txt`) and `license:
+"LicenseRef-Claudia-Art"`; `ECHO_CLAUDIA_DIR` reads a local checkout of that
+commit instead. Moving her to another repository changes only that file.
 The runtime archive keeps the pack media separate. Packaging refuses full generated
 payloads embedded in the real bridge binary or the built JavaScript. The release
 workflow publishes the Default and Companion archives, the carried packs,
@@ -766,8 +806,7 @@ For a released build, use the HTTPS URL for
 `companion-0.2.3.screenpack.tar.gz` and that file's digest from the same
 release's `SHA256SUMS`. Enter both in **Settings > Presentation > Advanced**. After
 installation, select **companion 0.2.3**, choose **Use screen pack**, then
-choose **Back** to see the new appearance. The release example pins the release's
-default pack. To roll back, select the installed default pack or **Disable screen packs**,
+choose **Back** to see the new appearance. To roll back, select the installed default pack or **Disable screen packs**,
 save with **Use screen pack**, and choose **Back**.
 
 ## Local push

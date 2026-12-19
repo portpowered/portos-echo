@@ -170,6 +170,9 @@ fn a2_fix(error: &str) -> &'static str {
         "a2_version_mismatch" => "The running or installed A2 release differs from the requested version.",
         "a2_boot_timeout" => "A2 startup timed out. Run status and doctor before resuming setup.",
         "a2_doctor_failed" => "Run doctor for the failed device checks, then run install again to resume.",
+        "screen_packs_failed" | "screen_packs_refused" | "screen_packs_invalid" | "screen_packs_timeout" => {
+            "The Echo did not install the release's screen packs. Run status, then run the same command again; installed packs are kept."
+        }
         _ => "Check device connectivity and prerequisites, then run install again.",
     }
 }

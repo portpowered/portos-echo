@@ -13,6 +13,7 @@ pub(crate) mod a2;
 pub mod api_key;
 pub(crate) mod bridge_config;
 mod disk_preflight;
+mod packs;
 mod policy;
 mod reclaim;
 mod stage;

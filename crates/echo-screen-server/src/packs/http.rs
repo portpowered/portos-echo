@@ -193,6 +193,8 @@ fn mime(file: &str) -> &'static str {
         Ok("webm") => "video/webm",
         Ok("mp4") => "video/mp4",
         Ok("vrm") => "model/gltf-binary",
+        Ok("js") => "text/javascript; charset=utf-8",
+        Ok("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }
@@ -204,5 +206,7 @@ mod tests {
         assert_eq!(super::mime("character/model.vrm"), "model/gltf-binary");
         assert_eq!(super::mime("idle.webm"), "video/webm");
         assert_eq!(super::mime("model.glb"), "application/octet-stream");
+        assert_eq!(super::mime("character.js"), "text/javascript; charset=utf-8");
+        assert_eq!(super::mime("NOTICE.txt"), "text/plain; charset=utf-8");
     }
 }

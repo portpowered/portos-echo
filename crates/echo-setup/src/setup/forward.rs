@@ -65,6 +65,11 @@ impl ForwardSession {
         })
     }
 
+    /// This host's end of the forward to the screen server.
+    pub(crate) fn screen_port(&self) -> u16 {
+        self.screen
+    }
+
     /// # Errors
     /// The existing bounded HTTP observer's fixed categories.
     pub async fn health(&self, deadline: Instant) -> Result<Health> {

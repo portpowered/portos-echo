@@ -2,6 +2,8 @@ use super::{Error, extension, relative};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod script;
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
@@ -10,6 +12,10 @@ pub(super) struct Manifest {
     pub version: String,
     pub layout: Option<Layout>,
     pub character: Option<Character>,
+    /// The art's licence, when it is not the repository's (an SPDX expression).
+    license: Option<String>,
+    /// A plain-text notice the pack carries for its art.
+    notice: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -71,11 +77,17 @@ pub(super) struct Character {
     pub rest: String,
     /// A VRM model the page animates itself (ADR 0054); it carries no clips.
     vrm: Option<String>,
+    /// A script character's `character.json` (character interface 1): the
+    /// page runs its trusted entry script, which draws the character.
+    script: Option<String>,
     #[serde(default)]
     states: BTreeMap<String, StateClip>,
     #[serde(default)]
     emotes: BTreeMap<String, Clip>,
     mouth: Option<Mouth>,
+    /// A script character's gestures by emote name, from its `character.json`.
+    #[serde(skip)]
+    gestures: Vec<String>,
 }
 
 /// Stills of the whole character, one per mouth shape, shown over the
@@ -137,16 +149,35 @@ pub(super) fn parse(files: &Files) -> Result<Manifest, Error> {
     if let Some(layout) = &pack.layout {
         layout.validate(files)?;
     }
-    if let Some(character) = &pack.character {
-        character.validate(files)?;
+    let mut pack = pack;
+    if let Some(character) = &mut pack.character {
+        character.gestures = character.validate(files)?;
     }
-    // Validate every stylesheet, including unreferenced ones. No dormant unsafe CSS.
+    if let Some(path) = &pack.notice {
+        file(files, path, &["txt"])?;
+    }
+    if pack.license.as_deref().is_some_and(|value| !license(value)) {
+        return Err(Error::Manifest);
+    }
+    // Validate every stylesheet and script, including unreferenced ones. No
+    // dormant unsafe CSS, and no script the bridge does not trust.
     for (path, bytes) in files {
-        if extension(path)? == "css" {
-            super::css::validate(std::str::from_utf8(bytes).map_err(|_| Error::Css)?, files)?;
+        match extension(path)? {
+            "css" => super::css::validate(std::str::from_utf8(bytes).map_err(|_| Error::Css)?, files)?,
+            "js" if !script::trusted(bytes) => return Err(Error::Script),
+            _ => {}
         }
     }
     Ok(pack)
+}
+
+/// An SPDX licence expression: identifiers, `LicenseRef-` names and operators.
+fn license(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" .+-()".contains(&b))
 }
 
 fn has_null(value: &serde_json::Value) -> bool {
@@ -231,10 +262,30 @@ impl Layout {
     }
 }
 
+/// The states a clip character may draw; `wake`, `dnd`, `timer` and `call`
+/// have no contract state yet.
+const STATES: [&str; 14] = [
+    "idle",
+    "disabled",
+    "connecting",
+    "listening",
+    "thinking",
+    "speaking",
+    "muted",
+    "setup",
+    "approval",
+    "error",
+    "wake",
+    "dnd",
+    "timer",
+    "call",
+];
+
 impl Character {
-    /// The emotes this character draws, by name.
+    /// The emotes this character draws, by name: its clips, or a script
+    /// character's gestures.
     pub(super) fn emotes(&self) -> impl Iterator<Item = &str> {
-        self.emotes.keys().map(String::as_str)
+        self.emotes.keys().chain(&self.gestures).map(String::as_str)
     }
 
     /// The VRM model's path, when the page animates the character itself.
@@ -242,8 +293,20 @@ impl Character {
         self.vrm.as_deref()
     }
 
-    fn validate(&self, files: &Files) -> Result<(), Error> {
+    /// The script draws the character: no model, clip or mouth still applies.
+    fn validate_script(&self, files: &Files, definition: &str) -> Result<Vec<String>, Error> {
+        if self.vrm.is_some() || !self.states.is_empty() || !self.emotes.is_empty() || self.mouth.is_some() {
+            return Err(Error::Manifest);
+        }
+        file(files, definition, &["json"])?;
+        script::validate(files, definition)
+    }
+
+    fn validate(&self, files: &Files) -> Result<Vec<String>, Error> {
         file(files, &self.rest, &["png", "webp"])?;
+        if let Some(definition) = &self.script {
+            return self.validate_script(files, definition);
+        }
         if let Some(model) = &self.vrm {
             // The page animates a VRM character: no clip or mouth still applies.
             if !self.states.is_empty() || !self.emotes.is_empty() || self.mouth.is_some() {
@@ -255,24 +318,7 @@ impl Character {
             }
         }
         for (state, clips) in &self.states {
-            if ![
-                "idle",
-                "disabled",
-                "connecting",
-                "listening",
-                "thinking",
-                "speaking",
-                "muted",
-                "setup",
-                "approval",
-                "error",
-                "wake",
-                "dnd",
-                "timer",
-                "call",
-            ]
-            .contains(&state.as_str())
-            {
+            if !STATES.contains(&state.as_str()) {
                 return Err(Error::Manifest);
             }
             for clip in [Some(&clips.clip), clips.enter.as_ref(), clips.exit.as_ref()]
@@ -303,7 +349,7 @@ impl Character {
                 file(files, path, &["png", "webp"])?;
             }
         }
-        Ok(())
+        Ok(Vec::new())
     }
 }
 

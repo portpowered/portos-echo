@@ -15,7 +15,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+import package_packs
 from package_cache import dist_dirs
+from package_packs import exclude_companion_from_apk, exclude_screen_pack
 from package_codex import codex_inputs
 from package_screen import BundleError, digest, embedded_screen, screen_bundle, screen_proof
 
@@ -76,7 +78,8 @@ def safe_name(name):
     return (name == str(path) and not path.is_absolute() and ".." not in path.parts
             and re.fullmatch(r"[A-Za-z0-9_./-]+", name)
             and (name in REQUIRED or name in LEGACY_MEMBERS or name in SETUP_SCRIPTS
-                 or name == "MANIFEST" or name.startswith("licenses/"))
+                 or name == "MANIFEST" or name.startswith("licenses/")
+                 or re.fullmatch(r"screenpacks/[a-z0-9][a-z0-9.-]*\.screenpack\.tar\.gz", name))
             and not re.search(r"token|secret|credential|auth\.json|hassmic", name, re.I))
 
 
@@ -84,7 +87,7 @@ def screen_pack_pin(asset, release, sha):
     return {"url": f"https://github.com/portpowered/portos-echo/releases/download/v{release}/{asset}", "sha256": sha}
 
 
-def config_projection(data, release, pack_sha):
+def config_projection(data):
     text = data.decode()
     parsed = tomllib.loads(text)
     old = parsed["codex"]["ca_file"]
@@ -100,9 +103,8 @@ def config_projection(data, release, pack_sha):
     table = re.search(r"(?ms)^\[screen\]\n.*?(?=^\[|\Z)", text)
     if table is None:
         raise BundleError("missing screen config")
-    pin = screen_pack_pin(f"default-{release}.screenpack.tar.gz", release, pack_sha)
-    value = 'packs = [{ url = ' + json.dumps(pin["url"]) + ', sha256 = ' + json.dumps(pin["sha256"]) + ' }]'
-    changed, count = re.subn(r"(?m)^packs\s*=.*$", value, table[0])
+    # The bundle carries its packs (screenpacks/), which echo-setup installs.
+    changed, count = re.subn(r"(?m)^packs\s*=.*$", "packs = []", table[0])
     if count != 1:
         raise BundleError("ambiguous screen config projection")
     return (text[:table.start()] + changed + text[table.end():]).encode()
@@ -136,24 +138,6 @@ def screen_pack_payload(archive, name, release):
     return files
 
 
-def exclude_screen_pack(name, files, binaries):
-    for data in files.values():
-        if any(data in binary for binary in binaries):
-            raise BundleError(f"{name} data embedded in executable or JavaScript")
-
-
-def exclude_companion_from_apk(files, data):
-    if any(content in data for content in files.values()):
-        raise BundleError("companion data embedded in APK")
-    apk = io.BytesIO(data)
-    if zipfile.is_zipfile(apk):
-        with zipfile.ZipFile(apk) as source:
-            for member in source.infolist():
-                entry = source.read(member)
-                if any(content in entry for content in files.values()):
-                    raise BundleError("companion data embedded in APK")
-
-
 def installer_names(release):
     return (f"echo-setup-{release}-linux-x86_64", f"echo-setup-{release}-windows-x86_64.exe")
 
@@ -163,7 +147,7 @@ def checksum_assets(archive, release, pack_asset, has_setup=True):
     return (archive.name, *setup, pack_asset)
 
 
-def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, installers):
+def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, installers, claudia=None):
     """Only explicit runtime inputs and license texts can enter the archive.
 
     `codex` holds the pinned cacert.pem and the embedded Codex source's LICENSE and NOTICE.
@@ -180,13 +164,14 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
     payload = {
         "bin/echo-bridge": executable,
         "bin/cacert.pem": (codex / "cacert.pem").read_bytes(),
-        "examples/bridge.echo.toml": config_projection((ROOT / "examples/bridge.echo.toml").read_bytes(), release, digest(default_pack.read_bytes())),
+        "examples/bridge.echo.toml": config_projection((ROOT / "examples/bridge.echo.toml").read_bytes()),
         "examples/prompts/voice.md": (ROOT / "examples/prompts/voice.md").read_bytes(),
         "examples/prompts/runner.md": (ROOT / "examples/prompts/runner.md").read_bytes(),
         "LICENSE": (ROOT / "LICENSE").read_bytes(), "NOTICE": (ROOT / "NOTICE").read_bytes(),
         "licenses/codex/LICENSE": (codex / "LICENSE").read_bytes(),
         "licenses/codex/NOTICE": (codex / "NOTICE").read_bytes(),
         **licenses,
+        **package_packs.bundle_members(default_pack, claudia or package_packs.claudia_pack()),
     }
     manifest = {
         "format": 2, "version": release, "source_commit": source,
@@ -237,8 +222,12 @@ def verify(archive, checksums, *, require_companion=False):
     release, has_setup = manifest["version"], manifest["format"] == 2 or SETUP_SCRIPTS <= payload.keys()
     pack_name, pack_path, pack_sha, companion = verify_asset_digests(archive, checksums, release, has_setup, require_companion)
     config = tomllib.loads(payload["examples/bridge.echo.toml"].decode())
-    if config["screen"]["packs"] != [screen_pack_pin(pack_path.name, release, pack_sha)]:
+    # Historical distributions pinned their pack; current ones carry it.
+    carried = any(name.startswith(package_packs.PREFIX) for name in payload)
+    if config["screen"]["packs"] != ([] if carried else [screen_pack_pin(pack_path.name, release, pack_sha)]):
         raise BundleError(f"{pack_name} config pin mismatch")
+    if carried:
+        package_packs.verify_bundle(payload, release, pack_path, (payload["bin/echo-bridge"],))
     exclude_screen_pack(pack_name, screen_pack_payload(pack_path, pack_name, release), (payload["bin/echo-bridge"],))
     if companion is not None:
         art = screen_pack_payload(companion, "companion", COMPANION_VERSION)
@@ -425,8 +414,10 @@ def build(args):
         stage = Path(stage)
         env = build_environment(work, dirs.cargo_home)
         installers = build_installers(dirs.setup_target, args.version, env)
+        claudia = package_packs.claudia_pack()
         screen_bundle(env)
         javascript = (ROOT / "web/screen/dist/screen.js").read_bytes()
+        exclude_screen_pack("Claudia", package_packs.verify_claudia(claudia[1]), (javascript,))
         for name, pack_version in (("default", args.version), ("companion", COMPANION_VERSION)):
             archive = stage_screen_pack(stage, work, name, pack_version, env)
             exclude_screen_pack(name, screen_pack_payload(archive, name, pack_version), (javascript,))
@@ -455,7 +446,7 @@ def build(args):
         print("release-kit: assembling and verifying bundle", flush=True)
         assemble(stage, args.version, source, codex_commit, work / "codex-out",
                  target / "armv7-linux-androideabi/dist/echo-bridge", apk,
-                 licenses, installers)
+                 licenses, installers, claudia)
         os.rename(stage, out)
         # TemporaryDirectory tolerates the moved stage on exit.
 
