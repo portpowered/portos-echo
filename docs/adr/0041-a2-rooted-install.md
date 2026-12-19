@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 18
+last modified: 2026, december, 19
 status: proposed
 ---
 
@@ -237,7 +237,8 @@ Open, cronos only:
 
 - The Alexa takeover list is athena's (`echo_boot::alexa::PACKAGES`). cronos adds packages, rotation settings and
   a net-bounce broadcast. Fire OS persistent apps on 7.1 ignore `pm disable`, which is why the fork moves app
-  folders off `/system`.
+  folders off `/system`. Since 2026-12-19 the takeover leaves a persistent `amazon.speech.sim` enabled and
+  returns a journaled one to its saved state (ADR 0039): disabled, it crashed every few minutes on cronos.
 - Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
   works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.

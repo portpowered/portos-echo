@@ -45,7 +45,8 @@ fn open(root: &Path) -> DeviceIo {
 
 fn original() -> Value {
     json!({
-        "packages": {"com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2},
+        "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2},
+        "persistent": ["amazon.speech.sim", "com.amazon.bishop"],
         "settings": {"global": {"device_provisioned": "0", "bluetooth_on": "1", "auto_time_zone": "1"},
             "secure": {"user_setup_complete": "null"},
             "system": {"screen_off_timeout": "60000", "owner_value": USER_SETTING}}
@@ -144,7 +145,7 @@ fn assert_disabled(filter: &FilterFixture) {
     let disabled = state(filter);
     assert_eq!(
         disabled["packages"],
-        json!({"com.amazon.bishop":3,"com.amazon.paladin":3,"com.amazon.whad":2})
+        json!({"amazon.speech.sim":0,"com.amazon.bishop":3,"com.amazon.paladin":3,"com.amazon.whad":2})
     );
     assert_eq!(disabled["settings"]["system"]["smartconn_status"], "enabled");
     assert_eq!(disabled["settings"]["system"]["screen_off_timeout"], "300000");
@@ -152,6 +153,34 @@ fn assert_disabled(filter: &FilterFixture) {
     assert_eq!(actions(filter, "pm disable-user"), 2);
     assert_eq!(actions(filter, "settings --user 0 put"), 5);
     assert_eq!(actions(filter, "--ez val false"), 2);
+}
+
+#[test]
+fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_only() {
+    // An earlier takeover disabled SpeechUi and journaled its default state.
+    let journaled = json!({"amazon.speech.sim":"default"});
+    for (persistent, disabled, kept) in [(true, 0, json!({})), (false, 3, journaled.clone())] {
+        let dir = tempfile::tempdir().unwrap();
+        let (filter, device) = fixture(dir.path());
+        let flags = &["amazon.speech.sim"][..usize::from(persistent)];
+        let earlier = json!({"packages": {"amazon.speech.sim": 3}, "persistent": flags, "settings": {}});
+        filter.write("device.json", &earlier.to_string());
+        let journal = json!({"version":1,"packages":journaled,"settings":[],"wifi_diagnostics_restore_pending":true});
+        filter.write("alexa.json", &journal.to_string());
+        fixture_result(fs::set_permissions(&device.journal, fs::Permissions::from_mode(0o600)));
+        for _ in 0..2 {
+            prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
+        }
+        assert_eq!(state(&filter)["packages"]["amazon.speech.sim"], disabled);
+        let handed_back = "pm default-state --user 0 amazon.speech.sim";
+        assert_eq!(actions(&filter, handed_back), usize::from(persistent));
+        assert_eq!(actions(&filter, "pm disable-user"), 0);
+        let saved: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
+        assert_eq!(saved["packages"], kept);
+        restore(&open(dir.path()));
+        assert_eq!(state(&filter)["packages"]["amazon.speech.sim"], 0);
+        assert_eq!(actions(&filter, handed_back), 1);
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 18
+last modified: 2026, december, 19
 status: accepted for the A2 boot role
 ---
 
@@ -105,6 +105,19 @@ flag after a successful broadcast. A missing journal or completed restore
 issues no Android commands. Older journals with saved packages or settings
 are treated as pending. The package and settings data come from the MIT fork
 whose notice ships with the existing `echo-bridge notices` output.
+
+Persistent SpeechUi (2026-12-19): the takeover does not disable a package in
+`echo_boot::alexa::KEPT_WHEN_PERSISTENT`, today only `amazon.speech.sim`, when
+`dumpsys package` lists `PERSISTENT` in its `pkgFlags`. Android keeps a
+persistent app running whatever its enabled state. On the Echo Show 5 the
+disabled SpeechUi could not find its own services and crashed every 1–3
+minutes with a "has stopped" dialog. In its default state it stopped crashing
+and recorded nothing. A journal entry from an earlier takeover is restored
+(`default-state` or `enable`, as journaled), then removed, so restore and
+uninstall have nothing left to do for it. The journal format is unchanged.
+Other persistent packages, such as `com.amazon.bishop` and `com.amazon.whad`,
+stay disabled; they do not crash. A non-persistent `amazon.speech.sim` is
+still disabled.
 
 Startup compares the SHA-256 of `bin/echo-screen.apk` with the installed base
 APK. It runs `pm install -r` for a changed or missing installation and launches

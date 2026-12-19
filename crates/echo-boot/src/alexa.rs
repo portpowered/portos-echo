@@ -34,6 +34,13 @@ pub const PACKAGES: &[&str] = &[
 /// The echo-dot-assist HOME app that our screen replaces.
 pub const LEGACY_HOME: &str = "org.hassmic.home";
 
+/// Listed packages the takeover leaves in their own state when `dumpsys package` gives them the
+/// `PERSISTENT` flag. Android keeps a persistent app running whatever its enabled state; the Echo
+/// Show 5's speech UI then cannot find its own disabled services and crashes every few minutes
+/// with a "has stopped" dialog. Enabled, it records nothing (2026-12-19). A journal entry left by
+/// an earlier takeover is restored and dropped. Other persistent packages stay disabled.
+pub const KEPT_WHEN_PERSISTENT: &[&str] = &["amazon.speech.sim"];
+
 pub const SETTINGS: &[(&str, &str, &str)] = &[
     ("global", "device_provisioned", "1"),
     ("secure", "user_setup_complete", "1"),
@@ -152,6 +159,8 @@ mod tests {
     #[test]
     fn journal_restores_the_legacy_home_app() {
         assert!(PACKAGES.contains(&LEGACY_HOME));
+        // A kept package's old journal entry must still validate so the takeover can restore it.
+        assert!(KEPT_WHEN_PERSISTENT.iter().all(|name| PACKAGES.contains(name)));
         let saved = br#"{"version":1,"packages":{"org.hassmic.home":"default"},"settings":[]}"#;
         let journal = Journal::decode(saved).unwrap();
         assert!(journal.packages.get(LEGACY_HOME) == Some(&PackageState::Default));
