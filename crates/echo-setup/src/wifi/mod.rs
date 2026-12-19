@@ -105,10 +105,8 @@ async fn execute(request: Request, options: &cli::Options) -> Result<Reply> {
         let data = json!({"version":1, "op":op, "ssid":target, "password":password.expose()});
         Secret::new(format!("{}\n", json!({"type":"wifi-request", "data":data})))
     });
-    let remote =
-        format!("if [ ! -e {DEVICE} ]; then printf '%s\\n' wifi-unsupported; exit 1; fi; exec {DEVICE} wifi {op}");
     let (success, output) = adb
-        .wifi(&remote, input.as_ref().map(|input| input.expose().as_bytes()))
+        .wifi(&remote(op), input.as_ref().map(|input| input.expose().as_bytes()))
         .await
         .map_err(adb_error)?;
     let mut reply = parse_reply(success, &output, op, target.as_deref())?;
@@ -119,6 +117,23 @@ async fn execute(request: Request, options: &cli::Options) -> Result<Reply> {
         }
     }
     Ok(reply)
+}
+
+/// Whether the device role's Wi-Fi listener answers a status request: a
+/// reply, or a refusal from the listener itself (busy, helper unavailable).
+pub(crate) async fn listening(adb: &Adb) -> bool {
+    match adb.wifi(&remote("status"), None).await {
+        Ok((success, output)) => match parse_reply(success, &output, "status", None) {
+            Ok(_) => true,
+            Err(error) => matches!(error.0, "wifi-unavailable" | "wifi-busy"),
+        },
+        Err(_) => false,
+    }
+}
+
+/// The relay to the device role, or `wifi-unsupported` before A2 is installed.
+fn remote(op: &str) -> String {
+    format!("if [ ! -e {DEVICE} ]; then printf '%s\\n' wifi-unsupported; exit 1; fi; exec {DEVICE} wifi {op}")
 }
 
 fn adb_error(error: Failure) -> Failure {

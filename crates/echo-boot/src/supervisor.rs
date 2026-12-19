@@ -32,7 +32,12 @@ pub enum Stop {
 pub enum Log<'a> {
     Start(Role, Slot),
     Exit(Role, Stop, &'a str),
-    Fallback { current: &'a Digest, previous: &'a Digest },
+    Fallback {
+        current: &'a Digest,
+        previous: &'a Digest,
+    },
+    /// Tries ran out on a first install, which keeps no previous release.
+    NoFallback(&'a Digest),
     FirewallReady,
     FirewallUnhealthy(&'a str),
     DeviceService(&'static str),
@@ -53,6 +58,11 @@ pub trait HostOps {
     /// # Errors
     /// The candidate could not be validated or hashed.
     fn candidate(&mut self, slot: Slot) -> Result<Digest>;
+    /// Whether the slot's file exists; its checks run in `candidate`.
+    ///
+    /// # Errors
+    /// The install layout could not be inspected.
+    fn slot_present(&mut self, slot: Slot) -> Result<bool>;
     /// # Errors
     /// The persisted journal could not be read or decoded.
     fn load_selection(&mut self) -> Result<Option<Selection>>;
@@ -365,6 +375,16 @@ impl Supervisor {
 
     fn switch_if_needed(&mut self, host: &mut impl HostOps) -> Result<()> {
         if !self.selection()?.needs_fallback() {
+            return Ok(());
+        }
+        if !host.slot_present(Slot::Previous)? {
+            // Refusing would leave nothing to run, and init would restart boot
+            // into the same refusal every few seconds. The device role keeps
+            // running (Wi-Fi), and the core retries on its restart backoff.
+            let selection = self.selection()?;
+            selection.retry_current();
+            host.save_selection(selection)?;
+            host.log(Log::NoFallback(selection.current()));
             return Ok(());
         }
         self.stop_all(host, Stop::SwitchSlot)?;

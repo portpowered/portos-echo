@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 15
+last modified: 2026, december, 18
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,15 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-18 the owner asked that a user can finish Echo setup alone, on the Echo, after a first cronos
+install on an Echo that had never joined Wi-Fi stayed parked. Its ChatGPT sign-in failed, and the bridge's own
+Wi-Fi was unreachable. A2 `install` now checks the Echo's internet before ChatGPT sign-in. Offline, it starts the
+Echo software and stops with `setup_wifi_required`, and `quickstart.ps1` asks for Wi-Fi and resumes. By default,
+ChatGPT sign-in now happens on the Echo screen while the installer waits. `--host-signin` keeps the PC sign-in for
+an Echo whose screen cannot be operated (coordinator). A failed account step always starts the bridge again. A
+host sign-in dies with its adb session. With no previous release, boot retries the current one instead of exiting.
+See [ADR 0041](../adr/0041-a2-rooted-install.md#first-install-without-wi-fi-2026-12-18).
 
 On 2026-12-13 the owner asked for the on-device Settings page to be restructured the way games structure
 their options menus, because things were hard to find and the rows open by default were hard to use.

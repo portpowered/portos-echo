@@ -3,7 +3,7 @@ use super::{Scratch, clean_stage, guide_installed};
 use crate::{
     Cancellation, Failure, Result,
     adb::Adb,
-    cli::{InstallPath, Options, ReclaimCaches},
+    cli::{InstallPath, Options, ReclaimCaches, SignIn},
     integrity::OfflineBundle,
     setup::Prompt,
 };
@@ -18,8 +18,10 @@ const ROOTED: &str = "id -ru && id -u";
 const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 const WAIT: Duration = Duration::from_millis(250);
 
+mod network;
 mod retirement;
 mod update;
+pub(crate) use network::hand_over;
 use retirement::installer_failure;
 pub(crate) use retirement::{lifecycle, resume_retirement};
 pub(super) use update::update;
@@ -50,7 +52,12 @@ pub(super) async fn install(
     if native {
         prepare_screen(&adb, deadline, cancelled).await?;
     }
-    instruct("3. Complete ChatGPT sign-in, then Port OS linking when required.")?;
+    network::require_egress(&adb, deadline, cancelled).await?;
+    instruct(if options.sign_in == SignIn::Host {
+        "3. Complete ChatGPT sign-in, then Port OS linking when required."
+    } else {
+        "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked."
+    })?;
     let wake = || instruct("4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.");
     guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await?;
     let doctor = cancelled.until(crate::doctor::selected(&adb)).await?;
