@@ -103,6 +103,20 @@ button:disabled {
 [hidden] {
     display: none !important;
 }
+/* The Show 5's 480 px screen: the plain page's card keeps its words and its
+   QR whole under a smaller title. */
+@media (max-height: 540px) {
+    main {
+        padding-block: 24px;
+    }
+    h1 {
+        font-size: 40px;
+        margin-bottom: 12px;
+    }
+    section {
+        max-height: calc(100dvh - 120px);
+    }
+}
 .screen-presentation:is(
         [data-ui-state="ready"],
         [data-ui-state="connected"],
@@ -413,6 +427,38 @@ main.settings-open {
 .wifi-settings {
     overflow-wrap: anywhere;
 }
+/* A join form: each field's label over it, a password's Show toggle at its
+   right, the join button at the column's right edge. */
+.wifi-join {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+.wifi-join label {
+    display: block;
+    font-size: 20px;
+}
+.wifi-secret {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-2);
+}
+.wifi-secret > label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.wifi-join button {
+    min-height: 64px;
+    margin: 0;
+}
+.wifi-join > button {
+    align-self: flex-end;
+}
+.wifi-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-4);
+}
 .settings-choices {
     margin: 0;
     padding: 0;
@@ -660,6 +706,18 @@ main.settings-open {
     background: var(--color-primary);
     color: var(--color-primary-foreground);
 }
+/* On a short screen (the Show 5's 480 px) the open keyboard leaves the fields
+   the rest of it: the title row and the notices step aside until the
+   keyboard is put away, and the keys are 48 px tall. */
+@media (max-height: 540px) {
+    .settings-panel.keyboard-open > :is(.settings-header, .settings-notices) {
+        display: none;
+    }
+    .settings-keyboard button {
+        min-height: 48px;
+        max-height: 48px;
+    }
+}
 .settings-fields :focus-visible {
     outline: 4px solid var(--color-ring);
     outline-offset: 2px;
@@ -671,6 +729,41 @@ main.settings-open {
 }
 .settings-accounts > section > p {
     margin: 0;
+}
+/* The setup card (owner 2026-12-08) lists its steps as Settings' account rows,
+   compact for the side slot: its title and three rows fit the Show 5's slot
+   (372 px of its 480 px screen), and the buttons keep the side card's 48 px. */
+.setup-steps > .settings-header {
+    min-height: 0;
+    padding: 0 0 var(--space-1);
+}
+.setup-steps h2 {
+    margin: 0;
+    font-size: 28px;
+}
+.setup-steps > section {
+    max-height: none;
+    margin: 0;
+    padding: var(--space-1) 0;
+}
+.setup-steps > section:last-child {
+    border-bottom: 0;
+}
+.setup-steps .settings-item-header {
+    min-height: 56px;
+}
+.setup-steps .settings-item-header > h3 {
+    font-size: 24px;
+}
+.setup-steps .settings-actions {
+    font-size: 22px;
+}
+.setup-steps .settings-actions > button {
+    min-width: 160px;
+    min-height: 48px;
+    margin: 0;
+    padding: var(--space-1) var(--space-5);
+    font-size: 22px;
 }
 /* A deletable item's first line: its title at the left, its action (Link or
    Remove) at the top right, on the column's right edge. */

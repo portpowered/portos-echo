@@ -329,3 +329,69 @@ test("only a setup-started Port OS challenge can be cancelled", async (t) => {
         attempt_id: "active",
     });
 });
+
+// The Echo Show 5's 960x480 screen and the Show 8's 960x600: the setup card,
+// ChatGPT's sign-in card and the link code's card each show whole, nothing
+// under the screen's edge or scrolled out of its box.
+test("setup, sign-in and link-code cards fit 960x480 and 960x600", async (t) => {
+    for (const height of [480, 600]) {
+        const page = await pageFor(t, undefined, true, undefined, {
+            viewport: { width: 960, height },
+        });
+        await page.clock.setSystemTime(NOW * 1000);
+        const whole = async (box, label) => {
+            const at = await box.boundingBox();
+            assert.ok(at.y >= 0 && at.y + at.height <= height, label);
+            const hidden = await box.evaluate((node) =>
+                [node, ...node.querySelectorAll("*")].some(
+                    (part) => part.scrollHeight > part.clientHeight + 1,
+                ),
+            );
+            assert.equal(hidden, false, `${label}: scrolled at ${height}`);
+            return at;
+        };
+        const setup = (wifi) =>
+            JSON.stringify({
+                state: "setup",
+                wifi,
+                chatgpt: "todo",
+                portos: "todo",
+                muted: false,
+            });
+        for (const [seq, wifi] of [
+            [1, "done"],
+            [2, "todo"],
+        ]) {
+            await emit(page, frame(seq, setup(wifi)));
+            const card = page.getByRole("region", { name: "Set up your Echo" });
+            const box = await whole(card, `setup ${wifi}`);
+            for (const button of await card.getByRole("button").all()) {
+                const at = await button.boundingBox();
+                assert.ok(at.y + at.height <= box.y + box.height, wifi);
+                assert.ok(at.height >= 44, `${wifi}: ${at.height} px`);
+            }
+        }
+        await emit(
+            page,
+            frame(
+                3,
+                JSON.stringify({
+                    state: "open_ai_signin",
+                    attempt_id: "attempt-1",
+                    user_code: "DEMO-CODE",
+                    verification_uri: VERIFY,
+                    expires_at_unix: NOW + 540,
+                    muted: false,
+                }),
+            ),
+        );
+        await whole(
+            page.getByRole("region", { name: "ChatGPT sign-in" }),
+            "sign-in",
+        );
+        await emit(page, frame(4, linkCode(COMPLETE)));
+        const code = await whole(page.locator(".details"), "link code");
+        const qr = await page.locator(".link-qr svg").boundingBox();
+        assert.ok(qr.y + qr.height <= code.y + code.height, `QR at ${height}`);
+    }
+});

@@ -57,6 +57,10 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // No system input method opens over the page, which brings its own keyboard. The
+        // Echo Show 5's only one is a voice dictation pad that covers the screen and types
+        // nothing. A hardware keyboard still types: its keys reach the focused WebView.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.BLACK);
         // Raw physical pixels: hassmic's grip and light band overlay the app.
