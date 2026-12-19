@@ -53,6 +53,34 @@ installed_sha256() {
 }
 command -v sha256sum >/dev/null || sha256sum() { installed_sha256; }
 
+# The open trace's device:inode:owner:links:mode, and its size. Android 7.1's
+# toybox stat has no -L and lstat()s the /proc link itself. There ls -L
+# follows that link to the open file, so the inode, owner, links, mode and
+# size are the descriptor's own. ls prints no device: -ef (stat on both, which
+# follows the link) ties the descriptor to the trace path, and the path, with
+# the same inode, gives it.
+if stat -L -c %i / >/dev/null; then
+  source_identity() { stat -L -c %d:%i:%u:%h:%a "$source"; }
+  source_size() { stat -L -c %s "$source"; }
+else
+  listed() {
+    listing=$(ls -lnLid "$source") || return 1
+    set -f
+    # shellcheck disable=SC2086 # fields: inode mode links uid gid size ...
+    set -- $listing
+    set +f
+    test "$#" -ge 7 || return 1
+    inode=$1 mode=$2 links=$3 uid=$4 size=$6
+  }
+  source_identity() {
+    listed && test "$source" -ef "$trace" || return 1
+    here=$(stat -c %d:%i "$trace") && test "${here#*:}" = "$inode" || return 1
+    case $mode in -rw-------) mode=600 ;; esac
+    printf '%s:%s:%s:%s\n' "$here" "$uid" "$links" "$mode"
+  }
+  source_size() { listed && printf '%s\n' "$size"; }
+fi
+
 # The Echo Show 5 (Android 7.1) has no awk, and the Echo Show 8's awk
 # (20121220) crashes on common constructs, so the scanner is a sed program.
 # Each line must be one JSON object, as the trace writer produces. Valid
@@ -211,12 +239,12 @@ offset=${tail_fields%%:*} digest=${tail_fields#*:}
 test "${#offset}" -le 8 && test "$offset" -le 67108864 && file_identity || exit 1
 exec 3<"$trace"
 source=/proc/$$/fd/3
-test "$(stat -L -c %d:%i:%u:%h:%a "$source")" = "$identity:9999:1:600" || exit 1
-size=$(stat -L -c %s "$source") || exit 1
+test "$(source_identity)" = "$identity:9999:1:600" || exit 1
+size=$(source_size) || exit 1
 test "${#size}" -le 9 && test "$size" -ge "$offset" && test "$((size - offset))" -le 1048576 || exit 1
 prefix_matches || exit 1
 projection=$(take "$size" <"$source" | tail -c "+$((offset + 1))" | project_rows "$((size - offset))") || exit 1
 prefix_matches && file_identity || exit 1
-final_size=$(stat -L -c %s "$source") || exit 1
+final_size=$(source_size) || exit 1
 test "${#final_size}" -le 9 && test "$final_size" -ge "$size" && test "$((final_size - offset))" -le 1048576 || exit 1
 printf '%s\n' "$projection"

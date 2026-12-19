@@ -1,6 +1,9 @@
 //! T3 witness for the installer-authored projection, run by the host's sh.
 use super::*;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::{
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Path,
+};
 
 const SCRIPT: &str = include_str!("../../src/setup/confirmation/trace.sh");
 const HISTORY: &str = "{\"event\":\"reply.played\",\"outcome\":\"played\",\"run_id\":\"run-8\"}\n";
@@ -42,28 +45,49 @@ fn trace_history(owner: &str, history: &str) -> Result<(Fixture, PathBuf, String
         meta.len(),
         digest(history.as_bytes())
     );
-    let shim = fixture.0.join("stat");
     // Retain real identities, sizes, permissions and link counts. Substitute
     // the installed trace owner's UID/GID, and root's for the installed boot
-    // binary and its directories, so this fixture needs no privileges.
-    fs::write(
-        &shim,
+    // binary and its directories, so this fixture needs no privileges. The
+    // real tools are the restricted directory's (the last PATH entry), so
+    // Android 7.1's stat refuses -L here too. A `swap` script, when present,
+    // runs after the path identity check (`in`) and before every call (`back`),
+    // read by sh: a script just written may not be executable yet (ETXTBSY)
+    // while a parallel test's child holds its descriptor.
+    shim(
+        &fixture.0.join("stat"),
         r#"#!/bin/sh
+real=${PATH##*:}/stat root=${0%/*}
+[ ! -e "$root/swap" ] || sh "$root/swap" back
 if [ "$1" = -L ]; then follow=-L; shift; fi
 case "$2:$3" in
-  %u:%g:%a:*/echo | %u:%g:%a:*/echo/bin) exec /usr/bin/stat -c '0:0:%a' "$3" ;;
-  %u:%g:%h:%a:*/echo/bin/boot) exec /usr/bin/stat -c '0:0:%h:%a' "$3" ;;
+  %u:%g:%a:*/echo | %u:%g:%a:*/echo/bin) exec "$real" -c '0:0:%a' "$3" ;;
+  %u:%g:%h:%a:*/echo/bin/boot) exec "$real" -c '0:0:%h:%a' "$3" ;;
 esac
 case "$2" in
-  %u:%g:%a) /usr/bin/stat -c '9999:9999:%a' "$3" ;;
-  %u:%h:%a) /usr/bin/stat -c '9999:%h:%a' "$3" ;;
-  %d:%i:%u:%h:%a) /usr/bin/stat -L -c '%d:%i:9999:%h:%a' "$3" ;;
-  *) exec /usr/bin/stat ${follow:+"$follow"} "$@" ;;
+  %u:%g:%a) "$real" -c '9999:9999:%a' "$3" ;;
+  %u:%h:%a) "$real" -c '9999:%h:%a' "$3" ;;
+  %d:%i:%u:%h:%a) "$real" ${follow:+"$follow"} -c '%d:%i:9999:%h:%a' "$3" ;;
+  %d:%i) "$real" -c %d:%i "$3" && { [ ! -e "$root/swap" ] || sh "$root/swap" in; } ;;
+  *) exec "$real" ${follow:+"$follow"} "$@" ;;
 esac
 "#,
     )?;
-    fs::set_permissions(shim, fs::Permissions::from_mode(0o700))?;
+    shim(
+        &fixture.0.join("ls"),
+        r#"#!/bin/sh
+root=${0%/*}
+[ ! -e "$root/swap" ] || sh "$root/swap" back
+listing=$("${PATH##*:}/ls" "$@") || exit 1
+printf '%s\n' "$listing" | sed -E 's/^([0-9]+ +[^ ]+ +[0-9]+ +)[0-9]+ +[0-9]+ /\19999 9999 /'
+"#,
+    )?;
     Ok((fixture, trace, cursor))
+}
+
+fn shim(path: &Path, script: &str) -> Result {
+    fs::write(path, script)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
 }
 
 fn project(fixture: &Fixture, owner: &str, cursor: &str) -> Result<Output> {
@@ -217,6 +241,36 @@ fn t3_setup_trace_projection_refuses_changed_or_unsafe_sources() -> Result {
         assert_eq!(output.status.code(), Some(1), "{case}");
         assert_eq!(output.stdout, b"", "{case}");
         assert_eq!(output.stderr, b"", "{case}");
+    }
+    Ok(())
+}
+
+/// A copy with the same bytes takes the trace path right after its identity
+/// check, and the checked file returns at the next tool call, so every path
+/// check passes. Only the identity of the open descriptor refuses it:
+/// `stat -L` on the Echo Show 8, `ls -L` on Android 7.1.
+#[test]
+fn t3_setup_trace_projection_checks_the_open_descriptor_on_both_echos() -> Result {
+    for android_7_1 in [false, true] {
+        let (fixture, trace, cursor) = trace_fixture("a2")?;
+        installed_boot(&fixture)?;
+        fs::write(&trace, format!("{HISTORY}{FRESH}"))?;
+        let path = trace.to_str().ok_or("fixture path")?;
+        fs::write(
+            fixture.0.join("swap"),
+            format!(
+                "#!/bin/sh\ncase $1 in\n  in) [ -e \"$0.done\" ] || {{ : >\"$0.done\" && /usr/bin/mv '{path}' '{path}.old' && /usr/bin/cp -p '{path}.old' '{path}'; }} ;;\n  back) [ ! -e '{path}.old' ] || /usr/bin/mv '{path}.old' '{path}' ;;\nesac\n"
+            ),
+        )?;
+        let tools = crate::codex_tmp::no_awk::path(&fixture.0, android_7_1)?;
+        let swapped = project_on(&fixture, "a2", &cursor, tools)?;
+        assert_eq!(
+            (swapped.status.code(), swapped.stdout.as_slice()),
+            (Some(1), &b""[..]),
+            "android_7_1={android_7_1}"
+        );
+        // The swap ran, and the checked file is back at the trace path.
+        assert!(fixture.0.join("swap.done").exists() && !Path::new(&format!("{path}.old")).exists());
     }
     Ok(())
 }

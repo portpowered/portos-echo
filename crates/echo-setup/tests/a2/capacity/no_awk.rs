@@ -3,8 +3,8 @@
 //! (docs/program/baselines.md). Only the named host tools are linked in; the
 //! awk stub records the call and fails, so a script that still reaches for awk
 //! fails its witness. The Echo Show 8's tools keep sha256sum and `head -c`;
-//! the Echo Show 5's drop sha256sum and give head a stub that refuses -c, as
-//! Android 7.1's toybox does.
+//! the Echo Show 5's drop sha256sum, give head a stub that refuses -c and stat
+//! one that refuses -L, as Android 7.1's toybox does.
 use std::{
     ffi::OsString,
     fs, io,
@@ -39,31 +39,40 @@ const TOOLS: [&str; 22] = [
 ];
 
 /// Prefix `root` (for fixture shims) to the restricted tool directory. With
-/// `android_7_1` the tools are the Echo Show 5's: no sha256sum, and a head
-/// that refuses -c.
+/// `android_7_1` the tools are the Echo Show 5's: no sha256sum, a head that
+/// refuses -c and a stat that refuses -L. The host's stat, like toybox's,
+/// does not follow a symlink without -L.
 pub fn path(root: &Path, android_7_1: bool) -> io::Result<OsString> {
     if !android_7_1 {
         return tools(root, "no-awk-tools", &TOOLS);
     }
     let kept: Vec<_> = TOOLS
         .into_iter()
-        .filter(|tool| !matches!(*tool, "sha256sum" | "head"))
+        .filter(|tool| !matches!(*tool, "sha256sum" | "head" | "stat"))
         .collect();
     let path = tools(root, "android-7.1-tools", &kept)?;
     let head = root.join("android-7.1-tools/head");
     if !head.exists() {
-        let host = host("head")?;
-        let host = host.to_str().ok_or_else(|| io::Error::other("host head path"))?;
         let log = log(root, "head-c-called")?;
-        fs::write(
-            &head,
-            format!(
-                "#!/bin/sh\nfor arg do case $arg in -c*) printf '%s\\n' \"head $*\" >> '{log}'; exit 1 ;; esac; done\nexec '{host}' \"$@\"\n"
-            ),
-        )?;
-        fs::set_permissions(&head, fs::Permissions::from_mode(0o700))?;
+        let refuse = format!("printf '%s\\n' \"head $*\" >> '{log}'; exit 1");
+        stub(&head, "-c*", &refuse)?;
+        // Toybox prints its usage, then this line, and fails.
+        let refuse = "printf 'usage: stat [-f] [-c FORMAT] FILE...\\n\\nstat: Unknown option L\\n' >&2; exit 1";
+        stub(&root.join("android-7.1-tools/stat"), "-L*", refuse)?;
     }
     Ok(path)
+}
+
+/// A host tool that runs `refuse` when an argument matches `option`.
+fn stub(path: &Path, option: &str, refuse: &str) -> io::Result<()> {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let host = host(name)?;
+    let host = host.to_str().ok_or_else(|| io::Error::other("host tool path"))?;
+    fs::write(
+        path,
+        format!("#!/bin/sh\nfor arg do case $arg in {option}) {refuse} ;; esac; done\nexec '{host}' \"$@\"\n"),
+    )?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
 fn tools(root: &Path, name: &str, tools: &[&str]) -> io::Result<OsString> {
