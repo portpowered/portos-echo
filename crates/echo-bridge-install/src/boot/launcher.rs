@@ -235,7 +235,9 @@ fn drop_identity(identity: Identity, parent: &str) -> Result<()> {
 /// the kernel resets it on the `SELinux` transition into the device domain and
 /// on an exec whose real group (3990) is not the effective one (1000). The
 /// satellite re-arms it here, after its last exec, so it still dies with the
-/// supervisor that started it. Run without boot's variable, it does nothing.
+/// supervisor that started it. Its later switch to the socket group clears it
+/// too; `echo-device-sys` sets it again after that switch. Run without boot's
+/// variable, it does nothing.
 ///
 /// # Errors
 ///

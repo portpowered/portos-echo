@@ -2,6 +2,8 @@
 
 #![expect(unsafe_code, reason = "POSIX identity and pre-thread umask calls")]
 
+#[cfg(any(target_os = "android", test))]
+use std::ffi::{c_int, c_ulong};
 use std::{ffi::c_uint, fs::Metadata, io, path::Path};
 
 unsafe extern "C" {
@@ -71,11 +73,58 @@ pub(super) fn with_socket_group<T>(path: &Path, bind: impl FnOnce() -> io::Resul
     // runas leaves 3990 as the real gid and system as effective and saved.
     // Restrict the temporary effective gid to socket creation, before any
     // native audio calls, which require the unchanged effective group.
-    // SAFETY: These calls operate on the single startup thread's credentials.
-    let original = unsafe { getegid() };
-    set_group(BRIDGE_GROUP)?;
-    let result = prepare_directory(path).and_then(|()| bind());
-    set_group(original)?;
+    keep_death_signal(|| {
+        // SAFETY: These calls operate on the single startup thread's credentials.
+        let original = unsafe { getegid() };
+        set_group(BRIDGE_GROUP)?;
+        let result = prepare_directory(path).and_then(|()| bind());
+        set_group(original)?;
+        result
+    })
+}
+
+#[cfg(any(target_os = "android", test))]
+unsafe extern "C" {
+    fn prctl(option: c_int, ...) -> c_int;
+    fn getppid() -> c_int;
+    fn getpid() -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+}
+
+#[cfg(any(target_os = "android", test))]
+const PR_SET_PDEATHSIG: c_int = 1;
+#[cfg(any(target_os = "android", test))]
+const PR_GET_PDEATHSIG: c_int = 2;
+
+/// The kernel clears the calling thread's parent-death signal whenever its
+/// effective group changes. Boot's device role arms that signal so the
+/// satellite dies with its supervisor (ADR 0039); the socket group switch
+/// cleared it, and a killed supervisor left the satellite running with its
+/// Wyoming socket held. This sets it again after `change`, and sends it at once
+/// when the parent exited meanwhile, as the kernel would have.
+#[cfg(any(target_os = "android", test))]
+fn keep_death_signal<T>(change: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let mut signal: c_int = 0;
+    // SAFETY: PR_GET_PDEATHSIG writes one int through the valid pointer.
+    if unsafe { prctl(PR_GET_PDEATHSIG, &raw mut signal) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: getppid has no inputs and does not change process state.
+    let parent = unsafe { getppid() };
+    let result = change();
+    if let Ok(armed @ 1..) = c_ulong::try_from(signal) {
+        // SAFETY: PR_SET_PDEATHSIG takes the signal number as its one argument.
+        if unsafe { prctl(PR_SET_PDEATHSIG, armed) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: getppid and getpid have no inputs; kill sends this process
+        // the signal its parent's exit would have sent.
+        unsafe {
+            if getppid() != parent {
+                kill(getpid(), signal);
+            }
+        }
+    }
     result
 }
 
@@ -117,4 +166,40 @@ fn prepare_directory(path: &Path) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PR_GET_PDEATHSIG, PR_SET_PDEATHSIG, c_int, c_ulong, keep_death_signal, prctl};
+
+    fn death_signal() -> c_int {
+        let mut signal = -1;
+        // SAFETY: PR_GET_PDEATHSIG writes one int through the valid pointer.
+        assert_eq!(unsafe { prctl(PR_GET_PDEATHSIG, &raw mut signal) }, 0);
+        signal
+    }
+
+    fn set_death_signal(signal: c_ulong) {
+        // SAFETY: PR_SET_PDEATHSIG takes the signal number as its one argument.
+        assert_eq!(unsafe { prctl(PR_SET_PDEATHSIG, signal) }, 0);
+    }
+
+    /// The socket group switch clears the signal as the kernel does on an
+    /// effective group change; it is armed again afterwards. On a thread of its
+    /// own (the signal is per thread), with SIGWINCH, which is ignored by default.
+    #[test]
+    fn socket_group_switch_keeps_the_parent_death_signal() {
+        const SIGWINCH: c_ulong = 28;
+        let kept = std::thread::spawn(|| {
+            set_death_signal(SIGWINCH);
+            let cleared = keep_death_signal(|| {
+                set_death_signal(0);
+                Ok(death_signal())
+            });
+            (cleared.ok(), death_signal())
+        })
+        .join()
+        .ok();
+        assert_eq!(kept, Some((Some(0), 28)));
+    }
 }
