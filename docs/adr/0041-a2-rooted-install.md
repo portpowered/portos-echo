@@ -260,8 +260,12 @@ error returned before setup removed it. Every role stayed parked, including the 
   the parked sign-in from the PC, for an Echo whose screen cannot be operated. API-key mode stays parked for its
   check.
 - **Hand-back.** It runs `stop` (park), `recarry` and `start`, all existing `--host` operations. `recarry` keeps the
-  fork's newer credentials, as the parked sign-in did. A failed host or API-key account step now runs `start`
-  before it reports, unless the operator cancelled or the account lock is unsettled.
+  fork's newer credentials, as the parked sign-in did. A failed host, API-key or Port OS link account step now runs
+  `start` before it reports, unless the operator cancelled or the account lock is unsettled. A link that fails or is
+  cut off is settled by the authored `stop`; before this, a link after an on-screen sign-in left the core stopped.
+- **Port OS code page.** Port OS returns `verification_uri` as `https://portoperatingsystem.com/oauth/device/verify`.
+  Setup accepts that page, `/oauth/device`, and the earlier `https://auth.portoperatingsystem.com/device`, each with
+  or without one trailing slash. It still refuses other hosts, userinfo, ports, queries and fragments.
 - **Account children.** A host sign-in child sets `PR_SET_PDEATHSIG` to `SIGKILL` after it drops to the core
   identity, then checks that its parent is still the host operation. When the adb session ends, for example on
   Ctrl+C, the child dies, so it cannot outlive the host operation and keep `bin/.install/account.lock` held.

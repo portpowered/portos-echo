@@ -72,22 +72,18 @@ fn validated(provider: Provider, code: String, url: String, expires_at_unix: Opt
         return Err(Failure("setup_screen_invalid"));
     }
     let parsed = Url::parse(&url).map_err(|_| Failure("setup_screen_invalid"))?;
-    let host = match provider {
-        Provider::Chatgpt => "auth.openai.com",
-        Provider::Portos => "auth.portoperatingsystem.com",
-    };
+    let path = parsed.path().strip_suffix('/').unwrap_or(parsed.path());
+    let origin = (parsed.host_str().unwrap_or_default(), path);
     if url.len() > 2048
         || url.chars().any(char::is_control)
         || parsed.as_str() != url
         || parsed.scheme() != "https"
-        || parsed.host_str() != Some(host)
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.port().is_some()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
-        || (provider == Provider::Chatgpt && parsed.path() != "/codex/device")
-        || (provider == Provider::Portos && parsed.path() != "/device")
+        || !verification_pages(provider).contains(&origin)
     {
         return Err(Failure("setup_screen_invalid"));
     }
@@ -98,4 +94,17 @@ fn validated(provider: Provider, code: String, url: String, expires_at_unix: Opt
         verification_uri: url,
         expires_at_unix,
     })
+}
+
+/// The exact hosts and paths each provider shows; a trailing slash is allowed.
+/// Port OS serves `/oauth/device/verify` on its website; `auth.../device` is the earlier form.
+fn verification_pages(provider: Provider) -> &'static [(&'static str, &'static str)] {
+    match provider {
+        Provider::Chatgpt => &[("auth.openai.com", "/codex/device")],
+        Provider::Portos => &[
+            ("portoperatingsystem.com", "/oauth/device/verify"),
+            ("portoperatingsystem.com", "/oauth/device"),
+            ("auth.portoperatingsystem.com", "/device"),
+        ],
+    }
 }

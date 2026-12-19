@@ -146,7 +146,7 @@ async fn t3_a2_lifecycle_resumes_only_its_own_pending_retirement() -> Test {
 #[tokio::test]
 async fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_install() -> Test {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let (root, mut options) = fixture(&["--timeout-seconds", "3"])?;
+    let (root, mut options) = fixture(&["--timeout-seconds", "10"])?;
     let _service = ready(&root)?;
     options.install_path = None;
     fs::write(root.0.join("a2-installed"), "0.2.0\n")?;
@@ -183,7 +183,8 @@ async fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_instal
         socket = pending => socket?,
     };
     tokio::time::pause();
-    tokio::time::advance(std::time::Duration::from_secs(4)).await;
+    // The deadline has room for a loaded runner; the paused clock passes it.
+    tokio::time::advance(std::time::Duration::from_secs(11)).await;
     tokio::time::resume();
     let result = install.await;
     drop(check);
@@ -289,6 +290,30 @@ async fn t3_a2_install_waits_for_signin_on_the_echo_screen() -> Test {
     assert!(index("stop")? < index("recarry")?);
     assert!(index("recarry")? < index("start")?);
     assert!(index("start")? < index("confirm-cursor")?);
+    assert!(!operations.iter().any(|op| op.contains("signin")));
+    Ok(())
+}
+
+/// After the Echo screen signed in, a Port OS link that fails is settled by
+/// stopping the bridge; setup then starts it again instead of leaving it down.
+#[tokio::test]
+async fn t3_a2_link_failure_after_screen_signin_leaves_the_bridge_running() -> Test {
+    let (root, options, _service) = retained_a2("20")?;
+    fs::write(root.0.join("signin-after-health"), "1")?;
+    fs::write(root.0.join("link-state"), "link_required")?;
+    fs::write(root.0.join("account-failed"), "")?;
+    let steps = std::cell::RefCell::new(Vec::new());
+    assert_eq!(
+        resume_install(&options, &steps).await,
+        Err(Failure("setup_account_failed"))
+    );
+    let operations = host_operations(&root)?;
+    let link = operations.iter().position(|op| op == "link").ok_or("missing link")?;
+    let after: Vec<_> = operations[link + 1..]
+        .iter()
+        .filter(|op| *op != "setup-pairing")
+        .collect();
+    assert_eq!(after, ["stop", "start"]);
     assert!(!operations.iter().any(|op| op.contains("signin")));
     Ok(())
 }

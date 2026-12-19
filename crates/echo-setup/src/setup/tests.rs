@@ -90,6 +90,26 @@ fn arbitrary_messages_extra_private_fields_and_error_payload_never_escape() -> R
     Ok(())
 }
 
+/// Port OS returns `verification_uri` as its website's `/oauth/device/verify`; the earlier auth-host form and a
+/// trailing slash still project.
+#[test]
+fn projects_the_port_os_verification_pages() -> Result<()> {
+    for url in [
+        "https://portoperatingsystem.com/oauth/device/verify", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://portoperatingsystem.com/oauth/device/verify/", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://portoperatingsystem.com/oauth/device/", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://auth.portoperatingsystem.com/device", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+    ] {
+        let mut state = code();
+        state["user_code"] = "ABCD-1234".into();
+        state["verification_uri"] = url.into();
+        let public = serde_json::to_value(project(state)?.ok_or(Failure("absent"))?).map_err(|_| Failure("fixture"))?;
+        assert_eq!(public["verification_uri"], url);
+        assert_eq!(public["user_code"], "ABCD-1234");
+    }
+    Ok(())
+}
+
 #[test]
 fn refuses_control_codes_url_credentials_queries_redirect_origins_and_prompt_trailers() {
     for value in ["", "TEST\u{1b}[31m", "TEST\nACCOUNT", "TEST CODE", "é"] {
@@ -106,6 +126,10 @@ fn refuses_control_codes_url_credentials_queries_redirect_origins_and_prompt_tra
         "https://user:password@auth.portoperatingsystem.com/device", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
         "https://auth.portoperatingsystem.com:444/device", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
         "https://auth.portoperatingsystem.com/other", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://portoperatingsystem.com/oauth/device/verify//", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://portoperatingsystem.com/oauth/other", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://www.portoperatingsystem.com/oauth/device/verify", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
+        "https://portoperatingsystem.com/oauth/device/verify?user_code=TEST-LINK", // lint-rules: allow-literal inert screen prompt fixture; HTTP observer only connects to loopback
     ] {
         let mut state = code();
         state["verification_uri"] = url.into();

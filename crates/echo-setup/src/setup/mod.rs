@@ -65,9 +65,14 @@ impl InstalledConnection {
         let required = forwards.close().await.and(required)?;
         if required {
             let now = now_unix.saturating_add(started.elapsed().as_secs());
-            account::guide(self, AccountCommand::Link, self.deadline, now, &mut present, cancelled)
+            // A link that fails or is cut off (for example by a refused screen
+            // frame) is settled by stopping the bridge; hand it back after that.
+            let linked = account::guide(self, AccountCommand::Link, self.deadline, now, &mut present, cancelled)
                 .await
-                .map_err(|error| AccountCommand::Link.context(error))?;
+                .map_err(|error| AccountCommand::Link.context(error));
+            if let Err(error) = linked {
+                return Err(self.hand_back(error).await);
+            }
         }
         if !self.runtime(cancelled).await?.runtime_ready() {
             return Err(Failure("setup_relink_required"));
@@ -156,8 +161,9 @@ impl InstalledConnection {
         self.start().await
     }
 
-    /// A failed A2 account step resumes the supervisor once its account work
-    /// is settled. The signed-out core then waits for sign-in on the screen
+    /// A failed A2 account step (sign-in or Port OS link) resumes the
+    /// supervisor once its account work is settled: an account command that
+    /// fails or is dropped is settled by the authored stop. The signed-out core then waits for sign-in on the screen
     /// (`bridge.awaiting_signin` keeps its slot healthy, decisions 2026-12-07),
     /// and the device role serves `echo-setup wifi` again, so a sign-in that
     /// failed for lack of Wi-Fi can be fixed and resumed. A cancelled or
