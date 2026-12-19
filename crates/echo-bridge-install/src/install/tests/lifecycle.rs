@@ -54,6 +54,10 @@ impl Lifecycle for Fake {
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()> {
         boot_effects::restore(self, files)
     }
+
+    fn warm(&mut self, path: &Path, deadline: std::time::Duration) -> u64 {
+        slot_moves::warm(self, path, deadline)
+    }
 }
 
 fn files(root: &Path) -> Files<'_> {

@@ -74,6 +74,7 @@ pub(super) fn update(
     }
     // Last, so the restarted supervisor reads the config written above.
     let _ = super::restart_boot_services(ops);
+    super::warm_releases(ops, p);
     Ok(outcome)
 }
 
@@ -132,6 +133,7 @@ pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, a
     };
     let outcome = rotate(files, ops, p, active, &rotation)?;
     let _ = super::restart_boot_services(ops);
+    super::warm_releases(ops, p);
     Ok(outcome)
 }
 

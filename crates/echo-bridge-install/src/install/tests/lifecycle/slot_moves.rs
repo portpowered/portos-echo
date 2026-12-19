@@ -11,6 +11,16 @@ const UPDATE: Action<'static> = Action::Update("/data/local/stage");
 /// `previous`: two exchanges, two digest renames, the rotation step.
 const UPDATE_STEPS: usize = 5;
 
+/// The fake's warm read: the real one on a clock that never reaches the
+/// deadline, recorded among the host calls when it read the whole file.
+pub(super) fn warm(host: &mut Fake, path: &Path, deadline: std::time::Duration) -> u64 {
+    let read = files::warm(path, deadline, || std::time::Duration::ZERO);
+    let whole = fs::metadata(path).is_ok_and(|meta| meta.len() == read);
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    host.calls.push(format!("warm {name} whole={whole}"));
+    read
+}
+
 pub(super) fn slot_bytes(fixture: &Fixture, slot: &str) -> Vec<u8> {
     fs::read(fixture.path(format!("{START}/bin/{slot}"))).unwrap()
 }
@@ -149,8 +159,9 @@ fn t3_a2_rotation_moves_releases_without_copies() {
 }
 
 /// Init runs both A2 services from `bin/boot` and only at boot. A committed
-/// update or rollback restarts each running one while parked, writer first;
-/// a failed one restarts nothing.
+/// update or rollback restarts each running one while parked, writer first,
+/// and reads `bin/boot` and `bin/current` into the page cache before resuming;
+/// a failed one restarts and reads nothing.
 #[test]
 fn t3_a2_rotation_restarts_the_boot_services_only_once_committed() {
     const RESTARTS: [&str; 4] = [
@@ -159,6 +170,8 @@ fn t3_a2_rotation_restarts_the_boot_services_only_once_committed() {
         "service portos_echo Stopped",
         "service portos_echo Running",
     ];
+    // After the restarted supervisor, before it resumes: its launcher, then the release it runs.
+    const WARM: [&str; 2] = ["warm boot whole=true", "warm current whole=true"];
     let mut fixture = two_releases();
     for name in ["portos_echo_fw", "portos_echo"] {
         fixture.host.services.insert(name, Service::Running);
@@ -179,6 +192,7 @@ fn t3_a2_rotation_restarts_the_boot_services_only_once_committed() {
         );
         let mut expected = vec!["park acknowledged"];
         expected.extend(RESTARTS);
+        expected.extend(WARM);
         expected.push("resume");
         assert_eq!(fixture.host.calls, expected, "{version}");
     }
@@ -191,8 +205,20 @@ fn t3_a2_rotation_restarts_the_boot_services_only_once_committed() {
     assert_eq!(public_action(&mut fixture, UPDATE, false), Ok("promoted 0.2.2".into()));
     assert_eq!(
         fixture.host.calls,
-        ["park acknowledged", RESTARTS[0], RESTARTS[1], "resume"]
+        [
+            "park acknowledged",
+            RESTARTS[0],
+            RESTARTS[1],
+            WARM[0],
+            WARM[1],
+            "resume"
+        ]
     );
+
+    // Past its deadline the warm read stops at once.
+    let current = fixture.path(format!("{START}/bin/current"));
+    let late = std::time::Duration::from_secs(1);
+    assert_eq!(files::warm(&current, late, || late), 0);
 }
 
 #[test]

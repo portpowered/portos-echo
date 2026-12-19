@@ -69,6 +69,30 @@ role set the parent-death signal after their last credential change. The
 device role's exec into its SELinux domain clears it, so the satellite sets it
 again from `ECHO_BOOT_SUPERVISOR` after that exec.
 
+Launch deadline and orphaned satellites (2026-12-19): the launcher must reach
+its pause within 30 s, not 2 s. On the Echo Show 5 (slow eMMC, ~1 GB RAM, CPU
+busy with Amazon's apps) a cold launch after an update missed 2 s three times
+in a minute and boot fell back; once cached, the same release started. A launch
+that fails setup or misses the deadline is stopped and retried on that role's
+backoff, as an exit is, while the other roles keep running. A core launch
+spends one try, journaled before anything could restart boot, so the next
+supervisor does not charge it again. Only a launch whose process cannot be
+reaped still ends boot. `bin/boot` trails `bin/current` by one release, so the
+update that brings the longer deadline still runs the old one. After a
+committed rotation, before anything resumes the supervisor, the installer
+therefore reads `bin/boot` and then `bin/current` once into the page cache,
+for at most 20 s, and never fails on it. The Alexa takeover also runs from
+`bin/boot`, so the persistent SpeechUi hand-back below applies from the update
+after the one that ships it.
+The satellite's switch to group 3990 around binding its sockets changes its
+effective group, which clears the death signal again; a killed supervisor left
+the satellite running with its Wyoming socket lease, and the next device role
+failed with `Wyoming socket already owned`. The satellite now sets the signal
+again after that switch, and sends it to itself if the supervisor exited
+meanwhile. The second process with the satellite's command line is its log
+reader, forked before the sockets exist, so it holds no lease. The supervisor
+adopts it as subreaper, and it ends when the satellite's log pipe closes.
+
 The timing, group choices and stop mechanism follow the fork's MIT-licensed
 [satellite supervisor](https://github.com/portpowered/echo-dot-assist/blob/7e0c758/scripts/system/main.sh)
 and [bridge supervisor](https://github.com/portpowered/echo-dot-assist/blob/c3b6c6c/scripts/device/bridge.sh).
