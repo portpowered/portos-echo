@@ -57,6 +57,7 @@ pub(in crate::install) async fn update(
     // A bridge waiting for ChatGPT sign-in is healthy to the boot supervisor,
     // so the slot stabilizes and the sign-in is guided here, as install does.
     started(adb, &bundle.version, deadline).await?;
+    super::super::packs::seed(adb, Some(bundle), deadline, cancelled).await?;
     instruct("Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required.")?;
     let setup = (present, ask_wake);
     guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;

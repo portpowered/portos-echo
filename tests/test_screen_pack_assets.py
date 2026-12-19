@@ -123,16 +123,16 @@ def independent_bundle(assets, pack, asset_names):
     lines = (assets / 'SHA256SUMS').read_text().splitlines()
     require(len(lines) == len(expected) and set(lines) == {
         value + '  ' + name for name, value in expected.items()}, 'asset hashes differ')
-    config = tomllib.loads(files['examples/bridge.echo.toml'].decode())
-    pin = {'url': f'https://github.com/portpowered/portos-echo/releases/download/v{version}/{default_pack.name}',
-           'sha256': expected[default_pack.name]}
-    require(config['screen']['packs'] == [pin], 'default release pin differs')
+    require(tomllib.loads(files['examples/bridge.echo.toml'].decode())['screen']['packs'] == [], 'config pins a pack')
+    carried = sorted(name for name in files if name.startswith('screenpacks/'))
+    require(carried == ['screenpacks/claudia-0.1.0.screenpack.tar.gz', 'screenpacks/' + default_pack.name]
+            and files['screenpacks/' + default_pack.name] == default_pack.read_bytes(), 'carried packs differ')
     require(manifest['components']['ca_bundle']['sha256'] == hashlib.sha256(files['bin/cacert.pem']).hexdigest(),
             'CA provenance differs')
     pack.verify(archive, assets / 'SHA256SUMS', require_companion=True)
     identity = json.loads(art['pack.json'])
     print(f"release-kit: archive={default_pack.name} manifest={identity['name']}@{identity['version']} "
-          f"url={pin['url']} sha256={pin['sha256']}", flush=True)
+          f"sha256={expected[default_pack.name]}", flush=True)
     return manifest
 
 

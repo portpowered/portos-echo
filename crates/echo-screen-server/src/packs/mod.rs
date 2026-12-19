@@ -1,4 +1,6 @@
-//! Bounded data-only pack installation. No archive-controlled code is executed.
+//! Bounded data-only pack installation. No archive-controlled code is executed:
+//! the only script a pack may carry is one whose SHA-256 the bridge trusts
+//! (`manifest::script`), so an archive can never bring its own code.
 mod archive;
 mod catalog;
 mod css;
@@ -78,6 +80,8 @@ enum Error {
     Reference,
     #[error("unsafe or unsupported pack CSS")]
     Css,
+    #[error("pack script is not one the bridge trusts")]
+    Script,
     #[error("pack storage unavailable")]
     Storage,
     #[error("installed identity already exists with different contents")]
@@ -110,7 +114,7 @@ fn file_limit(ext: &str) -> u64 {
 fn extension(path: &str) -> Result<&str, Error> {
     let ext = path.rsplit_once('.').map(|(_, ext)| ext).ok_or(Error::Type)?;
     match ext {
-        "json" | "css" | "png" | "webp" | "webm" | "mp4" | "vrm" => Ok(ext),
+        "json" | "css" | "png" | "webp" | "webm" | "mp4" | "vrm" | "js" | "txt" => Ok(ext),
         _ => Err(Error::Type),
     }
 }

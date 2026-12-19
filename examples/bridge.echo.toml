@@ -109,9 +109,10 @@ pairing_token_file = "/data/local/echo-bridge/private/screen-pairing.txt"
 # Raise it when the mouth leads the voice, lower it when the mouth trails.
 # mouth_delay_ms = 40
 # Optional pinned screen-pack archives require [home]. Downloads are bridge-owned.
-# Release packaging replaces the version and zero SHA placeholder with generated pins.
-# For source use, replace sha256 from that release's SHA256SUMS, or set packs = [].
-packs = [{ url = "https://github.com/portpowered/portos-echo/releases/download/v0.3.0/default-0.3.0.screenpack.tar.gz", sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }]
+# The default packs (Claudia, then the eyes) come in the release bundle, and
+# echo-setup installs them, so none is pinned here. Add packs from a URL as
+# [{ url = "https://...screenpack.tar.gz", sha256 = "<64 hex>" }].
+packs = []
 
 # Created by the bridge with mode 0700, and the files in it with mode 0600, whatever the umask.
 [audit]

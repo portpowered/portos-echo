@@ -14,6 +14,19 @@ one place.
 
 ## Decided
 
+On 2026-12-18 the owner asked why a freshly installed Echo showed no character on the left, and asked for one
+pre-installed, preferably Claudia from portpowered/wifedive. The release's pinned default pack had never been
+published, so its download failed. Default packs no longer depend on a published release: the bundle carries the
+default eyes and Claudia under `screenpacks/`, and echo-setup uploads them over adb to the screen server's new
+`POST /screen-packs/v1/archive` as soon as the bridge starts, so an offline first boot shows her. With no
+selection the screen shows the newest `claudia`, then the default eyes; a chosen pack is kept. Her art and script
+stay under her notice: they are fetched unmodified at release-build time from the shared
+`portpowered/portos-characters` repository at the commit `release/claudia.json` pins (its v0.1.0, byte-identical to
+wifedive's), checked file by file, never committed here, and her pack carries the notice and a `LicenseRef` licence. A
+pack may hold a script only when the bridge trusts its SHA-256. Coordinator: the character source is that one
+file, so moving characters to a shared repository later is a one-file change. See
+[Screen packs](../screen-packs.md#pack-data-validation).
+
 On 2026-12-18 the owner asked that a user can finish Echo setup alone, on the Echo, after a first cronos
 install on an Echo that had never joined Wi-Fi stayed parked. Its ChatGPT sign-in failed, and the bridge's own
 Wi-Fi was unreachable. A2 `install` now checks the Echo's internet before ChatGPT sign-in. Offline, it starts the

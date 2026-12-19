@@ -19,6 +19,7 @@ pub(crate) struct Request {
 pub(in crate::packs) enum Source {
     Url(String),
     Gallery { id: String, url: reqwest::Url },
+    Upload(axum::body::Bytes),
 }
 
 #[derive(Clone, Serialize)]
@@ -145,6 +146,7 @@ fn reason(error: Error) -> &'static str {
         Error::Model => "model_size_limit",
         Error::Manifest | Error::Reference | Error::Type | Error::Archive => "invalid_manifest",
         Error::Css => "unsafe_css",
+        Error::Script => "untrusted_script",
         Error::Storage | Error::Conflict | Error::Cancelled => "install_failed",
     }
 }
@@ -161,10 +163,22 @@ fn validate(input: &Input) -> Result<(), &'static str> {
     if download::url(&input.url).is_err() {
         return Err("invalid_url");
     }
-    if input.sha256.len() != 64 || !input.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !digest(&input.sha256) {
         return Err("invalid_sha256");
     }
     Ok(())
+}
+
+fn digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn refused(reason: &'static str) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({"version":1,"reason":reason})),
+    )
+        .into_response()
 }
 
 pub(crate) async fn install(State(state): State<HttpState>, request: HttpRequest) -> Response {
@@ -180,13 +194,53 @@ pub(crate) async fn install(State(state): State<HttpState>, request: HttpRequest
         return StatusCode::BAD_REQUEST.into_response();
     }
     if let Err(reason) = validate(&input) {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"version":1,"reason":reason})),
-        )
-            .into_response();
+        return refused(reason);
     }
     admit(&state, &uri, Source::Url(input.url), input.sha256)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `POST /screen-packs/v1/archive?token=…&sha256=…`, the archive itself in
+/// the body: echo-setup installs the packs its release bundle carries this
+/// way, over its adb forward, so they need no published release or network.
+/// The archive takes the same checks as a download, as one more job.
+pub(crate) async fn upload(State(state): State<HttpState>, request: HttpRequest) -> Response {
+    if let Err(status) = view::guard(&state, request.uri(), request.headers()).await {
+        return status.into_response();
+    }
+    let uri = request.uri().clone();
+    let gzip = request
+        .headers()
+        .get("content-type")
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"application/gzip"));
+    if !gzip {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let Ok(axum::extract::Query(query)) = axum::extract::Query::<Vec<(String, String)>>::try_from_uri(&uri) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let mut digests = query
+        .into_iter()
+        .filter(|(name, _)| name == "sha256")
+        .map(|(_, value)| value);
+    let (Some(sha256), None) = (digests.next(), digests.next()) else {
+        return refused("invalid_sha256");
+    };
+    if !digest(&sha256) {
+        return refused("invalid_sha256");
+    }
+    let limit = usize::try_from(super::super::TRANSFER_LIMIT).unwrap_or(usize::MAX);
+    let body = tokio::select! {
+        biased;
+        () = crate::cancelled(state.stop.clone()) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        () = crate::draining(state.drain.clone()) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        result = axum::body::to_bytes(request.into_body(), limit) => result,
+    };
+    let Ok(body) = body else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    admit(&state, &uri, Source::Upload(body), sha256.to_ascii_lowercase())
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

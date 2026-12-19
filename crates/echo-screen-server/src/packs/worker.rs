@@ -97,18 +97,36 @@ impl Worker {
                 jobs::Source::Gallery { id, url } => {
                     self.execute_gallery(&request.id, id, url, &request.digest).await;
                 }
+                jobs::Source::Upload(bytes) => {
+                    let _ = self
+                        .execute(&request.id, &request.digest, Ok(Transfer::Bytes(bytes)))
+                        .await;
+                }
             }
         }
     }
 
     async fn execute_url(&self, job: &str, url: &str, digest: &str) -> crate::PackInstallResult {
+        let transfer = match &self.client {
+            Ok(client) => download::url(url).map(|_| Transfer::Url(client, url)),
+            Err(error) => Err(*error),
+        };
+        self.execute(job, digest, transfer).await
+    }
+
+    async fn execute(
+        &self,
+        job: &str,
+        digest: &str,
+        transfer: Result<Transfer<'_>, Error>,
+    ) -> crate::PackInstallResult {
         self.files.jobs.lock().await.update(job, "downloading", None);
         let result = if *self.stop.borrow() || self.drain.borrow().is_some() || !self.core.lock().await.accepting() {
             Err(Error::Cancelled)
         } else {
-            match &self.client {
-                Ok(client) => self.install_url(client, url, digest).await,
-                Err(error) => Err(*error),
+            match transfer {
+                Ok(transfer) => self.install(digest, transfer).await,
+                Err(error) => Err(error),
             }
         };
         if matches!(&result, Ok((_, true))) {
@@ -117,9 +135,8 @@ impl Worker {
         self.finish(job, result).await
     }
 
-    async fn install_url(&self, client: &reqwest::Client, url: &str, digest: &str) -> Result<(String, bool), Error> {
-        download::url(url)?;
-        let prepared = self.prepare(digest, None, Transfer::Url(client, url)).await?;
+    async fn install(&self, digest: &str, transfer: Transfer<'_>) -> Result<(String, bool), Error> {
+        let prepared = self.prepare(digest, None, transfer).await?;
         let core = self.core.lock().await;
         if !core.accepting() || *self.stop.borrow() || self.drain.borrow().is_some() {
             return Err(Error::Cancelled);
@@ -149,6 +166,8 @@ impl Worker {
 enum Transfer<'a> {
     Url(&'a reqwest::Client, &'a str),
     Gallery(&'a super::gallery::Gallery, reqwest::Url),
+    /// An archive echo-setup sent from its release bundle.
+    Bytes(axum::body::Bytes),
 }
 
 impl Transfer<'_> {
@@ -156,6 +175,7 @@ impl Transfer<'_> {
         match self {
             Self::Url(client, url) => download::fetch(client, url, destination).await,
             Self::Gallery(gallery, url) => gallery.download(url, destination).await,
+            Self::Bytes(bytes) => tokio::fs::write(destination, bytes).await.map_err(|_| Error::Storage),
         }
     }
 }
