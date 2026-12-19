@@ -86,6 +86,12 @@ it against the release's `SHA256SUMS`. You only answer its prompts:
 3. `Run install again with the same options to resume?` after a timeout or an expired code (`echo-setup` exit 3),
    or once the Echo is on Wi-Fi. Other failures stop with `echo-setup`'s message and its fix.
 
+Before each run it reads `status --json`. On an Echo that already runs another release, it prints
+`Updating the Echo from X to Y.` and runs `update` with the same release and device options instead of
+`install`, which resumes only the release it installed. The update keeps the config already on the Echo, so
+`-Config` is not passed to it. When the status read fails and `install` stops with `a2_version_mismatch`, it
+reads the status once more and updates. The same release resumes with `install`, as before.
+
 It ends with the installed version and whether the bridge runs. For an unpacked release or an `echo-release-<sha>`
 GitHub Actions artifact, run the copy inside it. It checks `echo-setup-VERSION-windows-x86_64.exe` and
 `echo-VERSION-armv7.tar.gz` against that folder's `SHA256SUMS`, unpacks the bundle into a private temporary

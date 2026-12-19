@@ -297,7 +297,8 @@ function Initialize-EchoLocalRelease {
     }
     Expand-EchoArchive (Join-Path $Temporary "echo-$version-armv7.tar.gz") $bundle
     Write-EchoLine "Verified release $version from -ReleaseDir against its SHA256SUMS."
-    return @{ Exe = (Join-Path $Temporary "echo-setup-$version-windows-x86_64.exe"); Source = @('--from-dir', $bundle) }
+    return @{ Exe = (Join-Path $Temporary "echo-setup-$version-windows-x86_64.exe"); Source = @('--from-dir', $bundle)
+        Version = $version }
 }
 
 function Initialize-EchoDownload {
@@ -316,7 +317,7 @@ function Initialize-EchoDownload {
     }
     Test-EchoDigest $binary (Get-EchoChecksum $checksums $asset) $asset
     Write-EchoLine "Downloaded and verified echo-setup $version."
-    return @{ Exe = $binary; Source = @('--version', $version) }
+    return @{ Exe = $binary; Source = @('--version', $version); Version = $version }
 }
 
 function Get-EchoWifi {
@@ -421,6 +422,34 @@ function Invoke-EchoInstall {
     return @{ Code = $LASTEXITCODE; Failure = $failure }
 }
 
+function Get-EchoInstalledVersion {
+    param([hashtable]$Setup, [string[]]$Common)
+    $result = Invoke-EchoCapture $Setup.Exe (@('status', '--json') + $Common)
+    foreach ($line in $result.Lines) {
+        try { $reply = $line | ConvertFrom-Json } catch { continue }
+        if ($reply.command -cne 'status') { continue }
+        if ($reply.versions.current -is [string]) { return [Regex]::Replace($reply.versions.current, '\p{C}', '?') }
+        return $null
+    }
+    return $null
+}
+
+# install resumes only the release it installed and refuses another one; update replaces an installed release.
+# Update keeps the Echo's installed config, so -Config is not passed to it.
+function Get-EchoSetupArguments {
+    param([hashtable]$Setup, [hashtable]$Options, [string[]]$Common, [string]$Installed)
+    $update = $Installed -and $Installed -cne $Setup.Version
+    $arguments = @($(if ($update) { 'update' } else { 'install' })) + $Setup.Source
+    if ($Options.Config -and -not $update) { $arguments += @('--config', $Options.Config) }
+    # Only the path crosses argv; echo-setup reads the key itself.
+    if ($Options.ApiKeyFile) { $arguments += @('--openai-api-key-file', $Options.ApiKeyFile) }
+    if ($update) {
+        Write-EchoLine "Updating the Echo from $Installed to $($Setup.Version)."
+        if ($Options.Config) { Write-EchoLine 'The update keeps the config already on the Echo; -Config is not used.' }
+    }
+    return $arguments + $Common
+}
+
 function Write-EchoStatus {
     param([hashtable]$Setup, [string[]]$Common)
     $result = Invoke-EchoCapture $Setup.Exe (@('status', '--json') + $Common)
@@ -448,11 +477,6 @@ function Invoke-EchoQuickstart {
         # The installer selects the same device: one ready device, or the -Serial one.
         $common = @('--adb', $adb)
         if ($options.Serial) { $common += @('--serial', $options.Serial) }
-        $install = @('install') + $setup.Source
-        if ($options.Config) { $install += @('--config', $options.Config) }
-        # Only the path crosses argv; echo-setup reads the key itself.
-        if ($options.ApiKeyFile) { $install += @('--openai-api-key-file', $options.ApiKeyFile) }
-        $install += $common
         $wifi = Get-EchoWifi $setup $common
         switch ($wifi.State) {
             'connected' { Write-EchoLine "Wi-Fi: connected to $($wifi.Ssid)." }
@@ -466,13 +490,22 @@ function Invoke-EchoQuickstart {
             }
             default { Write-EchoLine 'Could not read the Echo Wi-Fi status; continuing.' }
         }
+        $rechecked = $false
         while ($true) {
+            # Read the installed release each time: a resumed update finds its release installed and resumes it.
+            $arguments = Get-EchoSetupArguments $setup $options $common (Get-EchoInstalledVersion $setup $common)
             Write-EchoLine ('Installing. When asked, sign in to ChatGPT on the Echo screen, approve any Port OS code ' +
                 'in a browser, then say "Computer".')
-            $result = Invoke-EchoInstall $setup $install
+            $result = Invoke-EchoInstall $setup $arguments
             if ($result.Code -eq 0) { break }
             if ($null -eq $result.Code) { return 1 }
             if ($result.Code -eq 2) { return 2 }
+            # The installed release could not be read before; read it again and update once.
+            if ($result.Failure -ceq 'a2_version_mismatch' -and $arguments[0] -ceq 'install' -and -not $rechecked) {
+                $rechecked = $true
+                $installed = Get-EchoInstalledVersion $setup $common
+                if ($installed -and $installed -cne $setup.Version) { continue }
+            }
             # Install stops with setup_wifi_required while the Echo is offline. It leaves the Echo software
             # running, so the Wi-Fi command works; it may also have joined on the Echo screen meanwhile.
             $joined = $false

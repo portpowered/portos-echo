@@ -35,6 +35,9 @@ fn devices(lines: &str) -> Value {
     json!({"out": format!("List of devices attached\r\n{lines}\r\n")})
 }
 
+#[path = "quickstart/resume.rs"]
+mod resume;
+
 struct Fixture(PathBuf);
 
 impl Fixture {
@@ -160,8 +163,7 @@ impl Drop for Fixture {
     }
 }
 
-/// The long form of a path: a runner's `TEMP` may be 8.3 (`RUNNER~1`), and PowerShell resolves
-/// the paths it passes on to their long names.
+/// The long form of a path: a runner's `TEMP` may be 8.3 (`RUNNER~1`); PowerShell passes long paths on.
 fn long_path(path: &Path) -> Result<PathBuf> {
     let canonical = fs::canonicalize(path)?.to_string_lossy().into_owned();
     Ok(PathBuf::from(canonical.strip_prefix(r"\\?\").unwrap_or(&canonical)))
@@ -257,73 +259,21 @@ fn t3_quickstart_release_dir_joins_wifi_after_a_timed_out_install_and_resumes() 
     Ok(())
 }
 
-/// An Echo that was never on Wi-Fi: install stops with `setup_wifi_required` and leaves the Echo software running.
-/// Wi-Fi status is retried while its listener starts, without real sleeps; then the operator joins from here, or
-/// the Echo screen already joined, and the install resumes.
-#[test]
-fn t3_quickstart_retries_wifi_status_and_resumes_after_setup_wifi_required() -> Result {
-    let wifi_required = "echo-setup: setup_wifi_required. The Echo cannot reach the internet.";
-    let error = |code: &str| wifi(&json!({"ok":false, "error":code}));
-    for shell in SHELLS {
-        for on_screen in [false, true] {
-            let fixture = Fixture::new()?;
-            let settled = if on_screen {
-                wifi(&json!({"ok":true, "ssid":"Home", "reachable":true}))
-            } else {
-                wifi(&json!({"ok":true, "ssid":null, "reachable":false}))
-            };
-            fixture.replies(&json!({
-                "devices": [devices(DEVICE)],
-                "wifi-status": [error("wifi-unsupported"), error("wifi-unavailable"), {"code": 1},
-                                error("wifi-busy"), settled],
-                "wifi-join": [{"out": "Wi-Fi: Home (reachable)"}],
-                "install": [{"err": wifi_required, "code": 1}, {"out": "Echo 0.2.0 installed."}],
-                "status": [{"out": "not json"}],
-            }))?;
-            let answers: &[&str] = if on_screen { &[""] } else { &[SSID, PASSWORD, ""] };
-            let output = fixture.run(shell, false, true, &["-ReleaseDir", &fixture.path("release")], answers)?;
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert_eq!(
-                code(&output),
-                Some(0),
-                "{stdout}{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(stdout.contains("sign in to ChatGPT on the Echo screen"), "{stdout}");
-            assert_eq!(fixture.lines("sleeps"), ["3", "3", "3"], "only the Wi-Fi retries wait");
-            assert_eq!(fixture.lines("prompts").len(), answers.len());
-            assert!(
-                fixture
-                    .lines("prompts")
-                    .last()
-                    .is_some_and(|prompt| prompt.contains("resume"))
-            );
-            let operations: Vec<_> = fixture.calls("setup")?.iter().map(|call| call[..2].join(" ")).collect();
-            let mut expected = vec!["wifi status", "install --from-dir"];
-            expected.extend(["wifi status"; 4]);
-            if !on_screen {
-                expected.push("wifi join");
-            }
-            expected.extend(["install --from-dir", "status --json"]);
-            assert_eq!(operations, expected);
-            assert_eq!(stdout.contains("Wi-Fi: connected to Home."), on_screen, "{stdout}");
-            assert_password_absent(&fixture.0, &output)?;
-        }
-    }
-    Ok(())
-}
-
 /// Wi-Fi status, install, Wi-Fi status, join, the same install again, status.
 fn assert_resumed_calls(fixture: &Fixture, config: &str) -> Result {
     let adb = fixture.path("bin\\adb.exe");
     let calls = fixture.calls("setup")?;
     let operations: Vec<_> = calls.iter().map(|call| call[..2].join(" ")).collect();
-    assert_eq!(operations[..3], ["wifi status", "install --from-dir", "wifi status"]);
-    assert_eq!(operations[3..], ["wifi join", "install --from-dir", "status --json"]);
-    assert_eq!(calls[3], ["wifi", "join", "--ssid", SSID, "--adb", &adb]);
-    assert_eq!(calls[1], calls[4], "the resume repeats the same options");
-    assert_eq!(calls[1][3..], ["--config", config, "--adb", &adb]);
-    assert!(Path::new(&calls[1][2]).starts_with(fixture.0.join("temp")));
+    let status = "status --json";
+    assert_eq!(
+        operations[..4],
+        ["wifi status", status, "install --from-dir", "wifi status"]
+    );
+    assert_eq!(operations[4..], ["wifi join", status, "install --from-dir", status]);
+    assert_eq!(calls[4], ["wifi", "join", "--ssid", SSID, "--adb", &adb]);
+    assert_eq!(calls[2], calls[6], "the resume repeats the same options");
+    assert_eq!(calls[2][3..], ["--config", config, "--adb", &adb]);
+    assert!(Path::new(&calls[2][2]).starts_with(fixture.0.join("temp")));
     Ok(())
 }
 
@@ -391,8 +341,8 @@ fn t3_quickstart_version_download_with_wifi_connected_asks_nothing() -> Result {
             } else {
                 vec!["--adb", &adb, "--serial", "SYNTHETIC-B"]
             };
-            assert_eq!(calls[1], [&["install", "--version", "0.2.0"][..], &tail].concat());
-            assert_eq!(calls.len(), 3);
+            assert_eq!(calls[2], [&["install", "--version", "0.2.0"][..], &tail].concat());
+            assert_eq!(calls.len(), 4);
             assert!(fixture.lines("prompts").is_empty() && fixture.lines("sleeps").is_empty());
         }
     }
