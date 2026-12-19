@@ -14,16 +14,17 @@ const LOCK: &str = "supervisor.lock";
 
 pub(super) struct Layout {
     state: PathBuf,
-    // Inherited by the role and its descendants. An abrupt supervisor death
-    // cannot admit a second instance until the old group releases the lock.
+    // Close-on-exec: no role holds it. A role orphaned with it, its death
+    // signal cleared by its exec, once kept every later supervisor out until
+    // a reboot. Now each child dies with the supervisor that started it
+    // (`launcher::guard_parent`, `launcher::guard_device_role`).
     _lock: File,
 }
 
 impl Layout {
     pub(super) fn open() -> Result<Self> {
         let state = boot_state()?;
-        let lock = lock_state(&state.join(LOCK)).map_err(|_| "supervisor already active or cleanup pending")?;
-        rustix::io::fcntl_setfd(&lock, rustix::io::FdFlags::empty()).map_err(|_| "inherit supervisor lock")?;
+        let lock = supervisor_lock(&state)?;
         // An installer stopped between linking and renaming `bin/boot` leaves
         // a third link to a slot, which the slot check refuses.
         // Best effort: a name that cannot be removed leaves that check to refuse.
@@ -70,6 +71,11 @@ pub(super) fn write_journal(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|_| "write boot journal")?;
     fs::rename(temp, path).map_err(|_| "publish boot journal")?;
     sync_directory(path.parent().ok_or("boot journal directory missing")?)
+}
+
+/// The supervisor lock in `state`, close-on-exec like every boot state file.
+pub(super) fn supervisor_lock(state: &Path) -> Result<File> {
+    lock_state(&state.join(LOCK)).map_err(|_| "supervisor already active or cleanup pending")
 }
 
 pub(super) fn lock_firewall() -> Result<File> {

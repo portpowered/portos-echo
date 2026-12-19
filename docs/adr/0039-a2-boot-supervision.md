@@ -61,8 +61,13 @@ to 300 s. Core keeps its stdin pipe until shutdown, when closing it lets the
 existing shutdown path run. A stop marker at `private/run/stop` cancels the
 attempt and parks both roles. The supervisor reaps the child groups before
 writing `private/run/finished` as nobody. Removing the stop marker clears
-the acknowledgement and resumes supervision. The inherited supervisor lock
-prevents overlapping launches while an old child still holds it.
+the acknowledgement and resumes supervision. The supervisor lock admits one
+supervisor. It is close-on-exec, so no role holds it: a role orphaned with an
+inherited lock once kept every later supervisor out until a reboot. Each child
+instead dies with the supervisor that started it. Roles other than the device
+role set the parent-death signal after their last credential change. The
+device role's exec into its SELinux domain clears it, so the satellite sets it
+again from `ECHO_BOOT_SUPERVISOR` after that exec.
 
 The timing, group choices and stop mechanism follow the fork's MIT-licensed
 [satellite supervisor](https://github.com/portpowered/echo-dot-assist/blob/7e0c758/scripts/system/main.sh)
