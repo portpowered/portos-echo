@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 16
+last modified: 2026, december, 18
 status: proposed
 ---
 
@@ -57,8 +57,11 @@ directories when a deterministic failure restores the previous state. It retains
 preimages during takeover. Migration remaps installer-owned paths in the copied live and saved configurations.
 The release's A2 boot role owns screen installation and starts the core and local Wyoming device roles.
 
-Native setup retains the selected adb device over reboot. It parks the new install before reboot so a signed-out
-core cannot exhaust the boot attempts. Before account work it observes a different boot ID and verifies the
+Native setup retains the selected adb device over reboot. It parks the new install before reboot. That park once
+kept a signed-out core from exhausting the boot attempts; since `bridge.awaiting_signin` counts as healthy
+(2026-12-07), it only keeps setup in charge of the first start. Setup hands the bridge back before ChatGPT
+sign-in: see [First install without Wi-Fi](#first-install-without-wi-fi-2026-12-18). Before account work it
+observes a different boot ID and verifies the
 installed release and the identity of any running core. A2's private transport uses the boot role's supplied
 core credentials and park acknowledgement for account and credential operations. The existing prompt and
 forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the requested release stabilized as nobody
@@ -236,10 +239,37 @@ Open, cronos only:
   a net-bounce broadcast. Fire OS persistent apps on 7.1 ignore `pm disable`, which is why the fork moves app
   folders off `/system`.
 - Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
-- `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034); the 7.1 path is
-  unproven on a device.
+- `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
+  works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.
 - The echo-lab residue check in `install-capacity` still reads with `head -c`. It runs only when lab residue is
   present. On cronos it then reports the residue as unverified, and the install stops.
+
+### First install without Wi-Fi (2026-12-18)
+
+The first cronos install ran on an Echo that had never joined Wi-Fi. ChatGPT sign-in failed with
+`setup_account_failed`, and the install stayed parked: the pre-reboot park left `private/run/stop`, and the account
+error returned before setup removed it. Every role stayed parked, including the device role that serves
+`echo-setup wifi`, so Wi-Fi reported `wifi-unsupported` and nothing on the Echo could recover. The fix:
+
+- **Egress check.** Before step 3, A2 setup reads the parked `doctor`'s `egress` verdict, up to three times. On
+  `failed` it hands the bridge back (below), waits up to 60 s for the device role's Wi-Fi listener and stops with
+  `setup_wifi_required` (exit 1). The Echo then shows **Set up your Echo** with its Wi-Fi row, and
+  `echo-setup wifi join` works. An unknown verdict lets setup continue. Running `install` again resumes.
+- **Sign-in on the Echo screen.** By default, step 3 hands the bridge back and waits until the running core is
+  signed in: the operator taps **Sign in** on the Echo screen. With `--host-signin`, `install` and `update` keep
+  the parked sign-in from the PC, for an Echo whose screen cannot be operated. API-key mode stays parked for its
+  check.
+- **Hand-back.** It runs `stop` (park), `recarry` and `start`, all existing `--host` operations. `recarry` keeps the
+  fork's newer credentials, as the parked sign-in did. A failed host or API-key account step now runs `start`
+  before it reports, unless the operator cancelled or the account lock is unsettled.
+- **Account children.** A host sign-in child sets `PR_SET_PDEATHSIG` to `SIGKILL` after it drops to the core
+  identity, then checks that its parent is still the host operation. When the adb session ends, for example on
+  Ctrl+C, the child dies, so it cannot outlive the host operation and keep `bin/.install/account.lock` held.
+- **No previous slot.** The supervisor retries `current` instead of exiting when the third failed try finds no
+  `bin/previous` ([ADR 0039](0039-a2-boot-supervision.md)).
+
+No frame, receipt, cursor or journal format changed, and no `--host` operation was added. `install`'s journey on
+an Echo that is online is the same until step 3.
 
 ## Deferred
 

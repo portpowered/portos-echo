@@ -243,6 +243,10 @@ impl HostOps for Fake<'_> {
         Digest::parse(hex)
     }
 
+    fn slot_present(&mut self, slot: Slot) -> Result<bool> {
+        Ok(slot == Slot::Current || self.previous.is_some())
+    }
+
     fn load_selection(&mut self) -> Result<Option<Selection>> {
         match fs::read(self.state) {
             Ok(bytes) => Selection::decode(&bytes).map(Some),
@@ -304,6 +308,7 @@ impl HostOps for Fake<'_> {
             Log::Start(role, slot) => format!("start {} {}", role.name(), slot.name()),
             Log::Exit(role, why, status) => format!("exit {} {why:?} {status}", role.name()),
             Log::Fallback { current, previous } => format!("fallback {} {}", current.as_str(), previous.as_str()),
+            Log::NoFallback(current) => format!("no fallback {}", current.as_str()),
             Log::FirewallReady => "firewall ready".into(),
             Log::FirewallUnhealthy(stage) => format!("firewall unhealthy: {stage}"),
             Log::DeviceService(stage) => stage.into(),

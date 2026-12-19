@@ -25,7 +25,7 @@ async fn t3_c1_install_resumes_after_the_screen_failed_without_pushing_or_reboot
     assert!(first_calls.contains("rm -rf '/data/local/echo-setup-"));
     fs::remove_file(root.0.join("screen-prepare-fails"))?;
     fs::remove_file(&ledger)?;
-    let doctor = fs::read_to_string(root.0.join("doctor"))?.replace("egress=ok", "egress=failed");
+    let doctor = fs::read_to_string(root.0.join("doctor"))?.replace("disk_free=262144", "disk_free=1");
     fs::write(root.0.join("doctor"), doctor)?;
     let messages = std::cell::RefCell::new(Vec::new());
     let second = install_with_policy(
@@ -43,7 +43,7 @@ async fn t3_c1_install_resumes_after_the_screen_failed_without_pushing_or_reboot
     assert_eq!(second, Err(Failure("a2_doctor_failed")));
     assert_eq!(
         messages.into_inner().last().map(String::as_str),
-        Some("Doctor: 4/5 device checks passed. Failed: egress.")
+        Some("Doctor: 4/5 device checks passed. Failed: disk_free.")
     );
     let later_calls = fs::read_to_string(&ledger)?;
     assert!(!later_calls.contains("\"push\"") && !later_calls.contains("\"reboot\""));
@@ -197,6 +197,119 @@ async fn t3_a2_install_incomplete_wake_exits_three_and_keeps_the_retained_instal
     assert_eq!(fs::read_to_string(root.0.join("forwards.json"))?, "[]");
     let calls = fs::read_to_string(root.0.join("ledger"))?;
     assert!(calls.contains("--host confirm-check"));
-    assert!(!calls.contains("--host doctor"));
+    // Only the egress check before account work; the final doctor never ran.
+    assert_eq!(calls.matches("--host doctor").count(), 1);
+    Ok(())
+}
+
+/// An installed A2 release, signed out, that resumes at step 3.
+fn retained_a2(timeout: &str) -> Test<(Scratch, Options, service::Service)> {
+    let (root, mut options) = fixture(&["--timeout-seconds", timeout])?;
+    let service = ready(&root)?;
+    options.install_path = None;
+    fs::write(root.0.join("a2-installed"), "0.2.0\n")?;
+    fs::write(root.0.join("process-user"), "nobody")?;
+    fs::write(root.0.join("needs-signin"), "")?;
+    Ok((root, options, service))
+}
+
+async fn resume_install(options: &Options, steps: &std::cell::RefCell<Vec<String>>) -> crate::Result<String> {
+    install_with_policy(
+        options,
+        |_| Err(Failure("unexpected_prompt")),
+        || Err(Failure("legacy_wake")),
+        |step| {
+            steps.borrow_mut().push(step.to_owned());
+            Ok(())
+        },
+        &crate::Cancellation::default(),
+        async { Err(Failure("unexpected_policy_fetch")) },
+    )
+    .await
+}
+
+fn host_operations(root: &Scratch) -> Test<Vec<String>> {
+    Ok(fs::read_to_string(root.0.join("ledger"))?
+        .lines()
+        .map(serde_json::from_str::<Vec<String>>)
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter_map(|argv| argv.last()?.split_once("--host ").map(|(_, op)| op.to_owned()))
+        .collect())
+}
+
+/// An Echo that never joined Wi-Fi: no account work, the bridge is handed
+/// back (the device role serves Wi-Fi), and setup asks for Wi-Fi.
+#[tokio::test]
+async fn t3_a2_install_without_internet_hands_the_echo_back_and_asks_for_wifi() -> Test {
+    let (root, options, _service) = retained_a2("20")?;
+    let doctor = fs::read_to_string(root.0.join("doctor"))?.replace("egress=ok", "egress=failed");
+    fs::write(root.0.join("doctor"), doctor)?;
+    fs::write(
+        root.0.join("wifi-output"),
+        "{\"type\":\"wifi-result\",\"data\":{\"version\":1,\"op\":\"status\",\"ok\":true,\"ssid\":null,\"reachable\":false}}\n",
+    )?;
+    let steps = std::cell::RefCell::new(Vec::new());
+    assert_eq!(
+        resume_install(&options, &steps).await,
+        Err(Failure("setup_wifi_required"))
+    );
+    assert_eq!(steps.into_inner(), &STEPS[..2]);
+    let operations = host_operations(&root)?;
+    let after = operations
+        .iter()
+        .position(|op| op == "startup")
+        .ok_or("missing startup")?;
+    assert_eq!(
+        operations[after + 1..],
+        ["doctor", "doctor", "doctor", "stop", "recarry", "start"]
+    );
+    let ledger = fs::read_to_string(root.0.join("ledger"))?;
+    assert!(ledger.contains("wifi status"), "the Wi-Fi listener was not awaited");
+    assert_eq!(fs::read(root.0.join("forwards.json"))?, b"[]");
+    Ok(())
+}
+
+/// By default the Echo screen signs in: setup hands the bridge over, never
+/// runs a host sign-in, and waits until health reports the account.
+#[tokio::test]
+async fn t3_a2_install_waits_for_signin_on_the_echo_screen() -> Test {
+    let (root, options, _service) = retained_a2("20")?;
+    fs::write(root.0.join("signin-after-health"), "1")?;
+    let steps = std::cell::RefCell::new(Vec::new());
+    assert_eq!(resume_install(&options, &steps).await, Ok("0.2.0".to_owned()));
+    assert!(!root.0.join("needs-signin").exists());
+    assert_eq!(
+        steps.into_inner()[2],
+        "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked."
+    );
+    let operations = host_operations(&root)?;
+    let index = |name: &str| operations.iter().position(|op| op == name).ok_or("missing operation");
+    assert!(index("doctor")? < index("stop")?);
+    assert!(index("stop")? < index("recarry")?);
+    assert!(index("recarry")? < index("start")?);
+    assert!(index("start")? < index("confirm-cursor")?);
+    assert!(!operations.iter().any(|op| op.contains("signin")));
+    Ok(())
+}
+
+/// `--host-signin` keeps the parked host sign-in; a failed one hands the
+/// supervisor back instead of leaving the Echo parked.
+#[tokio::test]
+async fn t3_a2_host_signin_failure_hands_the_supervisor_back() -> Test {
+    let (root, mut options, _service) = retained_a2("20")?;
+    options.sign_in = crate::cli::SignIn::Host;
+    fs::write(root.0.join("account-failed"), "")?;
+    let steps = std::cell::RefCell::new(Vec::new());
+    assert_eq!(
+        resume_install(&options, &steps).await,
+        Err(Failure("setup_account_failed"))
+    );
+    let operations = host_operations(&root)?;
+    let signin = operations
+        .iter()
+        .position(|op| op == "ensure-signin")
+        .ok_or("missing sign-in")?;
+    assert_eq!(operations[signin + 1..], ["stop", "start"]);
     Ok(())
 }

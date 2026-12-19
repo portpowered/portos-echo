@@ -104,7 +104,9 @@ pub(super) async fn start_prompted(
         command = tokio::process::Command::from(fixture.command());
         command.args(["install", "--adb", env!("CARGO_BIN_EXE_echo-setup-test-adb")]);
     }
+    // The host prompts are the journey here; A2 signs in on the Echo screen by default.
     let child = command
+        .arg("--host-signin")
         .arg("--from-dir")
         .arg(fixture.bundle()?)
         .stdout(std::process::Stdio::piped())

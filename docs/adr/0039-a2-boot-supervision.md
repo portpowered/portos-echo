@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 18
 status: accepted for the A2 boot role
 ---
 
@@ -26,6 +26,12 @@ deadline finds the child already exited, the attempt spends a try. The third
 failed try prevents further current starts.
 After reaping the old pair, the supervisor validates `bin/previous`, records
 its selection and logs the two digests. Promotion remains an installer action.
+When there is no `bin/previous`, as after a first install, the third failed try
+cannot fall back. The supervisor then keeps `current`, records it at two failed
+tries with no attempt and logs `no previous release`. The next start is still on
+trial, so it never reads as stable, and a release that later runs with a
+previous slot falls back as before. It never exits, so init does not
+crash-loop on a journal it cannot satisfy (2026-12-18).
 A root-only journal is atomically replaced and synced in `bin/.boot`.
 
 Device runs the A1 satellite with `device -P wyoming -D -E` and the existing

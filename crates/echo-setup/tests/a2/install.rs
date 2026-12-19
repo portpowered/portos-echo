@@ -3,7 +3,7 @@ use super::*;
 const STEPS: [&str; 4] = [
     "1. Verify the release and select one rooted Echo.",
     "2. Stage and install A2, then wait for reboot.",
-    "3. Complete ChatGPT sign-in, then Port OS linking when required.",
+    "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked.",
     "4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.",
 ];
 
@@ -55,6 +55,7 @@ fn t3_install_disk_preflight_resumes_the_retained_release_and_runs_the_four_step
         "--magiskpolicy",
         "--host link",
         "--host signin",
+        "--host ensure-signin",
         "install-capacity",
     ] {
         assert!(!operations.iter().any(|command| command.contains(forbidden)));
@@ -65,10 +66,16 @@ fn t3_install_disk_preflight_resumes_the_retained_release_and_runs_the_four_step
             .position(|command| command.contains(operation))
             .ok_or("missing setup operation")
     };
-    assert!(index("--host startup")? < index("--host ensure-signin")?);
-    assert!(index("--host ensure-signin")? < index("--host status")?);
-    assert!(index("--host status")? < index("--host confirm-cursor")?);
-    assert!(index("--host confirm-check")? < index("--host doctor")?);
+    // The egress check, then the hand-over to the Echo's own sign-in.
+    let order = ["startup", "doctor", "recarry", "status", "confirm-cursor"];
+    for pair in order.windows(2) {
+        assert!(index(&format!("--host {}", pair[0]))? < index(&format!("--host {}", pair[1]))?);
+    }
+    let doctor = operations
+        .iter()
+        .rposition(|command| command.contains("--host doctor"))
+        .ok_or("missing doctor")?;
+    assert!(index("--host confirm-check")? < doctor);
     Ok(())
 }
 
@@ -195,7 +202,8 @@ async fn prompted() -> Result {
     let (fixture, wake) = wake_fixture().await?;
     let (mut child, screen, barrier) = install_setup::start_prompted(&fixture, true).await?;
     let mut lines = tokio::io::BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
-    for message in &STEPS[..3] {
+    let host = "3. Complete ChatGPT sign-in, then Port OS linking when required.";
+    for message in [STEPS[0], STEPS[1], host] {
         instruction(&mut lines, message).await?;
     }
     install_setup::both_prompts(&mut lines, &screen, &barrier, true).await?;
@@ -374,7 +382,7 @@ fn t3_a2_install_missing_cursor_does_not_request_a_wake() -> Result {
     let calls = fs::read_to_string(fixture.0.join("ledger"))?;
     assert!(calls.contains("--host confirm-cursor"));
     assert!(!calls.contains("--host confirm-check"));
-    assert!(!calls.contains("--host doctor"));
+    assert_eq!(calls.matches("--host doctor").count(), 1, "only the egress check ran");
     assert_eq!(fs::read_to_string(fixture.0.join("forwards.json"))?, "[]");
     Ok(())
 }

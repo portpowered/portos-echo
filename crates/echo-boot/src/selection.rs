@@ -119,6 +119,14 @@ impl Selection {
         self.selected = Slot::Previous;
     }
 
+    /// With no previous release to fall back to, the current one keeps its
+    /// trial: one more failed try exhausts it again. The journal never shows
+    /// it stable (no tries), so an update still refuses to retain it.
+    pub(crate) fn retry_current(&mut self) {
+        self.cancel();
+        self.failed_tries = LIMIT - 1;
+    }
+
     pub(crate) fn attempt(&mut self) {
         self.attempt_in_progress = self.selected == Slot::Current;
     }
@@ -159,6 +167,11 @@ mod tests {
         selection.fail();
         assert_eq!(selection.failed_tries(), 3);
         assert!(selection.needs_fallback());
+        let mut kept = selection.clone();
+        kept.retry_current();
+        assert_eq!((kept.failed_tries(), kept.needs_fallback()), (2, false));
+        kept.attempt();
+        assert_eq!(Selection::decode(&kept.encode().unwrap()), Ok(kept));
         for patch in [
             ("version", 2.into()),
             ("failed_tries", 4.into()),

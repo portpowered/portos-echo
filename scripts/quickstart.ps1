@@ -11,6 +11,9 @@ $EchoModels = [ordered]@{ athena = 'Echo Show 8 (2nd gen)'; cronos = 'Echo Show 
 $EchoPlatformTools = 'https://developer.android.com/tools/releases/platform-tools'
 $EchoDevicePolls = 150
 $EchoDevicePollSeconds = 2
+# The device role serves Wi-Fi a few seconds after the Echo software starts; until then status is unavailable.
+$EchoWifiPolls = 10
+$EchoWifiPollSeconds = 3
 
 function Stop-Echo {
     param([string]$Message, [int]$Code = 1)
@@ -318,6 +321,16 @@ function Initialize-EchoDownload {
 
 function Get-EchoWifi {
     param([hashtable]$Setup, [string[]]$Common)
+    for ($poll = 0; $poll -lt $EchoWifiPolls; $poll++) {
+        if ($poll -gt 0) { Start-Sleep -Seconds $EchoWifiPollSeconds }
+        $wifi = Read-EchoWifi $Setup $Common
+        if ($wifi.State -cne 'unknown') { return $wifi }
+    }
+    return $wifi
+}
+
+function Read-EchoWifi {
+    param([hashtable]$Setup, [string[]]$Common)
     $result = Invoke-EchoCapture $Setup.Exe (@('wifi', 'status', '--json') + $Common)
     foreach ($line in $result.Lines) {
         try { $reply = $line | ConvertFrom-Json } catch { continue }
@@ -448,22 +461,28 @@ function Invoke-EchoQuickstart {
                 $null = Join-EchoWifi $setup $common $options.Ssid
             }
             'not-installed' {
-                Write-EchoLine ('Wi-Fi can be set once the Echo software is installed. If ChatGPT sign-in then fails ' +
-                    'for lack of Wi-Fi, this script asks for the network and resumes.')
+                Write-EchoLine ('Wi-Fi can be set once the Echo software is installed. If the Echo then cannot ' +
+                    'reach the internet, this script asks for the network and resumes.')
             }
             default { Write-EchoLine 'Could not read the Echo Wi-Fi status; continuing.' }
         }
         while ($true) {
-            Write-EchoLine 'Installing. Approve the codes shown below in a browser, then say "Computer" when asked.'
+            Write-EchoLine ('Installing. When asked, sign in to ChatGPT on the Echo screen, approve any Port OS code ' +
+                'in a browser, then say "Computer".')
             $result = Invoke-EchoInstall $setup $install
             if ($result.Code -eq 0) { break }
             if ($null -eq $result.Code) { return 1 }
             if ($result.Code -eq 2) { return 2 }
-            # Setup without Wi-Fi fails at ChatGPT sign-in; the Wi-Fi command works once the software is on the Echo.
+            # Install stops with setup_wifi_required while the Echo is offline. It leaves the Echo software
+            # running, so the Wi-Fi command works; it may also have joined on the Echo screen meanwhile.
             $joined = $false
-            if ((Get-EchoWifi $setup $common).State -ceq 'disconnected') {
+            $wifi = Get-EchoWifi $setup $common
+            if ($wifi.State -ceq 'disconnected') {
                 Write-EchoLine 'The Echo is not on Wi-Fi, so it cannot reach ChatGPT or Port OS.'
                 $joined = Join-EchoWifi $setup $common $options.Ssid
+            } elseif ($result.Failure -ceq 'setup_wifi_required' -and $wifi.State -ceq 'connected') {
+                Write-EchoLine "Wi-Fi: connected to $($wifi.Ssid)."
+                $joined = $true
             }
             if (-not $joined -and $result.Code -ne 3 -and $result.Failure -cne 'setup_relink_required') {
                 [Console]::Error.WriteLine('echo-quickstart: install stopped; follow the echo-setup message above, then run this script again.')

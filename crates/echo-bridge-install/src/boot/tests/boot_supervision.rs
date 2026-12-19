@@ -268,22 +268,46 @@ fn boot_supervision_bad_layout_and_privileges_fail_closed() {
     assert_eq!(host.times(Role::Core), Vec::<u64>::new());
     assert_eq!(host.stops.iter().map(|stop| stop.1).collect::<Vec<_>>(), [Role::Device]);
 
-    let mut host = Fake::new(&path, 200_000);
-    host.ready_current = false;
-    host.previous = None;
-    assert_eq!(supervise(&mut host), Err("open selected binary"));
-    assert_eq!(host.times(Role::Core), [0, 63_000]);
-    assert_eq!(host.journal().failed_tries(), 3);
-    assert_eq!(host.journal().slot(), Slot::Current);
-    let mut again = Fake::new(&path, 200_000);
-    again.previous = None;
-    assert_eq!(supervise(&mut again), Err("open selected binary"));
-    assert_eq!(again.starts.as_slice(), &[]);
-
     std::fs::write(&path, b"{invalid").unwrap();
     let mut corrupt = Fake::new(&path, 200);
     assert_eq!(supervise(&mut corrupt), Err("invalid selection journal"));
     assert_eq!(corrupt.starts.as_slice(), &[]);
+}
+
+/// A first install keeps no previous release. Exhausted tries keep the
+/// current one on trial instead of stopping boot, so init does not restart
+/// boot into the same refusal and the device role (Wi-Fi) keeps running.
+#[test]
+fn boot_supervision_retries_current_without_a_previous_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let mut host = Fake::new(&path, 200_000);
+    host.ready_current = false;
+    host.previous = None;
+    supervise(&mut host).unwrap();
+    assert_eq!(host.times(Role::Core), [0, 63_000, 126_000, 189_000]);
+    assert_eq!(host.times(Role::Device), [0]);
+    assert_eq!(
+        host.tries,
+        [(0, 0), (60_000, 1), (123_000, 2), (186_000, 3), (186_000, 2)]
+    );
+    assert_eq!(
+        host.logs.iter().filter(|line| line.starts_with("no fallback ")).count(),
+        1
+    );
+    assert!(host.stops.iter().all(|stop| stop.2 != Stop::SwitchSlot));
+    assert_eq!(host.journal().slot(), Slot::Current);
+
+    // The journal a crash-looping boot left behind: three tries, no previous.
+    let mut exhausted = serde_json::to_value(host.journal()).unwrap();
+    exhausted["failed_tries"] = 3.into();
+    exhausted["attempt_in_progress"] = false.into();
+    std::fs::write(&path, serde_json::to_vec(&exhausted).unwrap()).unwrap();
+    let mut again = Fake::new(&path, 1000);
+    again.previous = None;
+    supervise(&mut again).unwrap();
+    assert_eq!(again.times(Role::Core), [0]);
+    assert_eq!(again.journal().failed_tries(), 2);
 }
 
 /// The exec role (ADR 0049) follows a started core that asks for it, restarts

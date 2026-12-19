@@ -191,6 +191,7 @@ fn installed(root: &Path, operation: &str) -> io::Result<()> {
         ),
         "startup" | "status" => status_reply(root),
         "start" | "request-park" => Ok(()),
+        "recarry" => writeln!(io::stdout(), "echo-install: recarried 0"),
         "prepare-screen" if root.join("screen-prepare-fails").exists() => std::process::exit(1),
         "prepare-screen" => writeln!(io::stdout(), "screen ready"),
         "ensure-signin" | "signin" | "link" | "api-key-status" | "stop" => {

@@ -172,6 +172,10 @@ impl HostOps for Android {
         layout_io::digest(slot)
     }
 
+    fn slot_present(&mut self, slot: Slot) -> Result<bool> {
+        layout_io::slot_present(slot)
+    }
+
     fn load_selection(&mut self) -> Result<Option<Selection>> {
         self.layout.as_ref().ok_or("supervisor layout unavailable")?.load()
     }
@@ -217,6 +221,11 @@ impl HostOps for Android {
                     previous.as_str()
                 )
             }
+            Log::NoFallback(current) => writeln!(
+                log,
+                "echo-bridge boot: no previous release; retrying current={}",
+                current.as_str()
+            ),
             Log::FirewallReady => writeln!(log, "echo-bridge boot: firewall ready"),
             Log::FirewallUnhealthy(stage) => writeln!(log, "echo-bridge boot: firewall unhealthy: {stage}"),
             Log::DeviceService(stage) => writeln!(log, "echo-bridge boot: {stage}"),

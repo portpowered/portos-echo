@@ -31,7 +31,8 @@ SELinux domain. The installer only checks the running policy for that domain and
 `live SELinux policy lacks the hassmic domain; flash the root boot image built with the hassmic policy` when it is
 missing. It never changes the boot image, so uninstall leaves the root boot image in place.
 
-On cronos, `echo-setup wifi` falls back to Android 7.1's Wi-Fi calls; that path has not yet run on a device.
+On cronos, `echo-setup wifi` falls back to Android 7.1's Wi-Fi calls. `wifi status` works on a device once the
+Echo software runs; `wifi join` has not yet run on one.
 [ADR 0041](adr/0041-a2-rooted-install.md#echo-show-5-2nd-gen-addendum-2026-12-15) records the details.
 
 ## Before installing
@@ -76,12 +77,14 @@ for one ready adb device, refuses a model other than `athena` or `cronos`, then 
 it against the release's `SHA256SUMS`. You only answer its prompts:
 
 1. The Wi-Fi network name and password, when the Echo is not on Wi-Fi. The Wi-Fi command needs the Echo software,
-   so on a first install it asks after `install` has put the software on the Echo and ChatGPT sign-in has failed
-   without a network. The password goes to `echo-setup wifi join` on stdin only: never on the command line, in a
-   file or on the screen. Pass `-Ssid NAME` to skip the name prompt; there is no password option.
-2. The ChatGPT and Port OS codes, approved in a browser, and **Computer**, said near the Echo.
+   so on a first install it asks after `install` has put the software on the Echo and stopped with
+   `setup_wifi_required` (see [An Echo that was never on Wi-Fi](#an-echo-that-was-never-on-wi-fi)). The password
+   goes to `echo-setup wifi join` on stdin only: never on the command line, in a file or on the screen. Pass
+   `-Ssid NAME` to skip the name prompt; there is no password option.
+2. ChatGPT sign-in on the Echo screen, the Port OS code approved in a browser, and **Computer**, said near the
+   Echo.
 3. `Run install again with the same options to resume?` after a timeout or an expired code (`echo-setup` exit 3),
-   or after joining Wi-Fi. Other failures stop with `echo-setup`'s message and its fix.
+   or once the Echo is on Wi-Fi. Other failures stop with `echo-setup`'s message and its fix.
 
 It ends with the installed version and whether the bridge runs. For an unpacked release or an `echo-release-<sha>`
 GitHub Actions artifact, run the copy inside it. It checks `echo-setup-VERSION-windows-x86_64.exe` and
@@ -144,13 +147,34 @@ The installer also has `status --json` and `doctor`. The raw source bootstrap ne
 `--version VERSION` (`-Version VERSION` for PowerShell). An already unpacked release bundle can be installed with
 `echo-setup install --from-dir ./bundle --config ./bridge.toml`.
 
-Approve the ChatGPT and Port OS codes at the URLs displayed in the terminal, then say **Computer** when
-prompted. During install the ChatGPT code is shown only in the terminal: setup stops the bridge core while it
-signs in. The Port OS code also appears on the Echo screen, with a QR of its URL. If setup times out, a code
+At step 3, finish ChatGPT sign-in on the Echo screen: **Set up your Echo** shows **Sign in** for ChatGPT, then a
+code, its URL and a QR of the URL. The installer waits until the Echo is signed in. Then approve the Port OS
+code shown in the terminal and on the Echo screen, and say **Computer** when prompted. With `--host-signin`,
+`install` and `update` instead stop the bridge core and show the ChatGPT code only in the terminal, as earlier
+releases did. Use it when the Echo screen cannot be operated. If setup times out, a code
 expires or you cancel, run the same bootstrap or native `install` command again. Keep the same release
 source options (`--from-dir DIR` for an unpacked bundle, or any `--version VERSION` and `--release-base URL`
 you used) and device options (`--adb PATH`, `--serial DEVICE`). Omit `--force` to
 resume with the installed base config.
+
+#### An Echo that was never on Wi-Fi
+
+A rooted Echo that has never joined Wi-Fi has no network for ChatGPT, Port OS or the release download. Use
+`-ReleaseDir` with an unpacked release, or `install --from-dir`, so the install itself needs no network. Before
+step 3, `install` checks that the Echo reaches the internet. When it cannot, `install` starts the Echo software,
+which shows **Set up your Echo** with its Wi-Fi row, and stops with `setup_wifi_required` (exit 1). With
+`quickstart.ps1` the prompts come in this order:
+
+1. `Wi-Fi network name (SSID) for the Echo`, asked once the Echo's Wi-Fi listener answers. Status is retried for
+   about 30 seconds while the Echo software starts. If the Echo screen already joined a network, there is no
+   name or password prompt.
+2. `Password for NAME (press Enter for an open network)`.
+3. `Run install again with the same options to resume?`. The resumed install finds the release installed,
+   checks the network again and continues with ChatGPT sign-in on the Echo screen.
+
+By hand: `echo-setup wifi join --ssid NAME` (the password is read from stdin), or join on the Echo screen, then
+run the same `install` command again. A failed ChatGPT sign-in never leaves the Echo software stopped: `install`
+starts it again before it reports the failure, so Wi-Fi and on-screen sign-in stay available.
 
 `status --json` shows the installed version and runtime identity. `update --version VERSION` installs
 another release, retains the installed base config and prompts, and keeps the running release as the previous
