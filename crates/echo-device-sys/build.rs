@@ -22,8 +22,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = Path::new(&out);
     let target = env::var("TARGET")?;
     let linux = env::var("CARGO_CFG_TARGET_OS")? == "linux";
-    // One Android build for every Echo in boards::BOARDS (athena and cronos): the same backends, the
-    // board chosen at start from ro.product.device.
+    // One Android build for every Echo in boards::BOARDS (athena, cronos, and the untested checkers
+    // and crown): the same backends, the board chosen at start from ro.product.device.
     let echo = target == "armv7-linux-androideabi";
     if !(linux || echo) {
         return Err(format!("hassmic does not support {target}").into());

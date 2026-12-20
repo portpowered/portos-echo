@@ -392,7 +392,8 @@ fn t3_prerequisites_refuse_without_push_and_never_print_external_data() -> Resul
     let output = fixture.install().arg("--from-dir").arg(bundle).output()?;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(private_output(&output)?["error"], "hassmic_required");
-    assert_eq!(fixture.ledger()?.len(), 3);
+    // devices, the owner probe, the model (docs/devices.md gate), the hassmic check.
+    assert_eq!(fixture.ledger()?.len(), 4);
     Ok(())
 }
 #[test]

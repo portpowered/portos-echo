@@ -100,12 +100,13 @@ fn assert_install_refused(fixture: &Fixture, bundle: PathBuf, error: &str, probe
     let result = private_output(&output)?;
     assert_eq!(result["error"], error);
     let calls = fixture.ledger()?;
-    assert_eq!(calls.len(), 3 + probes.len(), "{calls:?}");
+    assert_eq!(calls.len(), 4 + probes.len(), "{calls:?}");
     assert_eq!(calls[0], ["devices"]);
     assert!(calls[1][3].starts_with("for p in /data/local/echo/bin/.install "));
-    assert_eq!(calls[2][3], "id -ru && id -u");
+    assert_eq!(calls[2][3], "getprop ro.product.device 2>/dev/null || true");
+    assert_eq!(calls[3][3], "id -ru && id -u");
     assert_eq!(
-        calls[3..].iter().map(|call| call[3].as_str()).collect::<Vec<_>>(),
+        calls[4..].iter().map(|call| call[3].as_str()).collect::<Vec<_>>(),
         probes
     );
     writeln!(io::stdout(), "{result} exit=1 probes={} writes=0", probes.len())?;

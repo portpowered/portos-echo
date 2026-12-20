@@ -83,7 +83,7 @@ pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
     if let Some(action) = action {
         return output(&transaction::lifecycle::run(
             &files,
-            &mut android::Android::open()?,
+            &mut android::Android::open(android::model::Boards::AndUntested)?,
             action,
         )?);
     }

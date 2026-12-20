@@ -199,6 +199,7 @@ pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: Install) -> R
         stage,
         reboot,
         host_stage,
+        untested_board: _,
     } = input;
     let stage = stage.ok_or("fresh install requires --stage")?;
     let tool = files.path(magiskpolicy.to_str().ok_or("invalid policy tool path")?);

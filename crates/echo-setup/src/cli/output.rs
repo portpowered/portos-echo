@@ -144,6 +144,12 @@ fn install_fix(error: &str) -> &'static str {
         "reclaim_failed" => "Inspect installer status and retry or free space manually.",
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
         "a2_root_required" => "Select a rooted Echo Show 8 or 5 (2nd gen) with root adb.",
+        "untested_board_checkers" => {
+            "This Echo Show 5 1st gen (checkers) is untested and nothing was changed. Read docs/devices.md: a failed boot takeover can leave it unbootable. To try anyway, run install again with --untested-board."
+        }
+        "untested_board_crown" => {
+            "This Echo Show 8 1st gen (crown) is untested and nothing was changed. Read docs/devices.md: a failed boot takeover can leave it unbootable. To try anyway, run install again with --untested-board."
+        }
         "native_release_requires_a2" => "Use the native install path or select a verified format 1 release.",
         "native_update_requires_owner" => "Install the native release before updating, or select a format 1 release.",
         _ => a2_fix(error),

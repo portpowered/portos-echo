@@ -106,10 +106,16 @@ troubleshooting. The [quickstart](docs/quickstart.md) covers every installer opt
 | --- | --- | --- |
 | Echo Show 8 (2nd gen, 2021, `athena`) | Yes | Yes |
 | Echo Show 5 (2nd gen, 2021, `cronos`) | Yes, since v0.3.0 | Yes |
-| Echo Show 5 (1st gen, `checkers`) | No: the installer refuses it | No |
+| Echo Show 5 (1st gen, 2019, `checkers`) | Untested / best effort: only with `--untested-board` | No |
+| Echo Show 8 (1st gen, 2019, `crown`) | Untested / best effort: only with `--untested-board` | No |
+| Echo Show 5 (3rd gen, 2023, `hypnos`) | No: no known root | No |
+| Echo Show 8 (3rd gen, 2023, `rhodes`) | No: no known root | No |
 
 The installer refuses every other model, and accepts only the firmware builds listed in
-[Supported hardware](docs/quickstart.md#supported-hardware).
+[Supported hardware](docs/quickstart.md#supported-hardware). The 1st gen Shows are MediaTek MT8163 on Android 7.1,
+like cronos, and upstream hassmic runs on both. Port OS Echo has a satellite board for each, but nobody has
+installed it on one yet, so the installer takes them only with `echo-setup install --untested-board`.
+[Other Echo Show models](docs/devices.md) has what is known, with sources and confidence.
 
 ## Features
 

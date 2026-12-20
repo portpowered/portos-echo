@@ -176,9 +176,9 @@ fn t3_install_reclaim_caches_unlinks_codex_tmp_aliases_only_after_stop() -> Resu
     );
     assert_eq!(fs::read(fixture.0.join("verified-stop"))?, b"park acknowledged\n");
     let commands = commands(&fixture)?;
-    assert_eq!(&commands[3..6], [FREE, RECLAIM, CAPACITY]);
-    assert!(!contains_stage(&commands[..6]));
-    assert!(contains_stage(&commands[6..]));
+    assert_eq!(&commands[4..7], [FREE, RECLAIM, CAPACITY]);
+    assert!(!contains_stage(&commands[..7]));
+    assert!(contains_stage(&commands[7..]));
     writeln!(
         io::stdout(),
         "fork tmp: verified stop, 4 links and 1 file removed, 11 bytes; retained files match, rechecked before staging"
@@ -202,7 +202,7 @@ fn t3_install_reclaim_caches_refuses_tmp_root_link_before_unlink() -> Result {
     assert_eq!(fs::read(sentinel.join("sentinel"))?, b"outside sentinel");
     assert_eq!(fs::read_link(link)?, sentinel);
     assert!(!fixture.0.join("reclaimed-files").exists());
-    assert_eq!(&commands(&fixture)?[3..], [FREE, RECLAIM]);
+    assert_eq!(&commands(&fixture)?[4..], [FREE, RECLAIM]);
     writeln!(
         io::stdout(),
         "fork tmp root link: reclaim_failed, 0 unlinks/stages, earlier cache and sentinel match"
@@ -237,9 +237,9 @@ fn t3_install_reclaim_caches_removes_only_the_policy_after_verified_stop() -> Re
         "unlink\n".repeat(9)
     );
     let commands = commands(&fixture)?;
-    assert_eq!(&commands[3..6], [FREE, RECLAIM, CAPACITY]);
-    assert!(!contains_stage(&commands[..6]));
-    assert!(contains_stage(&commands[6..]));
+    assert_eq!(&commands[4..7], [FREE, RECLAIM, CAPACITY]);
+    assert!(!contains_stage(&commands[..7]));
+    assert!(contains_stage(&commands[7..]));
     writeln!(
         io::stdout(),
         "F08: verified stop; 9 exact removals, 37 bytes; 7 files byte-identical; rechecked before stage"
@@ -279,7 +279,7 @@ fn t3_install_reclaim_caches_refuses_failed_stop_links_and_wrong_kinds() -> Resu
         assert_eq!(private_output(&output)?["error"], expected);
         assert_eq!(files(&private)?, before);
         assert_eq!(fs::read(&outside)?, b"outside sentinel");
-        assert_eq!(&commands(&fixture)?[3..], [FREE, RECLAIM]);
+        assert_eq!(&commands(&fixture)?[4..], [FREE, RECLAIM]);
     }
     writeln!(
         io::stdout(),
@@ -297,7 +297,7 @@ fn t3_install_reclaim_caches_empty_stopped_fixture_reports_zero() -> Result {
     assert_eq!(output.status.code(), Some(0), "{result}");
     message(&output, "Reclaimed caches: 0 bytes.")?;
     assert_eq!(files(&fixture.0.join(BASE))?, before);
-    assert_eq!(&commands(&fixture)?[3..6], [FREE, RECLAIM, CAPACITY]);
+    assert_eq!(&commands(&fixture)?[4..7], [FREE, RECLAIM, CAPACITY]);
     writeln!(
         io::stdout(),
         "F10: already stopped, 0 bytes removed, unchanged file set, rechecked before stage"
@@ -318,7 +318,7 @@ fn t3_install_reclaim_caches_rechecks_and_refuses_a_still_short_device() -> Resu
         files(&fixture.0.join(BASE))?,
         BTreeMap::from(KEPT.map(|(leaf, bytes)| (leaf.into(), bytes.to_vec())))
     );
-    assert_eq!(&commands(&fixture)?[3..], [FREE, RECLAIM, CAPACITY]);
+    assert_eq!(&commands(&fixture)?[4..], [FREE, RECLAIM, CAPACITY]);
     writeln!(
         io::stdout(),
         "F11: 37 bytes removed, refreshed 65 MiB required and 32 MiB available, 0 stages"
@@ -368,7 +368,7 @@ fn t3_install_reclaim_caches_partial_failure_reports_removed_bytes_and_retries()
         Some(b"temp".to_vec())
     );
     assert_eq!(files(&private)?, before);
-    assert_eq!(&commands(&fixture)?[3..], [FREE, RECLAIM]);
+    assert_eq!(&commands(&fixture)?[4..], [FREE, RECLAIM]);
     fs::remove_file(fixture.0.join("deny-cache-unlink"))?;
     fs::remove_file(fixture.0.join("ledger"))?;
     let output = install(&fixture)?;
@@ -382,7 +382,7 @@ fn t3_install_reclaim_caches_partial_failure_reports_removed_bytes_and_retries()
         files(&private)?,
         BTreeMap::from(KEPT.map(|(leaf, bytes)| (leaf.into(), bytes.to_vec())))
     );
-    assert_eq!(&commands(&fixture)?[3..6], [FREE, RECLAIM, CAPACITY]);
+    assert_eq!(&commands(&fixture)?[4..7], [FREE, RECLAIM, CAPACITY]);
     writeln!(
         io::stdout(),
         "F13: failure reported 4 removed bytes and 0 stages; retry removed only remaining 33 bytes"

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod a2;
 pub mod api_key;
+mod board;
 pub(crate) mod bridge_config;
 mod disk_preflight;
 mod packs;
@@ -108,6 +109,9 @@ async fn install_with_policy(
     };
     cancelled.until(async { Ok(()) }).await?;
     let (adb, owner) = selected(options).await?;
+    if options.command == "install" {
+        board::gate(&adb, options.untested_board).await?;
+    }
     kept_config(&adb, options).await?;
     if owner == InstallPath::Legacy
         && !bundle.is_some_and(|bundle| bundle.native)
