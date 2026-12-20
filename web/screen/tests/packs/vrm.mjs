@@ -36,7 +36,7 @@ const wave = {
     ],
 };
 
-async function vrmPage(t, bytes = model, manifest = pack) {
+async function vrmPage(t, bytes = model, manifest = pack, setup) {
     const errors = [];
     const chunks = [];
     const page = await packPage(t, manifest, true, async (page) => {
@@ -61,6 +61,7 @@ async function vrmPage(t, bytes = model, manifest = pack) {
             },
             { bytes, wave },
         );
+        if (setup) await page.evaluate(setup);
     });
     return { page, errors, chunks };
 }
@@ -223,6 +224,69 @@ test("pack page: a VRM pack draws its character at the frame caps and plays an e
         ),
         "grayscale(1) brightness(0.55)",
     );
+    assert.deepEqual(errors, []);
+});
+
+// The Echo Show 5 2nd gen reports 1 GB (owner, 2026-12-19): half the frame
+// rate, images no longer than 1024 pixels, and no decoded copies kept.
+test("pack page: a 1 GB Echo draws its VRM lean", async (t) => {
+    const atlas = [...vrmModel("1.0", { textures: [[2048, 1024]] })];
+    const { page, errors } = await vrmPage(t, atlas, pack, () => {
+        Object.defineProperty(Navigator.prototype, "deviceMemory", {
+            get: () => 1,
+        });
+        // Each texture's level-0 size as the GPU gets it, and every bitmap.
+        window.uploads = [];
+        const storage = WebGL2RenderingContext.prototype.texStorage2D;
+        WebGL2RenderingContext.prototype.texStorage2D = function (...args) {
+            window.uploads.push([args[3], args[4]]);
+            return storage.apply(this, args);
+        };
+        window.bitmaps = [];
+        const decode = window.createImageBitmap;
+        window.createImageBitmap = async (...args) => {
+            const bitmap = await decode(...args);
+            window.bitmaps.push(bitmap);
+            return bitmap;
+        };
+    });
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await until(
+        page,
+        () => document.querySelector(".pack-vrm")?.hidden === false,
+    );
+    assert.equal(
+        await page.evaluate(
+            () => document.querySelector(".pack-vrm").dataset.budget,
+        ),
+        "lean",
+    );
+    const sizes = await page.evaluate(() => window.uploads);
+    assert.ok(
+        sizes.some(([w, h]) => w === 1024 && h === 512),
+        JSON.stringify(sizes),
+    );
+    assert.ok(sizes.every(([w, h]) => Math.max(w, h) <= 1024));
+    // The decoded image and its scaled copy are both closed.
+    assert.deepEqual(
+        await page.evaluate(() => window.bitmaps.map((b) => b.width)),
+        [0, 0],
+    );
+    const idle = await rate(page);
+    assert.ok(idle >= 9 && idle <= 11, `idle ${idle} fps`);
+    await send(page, 2, { state: "speaking" });
+    await page.clock.runFor(200);
+    const speaking = await rate(page);
+    assert.ok(speaking >= 14 && speaking <= 16, `speaking ${speaking} fps`);
+    await send(page, 3, {
+        state: "setup",
+        wifi: "done",
+        chatgpt: "todo",
+        portos: "todo",
+    });
+    await page.clock.runFor(3000);
+    const sleeping = await rate(page);
+    assert.ok(sleeping >= 4 && sleeping <= 6, `sleeping ${sleeping} fps`);
     assert.deepEqual(errors, []);
 });
 

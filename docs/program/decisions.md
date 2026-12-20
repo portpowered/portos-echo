@@ -14,6 +14,15 @@ one place.
 
 ## Decided
 
+On 2026-12-19 the owner said the voice call "is really lagging" on the Echo Show 5 2nd gen while a VRM character
+shows, and asked for the renderer's memory and CPU to be cut. The coordinator measured the Show 5 out of memory
+(swap full, the screen app and its WebView renderer about 480 MB together) and drawing at about 1.6% of the CPU
+per frame a second, and asked for much lower frame caps there, with the Echo Show 8 left as it is. A VRM
+character now draws lean on an Echo that reports `navigator.deviceMemory` of at most 1: 15 fps while speaking or
+in an emote, 10 otherwise, 5 asleep; images capped at 1024 pixels; no multisampling in the portrait's contact
+pass. Every Echo drops the decoded images once they are uploaded, and the mouth follows the voice's timeline
+between frames. See [VRM characters](../screen-packs.md#vrm-characters).
+
 On 2026-12-19 the owner decided that a linked Echo registers as a Port OS device by default, so nobody has to
 edit `bridge.toml`. With `portos_endpoint.enabled` unset, the endpoint follows the Port OS link: it pairs once
 the grant is linked, including a link made on the Echo screen while the bridge runs, and stays off, with no

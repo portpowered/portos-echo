@@ -15,10 +15,16 @@ import { Body, HairDroop, mirror } from "./body";
 import { Face, MouthLayer, adoptVroidMorphs } from "./face";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
-import { Bounce, type Motion } from "./motion/bounce";
+import { Bounce } from "./motion/bounce";
 import { Idler } from "./motion/idle";
 import { Settle, poseOf, timer } from "./pose";
-import { fetchOptions, frameBust, nodShape, type Figure } from "./util";
+import {
+    fetchOptions,
+    frameBust,
+    nodShape,
+    placeFigure,
+    type Figure,
+} from "./util";
 import {
     BLEND_OUT_MS,
     compile,
@@ -29,9 +35,9 @@ import {
     type Tracks,
 } from "./emote";
 import { applyBones, applyExpressions, boneLookup, mixLook } from "./apply";
+import { deviceBudget } from "./budget/budget";
+import { capTextures, releaseImages, sceneTextures } from "./budget/textures";
 
-// Frame caps (ADR 0054): speaking or an emote, a sleeping character, the rest.
-export const FPS = { active: 30, idle: 20, sleeping: 10 } as const;
 // rAF ticks arrive on the display's beat; a frame a little early still counts.
 const SLACK_MS = 4;
 
@@ -59,6 +65,9 @@ export function mount(options: VrmOptions): VrmCharacter {
     canvas.className = "pack-vrm";
     canvas.hidden = true;
     canvas.dataset.frames = "0";
+    // Frame caps, texture size and passes (ADR 0054): lean on a 1 GB Echo.
+    const budget = deviceBudget();
+    canvas.dataset.budget = budget.lean ? "lean" : "full";
     stage.append(canvas);
     const mouth = new MouthLayer();
     let layers: Layers | undefined;
@@ -141,32 +150,19 @@ export function mount(options: VrmOptions): VrmCharacter {
     watch.observe(stage);
 
     function cap(): number {
-        if (sm.state === "sleeping") return FPS.sleeping;
+        const { fps } = budget;
+        if (sm.state === "sleeping") return fps.sleeping;
         return sm.state === "speaking" || show?.tracks || fading
-            ? FPS.active
-            : FPS.idle;
+            ? fps.active
+            : fps.idle;
     }
 
-    // The bounce lifts the whole figure, and squashes it about the hips.
-    function place(vrm: VRM, motion: Motion): void {
-        if (!figure) return;
-        const tall = 1 - motion.squash;
-        const wide = 1 + motion.squash / 2;
-        const hips = figure.head - figure.torso;
-        vrm.scene.scale.set(wide, tall, wide);
-        vrm.scene.position.set(
-            origin.x + figure.x * (1 - wide),
-            origin.y + hips * (1 - tall) + motion.lift * figure.torso,
-            origin.z + figure.z * (1 - wide),
-        );
-    }
-
-    function tick(dt: number): void {
+    function tick(dt: number, now: number): void {
         simT += dt * 1000;
         if (!layers) return;
         const { vrm, body, face, hair } = layers;
         const P = sm.update(simT, dt, mouth.rawOpen);
-        mouth.update(dt, face.smile);
+        mouth.update(dt, face.smile, now);
         if (player) {
             vrm.humanoid.resetNormalizedPose();
             // Hold the outgoing grids briefly while the next cue loads.
@@ -252,7 +248,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             depth: P.breathDepth,
         });
         body.update(simT, dt, P, mouth.energy, motion);
-        place(vrm, motion);
+        if (figure) placeFigure(vrm.scene, origin, figure, motion);
         if (Math.abs(camera.zoom - P.zoom) > 1e-5) {
             camera.zoom = P.zoom;
             camera.updateProjectionMatrix();
@@ -290,7 +286,9 @@ export function mount(options: VrmOptions): VrmCharacter {
         vrm.humanoid.update();
         face.aim(camera, gaze);
         hair.apply(P.droop);
-        vrm.update(dt);
+        // Spring bones step at most 0.1 s, however slow the frame cap.
+        const steps = Math.max(1, Math.ceil(dt / 0.1 - 1e-9));
+        for (let i = 0; i < steps; i++) vrm.update(dt / steps);
     }
 
     function frame(now: number): void {
@@ -302,10 +300,12 @@ export function mount(options: VrmOptions): VrmCharacter {
             return;
         }
         if (last >= 0 && now - last < 1000 / cap() - SLACK_MS) return;
-        const dt = last >= 0 ? Math.min((now - last) / 1000, 0.1) : 0;
+        // A stall does not jump the clock: at most two frames' worth.
+        const most = Math.max(0.1, 2 / cap());
+        const dt = last >= 0 ? Math.min((now - last) / 1000, most) : 0;
         last = now;
         try {
-            tick(dt);
+            tick(dt, now);
             draw();
         } catch {
             return fail("render");
@@ -370,7 +370,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         if (player) {
             fading = undefined;
             scene.userData.portosSoftLight = true;
-            lighting = portrait(renderer, scene, camera, light);
+            lighting = portrait(renderer, scene, camera, light, budget.samples);
         } else {
             VRMUtils.removeUnnecessaryVertices(vrm.scene);
             VRMUtils.combineSkeletons(vrm.scene);
@@ -381,6 +381,11 @@ export function mount(options: VrmOptions): VrmCharacter {
         vrm.scene.traverse((o) => {
             o.frustumCulled = false;
         });
+        // Scale the images (lean), upload them, and drop the decoded copies.
+        const textures = sceneTextures(vrm.scene);
+        if (budget.lean) await capTextures(textures, budget.maxTexture);
+        if (disposed) return VRMUtils.deepDispose(vrm.scene);
+        releaseImages(renderer, textures);
         scene.add(vrm.scene);
         origin.copy(vrm.scene.position);
         const seed = options.seed ?? 1;
@@ -468,7 +473,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             mood = name;
         },
         mouth(shape) {
-            mouth.shape = shape;
+            mouth.set(shape, performance.now());
         },
         dispose() {
             if (disposed) return;

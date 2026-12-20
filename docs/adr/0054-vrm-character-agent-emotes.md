@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 8
+last modified: 2026, december, 19
 status: accepted
 ---
 
@@ -36,7 +36,8 @@ The 2026-11-19 deferral is lifted for one pack kind:
 - **A page runtime.** The screen page loads three.js and `@pixiv/three-vrm` only when the active pack has a `vrm`,
   as a second script chunk, `vrm.js`. It ports the prototype's layers to TypeScript. Each `UiState` maps to a
   procedural pose with eased transitions, the bridge's mouth batches drive the visemes, and rendering is capped:
-  30 fps while speaking or playing an emote, 20 fps otherwise, 10 fps while sleeping. The `rest` still shows until
+  30 fps while speaking or playing an emote, 20 fps otherwise, 10 fps while sleeping (15, 10 and 5 on a 1 GB Echo,
+  with images capped at 1024 pixels: [screen packs](../screen-packs.md#vrm-characters)). The `rest` still shows until
   the first frame, and again if WebGL or the model fails.
 - **Emotes are data.** An emote is a small JSON definition: keyframes of humanoid bone rotations, expression
   weights, gaze and hand shapes over at most 8 s ([format](../emotes.md#the-emote-format)). The page's emote player

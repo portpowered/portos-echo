@@ -193,3 +193,25 @@ export function frameBust(
         z: figure.z + distance,
     };
 }
+
+interface Settable {
+    set(x: number, y: number, z: number): unknown;
+}
+
+// The bounce lifts the whole figure, and squashes it about the hips.
+export function placeFigure(
+    scene: { scale: Settable; position: Settable },
+    origin: { x: number; y: number; z: number },
+    figure: Figure,
+    motion: { lift: number; squash: number },
+): void {
+    const tall = 1 - motion.squash;
+    const wide = 1 + motion.squash / 2;
+    const hips = figure.head - figure.torso;
+    scene.scale.set(wide, tall, wide);
+    scene.position.set(
+        origin.x + figure.x * (1 - wide),
+        origin.y + hips * (1 - tall) + motion.lift * figure.torso,
+        origin.z + figure.z * (1 - wide),
+    );
+}

@@ -51,11 +51,43 @@ export class MouthLayer {
     rawOpen = 0;
     // 0..1: lip sync is driving the mouth (any shape, closed between words).
     talk = 0;
-    update(dt: number, smile: number): void {
-        const on = this.shape ? 1 : 0;
+    // The shapes since the last frame, on the page clock: the mouth follows
+    // the audio's timeline, so a 15 fps frame shows what 60 fps would, even
+    // for a shape shorter than a frame.
+    private changes: Array<[number, MouthShape | undefined]> = [];
+    private before: MouthShape | undefined;
+    private last = -1;
+    set(shape: MouthShape | undefined, at: number): void {
+        this.shape = shape;
+        // A stage that draws nothing still hears the call: keep the newest.
+        if (this.changes.push([at, shape]) > 64) this.changes.shift();
+    }
+    // `now` is the page time of this frame; without it the current shape
+    // holds over the whole `dt`.
+    update(dt: number, smile: number, now?: number): void {
+        let from = this.last;
+        let shape = this.before;
+        if (now === undefined || from < 0 || now <= from) {
+            this.step(dt, this.shape, smile);
+        } else {
+            // dt may be shorter than the page time (a stall is capped).
+            const scale = dt / (now - from);
+            for (const [at, next] of this.changes) {
+                const to = Math.min(Math.max(at, from), now);
+                this.step((to - from) * scale, shape, smile);
+                [from, shape] = [to, next];
+            }
+            this.step((now - from) * scale, this.shape, smile);
+        }
+        this.changes = [];
+        this.before = this.shape;
+        if (now !== undefined) this.last = now;
+    }
+    private step(dt: number, shape: MouthShape | undefined, smile: number) {
+        const on = shape ? 1 : 0;
         this.talk += (on - this.talk) * (1 - Math.exp(-dt / (TALK_MS / 1000)));
         if (this.talk < 1e-3) this.talk = 0;
-        const target = this.shape ? SHAPES[this.shape] : {};
+        const target = shape ? SHAPES[shape] : {};
         const duck = 1 - SMILE_DUCK * clamp(smile);
         let open = 0;
         for (const k of VISEMES) {

@@ -69,7 +69,17 @@ export async function packPage(t, pack = manifest, vp9 = true, before) {
                     window.stageReports = [];
                     // A VRM pack: its model, and the emotes it fetches.
                     window.emoteRequests = [];
+                    // The model's own images decode from blob URLs, which
+                    // this opaque-origin page cannot fetch: answer them here.
+                    const blobs = new Map();
+                    const objectUrl = URL.createObjectURL.bind(URL);
+                    URL.createObjectURL = (blob) => {
+                        const url = objectUrl(blob);
+                        blobs.set(url, blob);
+                        return url;
+                    };
                     window.fetch = async (url, options) => {
+                        if (blobs.has(url)) return new Response(blobs.get(url));
                         if (/.vrm?/.test(url))
                             return window.modelBytes
                                 ? {

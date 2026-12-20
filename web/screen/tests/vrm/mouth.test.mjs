@@ -270,3 +270,41 @@ test("face: VRoid's neutral mouth and Sorrow brows survive combineMorphs", async
     assert.ok(Math.abs(influence("BRW_Sorrow") - P.brood) < 1e-6);
     assert.ok(P.seal > 0.99 && P.brood > 0.5);
 });
+
+// A lean Echo draws her at 15 fps (budget.ts): the mouth follows the voice's
+// timeline, so each 15 fps frame shows what 60 fps shows at that moment,
+// even a syllable shorter than one frame.
+test("mouth: a 15 fps frame shows the 60 fps mouth of that moment", () => {
+    // Shapes as the page's lips set them, at page times in ms.
+    const voice = [
+        [10, "a"],
+        [95, "closed"],
+        [130, "o"],
+        [150, "half"],
+        [260, "e"],
+        [300, undefined],
+    ];
+    const run = (fps) => {
+        const mouth = new MouthLayer();
+        const seen = new Map();
+        const step = 1000 / fps;
+        let next = 0;
+        for (let now = 0; now <= 400 + 1e-9; now += step) {
+            while (next < voice.length && voice[next][0] <= now)
+                mouth.set(voice[next][1], voice[next++][0]);
+            mouth.update(now ? step / 1000 : 0, 0, now);
+            seen.set(Math.round(now), { ...mouth.w, talk: mouth.talk });
+        }
+        return seen;
+    };
+    const slow = run(15);
+    const fast = run(60);
+    for (const [at, w] of slow)
+        for (const [key, value] of Object.entries(w))
+            assert.ok(
+                Math.abs(value - fast.get(at)[key]) < 2e-3,
+                `${key} at ${at} ms: ${value} vs ${fast.get(at)[key]}`,
+            );
+    // The 20 ms "o" between two 15 fps frames still rounds her lips.
+    assert.ok(slow.get(200).oh > 0.1, `oh ${slow.get(200).oh}`);
+});
