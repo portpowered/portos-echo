@@ -173,11 +173,29 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
         }
         *slot = Some(path);
     }
-    if host_stage && (!matches!(action, None | Some("--repair")) || stage.is_none() || reboot) {
-        return None;
-    }
     // Only a fresh install opts in: the others act on an install that already did.
-    if untested_board && action.is_some() {
+    match (
+        request(action, magiskpolicy, stage, purge, reboot, host_stage)?,
+        untested_board,
+    ) {
+        (request, false) => Some(request),
+        (Request::Activate(install), true) => Some(Request::Activate(Install {
+            untested_board: true,
+            ..install
+        })),
+        _ => None,
+    }
+}
+
+fn request<'a>(
+    action: Option<&str>,
+    magiskpolicy: Option<&str>,
+    stage: Option<&'a str>,
+    purge: bool,
+    reboot: bool,
+    host_stage: bool,
+) -> Option<Request<'a>> {
+    if host_stage && (!matches!(action, None | Some("--repair")) || stage.is_none() || reboot) {
         return None;
     }
     match (action, magiskpolicy, stage, purge) {
@@ -187,7 +205,7 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
             stage: stage.map(PathBuf::from),
             reboot,
             host_stage,
-            untested_board,
+            untested_board: false,
         })),
         (Some("--update"), None, Some(stage), false) => Some(Request::Lifecycle(Action::Update(stage), reboot)),
         (Some("--rollback"), None, None, false) => Some(Request::Lifecycle(Action::Rollback, reboot)),

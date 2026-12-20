@@ -42,7 +42,7 @@ const UNTESTED_CROWN: &str =
 
 /// Whether the untested models are taken too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Boards {
+pub(in crate::install) enum Boards {
     /// Only the tested models and builds: a fresh install without the opt-in.
     Tested,
     /// The untested models too: `--untested-board`, or acting on an install
