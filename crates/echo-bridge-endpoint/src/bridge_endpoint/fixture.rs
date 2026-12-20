@@ -1,13 +1,19 @@
 //! Fixtures for the endpoint's T3 tests, here and in echo-bridge: a runtime on a
 //! loopback gateway and a per-test TLS bundle. They return `Option`/`Result` and never panic.
-use super::{Control, Runtime, snapshot::CameraSource, transport::Transport};
+use super::{
+    Control, Runtime,
+    snapshot::{self, CameraSource},
+    transport::Transport,
+};
 use echo_mcp_auth::EndpointExchange;
 use std::{io, path::Path, path::PathBuf, process::Command, sync::Arc};
 
 impl Runtime {
     /// The endpoint runtime against a loopback gateway (`gateway` is its URL template)
     /// and the API at `api_base`, answered by `exchange`; none if the gateway refuses
-    /// the template. `camera` answers the snapshot commands.
+    /// the template. `camera` answers the snapshot commands within the quick
+    /// window, as on athena, so the T3 timings count from 3 s; each board's
+    /// window is a T1 case (`bridge_camera::check_tests`).
     #[must_use]
     pub fn loopback(
         home: PathBuf,
@@ -19,6 +25,7 @@ impl Runtime {
     ) -> Option<(Self, Control)> {
         let mut transport = Transport::new(gateway, api_base, true, None)?;
         transport.camera.source = camera;
+        transport.camera.window = snapshot::Board::of("athena").capture_window;
         Some(Self::new(home, api_base.into(), exchange, transport, initial))
     }
 }

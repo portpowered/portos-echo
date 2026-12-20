@@ -4,7 +4,7 @@ use super::{
     voice_tests::{Fixture, fixture_with_camera, outcome},
     *,
 };
-use crate::bridge_camera::{CAPTURE_WINDOW, Camera, CameraSource, CaptureError, CaptureFuture, Sample, Shutter};
+use crate::bridge_camera::{Camera, CameraSource, CaptureError, CaptureFuture, Sample, Shutter};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     sync::{
@@ -365,7 +365,7 @@ async fn capture_failures(gateway: &Gateway, mock: &Mock, camera: &CameraPeer) {
     camera.started(9).await;
     send(gateway, &snapshot_request("busy", "BASE64")).await;
     assert_reply(mock, "busy", "CAMERA_BUSY").await;
-    advance(CAPTURE_WINDOW).await;
+    advance(Duration::from_secs(3)).await;
     assert_reply(mock, "timeout", "TIMEOUT").await;
 }
 
