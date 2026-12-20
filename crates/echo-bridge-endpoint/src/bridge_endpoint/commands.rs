@@ -26,6 +26,8 @@ pub(super) enum Prepared<T> {
         busy: T,
         fence: super::snapshot::MediaFence,
         received: Instant,
+        /// The command's arrival plus this board's snapshot window.
+        expires: Instant,
     },
     /// A speaker ack, traced with its delivery; `code` is `OK` or the refusal.
     Speaker {
@@ -90,6 +92,7 @@ pub(super) async fn reply<T>(
                     busy: prepare(Report::reply(&header.id, refusal("CAMERA_BUSY"))),
                     fence,
                     received,
+                    expires: received + camera.window,
                 },
                 Err(reply) => {
                     audit(trace, name, reply.code(), received);

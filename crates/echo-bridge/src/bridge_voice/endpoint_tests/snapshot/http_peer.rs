@@ -246,8 +246,9 @@ async fn observe_uplink_deadline(gateway: &Gateway, mock: &Mock, app: &mut Peer)
     send(gateway, &snapshot_request(request_id, "BASE64")).await;
     let capture = app.event("capture").await;
     let start = Instant::now();
+    // The app gets at most 3 s; the bridge's window also holds the reply's way to Port OS.
     assert_eq!(capture["remainingMs"], 3000);
-    advance(Duration::from_millis(2800)).await;
+    advance(CAPTURE_WINDOW - Duration::from_millis(200)).await;
     assert_eq!(
         app.result(
             capture["captureId"].as_str().unwrap(),
@@ -262,13 +263,13 @@ async fn observe_uplink_deadline(gateway: &Gateway, mock: &Mock, app: &mut Peer)
     assert_eq!(first["snapshot"]["data"], JPEG);
     mock.state.lock().unwrap().fault = None;
     advance(Duration::from_millis(199)).await;
-    assert_eq!(start.elapsed(), Duration::from_millis(2999));
+    assert_eq!(start.elapsed(), CAPTURE_WINDOW - Duration::from_millis(1));
     assert_eq!(receipt_attempts(mock, request_id).len(), 1);
     assert_uplink_timeout(mock, request_id, start).await;
 }
 
 async fn assert_uplink_timeout(mock: &Mock, request_id: &str, start: Instant) {
-    let observe_until = start + Duration::from_millis(3300);
+    let observe_until = start + CAPTURE_WINDOW + Duration::from_millis(300);
     while receipt_attempts(mock, request_id).len() == 1 {
         assert!(
             Instant::now() < observe_until,
@@ -280,9 +281,9 @@ async fn assert_uplink_timeout(mock: &Mock, request_id: &str, start: Instant) {
     let attempts = receipt_attempts(mock, request_id);
     assert_eq!(attempts.len(), 2);
     assert_eq!(attempts[0].status, Some(503));
-    assert!(attempts[0].received < start + Duration::from_secs(3));
+    assert!(attempts[0].received < start + CAPTURE_WINDOW);
     assert_eq!(attempts[1].status, Some(202));
-    assert!(attempts[1].received >= start + Duration::from_secs(3));
+    assert!(attempts[1].received >= start + CAPTURE_WINDOW);
     assert_eq!(
         attempts[1].json.as_ref().unwrap()["payload"],
         json!({"error":{"type":"PROVIDER_TIMEOUT","family":"PROVIDER_TIMEOUT","code":"TIMEOUT",
@@ -303,7 +304,7 @@ async fn observe_timeout(gateway: &Gateway, mock: &Mock, app: &mut Peer) -> Stri
     assert_eq!(capture["cameraId"], "0");
     assert_eq!(capture["remainingMs"], 3000);
     let stale = capture["captureId"].as_str().unwrap();
-    advance(Duration::from_millis(2999)).await;
+    advance(CAPTURE_WINDOW - Duration::from_millis(1)).await;
     assert!(!command_tests::receipts(mock).iter().any(|reply| {
         reply
             .json

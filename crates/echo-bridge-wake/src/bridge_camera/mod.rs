@@ -3,7 +3,7 @@
 //! wakes' presence watch and the call's vision read it; it sits below them all (ADR 0056, layer 3).
 use crate::bridge_trace::Trace;
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub use echo_camera::{MuteCuts, Shutter};
+pub use echo_camera::{Board, MuteCuts, Shutter};
 use echo_contracts::endpoint::{GetSnapshot, MAX_SNAPSHOT_BYTES, Reply, SnapshotReply};
 pub use echo_screen_server::CaptureError;
 use echo_screen_server::{CameraLink, CameraRefused};
@@ -70,7 +70,10 @@ pub use own::OwnCamera;
 #[cfg(any(test, feature = "fake"))]
 pub use own::fixture as own_tests;
 
-pub const CAPTURE_WINDOW: Duration = Duration::from_secs(3);
+/// A snapshot's window on a board with no fact or a slow legacy camera, and
+/// the longest any board gets; `Camera::window` holds this board's
+/// (`echo_camera::Board`).
+pub const CAPTURE_WINDOW: Duration = echo_camera::SLOW_CAPTURE_WINDOW;
 /// Port OS refuses a `sampledAtMs` more than 300 s from its own clock.
 const SAMPLE_SKEW: Duration = Duration::from_secs(300);
 
@@ -99,7 +102,7 @@ impl Mute {
     #[cfg(target_os = "android")]
     #[must_use]
     pub fn for_this_board(muted: watch::Receiver<bool>) -> Self {
-        Self::new(echo_camera::this_board(), muted)
+        Self::new(Board::this().mute_cuts, muted)
     }
 
     fn muted(&self) -> bool {
@@ -166,7 +169,7 @@ pub trait CameraSource: Send + Sync {
 
 /// Clones share one capture lock: the endpoint handler and the agent's own
 /// snapshot take turns on the same camera.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct Camera {
     pub source: Option<Arc<dyn CameraSource>>,
     capture: Arc<Mutex<()>>,
@@ -175,6 +178,21 @@ pub struct Camera {
     streamed: stream::Newest,
     /// Refuses every camera path while a mute that cuts the camera is on.
     pub mute: Mute,
+    /// The longest a snapshot takes, from the command's arrival: this board's
+    /// fact, `CAPTURE_WINDOW` until one is bound.
+    pub window: Duration,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            source: None,
+            capture: Arc::default(),
+            streamed: stream::Newest::default(),
+            mute: Mute::default(),
+            window: CAPTURE_WINDOW,
+        }
+    }
 }
 
 impl Camera {
@@ -201,7 +219,7 @@ impl Camera {
         if !source.available() {
             return Err(camera_busy());
         }
-        let deadline = received + CAPTURE_WINDOW;
+        let deadline = received + self.window;
         if Instant::now() >= deadline {
             return Err(timed_out());
         }

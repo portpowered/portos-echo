@@ -959,7 +959,9 @@ observation. A closed shutter returns `SHUTTERED`. A missing or unreliable
 switch returns `CAMERA_ERROR`. Microphone mute allows capture on the Echo Show 8;
 on the Echo Show 5 the mute button also cuts the camera, so a muted Echo Show 5
 returns `CAMERA_MUTED` at once ([devices](devices.md)). The exchange
-holds the image in memory and the full request expires after three seconds.
+holds the image in memory. The full request expires after three seconds on the
+Echo Show 8 and six on the Echo Show 5, whose legacy camera is slower, and on
+any board with no fact; the app itself gets at most three of them.
 
 ### Show, edit or upload a photo
 

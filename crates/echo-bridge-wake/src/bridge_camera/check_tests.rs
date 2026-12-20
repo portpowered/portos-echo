@@ -1,7 +1,7 @@
 //! T1: the camera self-check over a scripted camera on a paused clock.
 use super::{CHECK_WINDOW, Report, STREAM_WINDOW, Verdict, verdict};
 use crate::bridge_camera::{
-    CAPTURE_WINDOW, Camera, CameraSource, CaptureError, CaptureFuture, Mute, MuteCuts, Sample, Shutter,
+    Board, CAPTURE_WINDOW, Camera, CameraSource, CaptureError, CaptureFuture, Mute, MuteCuts, Sample, Shutter,
     stream::{Frame, FrameRequest, FrameSource, RawStream, StreamEnd, push_frame},
 };
 use echo_screen_server::{CameraCapture, CameraDescription};
@@ -203,7 +203,7 @@ async fn a_still_that_never_arrives_times_out_at_the_snapshot_window_then_the_st
         (report.verdict, report.reason),
         (Verdict::Timeout, Some("still_timeout"))
     );
-    assert_eq!((report.still.code, report.still.ms), ("TIMEOUT", 3000));
+    assert_eq!((report.still.code, report.still.ms), ("TIMEOUT", 6000));
     assert_eq!((report.stream.code, report.stream.frames), ("TIMEOUT", 0));
     assert_eq!(elapsed, CHECK_WINDOW);
     assert_eq!(CHECK_WINDOW, CAPTURE_WINDOW + STREAM_WINDOW);
@@ -231,6 +231,36 @@ async fn no_camera_and_a_parked_bridge_fail_without_a_capture() {
     let report = camera.check(true).await;
     assert_eq!((report.verdict, report.reason), (Verdict::Failed, Some("camera_busy")));
     assert_eq!(source.captures.load(Ordering::SeqCst), 0);
+}
+
+/// The Echo Show 5's still lands about 2.9 s after the command arrives, and
+/// its reply still has to reach Port OS: the slow window holds it with room to
+/// spare. The quick window refuses a still past 3 s, and every window bounds a
+/// capture that never ends. The snapshot and the self-check share the window.
+#[tokio::test(start_paused = true)]
+async fn each_board_waits_its_own_window_for_a_still_and_no_longer() {
+    for (device, still, code, ms) in [
+        ("cronos", Still::After(Duration::from_millis(2900)), "OK", 2900),
+        ("cronos", Still::After(Duration::from_millis(3200)), "OK", 3200),
+        ("athena", Still::After(Duration::from_millis(2900)), "OK", 2900),
+        ("athena", Still::After(Duration::from_millis(3200)), "TIMEOUT", 3000),
+        ("cronos", Still::Never, "TIMEOUT", 6000),
+        ("athena", Still::Never, "TIMEOUT", 3000),
+        ("hypnos", Still::Never, "TIMEOUT", 6000),
+    ] {
+        let (mut camera, _) = camera(Shutter::Open, still, &[100, 600]);
+        camera.window = Board::of(device).capture_window;
+        let received = Instant::now();
+        let snapshot = camera.reply(json!({}), received, None, |_, _| ()).await;
+        let answered = snapshot.map_or_else(|refused| refused.code(), |()| "OK");
+        assert_eq!(
+            (answered, received.elapsed()),
+            (code, Duration::from_millis(ms)),
+            "{device}"
+        );
+        let (report, _) = run(&camera).await;
+        assert_eq!((report.still.code, report.still.ms), (code, ms), "{device}");
+    }
 }
 
 /// A muted Echo whose board fact is `cuts`.

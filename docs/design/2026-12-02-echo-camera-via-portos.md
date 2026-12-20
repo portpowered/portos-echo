@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 20
 status: proposed; design approved by the owner 2026-12-02, not yet submitted to the factory
 ---
 
@@ -49,7 +49,7 @@ Two things, one mechanism:
 | Piece | Where | State |
 | --- | --- | --- |
 | Endpoint snapshot | `bridge_endpoint/commands.rs` handles `snapshot` / `get-snapshot` through `snapshot::Camera::reply` | Built and deployed; the on-device check was waiting on pairing |
-| Shutter and capture | `Camera` (`bridge_endpoint/snapshot/mod.rs`): fresh shutter reading, 3 s `CAPTURE_WINDOW`, one capture at a time, `MAX_SNAPSHOT_BYTES` 4 MiB | Shared by every caller |
+| Shutter and capture | `Camera` (`bridge_endpoint/snapshot/mod.rs`): fresh shutter reading, the board's capture window (3 s on athena, 6 s on cronos and on a board with no fact, `echo_camera::Board`), one capture at a time, `MAX_SNAPSHOT_BYTES` 4 MiB | Shared by every caller |
 | The Echo's endpoint id | `remember_endpoint` in `bridge_endpoint/mod.rs`, stored after pairing | Known to the bridge |
 | Agent's Port OS calls | `Mcp::call` in `bridge_voice/controls/voice_tools.rs` | Forwards every call to Port OS |
 | Tool result to the model | `Dispatcher::dispatch` in `echo-delegation/src/codex_dispatch.rs` | Stringifies the whole MCP result into one `InputText`; an image arrives as base64 text |
@@ -155,7 +155,8 @@ The screen app holds `android.permission.CAMERA` (granted).
 1. **Warm up, then capture.** The session gets a second, small YUV output (640x480, two buffers, frames discarded).
    A repeating `TEMPLATE_PREVIEW` request on it runs auto-exposure. The still is taken when `CONTROL_AE_STATE` reports
    `CONVERGED`, or after a frame cap, or when the time left drops to the still's reserve, whichever comes first. A
-   capture that did not converge is still returned, and its result says so. The 3 s `CAPTURE_WINDOW` is unchanged.
+   capture that did not converge is still returned, and its result says so. The app gets at most 3 s of the
+   bridge's window (`remainingMs`); 2026-12-20 gave slow boards a 6 s window (below).
 2. **Report the capture result.** The app sends the still's AE state, exposure time, sensitivity, the number of
    warm-up frames and its open, configured, converged and captured times with the JPEG. These go over the paired
    screen exchange (`CameraWire`), are covered by its HMAC proof and are written to the bridge trace beside the
@@ -230,6 +231,21 @@ from delegation to answer:
 
 About 5 to 9 s of each turn is model round trips spent finding its own endpoint. The capture itself fits the 3 s
 window.
+
+### 2026-12-20: a longer window for slow boards
+
+On cronos (Echo Show 5 2nd gen, Camera1 HAL behind the Camera2 shim at LEGACY) two `get-snapshot` tries ended in
+`TIMEOUT` at 3001 ms though the capture succeeded both times: open 306 to 454 ms, configured 391 to 554 ms, warm-up
+ended by the reserve after 10 frames at 1452 to 1528 ms, captured 1892 ms, encoded 2246 to 2255 ms, a 142 KB
+1440x1080 JPEG. The capture reached the bridge 2.8 to 2.9 s after the command and the reply to Port OS missed the 3 s
+window by 110 to 200 ms. Port OS waits 30 s, so the limit was ours.
+
+The window is now a board fact (`echo_camera::Board::capture_window`): athena keeps 3 s; cronos, checkers, crown and
+any board with no fact get 6 s. It bounds the snapshot from the command's arrival to the reply's upload
+(`transport/uplink.rs`), the agent's own snapshot and the still in `echo-setup doctor`'s self-check (whose whole run
+is at most 6 + 5 = 11 s). The app still gets at most 3 s (`remainingMs`, bounded on both sides of the screen
+exchange), so its warm-up and the image it returns do not change; the rest of the window holds the delivery to the
+app, the decode and the upload.
 
 So the call admission now adds one line to each prompt while this Echo is paired and has a camera
 (`OwnCamera::guidance`, joined by `Tools::append_guidance` in `admitted_instructions`):

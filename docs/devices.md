@@ -77,11 +77,14 @@ mute is microphone-only, and the camera follows its shutter alone (high).
 - **Camera and shutter.** The camera is chosen from what Camera2 reports, not by model. The shutter is found by the
   `gpio-keys` name and the lens-cover switch. If the switch is missing, its state reads as unknown, snapshots are
   refused, and `echo-setup doctor` reports `shutter_unreadable`.
-- **Mute and the camera.** `crates/echo-camera/src/mute.rs` holds each board's fact: mute cuts the camera on
+- **Mute and the camera.** `crates/echo-camera/src/board.rs` holds each board's facts: mute cuts the camera on
   cronos, and is taken to on checkers and crown (unverified); athena's mute is microphone-only. Where mute cuts the
   camera, every camera path refuses at once while the Echo is muted, with no capture attempt: the Port OS snapshot
   (`CAMERA_MUTED`), the agent's own snapshot and camera view, the streams and the self-check (`muted`, a warning in
   `echo-setup doctor`). On a model with no fact, a camera failure while muted is reported as `CAMERA_MUTED` too.
+- **Snapshot window.** The same file gives each board its snapshot window, from the command's arrival to the reply
+  reaching Port OS. athena keeps 3 s. cronos's legacy camera returns its still about 2.9 s after the command, so
+  cronos gets 6 s, and so do checkers, crown (the same legacy family, unverified) and any model with no fact.
 - **Screen.** The screen app runs on API 25 (Android 7.1) or later, like cronos. On a 1 GB model the character
   renders in its lean mode (#774).
 
