@@ -344,3 +344,91 @@ async fn t3_a2_host_signin_failure_hands_the_supervisor_back() -> Test {
     assert_eq!(after, ["stop", "start"]);
     Ok(())
 }
+
+/// Runs `options` until the fake adb reports `barrier`, then presses Ctrl+C
+/// while that adb child is still held, as an operator would.
+async fn cancel_at(root: &Scratch, options: &Options, barrier: &str) -> Test<crate::Result<String>> {
+    use tokio::io::AsyncReadExt as _;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    fs::write(root.0.join(barrier), listener.local_addr()?.port().to_string())?;
+    let cancellation = crate::Cancellation::default();
+    let mut setup = Box::pin(install_with_policy(
+        options,
+        |_| Ok(()),
+        || Ok(()),
+        |_| Ok(()),
+        &cancellation,
+        async { Err(Failure("unexpected_policy_fetch")) },
+    ));
+    let held = async {
+        let mut ready = [0; 5];
+        let (mut held, _) = listener.accept().await?;
+        held.read_exact(&mut ready).await?;
+        Ok::<_, std::io::Error>(held)
+    };
+    let held = tokio::select! {
+        result = &mut setup => return Err(format!("early result: {result:?}").into()),
+        held = held => held?,
+    };
+    cancellation.cancel();
+    let result = setup.await;
+    drop(held);
+    fs::remove_file(root.0.join(barrier))?;
+    Ok(result)
+}
+
+/// Ctrl+C at the voice step leaves the bridge running, as a timeout does: a
+/// committed update and a resumed install both end with `start`.
+#[tokio::test]
+async fn t3_a2_cancel_at_the_voice_step_leaves_the_bridge_running() -> Test {
+    for command in ["update", "install"] {
+        let (root, mut options, _service) = retained_a2("20")?;
+        fs::remove_file(root.0.join("needs-signin"))?;
+        fs::write(root.0.join("update-response"), "parked 0.2.0\n")?;
+        options.command = command.to_owned();
+        // The A2 fake reports each voice check, not the cursor read.
+        let result = cancel_at(&root, &options, "wake-barrier").await?;
+        assert_eq!(result, Err(Failure("setup_cancelled")), "{command}");
+        let operations = host_operations(&root)?;
+        let check = operations
+            .iter()
+            .rposition(|op| op.starts_with("confirm-check "))
+            .ok_or("missing voice check")?;
+        assert_eq!(operations[check + 1..], ["start"], "{command} {operations:?}");
+    }
+    Ok(())
+}
+
+/// Ctrl+C while a host sign-in runs on the Echo keeps the park that settles
+/// it and says so; running install again signs in and starts the bridge.
+#[tokio::test]
+async fn t3_a2_cancel_during_host_signin_keeps_the_park_until_install_runs_again() -> Test {
+    let (root, mut options, _service) = retained_a2("20")?;
+    options.sign_in = crate::cli::SignIn::Host;
+    let result = cancel_at(&root, &options, "account-barrier").await?;
+    assert_eq!(result, Err(Failure("setup_account_cancelled")));
+    let fix = crate::cli::output::error_line("setup_account_cancelled");
+    assert!(fix.contains("stays stopped. Run install again"), "{fix}");
+    let operations = host_operations(&root)?;
+    let signin = operations
+        .iter()
+        .position(|op| op == "ensure-signin")
+        .ok_or("missing sign-in")?;
+    let after: Vec<_> = operations[signin + 1..]
+        .iter()
+        .filter(|op| *op != "setup-pairing")
+        .collect();
+    assert_eq!(after, ["stop"]);
+    // The fake's host sign-in does not sign the core in; the retry finds it signed in.
+    fs::remove_file(root.0.join("needs-signin"))?;
+    fs::remove_file(root.0.join("ledger"))?;
+    let steps = std::cell::RefCell::new(Vec::new());
+    assert_eq!(resume_install(&options, &steps).await, Ok("0.2.0".to_owned()));
+    let operations = host_operations(&root)?;
+    let signin = operations
+        .iter()
+        .position(|op| op == "ensure-signin")
+        .ok_or("missing second sign-in")?;
+    assert!(operations[signin..].iter().any(|op| op == "start"));
+    Ok(())
+}

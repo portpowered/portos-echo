@@ -55,6 +55,22 @@ pub(crate) async fn hand_over(adb: &Adb, deadline: Instant) -> Result<()> {
     carried.and(resumed)
 }
 
+/// Ctrl+C with no account command in flight leaves the bridge running, as a
+/// setup timeout does (ADR 0041): `start` resumes a supervisor that any setup
+/// step parked and is a no-op for a running one. A cancelled account command
+/// reports `setup_account_cancelled` instead and keeps its park. A resume that
+/// fails takes priority: the supervisor may still be parked.
+pub(super) async fn resumed<T>(adb: &Adb, result: Result<T>) -> Result<T> {
+    if result.as_ref().err() != Some(&Failure("setup_cancelled")) {
+        return result;
+    }
+    // Cleanup after the operator's cancellation, bounded like `hand_back`.
+    match tokio::time::timeout(Duration::from_secs(20), adb.script("start")).await {
+        Ok(Ok((true, _))) => result,
+        _ => Err(Failure("start_failed")),
+    }
+}
+
 async fn recarry(adb: &Adb) -> Result<()> {
     match adb.script("recarry").await? {
         (true, output) if carry_receipt(&output) => Ok(()),

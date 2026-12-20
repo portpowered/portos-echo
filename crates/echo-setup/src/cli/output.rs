@@ -78,7 +78,6 @@ fn fix(error: &str) -> &'static str {
         }
         "setup_relink_required" => "ChatGPT still requires sign-in. Run install again to resume setup.",
         "setup_kill_switch" => "The bridge kill switch is active. Inspect status before resuming setup.",
-        "setup_account_unsettled" => "Account cleanup could not be confirmed. Inspect status before resuming setup.",
         "api_key_file_unreadable" => "Check that the --openai-api-key-file path exists and is readable.",
         "api_key_file_invalid" => {
             "Put only the OpenAI API key in the file: one line without control characters, at most 16 KiB."
@@ -106,6 +105,12 @@ fn fix(error: &str) -> &'static str {
 
 fn install_fix(error: &str) -> &'static str {
     match error {
+        "setup_account_cancelled" => {
+            "Setup was cancelled during ChatGPT sign-in, Port OS linking or the API-key check, so the Echo software stays stopped. Run install again (or the same quickstart command) to finish setup and start it."
+        }
+        "setup_account_unsettled" => {
+            "Account cleanup could not be confirmed, so the Echo software stays stopped. Wait a minute, then run install again (or the same quickstart command) to settle it and start the Echo."
+        }
         "setup_wifi_required" => {
             "The Echo cannot reach the internet. It is running its setup screen: join Wi-Fi there, or run echo-setup wifi join --ssid NAME (the password is read from stdin). Then run install again to finish."
         }

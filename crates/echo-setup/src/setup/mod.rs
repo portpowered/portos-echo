@@ -163,15 +163,25 @@ impl InstalledConnection {
 
     /// A failed A2 account step (sign-in or Port OS link) resumes the
     /// supervisor once its account work is settled: an account command that
-    /// fails or is dropped is settled by the authored stop. The signed-out core then waits for sign-in on the screen
-    /// (`bridge.awaiting_signin` keeps its slot healthy, decisions 2026-12-07),
-    /// and the device role serves `echo-setup wifi` again, so a sign-in that
-    /// failed for lack of Wi-Fi can be fixed and resumed. A cancelled or
-    /// unsettled attempt keeps the onboarding park (ADR 0041). A hand-back
-    /// that fails takes priority: the supervisor is still parked.
+    /// fails or is dropped is settled by the authored stop. The signed-out
+    /// core then waits for sign-in on the screen (`bridge.awaiting_signin`
+    /// keeps its slot healthy, decisions 2026-12-07), and the device role
+    /// serves `echo-setup wifi` again, so a sign-in that failed for lack of
+    /// Wi-Fi can be fixed and resumed. An unsettled attempt keeps the park.
+    /// Ctrl+C that interrupted an account command in flight keeps the park
+    /// too and reports `setup_account_cancelled` (ADR 0041); any other
+    /// cancellation is resumed by the installer (`install::a2::resumed`).
+    /// A hand-back that fails takes priority: the supervisor is still parked.
     async fn hand_back(&self, error: Failure) -> Failure {
-        if self.adb.owner() != InstallPath::A2 || error == Failure("setup_cancelled") || self.account.unsettled() {
+        if self.adb.owner() != InstallPath::A2 || self.account.unsettled() {
             return error;
+        }
+        if error == Failure("setup_cancelled") {
+            return if self.account.take_cancelled() {
+                Failure("setup_account_cancelled")
+            } else {
+                error
+            };
         }
         // The setup deadline may have passed already; resuming is cleanup.
         match tokio::time::timeout(Duration::from_secs(20), self.adb.script("start")).await {
@@ -205,6 +215,7 @@ impl InstalledConnection {
         cancelled.until(async { Ok(()) }).await?;
         self.stop().await?;
         let result = cancelled.until(self.account(AccountCommand::ApiKeyStatus)).await;
+        self.account.note_cancel(&result);
         self.recover_account().await?;
         if let Err(error) = result {
             let error = if error == Failure("setup_cancelled") {

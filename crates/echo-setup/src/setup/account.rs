@@ -6,8 +6,13 @@ use tokio::time::Instant;
 
 /// A cancelled or ambiguous command cannot authorize another account owner.
 /// Only the authored stop operation may establish a stopped remote boundary.
+/// `cancelled` remembers that Ctrl+C interrupted a command in flight, so the
+/// caller keeps the park that settled it (ADR 0041).
 #[derive(Default)]
-pub(super) struct AccountOwner(AtomicU8);
+pub(super) struct AccountOwner {
+    state: AtomicU8,
+    cancelled: AtomicBool,
+}
 
 const IDLE: u8 = 0;
 const ACTIVE: u8 = 1;
@@ -33,11 +38,25 @@ impl Drop for Attempt<'_> {
 
 impl AccountOwner {
     pub(super) fn unsettled(&self) -> bool {
-        self.0.load(Ordering::Acquire) == UNSETTLED
+        self.state.load(Ordering::Acquire) == UNSETTLED
+    }
+
+    /// Call before settlement: a cancellation that dropped an entered
+    /// command left it unsettled. A cancellation before the command entered
+    /// interrupted no account work.
+    pub(super) fn note_cancel<T>(&self, result: &Result<T>) {
+        if matches!(result, Err(Failure("setup_cancelled"))) && self.unsettled() {
+            self.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether Ctrl+C interrupted an account command since the last call.
+    pub(super) fn take_cancelled(&self) -> bool {
+        self.cancelled.swap(false, Ordering::AcqRel)
     }
 
     fn enter(&self, expected: u8) -> Result<Attempt<'_>> {
-        self.0
+        self.state
             .compare_exchange(expected, ACTIVE, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|state| {
                 Failure(if state == ACTIVE {
@@ -46,7 +65,7 @@ impl AccountOwner {
                     "setup_account_unsettled"
                 })
             })?;
-        Ok(Attempt(Some(&self.0)))
+        Ok(Attempt(Some(&self.state)))
     }
 
     pub(super) async fn run(&self, adb: &Adb, command: AccountCommand, deadline: Instant) -> Result<()> {
@@ -119,8 +138,10 @@ pub(super) async fn guide(
         }
     };
     // Both futures are dropped before settlement. Local adb cancellation alone
-    // cannot authorize another remote owner. Always drain forward cleanup even
-    // when settlement fails, and give cleanup refusals diagnostic priority.
+    // cannot authorize another remote owner.
+    connection.account.note_cancel(&result);
+    // Always drain forward cleanup even when settlement fails, and give
+    // cleanup refusals diagnostic priority.
     let settlement = connection.recover_account().await;
     let cleanup = forwards.close().await;
     settlement.and(cleanup).and(result)

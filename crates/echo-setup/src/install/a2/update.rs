@@ -6,6 +6,7 @@ use super::super::{
 };
 use super::{
     PROTECTED_LOCAL, configure_private, create_stage, deadline, installer_failure, require_root, resume_supervisor,
+    resumed,
 };
 use crate::{
     Cancellation, Failure, Result,
@@ -49,18 +50,23 @@ pub(in crate::install) async fn update(
     let stage = create_stage(adb, scratch).await?;
     let operation = apply_update(adb, bundle, scratch, &stage).await;
     clean_stage(adb, &stage).await.and(operation)?;
-    if options.force || key.is_some() {
-        configure_private(adb, scratch, options, key, deadline).await?;
+    // From here the update is committed; a cancellation leaves it running.
+    let setup = async {
+        if options.force || key.is_some() {
+            configure_private(adb, scratch, options, key, deadline).await?;
+        }
+        resume_supervisor(adb).await?;
+        // A bridge waiting for ChatGPT sign-in is healthy to the boot supervisor,
+        // so the slot stabilizes and the sign-in is guided here, as install does.
+        let running = crate::lifecycle::ProcessCheck::Running;
+        super::local_time(adb, &bundle.version, deadline, running, &mut instruct).await?;
+        super::super::packs::seed(adb, Some(bundle), deadline, cancelled).await?;
+        instruct("Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required.")?;
+        let setup = (present, ask_wake);
+        guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await
     }
-    resume_supervisor(adb).await?;
-    // A bridge waiting for ChatGPT sign-in is healthy to the boot supervisor,
-    // so the slot stabilizes and the sign-in is guided here, as install does.
-    let running = crate::lifecycle::ProcessCheck::Running;
-    super::local_time(adb, &bundle.version, deadline, running, &mut instruct).await?;
-    super::super::packs::seed(adb, Some(bundle), deadline, cancelled).await?;
-    instruct("Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required.")?;
-    let setup = (present, ask_wake);
-    guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
+    .await;
+    resumed(adb, setup).await?;
     Ok(bundle.version.clone())
 }
 
