@@ -179,18 +179,29 @@ export function applyLayout(
         style.margin = "0";
         style.transform = "none";
     }
-    slot(clock, "clock");
-    slot(date, "date");
+    // A clock or date the pack gives no slot sits in the bottom right corner
+    // (owner 2026-11-21), clear of a face drawn left of centre (screen.css).
+    for (const [node, name] of [
+        [clock, "clock"],
+        [date, "date"],
+    ] as const)
+        node.classList.toggle("pack-corner", !slot(node, name));
     clock.style.width = date.style.width = "max-content";
     // Time and date anchor at their slot x by their own text-align: centred
     // text centres its box on x, so both lines share one centre line.
     function anchor(node: HTMLElement, width: number) {
         if (node !== clock && node !== date) return 0;
+        if (node.classList.contains("pack-corner")) return 0;
         const align = getComputedStyle(node).textAlign;
         if (align === "center") return width / 2;
         return align === "right" || align === "end" ? width : 0;
     }
     function clamp() {
+        // In the corner the time stands on the date's line.
+        if (clock.classList.contains("pack-corner"))
+            clock.style.bottom = date.classList.contains("pack-corner")
+                ? `calc(var(--corner-edge) + ${date.offsetHeight}px)`
+                : "";
         for (const node of host.querySelectorAll<HTMLElement>(
             "[data-pack-slot]",
         )) {

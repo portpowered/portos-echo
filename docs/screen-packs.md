@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 18
+last modified: 2026, december, 19
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
@@ -585,7 +585,10 @@ dismissed by a tap anywhere, with no visible button.
 Safe-area coordinates are percentages of the viewport. Slot coordinates are
 percentages within that safe area. Clock and date stay on screen in every state;
 the clock updates once a second. Their slot `x` is the line their `text-align`
-anchors to, so centred text centres on `x`. Card slots right of the stage, or in
+anchors to, so centred text centres on `x`. A clock or date without a slot, as in
+every pack without a `layout` (a VRM pack, for one), sits in the bottom right
+corner on the gear's right edge, right-aligned, the time over the date. That
+keeps them clear of a face drawn left of centre on the Show 5 and the Show 8. Card slots right of the stage, or in
 the right half over a full-page stage, are fitted to the right edge. Action
 feedback floats at the top centre, between the corners, and neither takes
 layout space. The stage anchor is its center within the safe area;

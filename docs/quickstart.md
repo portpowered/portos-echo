@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 18
+last modified: 2026, december, 19
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -188,6 +188,13 @@ slot for `rollback`. Boot also returns to that slot by itself when the new relea
 `uninstall` retains credentials and settings. Use `uninstall --purge` to remove them as well. A format 2
 release maintains the device with its own `echo-bridge install`; a format 1 release uses its bundled shell.
 Existing screen app installs are retained.
+
+`install` and `update` also give the Echo this PC's time zone, so its screen clock shows local time: Amazon's
+setup sets it, and the install takes Alexa over. The installer reads the PC's IANA zone (on Linux `TZ` when it
+names a zone, else `/etc/localtime`; on Windows the system zone). It changes the Echo only while its
+`persist.sys.timezone` is empty or UTC/GMT and its tzdata lists the zone, and then says what it set. A zone
+already chosen on the Echo is kept. The running screen picks the zone up at once. A failure here never stops
+the install.
 
 ### Build from source
 
