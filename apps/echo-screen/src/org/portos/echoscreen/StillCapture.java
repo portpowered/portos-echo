@@ -1,7 +1,9 @@
 package org.portos.echoscreen;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -39,6 +41,11 @@ interface StillCapture {
          */
         default boolean legacy(String id) {
             return false;
+        }
+
+        /** The camera the id opens, as the system describes it; null when it cannot say. */
+        default CameraDescription describe(String id) {
+            return null;
         }
     }
 
@@ -147,13 +154,17 @@ interface StillCapture {
                         fail(Failure.PERMISSION);
                         return;
                     }
-                    Mode mode = Mode.choose(backend.modes(id));
+                    List<Mode> offered = new ArrayList<>();
+                    for (Mode advertised : backend.modes(id)) offered.add(advertised);
+                    Mode mode = Mode.choose(offered);
                     if (mode == null) {
                         fail(Failure.CAMERA);
                         return;
                     }
                     capture.sourceWidth = mode.width;
                     capture.sourceHeight = mode.height;
+                    capture.camera = backend.describe(id);
+                    capture.advertised = offered;
                     legacy = backend.legacy(id);
                     if (!live()) return;
                     // Released last-in first-out: session, device, warm-up output, then the JPEG reader.
@@ -398,6 +409,9 @@ interface StillCapture {
         int sourceWidth;
         int sourceHeight;
         Health health;
+        /** The opened camera and the JPEG sizes it advertised; null for a backend that cannot say. */
+        CameraDescription camera;
+        List<Mode> advertised = new ArrayList<>();
 
         static String ae(Integer state) {
             return state == null || state < 0 || state >= AE.length ? "unknown" : AE[state];
@@ -407,7 +421,8 @@ interface StillCapture {
             return "ae=" + ae + ";warmup=" + warmup + ";frames=" + frames + ";exposure_ns=" + exposureNs
                     + ";iso=" + iso + ";open_ms=" + open + ";configured_ms=" + configured + ";settled_ms=" + settled
                     + ";captured_ms=" + captured + ";encoded_ms=" + encoded + ";source=" + sourceWidth + "x"
-                    + sourceHeight + (health == null ? "" : health.fields());
+                    + sourceHeight + (health == null ? "" : health.fields())
+                    + (camera == null ? "" : camera.fields(advertised));
         }
     }
 

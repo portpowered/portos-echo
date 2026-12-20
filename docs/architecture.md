@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 20
 status: current; describes release v0.2.0 plus main
 ---
 
@@ -425,6 +425,9 @@ through the paired `/media/photos/<name>` and `/media/images/<name>` routes. Its
 current, shutter-admitted frame less than two seconds old from the bus. Without valid pairing these routes
 return HTTP 401. With pairing, missing media, out-of-root paths and unavailable camera frames return HTTP 404.
 The [photo workflow](configuration.md#show-edit-or-upload-a-photo) describes how the delegate uses the files.
+The paired `POST /_screen/camera-check/v1` runs the camera self-check behind `echo-setup doctor`: one still under
+the snapshot's rules and two frames from the bus. It answers sizes, timings and the camera the app opened, never
+pixels.
 
 ### Connections
 

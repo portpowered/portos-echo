@@ -26,10 +26,11 @@ public final class StillCaptureTest {
         failures();
         cancellation();
         legacyAlone();
+        described();
         System.out.println("still capture JVM: full-view mode, zero opens on refusal, warm-up ends on converged/"
                 + "frames=" + StillCapture.SingleShot.FRAME_CAP + "/reserve=" + StillCapture.SingleShot.STILL_RESERVE
                 + "ms, signed report fields, typed failures, deadline, release session>device>warmup>reader, LEGACY"
-                + " JPEG alone when the warm-up is refused");
+                + " JPEG alone when the warm-up is refused, camera id/facing/level/advertised sizes in the report");
     }
 
     private static void modes() {
@@ -267,6 +268,31 @@ public final class StillCaptureTest {
                 "reader"))) && fake.exposures == 1);
     }
 
+    /** The report names the opened camera and its advertised sizes, largest first; plain ids only. */
+    private static void described() {
+        Fake fake = new Fake();
+        fake.description = CameraDescription.of("0", 0, 2);
+        fake.start("0", 3000);
+        fake.configure();
+        fake.frame.completed(CONVERGED);
+        fake.take(CONVERGED);
+        StillCapture.Result result = fake.assertJpeg(1920, 1080);
+        check(result.capture.header().endsWith(";source=1920x1080;camera=0;facing=front;level=legacy;"
+                + "jpeg_sizes=4000x3000,1920x1080,640x480"));
+
+        CameraDescription unknown = CameraDescription.of("cam_1.b-2", null, 9);
+        check(unknown.facing.equals("unknown") && unknown.level.equals("unknown"));
+        check(CameraDescription.of("1", 1, 1).level.equals("full") && CameraDescription.of("1", 2, 4).facing.equals("external"));
+        for (String refused : new String[] {null, "", "0;x=1", "a b", "12345678901234567"}) {
+            check(CameraDescription.of(refused, 0, 0) == null);
+        }
+        List<StillCapture.Mode> many = new ArrayList<>();
+        for (int side = 1; side <= CameraDescription.MAX_SIZES + 4; side++) many.add(new StillCapture.Mode(side * 4, side * 3));
+        String fields = CameraDescription.of("0", 0, 0).fields(many);
+        check(fields.split(",").length == CameraDescription.MAX_SIZES && fields.contains("jpeg_sizes=80x60,76x57,")
+                && !fields.contains(",16x12"));
+    }
+
     private static List<String> concat(List<String> first, List<String> second) {
         List<String> joined = new ArrayList<>(first);
         joined.addAll(second);
@@ -321,6 +347,7 @@ public final class StillCaptureTest {
         boolean failDeviceClose;
         boolean failWarm;
         boolean legacy;
+        CameraDescription description;
         final List<StillCapture.Resource> configured = new ArrayList<>();
         int opens;
         int warms;
@@ -391,6 +418,10 @@ public final class StillCaptureTest {
 
         @Override public boolean legacy(String id) {
             return legacy;
+        }
+
+        @Override public CameraDescription describe(String id) {
+            return description;
         }
 
         @Override public void open(String id, Consumer<StillCapture.Device> opened,

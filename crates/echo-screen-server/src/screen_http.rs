@@ -66,6 +66,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route(camera_stream::FRAME_PATH, post(camera_stream::frame))
         .route("/media/{dir}/{name}", get(crate::media::file))
         .route("/camera/latest.jpg", get(crate::media::latest))
+        .route(crate::camera::check::PATH, post(crate::camera::check::post))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
         .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
         .route(

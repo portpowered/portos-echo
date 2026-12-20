@@ -199,6 +199,7 @@ fn t3_doctor_reports_each_failure_with_fixed_fixes_and_no_external_data() -> Res
         "clock",
         "disk_free",
         "process_user",
+        "camera",
     ];
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -214,15 +215,23 @@ fn t3_doctor_reports_each_failure_with_fixed_fixes_and_no_external_data() -> Res
             }
             fs::write(fixture.0.join("doctor"), raw.replace('\n', newline))?;
             let output = fixture.run("doctor", &[])?;
-            assert_eq!(output.status.code(), Some(i32::from(failed != 7)));
+            // No bridge screen runs here, so the camera check always fails (the A2
+            // install tests answer it).
+            assert_eq!(output.status.code(), Some(1));
             let result = event(&output)?;
             let checks = result["checks"].as_array().ok_or("missing checks")?;
-            assert_eq!(checks.len(), 7);
+            assert_eq!(checks.len(), 8);
             for (index, check) in checks.iter().enumerate() {
+                let ok = index != failed && index != 7;
                 assert_eq!(check["name"], names[index]);
-                assert_eq!(check["ok"], index != failed);
-                assert_eq!(check["fix"].is_null(), index != failed);
+                assert_eq!(check["ok"], ok);
+                assert_eq!(check["fix"].is_null(), ok);
             }
+            assert!(
+                checks[7]["fix"]
+                    .as_str()
+                    .is_some_and(|fix| fix.starts_with("Start the installed bridge"))
+            );
             assert_eq!(
                 fs::read(fixture.0.join("adapter-input"))?,
                 echo_setup::DEVICE_SCRIPT.as_bytes()
@@ -280,7 +289,7 @@ fn t3_doctor_text_prints_safe_fix_for_each_failed_check() -> Result {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stderr, [] as [u8; 0]);
     let text = String::from_utf8(output.stdout)?;
-    assert_eq!(text.lines().count(), 8);
+    assert_eq!(text.lines().count(), 9);
     assert_eq!(text.lines().last(), Some("auth_mode: unavailable"));
     assert!(!text.contains("SYNTHETIC"));
     assert!(text.contains("hassmic: FAIL Install hassmic separately"));

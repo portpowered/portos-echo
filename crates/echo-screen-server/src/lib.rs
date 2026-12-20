@@ -17,9 +17,9 @@ mod screen_url;
 mod screen_wifi;
 
 pub use camera::{
-    Camera, CaptureError, CaptureReport as CameraCapture, FrameStream as CameraFrameStream, ImageHealth as CameraImage,
-    Link as CameraLink, Refused as CameraRefused, Sample as CameraSample, StreamFrame as CameraFrame,
-    StreamRequest as CameraStreamRequest,
+    Camera, CameraCheck, CameraDescription, CaptureError, CaptureReport as CameraCapture, CheckFuture,
+    FrameStream as CameraFrameStream, ImageHealth as CameraImage, Link as CameraLink, Refused as CameraRefused,
+    Sample as CameraSample, StreamFrame as CameraFrame, StreamRequest as CameraStreamRequest,
 };
 pub use camera_stream::{Bytes, CameraStreams, IceServer, StreamAnswer, StreamConfig, StreamError, StreamFuture};
 pub use caption::{CaptionSender, CaptionSent};

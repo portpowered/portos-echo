@@ -8,12 +8,14 @@ use tokio::{
     time::Instant,
 };
 
+pub(crate) mod check;
 pub(crate) mod http;
 mod report;
 pub(crate) mod stream;
 mod wire;
 
-pub use report::{CaptureReport, ImageHealth};
+pub use check::{CameraCheck, CheckFuture};
+pub use report::{CameraDescription, CaptureReport, ImageHealth};
 pub use stream::{FrameStream, StreamFrame, StreamRequest};
 
 const STALE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3);

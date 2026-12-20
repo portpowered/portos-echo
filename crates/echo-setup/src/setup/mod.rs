@@ -14,7 +14,7 @@ pub use confirmation::{ConfirmationEvidence, WakeConfirmation};
 pub use connection::InstalledConnection;
 pub(crate) use connection::{installed_auth_mode, screen_ready};
 pub use forward::ForwardSession;
-pub use http::{Health, ScreenEvents, health, link_required};
+pub use http::{Health, ScreenEvents, camera_check, health, link_required};
 pub use prompt::{Prompt, Provider};
 pub use wake::{WakeAttempt, WakeEvidence};
 

@@ -270,6 +270,20 @@ impl echo_screen_server::media::LatestFrame for OwnCamera {
     }
 }
 
+/// The camera self-check on the paired screen route: refused while the bridge
+/// is parked, as the newest-frame read is; the report holds no pixels.
+impl echo_screen_server::CameraCheck for OwnCamera {
+    fn check(&self) -> echo_screen_server::CheckFuture<'_> {
+        Box::pin(async move {
+            let parked = self
+                .screen_world
+                .as_ref()
+                .is_some_and(|world| world.camera_epoch().is_none());
+            serde_json::to_value(self.camera.check(parked).await).unwrap_or(Value::Null)
+        })
+    }
+}
+
 /// The compact (`me/ep/<base64url UUID>`) or full form of the paired id.
 fn names_endpoint(id: &str, own: &str) -> bool {
     id == own || (id.starts_with("me/ep/") && compact(own).is_some_and(|compact| compact == id))

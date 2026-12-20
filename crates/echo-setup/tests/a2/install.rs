@@ -411,6 +411,7 @@ fn t3_a2_install_doctor_uses_a2_satellite_fix_with_the_existing_check_label() ->
 fn t3_a2_doctor_passes_on_a_healthy_cronos_toybox_echo_and_still_reports_failures() -> Result {
     let fixture = retained()?;
     fs::write(fixture.0.join("cronos-toybox"), b"")?;
+    let screen = camera_screen(&fixture, 2)?;
     let doctor = || {
         fixture
             .command()
@@ -421,7 +422,8 @@ fn t3_a2_doctor_passes_on_a_healthy_cronos_toybox_echo_and_still_reports_failure
     assert_eq!(output.status.code(), Some(0));
     let result = private_output(&output)?;
     let checks = result["checks"].as_array().ok_or("missing checks")?;
-    assert_eq!(checks.iter().filter(|check| check["ok"] == true).count(), 7);
+    assert_eq!(checks.iter().filter(|check| check["ok"] == true).count(), 8);
+    assert_eq!(result["checks"][7]["report"]["still"]["width"], 1440);
     assert_eq!(result["auth_mode"], "chatgpt");
 
     let raw = fs::read_to_string(fixture.0.join("doctor"))?;
@@ -442,5 +444,37 @@ fn t3_a2_doctor_passes_on_a_healthy_cronos_toybox_echo_and_still_reports_failure
         serde_json::json!({"name":"disk_free","ok":false,"fix":"Free at least 256 MiB on the device data partition."}),
     );
     assert_eq!(result["checks"][4]["ok"], true);
+    screen.join().map_err(|_| "camera screen panicked")??;
+    assert_eq!(fs::read_to_string(fixture.0.join("forwards.json"))?, "[]");
     Ok(())
+}
+
+/// A paired screen answering each doctor camera check with a working camera's report.
+fn camera_screen(fixture: &Fixture, checks: usize) -> Result<std::thread::JoinHandle<std::io::Result<()>>> {
+    use std::io::{Read, Write};
+    let screen = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let health = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let ports = [screen.local_addr()?.port(), health.local_addr()?.port()];
+    let replies: Vec<_> = (0..checks).flat_map(|_| ports.map(|port| port.to_string())).collect();
+    fs::write(fixture.0.join("forward-replies.json"), serde_json::to_vec(&replies)?)?;
+    fs::write(fixture.0.join("setup-pairing"), "SYNTHETIC-PAIR\n")?;
+    let body = r#"{"version":1,"verdict":"ok","reason":null,"shutter":"open","camera":null,"still":{"code":"OK","width":1440,"height":1080,"jpeg_bytes":120000,"ms":2200},"stream":{"code":"OK","frames":2,"width":640,"height":480,"first_frame_ms":900}}"#;
+    Ok(std::thread::spawn(move || {
+        let _health = health;
+        for _ in 0..checks {
+            let (mut stream, _) = screen.accept()?;
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte)?;
+                request.push(byte[0]);
+            }
+            if !request.starts_with(b"POST /_screen/camera-check/v1?token=SYNTHETIC-PAIR ") {
+                return Err(std::io::Error::other("unexpected camera check request"));
+            }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len())?;
+        }
+        Ok(())
+    }))
 }
