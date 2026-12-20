@@ -2,6 +2,11 @@
 
 Run ChatGPT Live on your Echo Show.
 
+Port OS Echo is part of [Port OS](https://portoperatingsystem.com/). It controls your lights, speakers and other devices
+through the [Port OS smart home MCP server](https://portoperatingsystem.com/smart-home-mcp/). The
+[Port OS Echo page](https://portoperatingsystem.com/products/echo/) shows it at work, and
+[ChatGPT on Alexa](https://portoperatingsystem.com/blog/chatgpt-on-alexa/) walks through the setup.
+
 <!-- TODO: add banner image -->
 
 ## How to install
@@ -82,7 +87,8 @@ sign in and enter the code.
 
 ### 6. Log in to Port OS
 
-On the Echo, tap **Link** beside **Port OS**. Open the URL (or scan its QR code), sign in to Port OS, review the
+On the Echo, tap **Link** beside **Port OS**. Open the URL (or scan its QR code), sign in to
+[Port OS](https://portoperatingsystem.com/), review the
 permissions and approve them. When setup asks, say **"Computer"** near the Echo.
 
 <!-- TODO: add image -->
