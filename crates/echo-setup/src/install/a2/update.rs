@@ -6,7 +6,6 @@ use super::super::{
 };
 use super::{
     PROTECTED_LOCAL, configure_private, create_stage, deadline, installer_failure, require_root, resume_supervisor,
-    started,
 };
 use crate::{
     Cancellation, Failure, Result,
@@ -56,7 +55,8 @@ pub(in crate::install) async fn update(
     resume_supervisor(adb).await?;
     // A bridge waiting for ChatGPT sign-in is healthy to the boot supervisor,
     // so the slot stabilizes and the sign-in is guided here, as install does.
-    started(adb, &bundle.version, deadline).await?;
+    let running = crate::lifecycle::ProcessCheck::Running;
+    super::local_time(adb, &bundle.version, deadline, running, &mut instruct).await?;
     super::super::packs::seed(adb, Some(bundle), deadline, cancelled).await?;
     instruct("Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required.")?;
     let setup = (present, ask_wake);
