@@ -73,6 +73,19 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     Ok(true)
 }
 
+/// The Echo Show 5 2nd gen (Android 7.1 toybox) lacks these applets and
+/// forms; with `cronos-toybox` a command using one fails as it would there.
+pub(super) fn missing_on_cronos(root: &Path, command: &str) -> bool {
+    let unguarded_sha256 = command.contains("sha256sum") && !command.contains("command -v sha256sum >/dev/null ||");
+    let numeric_chgrp = command
+        .match_indices("chgrp ")
+        .any(|(at, word)| command[at + word.len()..].starts_with(|c: char| c.is_ascii_digit()));
+    root.join("cronos-toybox").exists()
+        && (unguarded_sha256
+            || numeric_chgrp
+            || ["awk", "ps -A -o", "stat -L"].iter().any(|form| command.contains(form)))
+}
+
 /// The staging probe's reply, folded into the stage `mkdir`: Android 7.1 has
 /// no `sha256sum`.
 pub(super) fn no_sha256sum(root: &Path, command: &str) -> io::Result<()> {
