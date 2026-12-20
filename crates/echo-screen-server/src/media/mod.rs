@@ -20,6 +20,8 @@ pub trait LatestFrame: Send + Sync {
 pub struct Providers {
     pub files: Option<Arc<dyn MediaReader>>,
     pub camera: Option<Arc<dyn LatestFrame>>,
+    /// The camera self-check (`crate::camera::check`), on a bridge with a camera.
+    pub camera_check: Option<Arc<dyn crate::CameraCheck>>,
 }
 
 pub(crate) async fn file(State(state): State<HttpState>, OriginalUri(uri): OriginalUri) -> Response {

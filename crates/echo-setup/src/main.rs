@@ -116,7 +116,9 @@ fn render(options: &cli::Options, event: &serde_json::Value) {
                 if let Some(checks) = event["checks"].as_array() {
                     for check in checks {
                         let name = check["name"].as_str().unwrap_or("unavailable");
-                        let state = if check["ok"] == true {
+                        let state = if check["warned"] == true {
+                            "WARN"
+                        } else if check["ok"] == true {
                             "OK"
                         } else if check["timed_out"] == true {
                             "TIMEOUT"
@@ -124,7 +126,11 @@ fn render(options: &cli::Options, event: &serde_json::Value) {
                             "FAIL"
                         };
                         let fix = check["fix"].as_str().unwrap_or("");
-                        let _ = writeln!(io::stdout(), "{name}: {state} {fix}");
+                        // The camera check says what it measured: sizes and timings only.
+                        let detail = check["detail"]
+                            .as_str()
+                            .map_or_else(String::new, |detail| format!("({detail}) "));
+                        let _ = writeln!(io::stdout(), "{name}: {state} {detail}{fix}");
                     }
                 }
                 let mode = event["auth_mode"].as_str().unwrap_or("unavailable");

@@ -333,11 +333,14 @@ def native_lifecycle_case(binary, purge):
         metadata.unlink()
         (box.root / "running").touch()
         doctor_tools(box)
-        checks = native("doctor")["checks"]
+        # No bridge screen runs in the sandbox, so only the camera check fails.
+        checks = native("doctor", code=1)["checks"]
         require([check["name"] for check in checks] == [
-            "adb", "device", "hassmic", "egress", "clock", "disk_free", "process_user"],
+            "adb", "device", "hassmic", "egress", "clock", "disk_free", "process_user", "camera"],
             "native doctor checks differ")
-        require(all(check["ok"] and check["fix"] is None for check in checks), "native healthy doctor failed")
+        require(all(check["ok"] and check["fix"] is None for check in checks[:-1]), "native healthy doctor failed")
+        require(not checks[-1]["ok"] and checks[-1]["fix"].startswith("Start the installed bridge"),
+                "native camera check differs")
         result = native("status")
         require(result["process_user"] == "nobody" and result["ok"], "native identity differs")
         (box.root / "process-user").write_text("root")

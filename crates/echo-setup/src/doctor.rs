@@ -12,7 +12,9 @@ use std::{
 };
 use tokio::time::Instant;
 
-const CHECKS: [(&str, &str); 7] = [
+mod camera;
+
+const CHECKS: [(&str, &str); 8] = [
     ("adb", "Install Android platform-tools or select --adb PATH."),
     (
         "device",
@@ -29,17 +31,22 @@ const CHECKS: [(&str, &str); 7] = [
         "process_user",
         "Start the installed bridge as nobody; stop and reinstall any unsafe process.",
     ),
+    ("camera", camera::FIX),
 ];
+const CAMERA: usize = 7;
 
 /// Each device round trip has its own limit, within `--timeout-seconds`. The
-/// Echo Show 5 takes seconds per round trip, so the four of them together
-/// outlast one short shared limit on a healthy device.
+/// Echo Show 5 takes seconds per round trip, so the five of them together
+/// outlast one short shared limit on a healthy device. The camera check's
+/// still and stream take at most 8 s on the bridge, well within its own.
 const STEP_LIMIT: Duration = Duration::from_secs(60);
 const TIMED_OUT: &str = "Timed out waiting for the device, so this check has no result. Run doctor again or pass a larger --timeout-seconds.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
     Passed,
+    /// The check ran and found the user's choice, not a fault: a closed shutter.
+    Warned,
     Failed,
     TimedOut,
 }
@@ -57,6 +64,8 @@ trait Device {
     fn path(&self) -> InstallPath;
     async fn doctor(&self) -> crate::Result<(bool, String)>;
     async fn auth_mode(&self) -> &'static str;
+    /// The running bridge's camera self-check report.
+    async fn camera(&self, deadline: Instant) -> crate::Result<Value>;
 }
 
 impl Device for Adb {
@@ -79,25 +88,32 @@ impl Device for Adb {
     async fn auth_mode(&self) -> &'static str {
         crate::setup::installed_auth_mode(self).await
     }
+
+    async fn camera(&self, deadline: Instant) -> crate::Result<Value> {
+        camera::read(self, deadline).await
+    }
 }
 
 struct Report {
-    verdicts: [Option<Verdict>; 7],
+    verdicts: [Option<Verdict>; 8],
     auth_mode: &'static str,
     owner: InstallPath,
+    /// The camera check's fix, measured line and kept report fields.
+    camera: (Option<&'static str>, Option<String>, Option<Value>),
 }
 
 impl Report {
     fn new() -> Self {
         Self {
-            verdicts: [None; 7],
+            verdicts: [None; 8],
             auth_mode: "unavailable",
             owner: InstallPath::Legacy,
+            camera: (None, None, None),
         }
     }
 }
 
-/// Observe seven checks with a bounded transport; never repair device state.
+/// Observe eight checks with a bounded transport; never repair device state.
 pub async fn execute(options: &Options) -> Value {
     let mut report = Report::new();
     let stop = match Adb::discover(options.adb.as_deref()) {
@@ -122,19 +138,35 @@ fn render(report: &Report, stop: Option<&Stop>) -> Value {
     let checks: Vec<_> = CHECKS
         .iter()
         .zip(report.verdicts)
-        .map(|((name, fix), verdict)| {
+        .enumerate()
+        .map(|(index, ((name, fix), verdict))| {
+            let observed = verdict.is_some();
             let verdict = verdict.unwrap_or(unobserved);
+            let (own_fix, detail, fields) = match index {
+                CAMERA if observed => report.camera.clone(),
+                _ => (None, None, None),
+            };
             let fix = match verdict {
                 Verdict::Passed => None,
                 Verdict::TimedOut => Some(TIMED_OUT),
                 Verdict::Failed if *name == "hassmic" && report.owner == InstallPath::A2 => {
                     Some("Check the A2 device role and its local Wyoming socket.")
                 }
-                Verdict::Failed => Some(*fix),
+                Verdict::Warned | Verdict::Failed => own_fix.or(Some(*fix)),
             };
-            let mut check = json!({"name":name, "ok":verdict == Verdict::Passed, "fix":fix});
+            let ok = matches!(verdict, Verdict::Passed | Verdict::Warned);
+            let mut check = json!({"name":name, "ok":ok, "fix":fix});
             if verdict == Verdict::TimedOut {
                 check["timed_out"] = Value::Bool(true);
+            }
+            if verdict == Verdict::Warned {
+                check["warned"] = Value::Bool(true);
+            }
+            if let Some(detail) = detail {
+                check["detail"] = Value::String(detail);
+            }
+            if let Some(fields) = fields {
+                check["report"] = fields;
             }
             check
         })
@@ -155,10 +187,20 @@ async fn observe(
     report.owner = device.path();
     installed?;
     let (probes, mode) = verdicts(device, deadline).await?;
-    for (slot, verdict) in report.verdicts[2..].iter_mut().zip(probes) {
+    for (slot, verdict) in report.verdicts[2..CAMERA].iter_mut().zip(probes) {
         *slot = Some(verdict);
     }
     report.auth_mode = mode;
+    // A camera that cannot be reached fails its own check only.
+    let step = deadline.min(Instant::now() + STEP_LIMIT);
+    let read = match bounded(deadline, device.camera(step)).await {
+        Ok(read) => Ok(read),
+        Err(Stop::Failed(failure)) => Err(failure),
+        Err(Stop::TimedOut) => return Err(Stop::TimedOut),
+    };
+    let (verdict, fix, detail) = camera::judge(read.as_ref());
+    report.verdicts[CAMERA] = Some(verdict);
+    report.camera = (fix, detail, read.ok().as_ref().map(camera::fields));
     Ok(())
 }
 
@@ -236,7 +278,7 @@ fn probes(output: &str, now: Option<u64>) -> Option<[Verdict; 5]> {
 }
 
 pub(crate) fn summary(checks: [bool; 5]) -> String {
-    let failed: Vec<_> = CHECKS[2..]
+    let failed: Vec<_> = CHECKS[2..CAMERA]
         .iter()
         .zip(checks)
         .filter_map(|((name, _), ok)| (!ok).then_some(*name))
@@ -262,6 +304,7 @@ mod tests {
         delay: Duration,
         hang: Option<&'static str>,
         doctor: String,
+        camera: crate::Result<Value>,
     }
 
     impl Slow {
@@ -271,6 +314,7 @@ mod tests {
                 delay: Duration::from_secs(delay),
                 hang: None,
                 doctor: HEALTHY.replace("{now}", &now),
+                camera: Ok(camera("ok", "open")),
             }
         }
 
@@ -302,6 +346,17 @@ mod tests {
             self.answer("auth_mode").await;
             "chatgpt"
         }
+        async fn camera(&self, _: Instant) -> crate::Result<Value> {
+            self.answer("camera").await;
+            self.camera.clone()
+        }
+    }
+
+    /// The bridge's report for a still and stream that worked, or a closed shutter.
+    fn camera(verdict: &str, shutter: &str) -> Value {
+        json!({"version":1,"verdict":verdict,"reason":null,"shutter":shutter,"camera":null,
+            "still":{"code":"OK","width":1440,"height":1080,"jpeg_bytes":120_000,"ms":2200},
+            "stream":{"code":"OK","frames":2,"width":640,"height":480,"first_frame_ms":900}})
     }
 
     async fn run(mut device: Slow, total: u64) -> (Value, Duration) {
@@ -318,9 +373,10 @@ mod tests {
         let checks = result["checks"].as_array().map_or(&[][..], Vec::as_slice);
         checks
             .iter()
-            .map(|check| match (&check["ok"], &check["timed_out"]) {
-                (Value::Bool(true), _) => "ok",
-                (_, Value::Bool(true)) => "timeout",
+            .map(|check| match (&check["ok"], &check["timed_out"], &check["warned"]) {
+                (Value::Bool(true), _, Value::Bool(true)) => "warn",
+                (Value::Bool(true), ..) => "ok",
+                (_, Value::Bool(true), _) => "timeout",
                 _ => "fail",
             })
             .collect()
@@ -328,12 +384,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_slow_healthy_echo_passes_every_check() {
-        // Four 20 s round trips: past the old shared 15 s limit, each within its own.
+        // Five 20 s round trips: past the old shared 15 s limit, each within its own.
         let (result, elapsed) = run(Slow::new(20), 300).await;
-        assert_eq!(elapsed, Duration::from_secs(80));
-        assert_eq!(states(&result), ["ok"; 7]);
+        assert_eq!(elapsed, Duration::from_secs(100));
+        assert_eq!(states(&result), ["ok"; 8]);
         assert_eq!(result["ok"], true);
         assert_eq!(result["auth_mode"], "chatgpt");
+        assert_eq!(result["checks"][7]["report"]["still"]["width"], 1440);
+        assert_eq!(
+            result["checks"][7]["detail"],
+            "shutter open; still 1440x1080 120000 B in 2200 ms; stream 2 frames 640x480, first in 900 ms"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -344,7 +405,9 @@ mod tests {
         assert_eq!(elapsed, Duration::from_secs(2) + STEP_LIMIT);
         assert_eq!(
             states(&result),
-            ["ok", "ok", "timeout", "timeout", "timeout", "timeout", "timeout"]
+            [
+                "ok", "ok", "timeout", "timeout", "timeout", "timeout", "timeout", "timeout"
+            ]
         );
         assert_eq!(result["ok"], false);
         assert_eq!(result["checks"][2]["fix"], TIMED_OUT);
@@ -354,7 +417,7 @@ mod tests {
         let mut device = Slow::new(1);
         device.hang = Some("auth_mode");
         let (result, _) = run(device, 300).await;
-        assert_eq!(states(&result), ["ok"; 7]);
+        assert_eq!(states(&result), ["ok"; 8]);
         assert_eq!(result["auth_mode"], "unavailable");
     }
 
@@ -364,7 +427,9 @@ mod tests {
         assert_eq!(elapsed, Duration::from_secs(30));
         assert_eq!(
             states(&result),
-            ["ok", "ok", "timeout", "timeout", "timeout", "timeout", "timeout"]
+            [
+                "ok", "ok", "timeout", "timeout", "timeout", "timeout", "timeout", "timeout"
+            ]
         );
     }
 
@@ -374,12 +439,41 @@ mod tests {
         device.doctor = device.doctor.replace("disk_free=262144", "disk_free=1");
         device.doctor = device.doctor.replace("hassmic=ok", "hassmic=failed");
         let (result, _) = run(device, 300).await;
-        assert_eq!(states(&result), ["ok", "ok", "fail", "ok", "ok", "fail", "ok"]);
+        assert_eq!(states(&result), ["ok", "ok", "fail", "ok", "ok", "fail", "ok", "ok"]);
         assert_eq!(
             result["checks"][2]["fix"],
             "Check the A2 device role and its local Wyoming socket."
         );
         assert_eq!(result["checks"][5]["fix"], CHECKS[5].1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_camera_warns_on_a_closed_shutter_and_fails_alone_on_its_own_faults() {
+        let mut device = Slow::new(1);
+        device.camera = Ok(camera("shuttered", "closed"));
+        let (result, _) = run(device, 300).await;
+        assert_eq!(states(&result)[7], "warn");
+        assert_eq!(result["ok"], true);
+        assert!(
+            result["checks"][7]["fix"]
+                .as_str()
+                .is_some_and(|fix| fix.contains("shutter is closed"))
+        );
+
+        let mut device = Slow::new(1);
+        device.camera = Err(Failure("setup_camera_check_missing"));
+        let (result, _) = run(device, 300).await;
+        assert_eq!(states(&result), ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "fail"]);
+        assert_eq!(result["ok"], false);
+        assert!(result["checks"][7].get("report").is_none());
+
+        // The camera round trip has its own step limit.
+        let mut device = Slow::new(1);
+        device.hang = Some("camera");
+        let (result, elapsed) = run(device, 300).await;
+        assert_eq!(elapsed, Duration::from_secs(4) + STEP_LIMIT);
+        assert_eq!(states(&result)[7], "timeout");
+        assert_eq!(result["checks"][7]["fix"], TIMED_OUT);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 20
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,19 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-20 the owner asked for a check that proves the camera works on the Echo Show 5, with best-effort
+support for the Echo Show 5 1st gen and Echo Show 8 1st gen to follow, and no real device of those yet.
+`echo-setup doctor` now has a `camera` check. The running bridge takes one still under the snapshot's own rules,
+then two frames from the shared stream. It answers the shutter state, the camera the screen app opened (id,
+facing, Camera2 hardware level, advertised JPEG sizes), the still's sizes, bytes and time, and the stream's
+first frame and its time. The images are dropped as they arrive. A closed shutter warns, since it is the user's
+choice. A capture error or timeout fails. The check runs on the paired screen route `/_screen/camera-check/v1`,
+over doctor's adb forward. Coordinator: the Port OS endpoint command the owner also asked for is not built. No
+capability interface in Port OS has a self-check message, and a route that declares an interface outside the
+device profile is refused, so it needs a Port OS and `echo-contracts` contract change first. The bridge's check
+is one function, so wiring it there is one dispatch arm. The Show 5 1st gen and Show 8 1st gen stay refused by the
+installer until a device run.
 
 On 2026-12-19 the owner said the voice call "is really lagging" on the Echo Show 5 2nd gen while a VRM character
 shows, and asked for the renderer's memory and CPU to be cut. The coordinator measured the Show 5 out of memory

@@ -219,6 +219,7 @@ async fn snapshot_traces_the_capture_report_and_size_never_the_frame() {
             luma_mean: 118,
             luma_sd: 52,
         }),
+        camera: None,
     });
     let mut camera = Camera::default();
     camera.source = Some(source.clone());

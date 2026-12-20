@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 20
 status: active; the full user guide the README links to
 ---
 
@@ -143,7 +143,11 @@ If a new release fails its first three starts, boot runs the retained previous r
 broken `bridge.toml` or a refused ChatGPT sign-in from its on-device last-known-good copies
 ([last-known-good state](configuration.md#last-known-good-state-and-snapshots)).
 
-Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Use
+Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Doctor's `camera` line asks the
+running bridge to take one still and two stream frames, and prints the shutter state, the camera the screen app
+opened, the sizes and the timings. The images are dropped on the Echo and never leave it. The line says OK when
+both arrive, WARN with the shutter closed (snapshots are refused then), and FAIL on a capture error or a camera
+that does not answer in time. `doctor --json` gives the same fields under the check's `report`. Use
 `echo-setup update --version VERSION` to install a compatible release, `echo-setup rollback` to restore a
 verified previous slot, and `echo-setup uninstall` to remove the runtime. Add `--purge` to delete private data
 during uninstall. The [installer ADR](adr/0041-a2-rooted-install.md) describes compatibility and recovery.

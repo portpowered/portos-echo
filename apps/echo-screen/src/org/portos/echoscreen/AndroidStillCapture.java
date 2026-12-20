@@ -90,6 +90,17 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
         }
     }
 
+    @Override public CameraDescription describe(String id) {
+        try {
+            String chosen = lens(cameras, id);
+            CameraCharacteristics characteristics = cameras.getCameraCharacteristics(chosen);
+            return CameraDescription.of(chosen, characteristics.get(CameraCharacteristics.LENS_FACING),
+                    characteristics.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL));
+        } catch (CameraAccessException | Fault | RuntimeException error) {
+            return null;
+        }
+    }
+
     /** The camera to open for the requested id: the id itself when listed, else the front lens. */
     static String lens(CameraManager cameras, String id) throws Fault {
         if (cameras == null) throw new Fault(Failure.CAMERA);

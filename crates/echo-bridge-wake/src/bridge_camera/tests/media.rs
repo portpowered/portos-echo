@@ -29,6 +29,7 @@ async fn listener(store: MediaFiles, camera: Option<OwnCamera>) -> (ScreenServer
     assert!(server.set_media(Providers {
         files: Some(Arc::new(store)),
         camera: camera.map(|camera| Arc::new(camera) as Arc<dyn echo_screen_server::media::LatestFrame>),
+        camera_check: None,
     }));
     (server, send)
 }

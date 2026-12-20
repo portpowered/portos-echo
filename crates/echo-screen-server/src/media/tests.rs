@@ -49,6 +49,7 @@ async fn listener() -> (
     assert!(server.set_media(Providers {
         files: Some(media.clone()),
         camera: Some(media.clone()),
+        camera_check: None,
     }));
     (server, reqwest::Client::new(), media, states)
 }

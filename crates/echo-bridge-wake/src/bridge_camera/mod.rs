@@ -54,6 +54,7 @@ impl MediaFence {
     }
 }
 
+pub mod check;
 #[cfg(test)]
 #[path = "tests/media.rs"]
 mod media_tests;

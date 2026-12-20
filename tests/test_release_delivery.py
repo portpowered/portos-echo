@@ -98,6 +98,20 @@ class ReleaseHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_POST(self):
+        # doctor's camera check: a working camera's report, sizes and timings only.
+        if self.path != "/_screen/camera-check/v1?token=" + PAIRING:
+            self.send_error(404)
+            return
+        data = json.dumps({"version": 1, "verdict": "ok", "reason": None, "shutter": "open", "camera": None,
+                           "still": {"code": "OK", "width": 1440, "height": 1080, "jpeg_bytes": 120000, "ms": 2200},
+                           "stream": {"code": "OK", "frames": 2, "width": 640, "height": 480,
+                                      "first_frame_ms": 900}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
 
 @contextmanager
 def local_endpoint(box):
@@ -305,9 +319,12 @@ def delivered_journey(binary, assets, archive, manifest):
             require(status["versions"] == {"current": update, "previous": release}
                     and status["process_user"] == "nobody" and status["hassmic_link"] == "connected",
                     "updated status differs")
-            require(box.invoke("doctor")["checks"] == [{"name": name, "ok": True, "fix": None} for name in
-                    ("adb", "device", "hassmic", "egress", "clock", "disk_free", "process_user")],
+            checks = box.invoke("doctor")["checks"]
+            require([{key: check[key] for key in ("name", "ok", "fix")} for check in checks] ==
+                    [{"name": name, "ok": True, "fix": None} for name in
+                     ("adb", "device", "hassmic", "egress", "clock", "disk_free", "process_user", "camera")],
                     "delivered doctor observation differs")
+            require(checks[-1]["report"]["still"]["width"] == 1440, "delivered camera check differs")
             box.invoke("rollback")
             public_hashes(box, manifest)
             require(box.invoke("status")["versions"] == {"current": release, "previous": None},

@@ -4,17 +4,26 @@
 //! result proof. An app without the header still verifies; a header that was
 //! added, removed or changed in transit fails the proof. A newer app ends the
 //! report with the sent JPEG decoded back on the device: its pixel size and the
-//! mean and spread of its luma, which an older app leaves out.
+//! mean and spread of its luma, which an older app leaves out. A newer app still
+//! then names the camera it opened: its id, facing, Camera2 hardware level and
+//! the JPEG sizes it advertises, largest first, so a self-check on an unknown
+//! Echo says what the camera offered and what the app chose.
 use super::wire::decimal;
 use serde::Serialize;
 
 pub(super) const CAPTURE: &str = "x-echo-camera-capture";
-const MAX_TEXT: usize = 320;
+const MAX_TEXT: usize = 768;
 const MAX_MS: u32 = 60_000;
 const MAX_FRAMES: u32 = 1_000;
 const MAX_SOURCE: u32 = 8_192;
 /// Luma is 8-bit, so its standard deviation is at most half the range.
 const MAX_LUMA_SD: u8 = 128;
+/// The app sends at most this many advertised sizes (`CameraDescription.MAX_SIZES`).
+const MAX_SIZES: usize = 16;
+const MAX_CAMERA_ID: usize = 16;
+/// `LENS_FACING` and `INFO_SUPPORTED_HARDWARE_LEVEL` as the app names them.
+const FACING: [&str; 4] = ["front", "back", "external", "unknown"];
+const LEVEL: [&str; 6] = ["limited", "full", "legacy", "level_3", "external", "unknown"];
 /// Camera2 `CONTROL_AE_STATE` names, plus `unknown` when the HAL omits it.
 const AE: [&str; 7] = [
     "inactive",
@@ -46,6 +55,17 @@ pub struct CaptureReport {
     pub source_height: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageHealth>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraDescription>,
+}
+
+/// The camera the app opened and the JPEG sizes it advertises (`WxH`, largest first).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CameraDescription {
+    pub camera_id: String,
+    pub facing: &'static str,
+    pub level: &'static str,
+    pub jpeg_sizes: Vec<String>,
 }
 
 /// The sent JPEG as the app decoded it: pixel size, and BT.601 luma mean and
@@ -79,9 +99,18 @@ impl CaptureReport {
             *time = decimal::<u32>(next(key)?).filter(|ms| *ms <= MAX_MS)?;
         }
         let (width, height) = next("source")?.split_once('x')?;
-        let image = match fields.next() {
+        let mut field = fields.next();
+        let image = match field {
+            Some(Some(("decoded", decoded))) => {
+                let image = ImageHealth::parse(decoded, &mut fields)?;
+                field = fields.next();
+                Some(image)
+            }
+            _ => None,
+        };
+        let camera = match field {
             None => None,
-            Some(Some(("decoded", decoded))) => Some(ImageHealth::parse(decoded, &mut fields)?),
+            Some(Some(("camera", id))) => Some(CameraDescription::parse(id, &mut fields)?),
             Some(_) => return None,
         };
         let report = Self {
@@ -98,6 +127,7 @@ impl CaptureReport {
             source_width: size(width)?,
             source_height: size(height)?,
             image,
+            camera,
         };
         let ordered = times.windows(2).all(|pair| pair[0] <= pair[1]);
         (fields.next().is_none() && ordered).then_some(report)
@@ -113,6 +143,29 @@ impl ImageHealth {
             decoded_height: size(height)?,
             luma_mean: decimal::<u8>(take(fields, "luma_mean")?)?,
             luma_sd: decimal::<u8>(take(fields, "luma_sd")?).filter(|sd| *sd <= MAX_LUMA_SD)?,
+        })
+    }
+}
+
+impl CameraDescription {
+    /// `camera=ID;facing=W;level=W;jpeg_sizes=WxH,...`, after the `camera` key was read.
+    fn parse<'a>(id: &str, fields: &mut impl Iterator<Item = Option<(&'a str, &'a str)>>) -> Option<Self> {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-');
+        if id.is_empty() || id.len() > MAX_CAMERA_ID || !id.bytes().all(plain) {
+            return None;
+        }
+        let facing = word(take(fields, "facing")?, &FACING)?;
+        let level = word(take(fields, "level")?, &LEVEL)?;
+        let mut jpeg_sizes = Vec::new();
+        for pair in take(fields, "jpeg_sizes")?.split(',') {
+            let (width, height) = pair.split_once('x')?;
+            jpeg_sizes.push(format!("{}x{}", size(width)?, size(height)?));
+        }
+        (jpeg_sizes.len() <= MAX_SIZES).then(|| Self {
+            camera_id: id.to_owned(),
+            facing,
+            level,
+            jpeg_sizes,
         })
     }
 }
@@ -175,6 +228,45 @@ mod tests {
         for text in rejected {
             assert_eq!(CaptureReport::parse(&text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn camera_capture_report_names_the_opened_camera_and_its_advertised_sizes() {
+        let camera = ";camera=0;facing=front;level=legacy;jpeg_sizes=1600x1200,1280x960,640x480";
+        let decoded = ";decoded=1440x1080;luma_mean=118;luma_sd=52";
+        for text in [format!("{REPORT}{decoded}{camera}"), format!("{REPORT}{camera}")] {
+            let report = CaptureReport::parse(&text).unwrap();
+            assert_eq!(
+                serde_json::to_value(&report).unwrap()["camera"],
+                serde_json::json!({"camera_id":"0","facing":"front","level":"legacy",
+                    "jpeg_sizes":["1600x1200","1280x960","640x480"]}),
+                "{text}"
+            );
+        }
+        let many = vec!["8x6"; MAX_SIZES + 1].join(",");
+        let rejected = [
+            format!("{REPORT}{camera};extra=1"),
+            format!("{REPORT}{camera}{decoded}"),
+            format!("{REPORT};camera=0;level=legacy;facing=front;jpeg_sizes=640x480"),
+            format!("{REPORT};camera=0;facing=up;level=legacy;jpeg_sizes=640x480"),
+            format!("{REPORT};camera=0;facing=front;level=super;jpeg_sizes=640x480"),
+            format!("{REPORT};camera=0 1;facing=front;level=legacy;jpeg_sizes=640x480"),
+            format!("{REPORT};camera=;facing=front;level=legacy;jpeg_sizes=640x480"),
+            format!("{REPORT};camera=0;facing=front;level=legacy;jpeg_sizes="),
+            format!("{REPORT};camera=0;facing=front;level=legacy;jpeg_sizes=640x0"),
+            format!("{REPORT};camera=0;facing=front;level=legacy;jpeg_sizes={many}"),
+        ];
+        for text in rejected {
+            assert_eq!(CaptureReport::parse(&text), None, "{text}");
+        }
+        let full = format!(
+            "{REPORT};camera=1;facing=unknown;level=full;jpeg_sizes={}",
+            vec!["8192x8192"; MAX_SIZES].join(",")
+        );
+        assert_eq!(
+            CaptureReport::parse(&full).unwrap().camera.unwrap().jpeg_sizes.len(),
+            MAX_SIZES
+        );
     }
 
     #[test]
