@@ -208,7 +208,7 @@ fn configure_screen_services(
 ) -> Option<SettingsService> {
     let service = service.map(|host| {
         #[cfg(target_os = "android")]
-        let host = host.with_screen_camera(screen.camera());
+        let host = host.with_screen_camera(screen.camera(), screen.mute_changes().ok());
         host.with_screen_commands(|| crate::bridge_endpoint::ScreenCommands::new(screen.a2ui(), screen.faces(trace)))
     });
     let camera = service

@@ -251,6 +251,11 @@ fn every_reason_code_has_one_dispatch_error() {
     for (code, kind, family) in [
         ("CAMERA_BUSY", "ENDPOINT_BUSY", "ENDPOINT_STATE_CONFLICT"),
         ("SHUTTERED", "NOT_SUPPORTED_IN_CURRENT_MODE", "ENDPOINT_STATE_CONFLICT"),
+        (
+            "CAMERA_MUTED",
+            "NOT_SUPPORTED_IN_CURRENT_MODE",
+            "ENDPOINT_STATE_CONFLICT",
+        ),
         ("NOT_READY", "PROVIDER_SERVICE_UNAVAILABLE", "PROVIDER_UNAVAILABLE"),
         ("UNSUPPORTED_COMMAND", "INVALID_DIRECTIVE", "REQUEST_INVALID"),
         ("TIMEOUT", "PROVIDER_TIMEOUT", "PROVIDER_TIMEOUT"),
@@ -259,6 +264,11 @@ fn every_reason_code_has_one_dispatch_error() {
         let (got_kind, got_family, _) = wire::dispatch(code);
         assert_eq!((got_kind, got_family), (kind, family), "{code}");
     }
+    // The camera refusal a muted Echo Show 5 sends Port OS (its mute cuts the camera).
+    assert_eq!(
+        wire::dispatch("CAMERA_MUTED").2,
+        "The Echo is muted; unmute it to use the camera."
+    );
     let mut codes: Vec<_> = wire::ERRORS.iter().map(|(code, ..)| code).collect();
     codes.sort_unstable();
     codes.dedup();

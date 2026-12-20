@@ -1,7 +1,8 @@
 //! The doctor's camera check. The running bridge takes one still and a short
 //! stream under the snapshot's rules and answers the shutter state, the camera
 //! the app opened, sizes and timings; the images never leave the Echo. A closed
-//! shutter is the user's choice, so it warns instead of failing.
+//! shutter is the user's choice, so it warns instead of failing; so does mute
+//! on a model whose mute button also cuts the camera (docs/devices.md).
 use super::Verdict;
 use crate::{Failure, adb::Adb, setup::InstalledConnection};
 use serde_json::{Value, json};
@@ -10,6 +11,7 @@ use tokio::time::Instant;
 pub(super) const FIX: &str = "Check the Echo's camera, then run doctor again.";
 const SHUTTERED: &str =
     "The camera shutter is closed: snapshots are refused until it is opened. Slide it open to check the camera.";
+const MUTED: &str = "Unmute the Echo (mute cuts the camera on this model), then run doctor again.";
 const NO_BRIDGE: &str = "Start the installed bridge and its screen: the camera check runs through them.";
 const NO_CHECK: &str = "This bridge has no camera check: update the bridge, or check that this Echo has a camera.";
 
@@ -36,6 +38,7 @@ pub(super) fn judge(read: Result<&Value, &Failure>) -> (Verdict, Option<&'static
     match (report["verdict"].as_str(), report["reason"].as_str()) {
         (Some("ok"), _) => (Verdict::Passed, None, detail),
         (Some("shuttered"), _) => (Verdict::Warned, Some(SHUTTERED), detail),
+        (Some("muted"), _) => (Verdict::Warned, Some(MUTED), detail),
         (_, reason) => (Verdict::Failed, Some(fix(reason)), detail),
     }
 }
@@ -145,6 +148,18 @@ mod tests {
                 Verdict::Warned,
                 Some(SHUTTERED),
                 Some("shutter closed; still SKIPPED; stream SKIPPED".into())
+            )
+        );
+        let mut muted = report("muted", Some("muted"));
+        muted["camera"] = Value::Null;
+        muted["still"] = json!({"code":"CAMERA_MUTED","ms":0});
+        muted["stream"] = json!({"code":"SKIPPED","frames":0});
+        assert_eq!(
+            judge(Ok(&muted)),
+            (
+                Verdict::Warned,
+                Some(MUTED),
+                Some("shutter open; still CAMERA_MUTED; stream SKIPPED".into())
             )
         );
         for (verdict, reason) in [

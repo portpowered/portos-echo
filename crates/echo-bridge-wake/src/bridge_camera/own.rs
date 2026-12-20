@@ -152,7 +152,8 @@ impl OwnCamera {
                  {{\"responseFormat\":\"BASE64\"}}, waitForResult true and a new idempotencyKey, then look at the \
                  returned image and answer from it. Do not look this device up with endpoint_query first: this id is \
                  already the one to use. If the result says the shutter is closed, say the camera is \
-                 covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
+                 covered. If it says the Echo is muted, say to unmute it to use the camera. For another camera, \
+                 such as a Ring or a TV, find it with endpoint_query and snapshot it the \
                  same way with its own id."
             )
         };
@@ -165,6 +166,9 @@ impl OwnCamera {
     /// of a still capture, as long as the shutter is still open. The frame is
     /// never traced: only its size and age.
     fn streamed(&self, payload: &Value, trace: Option<&Trace>) -> Option<(SnapshotReply, i64)> {
+        if self.camera.mute.refuses() {
+            return None;
+        }
         let (frame, age) = self.camera.streamed.fresh(STREAMED_FRESH)?;
         let source = self.camera.source.as_ref()?;
         let request = payload.is_object() && serde_json::from_value::<GetSnapshot>(payload.clone()).is_ok();
@@ -262,6 +266,9 @@ impl echo_screen_server::media::LatestFrame for OwnCamera {
             .as_ref()
             .is_some_and(|world| world.camera_epoch().is_none())
         {
+            return None;
+        }
+        if self.camera.mute.refuses() {
             return None;
         }
         let frame = self.camera.streamed.newest(STREAMED_FRESH)?;
@@ -371,6 +378,11 @@ fn refused(code: &'static str) -> ToolResult {
             "ENDPOINT_STATE_CONFLICT",
             "NOT_SUPPORTED_IN_CURRENT_MODE",
             "The Echo's camera shutter is closed.",
+        ),
+        super::MUTED => (
+            "ENDPOINT_STATE_CONFLICT",
+            "NOT_SUPPORTED_IN_CURRENT_MODE",
+            "The Echo is muted; unmute it to use the camera.",
         ),
         "CAMERA_BUSY" => ("ENDPOINT_STATE_CONFLICT", "ENDPOINT_BUSY", "The Echo's camera is busy."),
         "TIMEOUT" => (

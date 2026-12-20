@@ -4,7 +4,7 @@
 //! report holds numbers and fixed words only. `echo-setup doctor` reads it
 //! through the paired screen route (`echo_screen_server::CameraCheck`).
 use super::{
-    CAPTURE_WINDOW, Camera, CameraSource, Shutter,
+    CAPTURE_WINDOW, Camera, CameraSource, MUTED, Shutter,
     stream::{FrameBus, FrameRequest, StreamEnd},
 };
 use echo_screen_server::CameraDescription;
@@ -33,6 +33,8 @@ pub enum Verdict {
     Ok,
     /// The shutter is closed: the user's choice, so a soft verdict.
     Shuttered,
+    /// The Echo is muted and its mute cuts the camera: soft, like the shutter.
+    Muted,
     Failed,
     Timeout,
 }
@@ -82,6 +84,9 @@ impl Camera {
             return report(Shutter::Unknown, None, still_code("NOT_SUPPORTED"), skipped());
         };
         let shutter = *source.shutter().borrow();
+        if self.mute.refuses() {
+            return report(shutter, None, still_code(MUTED), skipped());
+        }
         if shutter != Shutter::Open {
             return report(shutter, None, still_code(SKIPPED), skipped());
         }
@@ -89,7 +94,7 @@ impl Camera {
             return report(shutter, None, still_code("CAMERA_BUSY"), skipped());
         }
         let (still, camera) = self.still(source.as_ref()).await;
-        let stream = if still.code == "SHUTTERED" {
+        let stream = if matches!(still.code, "SHUTTERED" | MUTED) {
             skipped()
         } else {
             self.stream().await
@@ -118,7 +123,7 @@ impl Camera {
                 return (
                     Still {
                         ms,
-                        ..still_code(refused.code())
+                        ..still_code(self.mute.recode(refused.code()))
                     },
                     None,
                 );
@@ -155,18 +160,18 @@ impl Camera {
         let bus = FrameBus::new(Arc::new(self.clone()), request);
         let mut feed = match bus.subscribe(STREAM_INTERVAL) {
             Ok(feed) => feed,
-            Err(end) => return stream_code(end_code(end)),
+            Err(end) => return stream_code(self.mute.recode(end_code(end))),
         };
         let mut stream = stream_code("TIMEOUT");
         let deadline = started + STREAM_WINDOW;
         while stream.frames < STREAM_FRAMES {
             let frame = tokio::select! {
-                () = sleep_until(deadline) => return stream,
+                () = sleep_until(deadline) => break,
                 frame = feed.recv() => frame,
             };
             let Some(frame) = frame else {
                 stream.code = end_code(feed.end_reason());
-                return stream;
+                break;
             };
             if stream.frames == 0 {
                 stream.width = Some(frame.width);
@@ -175,7 +180,10 @@ impl Camera {
             }
             stream.frames += 1;
         }
-        stream.code = "OK";
+        if stream.frames == STREAM_FRAMES {
+            stream.code = "OK";
+        }
+        stream.code = self.mute.recode(stream.code);
         stream
     }
 }
@@ -199,6 +207,9 @@ fn report(shutter: Shutter, camera: Option<CameraDescription>, still: Still, str
 
 /// The verdict and its reason from the shutter and the two outcome codes.
 fn verdict(shutter: Shutter, still: &str, stream: &str) -> (Verdict, Option<&'static str>) {
+    if still == MUTED || stream == MUTED {
+        return (Verdict::Muted, Some("muted"));
+    }
     if shutter == Shutter::Closed || still == "SHUTTERED" || stream == "SHUTTERED" {
         return (Verdict::Shuttered, Some("shutter_closed"));
     }
@@ -219,6 +230,7 @@ fn end_code(end: StreamEnd) -> &'static str {
         StreamEnd::Unsupported => "NOT_SUPPORTED",
         StreamEnd::Unavailable => "CAMERA_BUSY",
         StreamEnd::Shuttered => "SHUTTERED",
+        StreamEnd::Muted => MUTED,
         StreamEnd::Camera => "CAMERA_ERROR",
         StreamEnd::Expired => "TIMEOUT",
     }

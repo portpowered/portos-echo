@@ -267,7 +267,9 @@ Details: [Port OS endpoint](configuration.md#port-os-endpoint),
   untested: `echo-setup install` refuses them unless you add `--untested-board` ([other models](devices.md)).
 - **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
-- **Snapshots need the shutter open.** With the camera shutter closed, snapshots are refused (`SHUTTERED`).
+- **Snapshots need the shutter open.** With the camera shutter closed, snapshots are refused (`SHUTTERED`). On the
+  Echo Show 5 the mute button also turns the camera off, so a muted Echo Show 5 refuses snapshots too
+  (`CAMERA_MUTED`): unmute it to use the camera.
 - **Transcripts stay on the Echo.** Audio and text still pass through OpenAI to run the conversation.
 - **Early software.** Tested on an Echo Show 8 (2nd gen) and, since v0.3.0, an Echo Show 5 (2nd gen).
 

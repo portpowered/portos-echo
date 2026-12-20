@@ -49,6 +49,7 @@ one good source. **Low** means inferred from a sibling model.
 | Camera | 1 MP OV9734, 720p (medium to high); Camera2 likely LEGACY (low) | 1 MP OV9734 (medium to high); LEGACY (low) | unknown | unknown |
 | Camera shutter | `gpio-keys`, `SW_CAMERA_LENS_COVER` on EVT and later boards (medium) | the same as checkers (medium: upstream's board says so) | unknown | unknown |
 | Mic mute | `amazon-gating` latch, input device `gating` (high: upstream read it on a device) | the same as checkers (high: upstream read it on a device) | unknown | unknown |
+| Mute cuts the camera | probably, as on cronos, the same MT8163 family (low: unverified) | probably, as on cronos (low: unverified) | unknown | unknown |
 | Speaker codec | Realtek RT5616 line out (medium) | Realtek RT5616 (high) | unknown | unknown |
 | Bluetooth | MT7668 combo, `/dev/stpbt` (medium) | MT7668 combo (high) | unknown | unknown |
 | USB | micro-USB (high) | micro-USB (medium) | unknown | unknown |
@@ -58,6 +59,10 @@ one good source. **Low** means inferred from a sibling model.
 
 For comparison, both tested models are also confirmed (high): cronos is AEOCN on Fire OS 6.5.7.x (6574.1 and 6575.1
 builds), and athena is MediaTek MT8183 on Android 9.
+
+On cronos the mute button also cuts the camera in the kernel (high: measured on the device, 2026-12-20). While
+muted, the sensor driver logs "Mute on will not init sensor" and every camera open fails until unmute. On athena
+mute is microphone-only, and the camera follows its shutter alone (high).
 
 ## What the code does for each model
 
@@ -72,6 +77,11 @@ builds), and athena is MediaTek MT8183 on Android 9.
 - **Camera and shutter.** The camera is chosen from what Camera2 reports, not by model. The shutter is found by the
   `gpio-keys` name and the lens-cover switch. If the switch is missing, its state reads as unknown, snapshots are
   refused, and `echo-setup doctor` reports `shutter_unreadable`.
+- **Mute and the camera.** `crates/echo-camera/src/mute.rs` holds each board's fact: mute cuts the camera on
+  cronos, and is taken to on checkers and crown (unverified); athena's mute is microphone-only. Where mute cuts the
+  camera, every camera path refuses at once while the Echo is muted, with no capture attempt: the Port OS snapshot
+  (`CAMERA_MUTED`), the agent's own snapshot and camera view, the streams and the self-check (`muted`, a warning in
+  `echo-setup doctor`). On a model with no fact, a camera failure while muted is reported as `CAMERA_MUTED` too.
 - **Screen.** The screen app runs on API 25 (Android 7.1) or later, like cronos. On a 1 GB model the character
   renders in its lean mode (#774).
 
@@ -81,7 +91,8 @@ Whoever tries one of these models first should run `echo-setup doctor` after ins
 
 - whether every line passes, including `camera`, with the camera and still sizes it prints;
 - whether the wake word, playback and barge-in work;
-- whether the mute and the shutter are read.
+- whether the mute and the shutter are read;
+- whether `doctor` reports the camera as `muted` while the Echo is muted, which confirms that mute cuts its camera.
 
 Report sizes and timings only. Never share camera images, serial numbers or account details.
 

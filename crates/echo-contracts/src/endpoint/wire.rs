@@ -37,7 +37,7 @@ pub const MAX_DECLARATION_BYTES: usize = 65_536;
 /// Port OS rejects a dispatch error without a non-empty `message` as an
 /// invalid provider response, so every code carries a fixed one; it never
 /// holds user content. A code missing here is reported as [`UNKNOWN_ERROR`].
-pub const ERRORS: [(&str, &str, &str, &str); 13] = [
+pub const ERRORS: [(&str, &str, &str, &str); 14] = [
     (
         "BUSY",
         "ENDPOINT_BUSY",
@@ -67,6 +67,13 @@ pub const ERRORS: [(&str, &str, &str, &str); 13] = [
         "NOT_SUPPORTED_IN_CURRENT_MODE",
         "ENDPOINT_STATE_CONFLICT",
         "The Echo's camera shutter is closed; open it and try again.",
+    ),
+    (
+        // The board's mute button also cuts its camera (docs/devices.md).
+        "CAMERA_MUTED",
+        "NOT_SUPPORTED_IN_CURRENT_MODE",
+        "ENDPOINT_STATE_CONFLICT",
+        "The Echo is muted; unmute it to use the camera.",
     ),
     (
         "NOT_READY",
