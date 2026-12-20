@@ -239,7 +239,12 @@ Open, cronos only:
   a net-bounce broadcast. Fire OS persistent apps on 7.1 ignore `pm disable`, which is why the fork moves app
   folders off `/system`. Since 2026-12-19 the takeover leaves a persistent `amazon.speech.sim` enabled and
   returns a journaled one to its saved state (ADR 0039): disabled, it crashed every few minutes on cronos.
-- Making the takeover per-model changes the journal contract that an athena `bin/boot` validates.
+- Since 2026-12-19 the takeover also closes every other Amazon app one rule lets go, on both models
+  (`echo_boot::apps`, ADR 0039): persistent apps, the WebView, library providers, framework and vendor apps and
+  the download provider stay. It reaches an installed Echo one update after the release that ships it, since
+  `bin/boot` runs the takeover. Whether a kept persistent app crashes without a closed one is to be seen on the
+  device (`logcat -b crash`); a crash is fixed by widening the keep rules, which hands the app back.
+- Making the fixed list per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
   works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.
 - The echo-lab residue check in `install-capacity` still reads with `head -c`. It runs only when lab residue is

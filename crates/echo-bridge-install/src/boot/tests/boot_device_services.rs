@@ -19,6 +19,7 @@ const CANDIDATE: &str = "fixture-apk:version2";
 const INSTALLED: &str = "fixture-apk:version1";
 const RESOLVER: &str = "[dhcp.wlan0.dns1]: [192.0.2.53]\n";
 const USER_SETTING: &str = "synthetic owner setting";
+const LIBRARY: &str = r#"<library name="amazon.jackson-19" file="/system/priv-app/amazon.jackson19/a.apk"/>"#;
 
 pub(super) fn fixture(root: &Path) -> (FilterFixture, DeviceIo) {
     let filter = FilterFixture::new(root);
@@ -30,6 +31,8 @@ pub(super) fn fixture(root: &Path) -> (FilterFixture, DeviceIo) {
     }
     filter.write("device-commands", "");
     filter.write("device.json", &original().to_string());
+    fixture_result(fs::create_dir(root.join("permissions")));
+    filter.write("permissions/amazon.xml", LIBRARY);
     let device = open(root);
     (filter, device)
 }
@@ -40,13 +43,19 @@ fn open(root: &Path) -> DeviceIo {
         runtime: fixture_result(Builder::new_current_thread().enable_all().build()),
         journal: root.join("alexa.json"),
         apk: root.join("bin/echo-screen.apk"),
+        permissions: root.join("permissions"),
     }
 }
 
 fn original() -> Value {
     json!({
-        "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2},
-        "persistent": ["amazon.speech.sim", "com.amazon.bishop"],
+        // The fixed list, then apps the rule closes, keeps (persistent, by name, library, framework) or ignores.
+        "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2,
+            "com.amazon.knight.hds": 0, "com.amazon.venezia": 1, "com.amazon.imp": 0, "com.amazon.webview.chromium": 0,
+            "com.amazon.dcp.contracts.library": 0, "amazon.jackson19": 0, "amazon.fireos": 0, "com.android.vending": 0},
+        "persistent": ["amazon.speech.sim", "com.amazon.bishop", "com.amazon.imp"],
+        "libraries": ["com.amazon.dcp.contracts.library"],
+        "paths": {"amazon.fireos": "/system/framework/fireos-res.apk"},
         "settings": {"global": {"device_provisioned": "0", "bluetooth_on": "1", "auto_time_zone": "1"},
             "secure": {"user_setup_complete": "null"},
             "system": {"screen_off_timeout": "60000", "owner_value": USER_SETTING}}
@@ -143,35 +152,39 @@ fn boot_device_services_restores_default_enabled_disabled_and_unset_values() {
 
 fn assert_disabled(filter: &FilterFixture) {
     let disabled = state(filter);
-    assert_eq!(
-        disabled["packages"],
-        json!({"amazon.speech.sim":0,"com.amazon.bishop":3,"com.amazon.paladin":3,"com.amazon.whad":2})
-    );
+    let mut closed = original()["packages"].clone();
+    for name in "com.amazon.bishop com.amazon.paladin com.amazon.knight.hds com.amazon.venezia".split(' ') {
+        closed[name] = json!(3);
+    }
+    assert_eq!(disabled["packages"], closed);
     assert_eq!(disabled["settings"]["system"]["smartconn_status"], "enabled");
     assert_eq!(disabled["settings"]["system"]["screen_off_timeout"], "300000");
     assert_eq!(disabled["settings"]["global"]["auto_time_zone"], "1");
-    assert_eq!(actions(filter, "pm disable-user"), 2);
+    assert_eq!(actions(filter, "pm disable-user"), 4);
     assert_eq!(actions(filter, "settings --user 0 put"), 5);
     assert_eq!(actions(filter, "--ez val false"), 2);
 }
 
 #[test]
 fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_only() {
-    // An earlier takeover disabled SpeechUi and journaled its default state.
+    // An earlier takeover disabled SpeechUi and an app that is now persistent, and journaled both.
     let journaled = json!({"amazon.speech.sim":"default"});
     for (persistent, disabled, kept) in [(true, 0, json!({})), (false, 3, journaled.clone())] {
         let dir = tempfile::tempdir().unwrap();
         let (filter, device) = fixture(dir.path());
-        let flags = &["amazon.speech.sim"][..usize::from(persistent)];
-        let earlier = json!({"packages": {"amazon.speech.sim": 3}, "persistent": flags, "settings": {}});
+        let flags = &["com.amazon.imp", "amazon.speech.sim"][..1 + usize::from(persistent)];
+        let earlier =
+            json!({"packages": {"amazon.speech.sim": 3, "com.amazon.imp": 3}, "persistent": flags, "settings": {}});
         filter.write("device.json", &earlier.to_string());
-        let journal = json!({"version":1,"packages":journaled,"settings":[],"wifi_diagnostics_restore_pending":true});
+        let saved = json!({"amazon.speech.sim":"default","com.amazon.imp":"enabled"});
+        let journal = json!({"version":1,"packages":saved,"settings":[],"wifi_diagnostics_restore_pending":true});
         filter.write("alexa.json", &journal.to_string());
         fixture_result(fs::set_permissions(&device.journal, fs::Permissions::from_mode(0o600)));
         for _ in 0..2 {
             prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
         }
         assert_eq!(state(&filter)["packages"]["amazon.speech.sim"], disabled);
+        assert_eq!(state(&filter)["packages"]["com.amazon.imp"], 1);
         let handed_back = "pm default-state --user 0 amazon.speech.sim";
         assert_eq!(actions(&filter, handed_back), usize::from(persistent));
         assert_eq!(actions(&filter, "pm disable-user"), 0);

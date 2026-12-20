@@ -1,4 +1,6 @@
-//! Reversible Athena settings and package state, from echo-dot-assist (MIT).
+//! Reversible Athena settings and package state, from echo-dot-assist (MIT). The fixed list below is the
+//! Alexa stack; every other Amazon app the rule in [`crate::apps`] lets go is closed after it and journaled here
+//! too.
 
 use std::collections::BTreeMap;
 
@@ -101,7 +103,10 @@ impl Journal {
     fn validate(&self) -> Result<()> {
         let mut keys = Vec::new();
         if self.version != 1
-            || self.packages.keys().any(|name| !PACKAGES.contains(&name.as_str()))
+            || self
+                .packages
+                .keys()
+                .any(|name| !PACKAGES.contains(&name.as_str()) && !crate::apps::amazon_name(name))
             || self.settings.iter().any(|entry| {
                 let key = (entry.namespace.as_str(), entry.key.as_str());
                 let invalid = keys.contains(&key)
@@ -165,6 +170,17 @@ mod tests {
         let journal = Journal::decode(saved).unwrap();
         assert!(journal.packages.get(LEGACY_HOME) == Some(&PackageState::Default));
         assert_eq!(journal.wifi_diagnostics_restore_pending, Some(true));
+    }
+
+    #[test]
+    fn journal_holds_closed_amazon_apps_but_no_other_names() {
+        let closed = br#"{"version":1,"packages":{"com.amazon.knight.hds":"default"},"settings":[]}"#;
+        let journal = Journal::decode(closed).unwrap();
+        assert!(Journal::decode(&journal.encode().unwrap()).is_ok());
+        for name in ["org.example.app", "amazon.-e", "com.amazon.x y"] {
+            let bytes = format!(r#"{{"version":1,"packages":{{"{name}":"default"}},"settings":[]}}"#);
+            assert!(Journal::decode(bytes.as_bytes()).is_err(), "{name}");
+        }
     }
 
     #[test]
