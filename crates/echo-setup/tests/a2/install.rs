@@ -406,3 +406,41 @@ fn t3_a2_install_doctor_uses_a2_satellite_fix_with_the_existing_check_label() ->
     assert!(!fs::read_to_string(fixture.0.join("ledger"))?.contains("/runas"));
     Ok(())
 }
+
+#[test]
+fn t3_a2_doctor_passes_on_a_healthy_cronos_toybox_echo_and_still_reports_failures() -> Result {
+    let fixture = retained()?;
+    fs::write(fixture.0.join("cronos-toybox"), b"")?;
+    let doctor = || {
+        fixture
+            .command()
+            .args(["doctor", "--json", "--adb", env!("CARGO_BIN_EXE_echo-setup-test-adb")])
+            .output()
+    };
+    let output = doctor()?;
+    assert_eq!(output.status.code(), Some(0));
+    let result = private_output(&output)?;
+    let checks = result["checks"].as_array().ok_or("missing checks")?;
+    assert_eq!(checks.iter().filter(|check| check["ok"] == true).count(), 7);
+    assert_eq!(result["auth_mode"], "chatgpt");
+
+    let raw = fs::read_to_string(fixture.0.join("doctor"))?;
+    let raw = raw
+        .replace("disk_free=262144", "disk_free=1")
+        .replace("egress=ok", "egress=timeout");
+    fs::write(fixture.0.join("doctor"), raw)?;
+    let output = doctor()?;
+    assert_eq!(output.status.code(), Some(1));
+    let result = private_output(&output)?;
+    assert_eq!(
+        result["checks"][3],
+        serde_json::json!({"name":"egress","ok":false,"timed_out":true,
+            "fix":"Timed out waiting for the device, so this check has no result. Run doctor again or pass a larger --timeout-seconds."}),
+    );
+    assert_eq!(
+        result["checks"][5],
+        serde_json::json!({"name":"disk_free","ok":false,"fix":"Free at least 256 MiB on the device data partition."}),
+    );
+    assert_eq!(result["checks"][4]["ok"], true);
+    Ok(())
+}

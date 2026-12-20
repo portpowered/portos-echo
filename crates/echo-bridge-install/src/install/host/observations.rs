@@ -16,11 +16,14 @@ use super::super::{
     files::{self, Files},
     transaction::{Receipt, lifecycle},
 };
-use super::{CONFIG, child_succeeded, private};
+use super::{CHILD_TIMED_OUT, CONFIG, child_succeeded, private};
 
 const TRACE_LIMIT: u64 = 64 * 1024 * 1024;
 const READY: &str = "wake=confirmed\nlink=connected\nrun=started";
 const PENDING: &str = "wake=pending\nlink=pending\nrun=pending";
+/// The egress child starts a second `bin/boot` and resolves a name before its
+/// 5 s connect; on a loaded Echo Show 5 that start alone can take seconds.
+const EGRESS_LIMIT: Duration = Duration::from_secs(15);
 
 pub(super) fn status(files: &Files<'_>, receipt: &Receipt, require_stable: bool) -> Result<String> {
     let roles = roles(files)?;
@@ -242,12 +245,16 @@ pub(super) fn doctor(files: &Files<'_>) -> Result<String> {
         .as_secs();
     let free = rustix::fs::statvfs(layout::ROOT).map_err(|_| "read Echo disk")?;
     let space = free.f_bavail.saturating_mul(free.f_frsize) / 1024;
-    let egress = child_succeeded("egress", Duration::from_secs(7))?;
+    // A probe out of time is its own verdict, not a failed doctor.
+    let egress = match child_succeeded("egress", EGRESS_LIMIT) {
+        Ok(passed) => status(passed),
+        Err(CHILD_TIMED_OUT) => "timeout",
+        Err(error) => return Err(error),
+    };
     let user = if roles.nobody() { "nobody" } else { "unavailable" };
     Ok(format!(
-        "hassmic={}\negress={}\nclock={epoch}\ndisk_free={space}\nprocess_user={user}",
+        "hassmic={}\negress={egress}\nclock={epoch}\ndisk_free={space}\nprocess_user={user}",
         status(roles.satellite()),
-        status(egress)
     ))
 }
 

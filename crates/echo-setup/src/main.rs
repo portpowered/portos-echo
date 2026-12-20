@@ -116,7 +116,13 @@ fn render(options: &cli::Options, event: &serde_json::Value) {
                 if let Some(checks) = event["checks"].as_array() {
                     for check in checks {
                         let name = check["name"].as_str().unwrap_or("unavailable");
-                        let state = if check["ok"] == true { "OK" } else { "FAIL" };
+                        let state = if check["ok"] == true {
+                            "OK"
+                        } else if check["timed_out"] == true {
+                            "TIMEOUT"
+                        } else {
+                            "FAIL"
+                        };
                         let fix = check["fix"].as_str().unwrap_or("");
                         let _ = writeln!(io::stdout(), "{name}: {state} {fix}");
                     }

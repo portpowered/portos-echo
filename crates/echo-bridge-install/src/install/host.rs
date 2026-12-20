@@ -49,6 +49,8 @@ const SIGNIN_LIMIT: Duration = Duration::from_mins(20);
 /// `echo-mcp-auth` fixtures).
 const LINK_LIMIT: Duration = Duration::from_mins(35);
 const STATUS_LIMIT: Duration = Duration::from_secs(20);
+/// A child that outlives its limit is killed and reported with this error.
+const CHILD_TIMED_OUT: &str = "private installer process timed out";
 
 pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
     if !(cfg!(target_os = "android") && process::getuid().is_root() && process::geteuid().is_root()) {
@@ -318,7 +320,7 @@ fn child_succeeded(operation: &str, limit: Duration) -> Result<bool> {
                 .ok_or("invalid process group")?;
             process::kill_process_group(leader, process::Signal::KILL).map_err(|_| "stop private installer process")?;
             child.wait().map_err(|_| "reap private installer process")?;
-            return Err("private installer process timed out");
+            return Err(CHILD_TIMED_OUT);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
