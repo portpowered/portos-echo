@@ -3,7 +3,7 @@
 //! wakes' presence watch and the call's vision read it; it sits below them all (ADR 0056, layer 3).
 use crate::bridge_trace::Trace;
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub use echo_camera::Shutter;
+pub use echo_camera::{MuteCuts, Shutter};
 use echo_contracts::endpoint::{GetSnapshot, MAX_SNAPSHOT_BYTES, Reply, SnapshotReply};
 pub use echo_screen_server::CaptureError;
 use echo_screen_server::{CameraLink, CameraRefused};
@@ -74,6 +74,57 @@ pub const CAPTURE_WINDOW: Duration = Duration::from_secs(3);
 /// Port OS refuses a `sampledAtMs` more than 300 s from its own clock.
 const SAMPLE_SKEW: Duration = Duration::from_secs(300);
 
+/// The reason code of a camera refused because the Echo is muted.
+pub const MUTED: &str = "CAMERA_MUTED";
+
+/// What the microphone mute does to this board's camera (`echo_camera::mute_cuts`)
+/// and the Echo's mute, as the screen shows it. The default knows no mute and
+/// never refuses.
+#[derive(Clone, Default)]
+pub struct Mute {
+    cuts: MuteCuts,
+    muted: Option<watch::Receiver<bool>>,
+}
+
+impl Mute {
+    #[must_use]
+    pub fn new(cuts: MuteCuts, muted: watch::Receiver<bool>) -> Self {
+        Self {
+            cuts,
+            muted: Some(muted),
+        }
+    }
+
+    /// This Echo's board fact (`ro.product.device`) and the screen's mute.
+    #[cfg(target_os = "android")]
+    #[must_use]
+    pub fn for_this_board(muted: watch::Receiver<bool>) -> Self {
+        Self::new(echo_camera::this_board(), muted)
+    }
+
+    fn muted(&self) -> bool {
+        self.muted.as_ref().is_some_and(|muted| *muted.borrow())
+    }
+
+    /// The Echo is muted and its mute cuts this board's camera: refuse at once,
+    /// with no capture attempt.
+    #[must_use]
+    pub fn refuses(&self) -> bool {
+        self.cuts == MuteCuts::Camera && self.muted()
+    }
+
+    /// A camera failure while muted is the mute's, unless this board's mute is
+    /// known to leave the camera alone: the fallback for a board with no fact.
+    #[must_use]
+    pub fn recode(&self, code: &'static str) -> &'static str {
+        if matches!(code, "CAMERA_ERROR" | "TIMEOUT") && self.cuts != MuteCuts::MicOnly && self.muted() {
+            MUTED
+        } else {
+            code
+        }
+    }
+}
+
 pub struct Sample {
     pub jpeg: Vec<u8>,
     pub width: u32,
@@ -122,13 +173,16 @@ pub struct Camera {
     /// The running stream's newest frame, which answers the agent's own
     /// snapshot during a call.
     streamed: stream::Newest,
+    /// Refuses every camera path while a mute that cuts the camera is on.
+    pub mute: Mute,
 }
 
 impl Camera {
     /// Keep observing the shutter while the caller prepares the inline report.
     ///
     /// # Errors
-    /// The request is invalid, no camera is attached, the shutter is closed, or the capture failed.
+    /// The request is invalid, no camera is attached, the Echo is muted where
+    /// that cuts the camera, the shutter is closed, or the capture failed.
     pub async fn reply<T>(
         &self,
         body: Value,
@@ -143,6 +197,7 @@ impl Camera {
         // No camera path is permanent; a stream the app has not attached
         // yet is the snapshot group's retryable refusal.
         let source = self.source.as_ref().ok_or_else(unsupported)?;
+        self.refuse_muted(trace)?;
         if !source.available() {
             return Err(camera_busy());
         }
@@ -154,7 +209,7 @@ impl Camera {
         let (sample, shutter) = tokio::select! {
             biased;
             () = media.invalidated() => return Err(camera_busy()),
-            result = capture(source.as_ref(), deadline, trace) => result?,
+            result = capture(source.as_ref(), deadline, trace) => result.map_err(|reply| self.muted_failure(reply, trace))?,
         };
         media.check()?;
         // The T5 exposure check reads this row; it never holds pixels.
@@ -166,6 +221,36 @@ impl Camera {
         check_commit(source.as_ref(), &shutter, deadline, trace)?;
         media.check()?;
         Ok(reply)
+    }
+
+    /// `CAMERA_MUTED` at once while a mute that cuts this board's camera is on.
+    ///
+    /// # Errors
+    /// The Echo is muted and its mute cuts the camera.
+    pub fn refuse_muted(&self, trace: Option<&Trace>) -> Result<(), Reply> {
+        if self.mute.refuses() {
+            note(
+                trace,
+                "endpoint.camera_muted",
+                serde_json::json!({"board": "mute_cuts_camera"}),
+            );
+            return Err(Reply::refused(MUTED));
+        }
+        Ok(())
+    }
+
+    /// A failure while muted, on a board whose mute may cut the camera, is `CAMERA_MUTED`.
+    fn muted_failure(&self, reply: Reply, trace: Option<&Trace>) -> Reply {
+        let code = reply.code();
+        if self.mute.recode(code) == code {
+            return reply;
+        }
+        note(
+            trace,
+            "endpoint.camera_muted",
+            serde_json::json!({"board": "failed_while_muted", "code": code}),
+        );
+        Reply::refused(MUTED)
     }
 }
 

@@ -14,6 +14,14 @@ one place.
 
 ## Decided
 
+On 2026-12-20 the coordinator found on the Echo Show 5 (`cronos`) that the mute button also cuts the camera in the
+kernel: a muted snapshot timed out after 3 s, and the sensor driver logged "Mute on will not init sensor". The
+coordinator had this modelled per board from facts, never guessed at runtime: mute cuts the camera on cronos, is
+taken to on checkers and crown (the same MT8163 family; unverified), and is microphone-only on athena. Where it cuts
+the camera, every camera path refuses at once while muted, with a new reason code, `CAMERA_MUTED` ("The Echo is
+muted; unmute it to use the camera."). The self-check answers `muted` and `echo-setup doctor` warns. On a board with
+no fact, a camera failure while muted is reported as `CAMERA_MUTED` too.
+
 On 2026-12-20 the coordinator, carrying out the owner's request below for best-effort support of the Echo Show 5
 1st gen (`checkers`) and Echo Show 8 1st gen (`crown`), had the installer take them only with an explicit opt-in,
 `echo-setup install --untested-board`, since nobody has run them and a failed boot takeover could brick one.

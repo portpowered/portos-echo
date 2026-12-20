@@ -29,6 +29,8 @@ pub enum StreamEnd {
     /// The native app is not attached, went away or already streams.
     Unavailable,
     Shuttered,
+    /// The Echo is muted and its mute cuts this board's camera.
+    Muted,
     /// An unreadable shutter, a camera failure or a refused request.
     Camera,
     /// The app stopped at the request's longest duration.
@@ -42,6 +44,7 @@ impl StreamEnd {
             Self::Unsupported => "unsupported",
             Self::Unavailable => "camera_unavailable",
             Self::Shuttered => "shutter",
+            Self::Muted => "muted",
             Self::Camera => "camera_error",
             Self::Expired => "max_duration",
         }
@@ -231,6 +234,9 @@ pub trait FrameSource: Send + Sync {
 impl FrameSource for Camera {
     fn start(&self, request: FrameRequest) -> Result<FrameFeed, StreamEnd> {
         let source = self.source.clone().ok_or(StreamEnd::Unsupported)?;
+        if self.mute.refuses() {
+            return Err(StreamEnd::Muted);
+        }
         if !source.available() {
             return Err(StreamEnd::Unavailable);
         }

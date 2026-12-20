@@ -75,7 +75,7 @@ impl Motion {
     fn pause(&mut self, end: StreamEnd) {
         self.feed = None;
         self.samples = Samples::default();
-        self.covered = matches!(end, StreamEnd::Shuttered | StreamEnd::Camera);
+        self.covered = matches!(end, StreamEnd::Shuttered | StreamEnd::Muted | StreamEnd::Camera);
     }
 
     /// A poll can produce facts only on a new, decodable frame from a live feed.

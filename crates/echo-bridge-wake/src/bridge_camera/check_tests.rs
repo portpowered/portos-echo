@@ -1,8 +1,8 @@
 //! T1: the camera self-check over a scripted camera on a paused clock.
 use super::{CHECK_WINDOW, Report, STREAM_WINDOW, Verdict, verdict};
 use crate::bridge_camera::{
-    CAPTURE_WINDOW, Camera, CameraSource, CaptureError, CaptureFuture, Sample, Shutter,
-    stream::{Frame, FrameRequest, RawStream, push_frame},
+    CAPTURE_WINDOW, Camera, CameraSource, CaptureError, CaptureFuture, Mute, MuteCuts, Sample, Shutter,
+    stream::{Frame, FrameRequest, FrameSource, RawStream, StreamEnd, push_frame},
 };
 use echo_screen_server::{CameraCapture, CameraDescription};
 use serde_json::json;
@@ -233,6 +233,56 @@ async fn no_camera_and_a_parked_bridge_fail_without_a_capture() {
     assert_eq!(source.captures.load(Ordering::SeqCst), 0);
 }
 
+/// A muted Echo whose board fact is `cuts`.
+fn muted(cuts: MuteCuts) -> Mute {
+    Mute::new(cuts, watch::channel(true).1)
+}
+
+#[tokio::test(start_paused = true)]
+async fn mute_that_cuts_the_camera_refuses_every_path_without_a_capture() {
+    let (mut camera, source) = camera(Shutter::Open, Still::After(Duration::ZERO), &[100, 600]);
+    camera.mute = muted(MuteCuts::Camera);
+    let (report, elapsed) = run(&camera).await;
+    assert_eq!(elapsed, Duration::ZERO);
+    assert_eq!((report.verdict, report.reason), (Verdict::Muted, Some("muted")));
+    assert_eq!(
+        (report.shutter, report.still.code, report.stream.code),
+        ("open", "CAMERA_MUTED", "SKIPPED")
+    );
+    let snapshot = camera.reply(json!({}), Instant::now(), None, |_, _| ()).await;
+    assert_eq!(snapshot.unwrap_err().code(), "CAMERA_MUTED");
+    let request = FrameRequest {
+        interval: Duration::from_millis(500),
+        max_bytes: 1000,
+        max_duration: Duration::from_secs(1),
+        look: false,
+        look_hz: None,
+        frames: true,
+    };
+    assert!(matches!(camera.start(request), Err(StreamEnd::Muted)));
+    assert_eq!(source.captures.load(Ordering::SeqCst), 0);
+    assert!(source.streams.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mic_only_mute_still_captures_and_only_an_unknown_board_blames_a_failure_on_mute() {
+    let (mut mic_only, source) = camera(Shutter::Open, Still::After(Duration::from_millis(100)), &[100, 600]);
+    mic_only.mute = muted(MuteCuts::MicOnly);
+    assert_eq!(run(&mic_only).await.0.verdict, Verdict::Ok);
+    assert_eq!(source.captures.load(Ordering::SeqCst), 1);
+
+    for (cuts, expected) in [
+        (MuteCuts::Unknown, (Verdict::Muted, Some("muted"))),
+        (MuteCuts::MicOnly, (Verdict::Failed, Some("still_failed"))),
+    ] {
+        let (mut failing, source) = camera(Shutter::Open, Still::Fails(CaptureError::Camera), &[]);
+        failing.mute = muted(cuts);
+        let (report, _) = run(&failing).await;
+        assert_eq!((report.verdict, report.reason), expected, "{cuts:?}");
+        assert_eq!(source.captures.load(Ordering::SeqCst), 1, "{cuts:?}");
+    }
+}
+
 #[test]
 fn verdicts_follow_the_shutter_then_the_still_then_the_stream() {
     use Shutter::{Closed, Open, Unknown};
@@ -274,6 +324,9 @@ fn verdicts_follow_the_shutter_then_the_still_then_the_stream() {
         (Open, "CAMERA_ERROR", "OK", (Verdict::Failed, Some("still_failed"))),
         (Open, "OK", "TIMEOUT", (Verdict::Timeout, Some("stream_timeout"))),
         (Open, "OK", "CAMERA_ERROR", (Verdict::Failed, Some("stream_failed"))),
+        // Mute that cuts the camera comes first, even with the shutter closed.
+        (Closed, "CAMERA_MUTED", "SKIPPED", (Verdict::Muted, Some("muted"))),
+        (Open, "OK", "CAMERA_MUTED", (Verdict::Muted, Some("muted"))),
     ] {
         assert_eq!(
             verdict(shutter, still, stream),

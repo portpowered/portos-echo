@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 20
 status: active; accepted bridge configuration reference
 ---
 
@@ -956,7 +956,9 @@ the native exchange. The display can continue using its saved URL until then.
 
 The bridge admits a single on-demand JPEG only with a fresh open shutter
 observation. A closed shutter returns `SHUTTERED`. A missing or unreliable
-switch returns `CAMERA_ERROR`. Microphone mute allows capture. The exchange
+switch returns `CAMERA_ERROR`. Microphone mute allows capture on the Echo Show 8;
+on the Echo Show 5 the mute button also cuts the camera, so a muted Echo Show 5
+returns `CAMERA_MUTED` at once ([devices](devices.md)). The exchange
 holds the image in memory and the full request expires after three seconds.
 
 ### Show, edit or upload a photo

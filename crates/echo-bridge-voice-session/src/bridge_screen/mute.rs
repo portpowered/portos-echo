@@ -3,12 +3,15 @@ use crate::{Error, bridge_trace::Trace};
 use echo_link::LinkEvent;
 use echo_screen_contract::UiState;
 use serde_json::json;
+use tokio::sync::watch;
 
 #[derive(Default)]
 pub(super) struct Mute {
     pub muted: bool,
     windows: u64,
     received: u64,
+    /// The same mute for the camera, which some boards' mute cuts (`bridge_camera::Mute`).
+    changes: watch::Sender<bool>,
 }
 
 impl Mute {
@@ -41,11 +44,22 @@ impl Mute {
             )?;
         }
         self.muted = muted;
+        self.changes.send_replace(muted);
         Ok(())
     }
 
     pub fn project(&self, state: UiState) -> UiState {
         if self.muted { UiState::Muted } else { state }
+    }
+}
+
+impl super::Screen {
+    /// The mute the screen shows (`frame=muted`), as it changes.
+    ///
+    /// # Errors
+    /// The mute state's lock is poisoned.
+    pub fn mute_changes(&self) -> Result<watch::Receiver<bool>, Error> {
+        Ok(self.mute.lock().map_err(|_| Error::Screen)?.changes.subscribe())
     }
 }
 
@@ -58,10 +72,12 @@ mod tests {
         let path = dir.path().join("trace");
         let mut trace = Trace::open(&path, "api_key").unwrap();
         let mut mute = Mute::default();
+        let camera = mute.changes.subscribe();
         for state in [true, false, true, false] {
             let event = LinkEvent::<()>::Mute(state);
             assert!(mute.event(&event, &mut trace).unwrap());
             assert!(!mute.event(&event, &mut trace).unwrap());
+            assert_eq!(*camera.borrow(), state);
             assert_eq!(
                 mute.project(UiState::Listening),
                 if state { UiState::Muted } else { UiState::Listening }

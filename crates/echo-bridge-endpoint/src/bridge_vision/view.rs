@@ -164,7 +164,7 @@ impl View {
                 Stop::Run => return self.cleared(true),
                 Stop::Call => return false,
                 Stop::Send | Stop::Camera(StreamEnd::Unsupported) => return self.cleared(false),
-                Stop::Camera(StreamEnd::Shuttered) => self.latest.remove(),
+                Stop::Camera(StreamEnd::Shuttered | StreamEnd::Muted) => self.latest.remove(),
                 Stop::Camera(_) => {}
             }
             let now = Instant::now();

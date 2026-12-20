@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 20
 status: implemented on the Echo side; deploy waits on Port OS's pilot change and the owner's go-ahead
 ---
 
@@ -103,7 +103,7 @@ provider type takes its provider family: `PROVIDER_SERVICE_UNAVAILABLE` pairs wi
 | Code | type | family |
 | --- | --- | --- |
 | `BUSY`, `CAMERA_BUSY` | `ENDPOINT_BUSY` | `ENDPOINT_STATE_CONFLICT` |
-| `MUTED`, `DISABLED`, `SHUTTERED` | `NOT_SUPPORTED_IN_CURRENT_MODE` | `ENDPOINT_STATE_CONFLICT` |
+| `MUTED`, `DISABLED`, `SHUTTERED`, `CAMERA_MUTED` | `NOT_SUPPORTED_IN_CURRENT_MODE` | `ENDPOINT_STATE_CONFLICT` |
 | `NOT_READY` | `PROVIDER_SERVICE_UNAVAILABLE` | `PROVIDER_UNAVAILABLE` |
 | `INVALID_REQUEST` | `INVALID_VALUE` | `REQUEST_INVALID` |
 | `NOT_FOUND` | `ENDPOINT_UNREACHABLE` | `ENDPOINT_NOT_FOUND` |

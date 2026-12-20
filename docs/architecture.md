@@ -375,7 +375,7 @@ changes:
 | `reminders-provider` | List, create, update and delete durable timers and schedules in the `echo` list |
 | `facial-expression` | Faces the active screen pack draws (with a screen) |
 | `generative-ui` | Show, update and read A2UI surfaces without a voice turn (with a screen) |
-| `snapshot` | One JPEG while the camera shutter is open (`SHUTTERED` otherwise) |
+| `snapshot` | One JPEG while the camera shutter is open (`SHUTTERED` otherwise), and while unmuted on a model whose mute cuts the camera (`CAMERA_MUTED` otherwise) |
 | `speaker` | `set-volume`, `adjust-volume`, `set-mute`: the satellite applies them and reports volume and mute back |
 | `connectivity` | Declared, with no messages |
 
@@ -427,7 +427,8 @@ return HTTP 401. With pairing, missing media, out-of-root paths and unavailable 
 The [photo workflow](configuration.md#show-edit-or-upload-a-photo) describes how the delegate uses the files.
 The paired `POST /_screen/camera-check/v1` runs the camera self-check behind `echo-setup doctor`: one still under
 the snapshot's rules and two frames from the bus. It answers sizes, timings and the camera the app opened, never
-pixels.
+pixels. On the Echo Show 5 the mute button also cuts the camera, so while muted every camera path refuses at once,
+the check answers `muted`, and doctor warns ([devices](devices.md#what-the-code-does-for-each-model)).
 
 ### Connections
 

@@ -67,12 +67,20 @@ impl GrantView {
 }
 
 impl SettingsService {
-    /// The endpoint's snapshots use the screen's camera exchange.
+    /// The endpoint's snapshots use the screen's camera exchange, and its mute
+    /// where that cuts the camera.
     #[cfg(target_os = "android")]
     #[must_use]
-    pub fn with_screen_camera(mut self, camera: Option<echo_screen_server::Camera>) -> Self {
+    pub fn with_screen_camera(
+        mut self,
+        camera: Option<echo_screen_server::Camera>,
+        muted: Option<tokio::sync::watch::Receiver<bool>>,
+    ) -> Self {
         if let Some(((runtime, _), exchange)) = self.endpoint.as_mut().zip(camera) {
-            runtime.bind_camera(exchange, self.host.effective().camera.id.clone());
+            let mute = muted
+                .map(crate::bridge_camera::Mute::for_this_board)
+                .unwrap_or_default();
+            runtime.bind_camera(exchange, self.host.effective().camera.id.clone(), mute);
         }
         self
     }
