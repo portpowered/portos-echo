@@ -1,8 +1,9 @@
-use std::{io::Write, path::PathBuf, time::Duration};
+use std::{collections::BTreeSet, fs, io::Write, path::PathBuf, time::Duration};
 
 use echo_boot::{
     Result,
     alexa::{Journal, KEPT_WHEN_PERSISTENT, PACKAGES, PackageState, SETTINGS},
+    apps::{self, PackageDump},
     layout,
 };
 use tokio::runtime::{Builder, Runtime};
@@ -10,13 +11,17 @@ use tokio::runtime::{Builder, Runtime};
 use super::{command_io, firewall_io::FirewallIo, layout_io};
 
 const ANDROID_LIMIT: Duration = Duration::from_secs(10);
-const JOURNAL_LIMIT: u64 = 16 * 1024;
+// Room for every Amazon package of a Fire OS image (about 130 on an Echo Show 5) and the settings.
+const JOURNAL_LIMIT: u64 = 64 * 1024;
+const PERMISSIONS: &str = "/system/etc/permissions";
 
 pub(super) struct DeviceIo {
     pub(super) commands: FirewallIo,
     pub(super) runtime: Runtime,
     pub(super) journal: PathBuf,
     pub(super) apk: PathBuf,
+    /// Android's permissions directory, whose `<library>` entries name shared-library APKs.
+    pub(super) permissions: PathBuf,
 }
 
 impl DeviceIo {
@@ -29,6 +34,7 @@ impl DeviceIo {
                 .map_err(|_| "open device service runtime")?,
             journal: layout_io::boot_state()?.join(layout::ALEXA_STATE),
             apk: layout_io::legacy_apk(),
+            permissions: PathBuf::from(PERMISSIONS),
         })
     }
 
@@ -41,7 +47,12 @@ impl DeviceIo {
         if first && let Err(stage) = self.take_over(&mut log) {
             log(stage);
         }
-        self.prepare_screen(apk, log)
+        let screen = self.prepare_screen(apk, &mut log);
+        // After the screen, which must not wait for a hundred package changes.
+        if first && let Err(stage) = self.close_apps(&mut log) {
+            log(stage);
+        }
+        screen
     }
 
     pub(super) fn command(&self, name: &str, args: &[&str], stage: &'static str) -> Result<String> {
@@ -99,10 +110,66 @@ impl DeviceIo {
     }
 
     fn disable_package(&self, journal: &mut Journal, name: &str) -> Result<()> {
-        let (state, persistent) = self.package(name)?;
-        if persistent && KEPT_WHEN_PERSISTENT.contains(&name) {
+        let dump = self.package(name)?;
+        if dump.persistent && KEPT_WHEN_PERSISTENT.contains(&name) {
             return self.hand_back(journal, name);
         }
+        self.disable(journal, name, dump.state)
+    }
+
+    /// Closes every other Amazon app `echo_boot::apps` lets go (owner, 2026-12-19). `pm disable-user` also
+    /// stops it: the whole-package `PACKAGE_CHANGED` without `DONT_KILL_APP` makes `ActivityManager` kill its
+    /// processes. A journaled app the rule now keeps is handed back, so widening the keep rules repairs a device.
+    fn close_apps(&self, log: &mut impl FnMut(&'static str)) -> Result<()> {
+        let mut journal = self.load()?.unwrap_or_default();
+        let enabled = self.command(
+            "pm",
+            &["list", "packages", "--user", "0", "-e"],
+            "list enabled Amazon apps",
+        )?;
+        let names: BTreeSet<String> = enabled
+            .lines()
+            .filter_map(|line| line.strip_prefix("package:"))
+            .filter(|name| apps::candidate(name))
+            .map(str::to_owned)
+            .chain(
+                journal
+                    .packages
+                    .keys()
+                    .filter(|name| !PACKAGES.contains(&name.as_str()))
+                    .cloned(),
+            )
+            .collect();
+        let libraries = self.library_files();
+        for name in names {
+            let dump = self.package(&name);
+            let result = dump.and_then(|dump| {
+                if apps::closes(&name, &dump, &libraries) {
+                    self.disable(&mut journal, &name, dump.state)
+                } else {
+                    self.hand_back(&mut journal, &name)
+                }
+            });
+            if let Err(stage) = result {
+                log(stage);
+            }
+        }
+        Ok(())
+    }
+
+    /// The `file=` paths of the permissions directory's `<library>` entries; unreadable files name none.
+    fn library_files(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(&self.permissions) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
+            .flat_map(|xml| apps::library_files(&xml).map(str::to_owned).collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// Journals the original state of an enabled package, then disables it for user 0.
+    fn disable(&self, journal: &mut Journal, name: &str, state: u8) -> Result<()> {
         let previous = match state {
             0 => PackageState::Default,
             1 => PackageState::Enabled,
@@ -113,7 +180,7 @@ impl DeviceIo {
         self.change_package(name, "disable-user", 3)
     }
 
-    /// Returns a kept persistent package to the state an earlier takeover journaled, then forgets it.
+    /// Returns a package the takeover now keeps to the state an earlier takeover journaled, then forgets it.
     fn hand_back(&self, journal: &mut Journal, name: &str) -> Result<()> {
         let Some(&previous) = journal.packages.get(name) else {
             return Ok(());
@@ -131,28 +198,13 @@ impl DeviceIo {
     }
 
     fn package_state(&self, name: &str) -> Result<u8> {
-        Ok(self.package(name)?.0)
+        Ok(self.package(name)?.state)
     }
 
-    /// The user 0 enabled state and whether the package carries the `PERSISTENT` flag.
-    fn package(&self, name: &str) -> Result<(u8, bool)> {
+    fn package(&self, name: &str) -> Result<PackageDump> {
         const STAGE: &str = "read Alexa package state";
         let dump = self.command("dumpsys", &["package", name], STAGE)?;
-        let user = dump
-            .lines()
-            .find_map(|line| line.trim_start().strip_prefix("User 0:"))
-            .ok_or(STAGE)?;
-        let state = user
-            .split_ascii_whitespace()
-            .find_map(|part| part.strip_prefix("enabled="))
-            .and_then(|value| value.parse().ok())
-            .filter(|state| *state <= 4)
-            .ok_or(STAGE)?;
-        let persistent = dump
-            .lines()
-            .filter_map(|line| line.trim_start().strip_prefix("pkgFlags=["))
-            .any(|flags| flags.split_ascii_whitespace().any(|flag| flag == "PERSISTENT"));
-        Ok((state, persistent))
+        PackageDump::parse(&dump).ok_or(STAGE)
     }
 
     fn change_package(&self, name: &str, action: &str, expected: u8) -> Result<()> {

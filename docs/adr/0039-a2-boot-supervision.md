@@ -143,6 +143,48 @@ Other persistent packages, such as `com.amazon.bishop` and `com.amazon.whad`,
 stay disabled; they do not crash. A non-persistent `amazon.speech.sim` is
 still disabled.
 
+Closing the other Amazon apps (2026-12-19): the owner asked that every Amazon
+app we do not need is closed by default. On the Echo Show 5 the voice call
+lagged with 26 MB free, swap full, a load of about 15 and 110 Amazon packages
+enabled, of which the fixed list above disables about 20. After the screen
+starts, the first takeover of each supervisor start lists the enabled packages
+and closes every `com.amazon.*` or `amazon.*` one that
+[`echo_boot::apps::closes`](../../crates/echo-boot/src/apps.rs) lets go:
+`pm disable-user --user 0`, journaled in `alexa.json` first exactly as the
+fixed list, so restore and uninstall return each to `default` or `enabled`.
+Disabling a whole package also stops it: ActivityManager kills its processes
+on the `PACKAGE_CHANGED` that carries no `DONT_KILL_APP`. The screen goes
+first because a hundred `pm` runs on a loaded Echo take minutes. The rule keeps:
+
+- a package with `PERSISTENT` in `pkgFlags`: Android keeps it running whatever
+  its enabled state, and disabled it crash-loops (SpeechUi above). Packages of
+  the fixed list keep their behaviour above;
+- `com.amazon.webview` and `com.amazon.webview.chromium`, the system WebView
+  our screen renders in;
+- a package that declares a shared or static library (`libraries:` or
+  `static library:` in `dumpsys package`), or whose APK a `<library file=…>`
+  entry in `/system/etc/permissions` names: others load them, and with them
+  gone echo-dot-assist saw `system_server` restart in a loop;
+- a package that is not a system app, or whose code is outside `/system/app`,
+  `/system/priv-app` and `/data/app` (an updated system app's copy): framework
+  resources such as `amazon.fireos` in `/system/framework`, and vendor apps
+  such as the vendor Wi-Fi profile manager;
+- the APK folders `FireOSDownloadProvider` and `FireOSDownloadProviderUi`,
+  which Android's download provider loads its library from.
+
+The rule is the echo-dot-assist install's, which moved every other Amazon app
+folder of `/system/app` and `/system/priv-app` off the partition on Fire OS 7.1
+and 9 and ran without them, minus what it moved that `pm disable` cannot
+control. Our screen needs no Amazon input method (the page brings its
+keyboard), and Wi-Fi goes through Android's `IWifiManager`, so neither is
+kept. A journaled package the rule now keeps is handed back and dropped from
+the journal, so widening the keep rules in a release repairs a device. The
+journal now holds any Amazon package name and its limit is 64 KiB; a `bin/boot`
+older than this release rejects a journal with such names, which only a
+takeover run by hand from a newer `bin/current` can write. The takeover runs
+from `bin/boot`, so an installed Echo closes the apps from the update after the
+one that ships this; a fresh install closes them at once.
+
 Startup compares the SHA-256 of `bin/echo-screen.apk` with the installed base
 APK. It runs `pm install -r` for a changed or missing installation and launches
 the fixed screen activity, including the prior installation if an update fails.
