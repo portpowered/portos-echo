@@ -74,6 +74,12 @@ fn main() -> io::Result<()> {
 
 fn run_shell(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
     let missing = || io::Error::other("missing shell");
+    if args
+        .iter()
+        .any(|arg| a2::missing_on_cronos(root, &arg.to_string_lossy()))
+    {
+        std::process::exit(127);
+    }
     let command = args.first().ok_or_else(missing)?;
     if command == "-T" {
         let remote = args.get(1).ok_or_else(missing)?.to_string_lossy();

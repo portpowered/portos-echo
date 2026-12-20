@@ -75,3 +75,45 @@ test("clock setting: the page's own clock stays off when no pack is active", asy
         ["block", "12:02 AM1/1/1970"],
     ]);
 });
+
+// A pack whose layout places no clock or date (a VRM pack has no layout at
+// all) shows them in the bottom right corner, on the gear's right edge: the
+// time over the date, both clear of the face on the left. That holds on the
+// Show 5 (960x480) and the Show 8 (1280x800) and as the time changes.
+test("pack clock: with no clock or date slot they sit in the bottom right", async (t) => {
+    const page = await packPage(t, {
+        format: 1,
+        name: "sample",
+        version: "1.0.0",
+        character: { rest: "rest.png" },
+    });
+    await page.locator(".pack-clock").waitFor();
+    await emit(page, frame(1, ready, false));
+    const corner = () =>
+        page.evaluate(() =>
+            [".pack-clock", ".pack-date"].map((selector) => {
+                const node = document.querySelector(selector);
+                const box = node.getBoundingClientRect();
+                return [
+                    node.textContent,
+                    Math.round(innerWidth - box.right),
+                    Math.round(innerHeight - box.bottom),
+                    Math.round(box.height),
+                    box.left > innerWidth / 2,
+                ];
+            }),
+        );
+    for (const [width, height] of [
+        [960, 480],
+        [1280, 800],
+    ]) {
+        await page.setViewportSize({ width, height });
+        const [clock, date] = await corner();
+        // Text, right gap, bottom gap, height, wholly in the right half.
+        assert.deepEqual(date, ["1/1/1970", 12, 12, date[3], true]);
+        assert.deepEqual(clock, ["12:00 AM", 12, 12 + date[3], clock[3], true]);
+    }
+    await page.clock.runFor(60_000);
+    const [clock, date] = await corner();
+    assert.deepEqual(clock.slice(0, 3), ["12:01 AM", 12, 12 + date[3]]);
+});

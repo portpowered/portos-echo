@@ -1022,6 +1022,18 @@ main.settings-open {
 .pack-date {
     margin: 0;
 }
+/* A clock or date the pack gives no slot sits in the bottom right corner
+   (owner 2026-11-21), on the gear's right edge and clear of a face drawn left
+   of centre. The script stands the time on the date's line (layout.ts). A
+   pack's own stylesheet may still align the text. */
+.screen-pack > .pack-corner {
+    position: absolute;
+    right: var(--corner-edge);
+    bottom: var(--corner-edge);
+}
+:where(.screen-pack > .pack-corner) {
+    text-align: right;
+}
 /* A card that would run into the clock or date hides them (layout.ts), as an
    open surface does; they keep their boxes and keep ticking. */
 .pack-card-over-clock > :is(.pack-clock, .pack-date) {

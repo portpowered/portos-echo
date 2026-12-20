@@ -48,7 +48,14 @@ pub(super) async fn install(
     if options.force || key.is_some() {
         configure_private(&adb, scratch, options, key, deadline).await?;
     }
-    startup(&adb, &version, deadline).await?;
+    local_time(
+        &adb,
+        &version,
+        deadline,
+        crate::lifecycle::ProcessCheck::Installed,
+        &mut instruct,
+    )
+    .await?;
     // The bundle's packs go on before setup takes the screen, so even an Echo
     // that never had Wi-Fi shows its character.
     super::packs::seed(&adb, input, deadline, cancelled).await?;
@@ -336,6 +343,21 @@ pub(crate) async fn started(adb: &Adb, version: &str, deadline: Instant) -> Resu
 
 pub(crate) async fn startup(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
     wait_for_process(adb, version, deadline, crate::lifecycle::ProcessCheck::Installed).await
+}
+
+/// Waits for `version` as `check` asks, then gives the Echo this PC's time
+/// zone (timezone.rs) before its packs are seeded and its screen is prepared,
+/// so the screen's clock shows local time.
+pub(super) async fn local_time(
+    adb: &Adb,
+    version: &str,
+    deadline: Instant,
+    check: crate::lifecycle::ProcessCheck,
+    instruct: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    wait_for_process(adb, version, deadline, check).await?;
+    super::timezone::apply(adb, instruct).await;
+    Ok(())
 }
 
 async fn wait_for_process(

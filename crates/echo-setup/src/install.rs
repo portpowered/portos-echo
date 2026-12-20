@@ -17,6 +17,7 @@ mod packs;
 mod policy;
 mod reclaim;
 mod stage;
+mod timezone;
 
 /// The pinned policy digest used in public integrity diagnostics.
 pub const POLICY_CHECKSUM_FIX: &str = policy::CHECKSUM_FIX;
