@@ -160,23 +160,20 @@ impl Camera {
         let mut stream = stream_code("TIMEOUT");
         let deadline = started + STREAM_WINDOW;
         while stream.frames < STREAM_FRAMES {
-            tokio::select! {
+            let frame = tokio::select! {
                 () = sleep_until(deadline) => return stream,
-                frame = feed.recv() => match frame {
-                    Some(frame) => {
-                        if stream.frames == 0 {
-                            stream.width = Some(frame.width);
-                            stream.height = Some(frame.height);
-                            stream.first_frame_ms = Some(millis(started.elapsed()));
-                        }
-                        stream.frames += 1;
-                    }
-                    None => {
-                        stream.code = end_code(feed.end_reason());
-                        return stream;
-                    }
-                },
+                frame = feed.recv() => frame,
+            };
+            let Some(frame) = frame else {
+                stream.code = end_code(feed.end_reason());
+                return stream;
+            };
+            if stream.frames == 0 {
+                stream.width = Some(frame.width);
+                stream.height = Some(frame.height);
+                stream.first_frame_ms = Some(millis(started.elapsed()));
             }
+            stream.frames += 1;
         }
         stream.code = "OK";
         stream
