@@ -1,8 +1,5 @@
 use super::Transport;
-use crate::bridge_endpoint::{
-    commands::{self, Prepared},
-    snapshot::CAPTURE_WINDOW,
-};
+use crate::bridge_endpoint::commands::{self, Prepared};
 use portos_device::{Delivery, Outbox};
 use reqwest::StatusCode;
 use tokio::time::{Instant, sleep_until};
@@ -20,8 +17,8 @@ impl Transport {
                 busy,
                 fence,
                 received,
+                expires,
             } => {
-                let expires = received + CAPTURE_WINDOW;
                 let sent = tokio::select! {
                     biased;
                     () = fence.invalidated() => None,

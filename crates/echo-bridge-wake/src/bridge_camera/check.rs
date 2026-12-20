@@ -15,7 +15,8 @@ use tokio::time::{Instant, sleep_until};
 /// The stream's first frame came 0.7 to 1.3 s after the request on the Echo
 /// Show 5 (baselines); two frames 500 ms apart fit well within this.
 pub const STREAM_WINDOW: Duration = Duration::from_secs(5);
-/// The longest the whole check runs: the still's window, then the stream's.
+/// The longest the whole check runs on any board: the slowest still window,
+/// then the stream's.
 pub const CHECK_WINDOW: Duration = Duration::from_secs(CAPTURE_WINDOW.as_secs() + STREAM_WINDOW.as_secs());
 const STREAM_INTERVAL: Duration = Duration::from_millis(500);
 /// The same ceiling as the presence watch's stream: joining a running stream
@@ -106,7 +107,7 @@ impl Camera {
     /// checks; the encoded reply is dropped at once.
     async fn still(&self, source: &dyn CameraSource) -> (Still, Option<CameraDescription>) {
         let started = Instant::now();
-        let deadline = started + CAPTURE_WINDOW;
+        let deadline = started + self.window;
         let taken = if !source.available() {
             Err(super::camera_busy())
         } else if let Ok(_lock) = self.capture.try_lock() {

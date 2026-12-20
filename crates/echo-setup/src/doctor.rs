@@ -38,7 +38,7 @@ const CAMERA: usize = 7;
 /// Each device round trip has its own limit, within `--timeout-seconds`. The
 /// Echo Show 5 takes seconds per round trip, so the five of them together
 /// outlast one short shared limit on a healthy device. The camera check's
-/// still and stream take at most 8 s on the bridge, well within its own.
+/// still and stream take at most 11 s on the bridge, well within its own.
 const STEP_LIMIT: Duration = Duration::from_secs(60);
 const TIMED_OUT: &str = "Timed out waiting for the device, so this check has no result. Run doctor again or pass a larger --timeout-seconds.";
 

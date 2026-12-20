@@ -122,11 +122,13 @@ impl Runtime {
         OwnCamera::new(self.transport.camera.clone(), self.own.subscribe())
     }
 
-    /// The screen's camera, refused while a mute that cuts this board's camera is on.
+    /// The screen's camera, refused while a mute that cuts this board's camera
+    /// is on, with this board's snapshot window.
     #[cfg(target_os = "android")]
     pub fn bind_camera(&mut self, exchange: echo_screen_server::Camera, id: String, mute: snapshot::Mute) {
         self.transport.camera.source = Some(Arc::new(snapshot::NativeCamera::new(exchange, id)));
         self.transport.camera.mute = mute;
+        self.transport.camera.window = snapshot::Board::this().capture_window;
     }
 
     /// Answer the screen's generative-ui and expression commands with these owners.
