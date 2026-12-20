@@ -147,7 +147,7 @@ async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
 fn quickstart_fixture() -> Test<(Scratch, Options)> {
     let argv = quickstart_readme::install_command(quickstart_readme::quick_start()?, crate::cli::VERSION)?;
     let mut parsed = Options::parse(argv.into_iter().skip(1).map(std::ffi::OsString::from))
-        .map_err(|_| "invalid README invocation")?;
+        .map_err(|_| "invalid guide invocation")?;
     parsed.timeout_seconds = 8;
     fixture_for(parsed)
 }

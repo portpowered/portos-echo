@@ -1,4 +1,4 @@
-//! T3: replay release selection and installation using the README's Linux examples.
+//! T3: replay release selection and installation using the guide's Linux examples.
 use super::{Fixture, Result, digest};
 use echo_setup::{cli::VERSION, integrity::selected_checksum};
 use flate2::{Compression, write::GzEncoder};
@@ -112,10 +112,10 @@ fn legacy_section(quick_start: &str) -> Result<&'static str> {
     assert!(link.ends_with("[Root your Echo and install hassmic"));
     let (_, section) = readme::README
         .split_once("### 1. Root your Echo and install hassmic")
-        .ok_or("README is missing the legacy installation heading")?;
+        .ok_or("guide is missing the legacy installation heading")?;
     let (section, _) = section
         .split_once("\n### ")
-        .ok_or("README is missing the heading after legacy installation")?;
+        .ok_or("guide is missing the heading after legacy installation")?;
     Ok(section)
 }
 

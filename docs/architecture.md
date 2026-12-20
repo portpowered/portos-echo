@@ -207,8 +207,8 @@ the only package that also runs on Windows. It finds one rooted Echo over adb, v
 its manifest and `SHA256SUMS`, pushes the bridge into a protected stage and runs the staged binary's
 `install` as root. After the reboot it relays the ChatGPT and Port OS device codes, confirms a fresh wake and prints
 the doctor summary. `update`, `rollback`, `uninstall` (with optional `--purge`), `status` and `doctor` reuse the
-same on-device transaction and boot journal. It never runs during a conversation. The README's
-[release assets and maintenance](../README.md#release-assets-and-maintenance) section is the operator's guide, and
+same on-device transaction and boot journal. It never runs during a conversation. The guide's
+[release assets and maintenance](guide.md#release-assets-and-maintenance) section is the operator's guide, and
 the [out-of-box experience design](design/2026-12-06-oobe.md) walks through a first install step by step.
 
 ### hassmic satellite
@@ -1292,7 +1292,7 @@ Earlier placements, kept short so this page describes only what runs today.
   `/data/local/echo-bridge`, as nobody with groups 3990, `inet` and `input`, in its own session with stdin held by a
   FIFO. `scripts/echo-install.sh` wrote `private/launch.sh`; after a reboot the fork's satellite service
   (`scripts/device/bridge.sh`) started and restarted it. That launch contract still applies to format 1 releases
-  installed through the fork; the README's [fork route](../README.md#1-root-your-echo-and-install-hassmic) covers
+  installed through the fork; the guide's [fork route](guide.md#1-root-your-echo-and-install-hassmic) covers
   them.
 - **One binary (A1–A2, B1–B2, single-binary plan).** The hassmic satellite was vendored into the binary as the
   device role ([ADR 0034](adr/0034-vendored-device-satellite.md)); boot supervision, the firewall and the rooted

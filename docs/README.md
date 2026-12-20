@@ -11,6 +11,7 @@ status: active; documentation index
 
 ## Run Echo
 
+- [Guide](guide.md)
 - [Quickstart](quickstart.md)
 - [Configuration and voice agent access](configuration.md)
 - [Create and install a screen pack](create-screen-pack.md)

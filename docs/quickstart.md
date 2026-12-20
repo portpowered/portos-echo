@@ -42,7 +42,7 @@ setup under `/data/local/echo`: the hassmic satellite in Wyoming mode with `-D`,
 You do not install or configure hassmic yourself. A fork-managed install (a verified format 1 release, or the
 source install below) instead needs the project's [hassmic fork](https://github.com/portpowered/echo-dot-assist)
 already installed in Wyoming mode with `-D`, as summarized in
-[step 1 of the README](../README.md#1-root-your-echo-and-install-hassmic), including its `hassmic.conf` lines.
+[step 1 of the guide](guide.md#1-root-your-echo-and-install-hassmic), including its `hassmic.conf` lines.
 This guide does not unlock the device or change firmware.
 The configured wake word is **Computer**; the [baselines](program/baselines.md) record the supported device facts.
 Keep Wyoming restricted to loopback for this placement.

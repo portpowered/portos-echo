@@ -50,7 +50,7 @@ The bundle is `bin/echo-bridge`, `bin/codex-app-server`, `bin/cacert.pem`, `apk/
 examples and licenses. The app server is our armv7 build of the upstream release
 (`build-codex-armv7.sh`, retired by B1 story 003; [ADR 0028](../adr/0028-codex-armv7.md)). Rooting and
 hassmic come from the fork's `scripts/setup.sh` and `install-system.sh`
-([README step 1](../../README.md#1-root-your-echo-and-install-hassmic)).
+([guide step 1](../guide.md#1-root-your-echo-and-install-hassmic)).
 
 ### 1.3 Who owns what
 

@@ -1,13 +1,13 @@
-//! The runnable Linux examples shared by the CLI and native setup witnesses.
-pub(super) const README: &str = include_str!("../../../../README.md");
+//! The runnable Linux examples shared by the CLI and native setup witnesses, from the guide's Quick start.
+pub(super) const README: &str = include_str!("../../../../docs/guide.md");
 
 pub(super) fn quick_start() -> Result<&'static str, &'static str> {
     let (_, section) = README
         .split_once("## Quick start")
-        .ok_or("README is missing the Quick start heading")?;
+        .ok_or("guide is missing the Quick start heading")?;
     let (section, _) = section
         .split_once("\n## ")
-        .ok_or("README is missing the heading after Quick start")?;
+        .ok_or("guide is missing the heading after Quick start")?;
     Ok(section)
 }
 
@@ -19,8 +19,8 @@ pub(super) fn example(section: &str, prefix: &str, version: &str) -> Result<Vec<
         .filter(|code| code.starts_with(prefix));
     let example = examples
         .next()
-        .ok_or_else(|| format!("missing README example for {prefix}"))?;
-    assert_eq!(examples.next(), None, "ambiguous README example for {prefix}");
+        .ok_or_else(|| format!("missing guide example for {prefix}"))?;
+    assert_eq!(examples.next(), None, "ambiguous guide example for {prefix}");
     Ok(example
         .split_whitespace()
         .map(|arg| arg.replace("<version>", version))
