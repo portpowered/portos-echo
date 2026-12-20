@@ -162,6 +162,8 @@ mod tests {
             (false, "setup_chatgpt_code_expired", 3),
             (false, "setup_portos_code_expired", 3),
             (false, "setup_account_unsettled", 1),
+            (false, "setup_cancelled", 1),
+            (false, "setup_account_cancelled", 1),
             (false, "setup_wifi_required", 1),
             (false, "setup_carry_failed", 1),
         ] {

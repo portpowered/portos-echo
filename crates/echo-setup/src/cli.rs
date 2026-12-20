@@ -29,7 +29,8 @@ Install stops with setup_wifi_required while the Echo cannot reach the internet;
 Downloads require HTTPS; explicit http://127.0.0.1:PORT mirrors are for local tests.
 Exit 0: completed; 1: prerequisite/integrity/device failure; 2: usage; 3: setup timeout.
 Expired provider codes also exit 3. Run install again to resume with a fresh code.
-Ctrl+C cancels setup with exit 1 after bounded cleanup; run install again to resume.
+Ctrl+C cancels setup with exit 1 after bounded cleanup; run install again to resume. A2 leaves the Echo running,
+except during sign-in, linking or the API-key check (setup_account_cancelled): it stays stopped until install.
 Only wifi join without --password-file reads one line from stdin; other commands support closed stdin.
 Device identifiers, credentials and dependency logs are never printed.
 Install/update confirm the running nobody identity and requested version after start.

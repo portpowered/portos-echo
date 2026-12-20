@@ -262,8 +262,9 @@ error returned before setup removed it. Every role stayed parked, including the 
   check.
 - **Hand-back.** It runs `stop` (park), `recarry` and `start`, all existing `--host` operations. `recarry` keeps the
   fork's newer credentials, as the parked sign-in did. A failed host, API-key or Port OS link account step now runs
-  `start` before it reports, unless the operator cancelled or the account lock is unsettled. A link that fails or is
-  cut off is settled by the authored `stop`; before this, a link after an on-screen sign-in left the core stopped.
+  `start` before it reports, unless the account lock is unsettled; cancellation follows the addendum below. A link
+  that fails or is cut off is settled by the authored `stop`; before this, a link after an on-screen sign-in left the
+  core stopped.
 - **Port OS code page.** Port OS returns `verification_uri` as `https://portoperatingsystem.com/oauth/device/verify`.
   Setup accepts that page, `/oauth/device`, and the earlier `https://auth.portoperatingsystem.com/device`, each with
   or without one trailing slash. It still refuses other hosts, userinfo, ports, queries and fragments.
@@ -275,6 +276,31 @@ error returned before setup removed it. Every role stayed parked, including the 
 
 No frame, receipt, cursor or journal format changed, and no `--host` operation was added. `install`'s journey on
 an Echo that is online is the same until step 3.
+
+### Ctrl+C during setup (2026-12-19)
+
+On a cronos `update` the operator pressed Ctrl+C at the voice step ("Waiting for a played reply"). Setup exited with
+`setup_cancelled`, but `private/run/stop` was present afterwards and the supervisor stayed parked; only
+`bin/boot install --host start` brought the core back. A setup timeout at the same step left the core running.
+
+The marker is written only by `--host stop`, `request-park`, `reclaim-caches` and the update and rollback
+transactions. Several setup steps run while the supervisor is parked: the onboarding park after reboot, the
+`--force` or API-key config write, `--reclaim-caches`, screen preparation, the egress probes, and the host or
+API-key account steps. Before this addendum, Ctrl+C in any of those windows returned at once and left the park
+behind. The voice step itself runs no parking operation.
+
+- **Cancellation resumes.** In `install` (after step 2) and in a committed `update`, `setup_cancelled` now ends
+  with one bounded `start` (20 s), the same existing operation the hand-back uses. `start` removes the marker
+  and does nothing to a running supervisor, so the Echo keeps running after Ctrl+C at any step, as after a
+  timeout. If `start` fails, setup reports `start_failed`.
+- **Account work in flight keeps the park.** When Ctrl+C drops a sign-in, Port OS link or API-key check that had
+  already started on the Echo, setup settles it with the authored `stop` and keeps that park, as before. It
+  reports `setup_account_cancelled` (exit 1). The fix text tells the operator to run `install` again (or the same
+  quickstart command); the resumed install hands the bridge over and starts it. An unsettled account lock still
+  reports `setup_account_unsettled` and keeps the park; running `install` again settles it once the dropped command
+  has exited. A cancellation before an account command started on the Echo is treated like any other step.
+
+No `--host` operation, frame or receipt changed.
 
 ## Deferred
 

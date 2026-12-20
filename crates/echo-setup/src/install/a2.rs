@@ -22,6 +22,7 @@ mod network;
 mod retirement;
 mod update;
 pub(crate) use network::hand_over;
+use network::resumed;
 use retirement::installer_failure;
 pub(crate) use retirement::{lifecycle, resume_retirement};
 pub(super) use update::update;
@@ -39,37 +40,44 @@ pub(super) async fn install(
     let deadline = deadline(options)?;
     instruct("2. Stage and install A2, then wait for reboot.")?;
     let (version, native) = if owner == InstallPath::A2 {
-        resume_for_install(&adb, (scratch, input), (options, deadline), &mut instruct, cancelled).await?
+        let installed = resume_for_install(&adb, (scratch, input), (options, deadline), &mut instruct, cancelled).await;
+        resumed(&adb, installed).await?
     } else {
         let bundle = input.ok_or(Failure("invalid_bundle"))?;
         fresh(&mut adb, scratch, bundle, options.config.as_deref(), policy, deadline).await?;
         (bundle.version.clone(), bundle.native)
     };
-    if options.force || key.is_some() {
-        configure_private(&adb, scratch, options, key, deadline).await?;
+    // The supervisor may be parked from here until the account owner starts
+    // the core, so a cancellation in this stretch resumes it.
+    let setup = async {
+        if options.force || key.is_some() {
+            configure_private(&adb, scratch, options, key, deadline).await?;
+        }
+        local_time(
+            &adb,
+            &version,
+            deadline,
+            crate::lifecycle::ProcessCheck::Installed,
+            &mut instruct,
+        )
+        .await?;
+        // The bundle's packs go on before setup takes the screen, so even an Echo
+        // that never had Wi-Fi shows its character.
+        super::packs::seed(&adb, input, deadline, cancelled).await?;
+        if native {
+            prepare_screen(&adb, deadline, cancelled).await?;
+        }
+        network::require_egress(&adb, deadline, cancelled).await?;
+        instruct(if options.sign_in == SignIn::Host {
+            "3. Complete ChatGPT sign-in, then Port OS linking when required."
+        } else {
+            "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked."
+        })?;
+        let wake = || instruct("4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.");
+        guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await
     }
-    local_time(
-        &adb,
-        &version,
-        deadline,
-        crate::lifecycle::ProcessCheck::Installed,
-        &mut instruct,
-    )
-    .await?;
-    // The bundle's packs go on before setup takes the screen, so even an Echo
-    // that never had Wi-Fi shows its character.
-    super::packs::seed(&adb, input, deadline, cancelled).await?;
-    if native {
-        prepare_screen(&adb, deadline, cancelled).await?;
-    }
-    network::require_egress(&adb, deadline, cancelled).await?;
-    instruct(if options.sign_in == SignIn::Host {
-        "3. Complete ChatGPT sign-in, then Port OS linking when required."
-    } else {
-        "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked."
-    })?;
-    let wake = || instruct("4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.");
-    guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await?;
+    .await;
+    resumed(&adb, setup).await?;
     let doctor = cancelled.until(crate::doctor::selected(&adb)).await?;
     if native && !options.json {
         instruct(&crate::doctor::summary(doctor.0))?;
