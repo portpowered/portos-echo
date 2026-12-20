@@ -118,7 +118,7 @@ impl DeviceIo {
     }
 
     /// Closes every other Amazon app `echo_boot::apps` lets go (owner, 2026-12-19). `pm disable-user` also
-    /// stops it: the whole-package `PACKAGE_CHANGED` without `DONT_KILL_APP` makes ActivityManager kill its
+    /// stops it: the whole-package `PACKAGE_CHANGED` without `DONT_KILL_APP` makes `ActivityManager` kill its
     /// processes. A journaled app the rule now keeps is handed back, so widening the keep rules repairs a device.
     fn close_apps(&self, log: &mut impl FnMut(&'static str)) -> Result<()> {
         let mut journal = self.load()?.unwrap_or_default();

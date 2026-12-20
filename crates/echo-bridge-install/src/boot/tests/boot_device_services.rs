@@ -172,7 +172,7 @@ fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_only() {
     for (persistent, disabled, kept) in [(true, 0, json!({})), (false, 3, journaled.clone())] {
         let dir = tempfile::tempdir().unwrap();
         let (filter, device) = fixture(dir.path());
-        let flags = &["com.amazon.imp", "amazon.speech.sim"][..1 + usize::from(persistent)];
+        let flags = &["com.amazon.imp", "amazon.speech.sim"][..=usize::from(persistent)];
         let earlier =
             json!({"packages": {"amazon.speech.sim": 3, "com.amazon.imp": 3}, "persistent": flags, "settings": {}});
         filter.write("device.json", &earlier.to_string());
