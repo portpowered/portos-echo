@@ -9,7 +9,7 @@ pub(crate) const RELEASE_BASE: &str = "https://github.com/portpowered/portos-ech
 pub mod output;
 
 pub const HELP: &str = "echo-setup --help | --version
-echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [--host-signin] [--reclaim-caches] [OPTIONS]
+echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [--host-signin] [--reclaim-caches] [--untested-board] [OPTIONS]
 echo-setup update [--version VERSION | --from-dir DIR] [--config FILE --force] [--openai-api-key-file FILE] [--host-signin] [OPTIONS]
 echo-setup status|rollback|doctor [OPTIONS]
 echo-setup uninstall [--purge] [OPTIONS]
@@ -22,6 +22,7 @@ Native releases use A2 and require a rooted Echo Show 8 or 5 (2nd gen). Verified
 --force requires a readable --config FILE and replaces only the base config.
 Install and update keep an installed config: they refuse a different --config FILE without --force.
 --reclaim-caches removes regenerable caches after a verified bridge stop and rechecks /data.
+--untested-board installs on an Echo docs/devices.md lists as untested (Echo Show 5 or 8 1st gen); never by default.
 --openai-api-key-file writes the key to live.credential_file and skips ChatGPT sign-in;
 the applied config must set [live] mode = api_key. The key is never printed.
 A2 hands ChatGPT sign-in to the Echo screen and waits; --host-signin signs in from this PC instead.
@@ -61,6 +62,14 @@ pub enum ReclaimCaches {
     Requested,
 }
 
+/// Whether install takes a model docs/devices.md lists as untested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UntestedBoard {
+    Refuse,
+    /// `--untested-board`.
+    Allow,
+}
+
 pub struct Options {
     pub command: String,
     pub(crate) requested_version: Option<String>,
@@ -69,6 +78,7 @@ pub struct Options {
     pub config: Option<PathBuf>,
     pub force: bool,
     pub reclaim_caches: ReclaimCaches,
+    pub untested_board: UntestedBoard,
     /// Local key file path only; the key itself is read later into `Secret`.
     pub openai_api_key_file: Option<PathBuf>,
     pub sign_in: SignIn,
@@ -121,6 +131,7 @@ impl Options {
                 "--force" => result.force = true,
                 "--host-signin" => result.sign_in = SignIn::Host,
                 "--reclaim-caches" => result.reclaim_caches = ReclaimCaches::Requested,
+                "--untested-board" => result.untested_board = UntestedBoard::Allow,
                 _ => result.value(flag, arguments.next().ok_or(Failure("usage"))?)?,
             }
         }
@@ -137,6 +148,7 @@ impl Options {
             config: None,
             force: false,
             reclaim_caches: ReclaimCaches::Skip,
+            untested_board: UntestedBoard::Refuse,
             openai_api_key_file: None,
             sign_in: SignIn::Echo,
             adb: None,
@@ -191,6 +203,7 @@ impl Options {
             || (self.install_path.is_some() && self.command != "install")
             || (self.force && (!install || self.config.is_none()))
             || (self.reclaim_caches == ReclaimCaches::Requested && self.command != "install")
+            || (self.untested_board == UntestedBoard::Allow && self.command != "install")
             || (self.sign_in == SignIn::Host && !install)
             || (!install
                 && [
@@ -290,6 +303,23 @@ mod tests {
             let forced = parse(&[command, "--config", "c", "--force", "--openai-api-key-file", "k"])?;
             assert!(forced.force);
             assert_eq!(forced.openai_api_key_file, Some(PathBuf::from("k")));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn untested_board_is_off_by_default_and_install_only() -> Result<()> {
+        assert_eq!(parse(&["install"])?.untested_board, UntestedBoard::Refuse);
+        assert_eq!(
+            parse(&["install", "--untested-board"])?.untested_board,
+            UntestedBoard::Allow
+        );
+        for args in [
+            vec!["update", "--untested-board"],
+            vec!["status", "--untested-board"],
+            vec!["install", "--untested-board", "--untested-board"],
+        ] {
+            assert!(parse(&args).is_err());
         }
         Ok(())
     }

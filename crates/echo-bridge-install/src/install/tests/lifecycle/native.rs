@@ -114,6 +114,7 @@ fn response(root: &Path, operation: &str) -> Result<String> {
             stage: Some(stage.into()),
             reboot: false,
             host_stage: true,
+            untested_board: false,
         };
         host.policy_bytes = "controlled ARM32 policy asset";
         let receipt = transaction::run(&files, &mut host, input)?;

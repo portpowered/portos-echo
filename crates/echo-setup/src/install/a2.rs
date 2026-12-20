@@ -3,7 +3,7 @@ use super::{Scratch, clean_stage, guide_installed};
 use crate::{
     Cancellation, Failure, Result,
     adb::Adb,
-    cli::{InstallPath, Options, ReclaimCaches, SignIn},
+    cli::{InstallPath, Options, ReclaimCaches, SignIn, UntestedBoard},
     integrity::OfflineBundle,
     setup::Prompt,
 };
@@ -44,7 +44,7 @@ pub(super) async fn install(
         resumed(&adb, installed).await?
     } else {
         let bundle = input.ok_or(Failure("invalid_bundle"))?;
-        fresh(&mut adb, scratch, bundle, options.config.as_deref(), policy, deadline).await?;
+        fresh(&mut adb, scratch, bundle, options, policy, deadline).await?;
         (bundle.version.clone(), bundle.native)
     };
     // The supervisor may be parked from here until the account owner starts
@@ -112,12 +112,12 @@ async fn fresh(
     adb: &mut Adb,
     scratch: &Scratch,
     bundle: &OfflineBundle,
-    config: Option<&Path>,
+    options: &Options,
     policy: Option<Vec<u8>>,
     deadline: Instant,
 ) -> Result<()> {
     let boot = boot_id(adb).await?;
-    activate(adb, scratch, bundle, config, policy).await?;
+    activate(adb, scratch, bundle, options, policy).await?;
     adb.set_a2();
     // The boot owner acknowledges the park on reboot before account setup.
     if !adb.script("request-park").await?.0 {
@@ -240,15 +240,16 @@ async fn activate(
     adb: &Adb,
     scratch: &Scratch,
     bundle: &OfflineBundle,
-    config: Option<&Path>,
+    options: &Options,
     policy: Option<Vec<u8>>,
 ) -> Result<()> {
     let policy = policy.ok_or(Failure("magiskpolicy_download_failed"))?;
+    let config = options.config.as_deref();
     if bundle.native {
         let stage = create_stage(adb, scratch).await?;
         let result = async {
             super::stage::native(adb, &bundle.root, &scratch.0, &stage, Some(&policy), config).await?;
-            run_installer(adb, &stage).await
+            run_installer(adb, &stage, options.untested_board).await
         }
         .await;
         return clean_stage(adb, &stage).await.and(result);
@@ -256,7 +257,7 @@ async fn activate(
     let local_tool = scratch.0.join("magiskpolicy");
     fs::write(&local_tool, policy).map_err(|_| Failure("temporary_files_failed"))?;
     let stage = create_stage(adb, scratch).await?;
-    let result = prepare_install(adb, bundle, &stage, (&local_tool, config)).await;
+    let result = prepare_install(adb, bundle, &stage, (&local_tool, options)).await;
     clean_stage(adb, &stage).await.and(result)
 }
 
@@ -277,22 +278,23 @@ async fn prepare_install(
     adb: &Adb,
     bundle: &OfflineBundle,
     stage: &str,
-    (tool, config): (&Path, Option<&Path>),
+    (tool, options): (&Path, &Options),
 ) -> Result<()> {
     adb.push(&bundle.root, &format!("{stage}/bundle")).await?;
     adb.push(tool, &format!("{stage}/magiskpolicy")).await?;
-    if let Some(config) = config {
+    if let Some(config) = &options.config {
         adb.push(config, &format!("{stage}/bundle/.host-config")).await?;
     }
-    run_installer(adb, stage).await
+    run_installer(adb, stage, options.untested_board).await
 }
 
-async fn run_installer(adb: &Adb, stage: &str) -> Result<()> {
+async fn run_installer(adb: &Adb, stage: &str, untested: UntestedBoard) -> Result<()> {
     let bundle = format!("{stage}/bundle");
+    let board = super::board::flag(untested);
     let output = adb
         .shell(&format!(
             "set -e; chmod 700 '{stage}/magiskpolicy'; chmod 755 '{bundle}/bin/echo-bridge'; \
-        '{bundle}/bin/echo-bridge' install --magiskpolicy '{stage}/magiskpolicy' --stage '{bundle}' --host-stage --no-reboot"
+        '{bundle}/bin/echo-bridge' install --magiskpolicy '{stage}/magiskpolicy' --stage '{bundle}' --host-stage --no-reboot{board}"
         ))
         .await
         .map_err(|_| Failure("a2_install_failed"))?;

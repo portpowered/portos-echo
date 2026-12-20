@@ -7,7 +7,9 @@ use std::{
 
 /// Every Echo the Android build runs on, by `ro.product.device`, each with its
 /// vendored `devices/<codename>/board.c`. The host build stands in for the first.
-pub const BOARDS: &[&str] = &["athena", "cronos"];
+/// checkers and crown (Echo Show 5 and 8, 1st gen) are untested here: upstream's
+/// boards, which the installer takes only with `--untested-board` (docs/devices.md).
+pub const BOARDS: &[&str] = &["athena", "cronos", "checkers", "crown"];
 
 /// The one definition each vendored `board.c` makes.
 const DEFINITION: &str = "const struct board board = {";

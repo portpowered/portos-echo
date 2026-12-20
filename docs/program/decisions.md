@@ -14,6 +14,17 @@ one place.
 
 ## Decided
 
+On 2026-12-20 the coordinator, carrying out the owner's request below for best-effort support of the Echo Show 5
+1st gen (`checkers`) and Echo Show 8 1st gen (`crown`), had the installer take them only with an explicit opt-in,
+`echo-setup install --untested-board`, since nobody has run them and a failed boot takeover could brick one.
+The satellite carries upstream hassmic's own board for each, from the pinned commit, so no board was written from
+scratch. Without the flag, `echo-setup install` reads `ro.product.device` and stops with a message that names the
+model and [Other Echo Show models](../devices.md). The device installer checks again on a fresh install. It takes
+the two models on any firmware build, assuming the root boot image owns the policy as on cronos. Update, rollback
+and uninstall act on the install that already opted in, so they take the models without the flag. The Echo Show 5
+and 8 3rd gen (`hypnos`, `rhodes`) have no known root and stay refused. The research, with sources and confidence,
+is in [Other Echo Show models](../devices.md).
+
 On 2026-12-20 the owner asked for a check that proves the camera works on the Echo Show 5, with best-effort
 support for the Echo Show 5 1st gen and Echo Show 8 1st gen to follow, and no real device of those yet.
 `echo-setup doctor` now has a `camera` check. The running bridge takes one still under the snapshot's own rules,
@@ -24,8 +35,8 @@ choice. A capture error or timeout fails. The check runs on the paired screen ro
 over doctor's adb forward. Coordinator: the Port OS endpoint command the owner also asked for is not built. No
 capability interface in Port OS has a self-check message, and a route that declares an interface outside the
 device profile is refused, so it needs a Port OS and `echo-contracts` contract change first. The bridge's check
-is one function, so wiring it there is one dispatch arm. The Show 5 1st gen and Show 8 1st gen stay refused by the
-installer until a device run.
+is one function, so wiring it there is one dispatch arm. The Show 5 1st gen and Show 8 1st gen stayed refused by
+the installer in that change (see the entry above for what followed).
 
 On 2026-12-19 the owner said the voice call "is really lagging" on the Echo Show 5 2nd gen while a VRM character
 shows, and asked for the renderer's memory and CPU to be cut. The coordinator measured the Show 5 out of memory

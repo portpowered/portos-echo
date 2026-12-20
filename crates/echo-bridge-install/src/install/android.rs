@@ -20,7 +20,7 @@ use tokio::{
 };
 
 use super::{
-    Request,
+    Install, Request,
     files::{self, Files, Owner},
     policy::{self, Tool},
     transaction::{self, RebootFailure, Service, Step, System, Volume},
@@ -28,7 +28,7 @@ use super::{
 };
 
 mod fork_tree;
-mod model;
+pub(super) mod model;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
@@ -94,7 +94,13 @@ pub(super) fn run(request: Request<'_>) -> Result<String> {
         root_uid: 0,
         set_owner,
     };
-    let mut android = Android::open()?;
+    let boards = match &request {
+        Request::Activate(Install {
+            untested_board: false, ..
+        }) => model::Boards::Tested,
+        _ => model::Boards::AndUntested,
+    };
+    let mut android = Android::open(boards)?;
     match request {
         Request::Activate(input) => transaction::run(&files, &mut android, input).map(str::to_owned),
         Request::Repair(stage) => transaction::repair::run(&files, &mut android, &files.path(stage)).map(str::to_owned),
@@ -123,7 +129,7 @@ pub(super) fn set_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
 }
 
 impl Android {
-    pub(super) fn open() -> Result<Self> {
+    pub(super) fn open(boards: model::Boards) -> Result<Self> {
         let mut android = Self {
             runtime: Builder::new_current_thread()
                 .enable_all()
@@ -133,7 +139,7 @@ impl Android {
             policy: policy::Owner::Vendor,
             supervisor: None,
         };
-        let owner = model::supported(|key| android.property(key))?;
+        let owner = model::supported(|key| android.property(key), boards)?;
         android.policy = owner;
         let enforcing = fs::read_to_string("/sys/fs/selinux/enforce").map_err(|_| "inspect SELinux enforcement")?;
         if enforcing.trim() != "1" {

@@ -23,7 +23,7 @@ firmware and never runs in the build or CI. The build consumes the pinned
 
 | Inventory paths | Licence and role |
 | --- | --- |
-| `LICENSE`, `src/hassmic/*`, `src/include/*`, `devices/athena/board.c`, `devices/cronos/board.c`, `devices/athena/stubs/*.syms`, `tools/mkstubs.sh.txt` | Upstream MIT. The headers also include declarations required by common satellite code whose optional implementations are absent. |
+| `LICENSE`, `src/hassmic/*`, `src/include/*`, `devices/athena/board.c`, `devices/cronos/board.c`, `devices/checkers/board.c`, `devices/crown/board.c`, `devices/athena/stubs/*.syms`, `tools/mkstubs.sh.txt` | Upstream MIT. The headers also include declarations required by common satellite code whose optional implementations are absent. |
 | `src/ui/*` | Upstream MIT. The screen UI: the device role builds it as `libhmui.so`, embeds it with its loader dex (`crates/echo-device-sys/build/screen/Screen.java`) and extracts both at start. It is never linked into the satellite. |
 | `src/third_party/monocypher.c`, `src/third_party/monocypher.h` | BSD-2-Clause or CC0-1.0 as declared in both files. The shared dispatcher links the arbitration helpers, which reference Monocypher even though Wyoming has no arbitration callback. |
 | `src/third_party/minimp3.h` | CC0-1.0. `sounds.c` uses it to decode the satellite's sounds. A local translation unit provides the implementation that the fork builds in its ESPHome source. |
@@ -54,8 +54,8 @@ The build selects Wyoming and disables the excluded service defaults in an
 `OUT_DIR` copy of the shared dispatcher. An explicit non-Wyoming `-P` or a
 Sendspin pairing request fails before startup. The usage line and Wyoming
 implementation are byte-identical to the pin. Linux uses the fork's
-file-audio and no-Pryon backends. The Android build serves athena and cronos
-from one binary: it compiles a renamed `OUT_DIR` copy of each board file and
+file-audio and no-Pryon backends. The Android build serves athena and cronos,
+and the untested checkers and crown (`docs/devices.md`), from one binary: it compiles a renamed `OUT_DIR` copy of each board file and
 picks one at start from `ro.product.device` (ADR 0034). It uses Android NDK
 API 24 OpenSL ES and Pryon and zlib linker inputs generated from athena's stubs. The Opus declaration
 file stays with the pin's inventory. Bridge media already links workspace

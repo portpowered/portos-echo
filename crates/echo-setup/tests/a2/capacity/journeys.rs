@@ -39,11 +39,12 @@ fn native(bundle: &Path) -> Result {
 
 fn assert_read_only(fixture: &Fixture, a2: bool) -> Result {
     let calls = fixture.ledger()?;
-    let [devices, owner, prerequisite, probe] = calls.as_slice() else {
-        return Err(format!("expected four read operations, got {calls:?}").into());
+    let [devices, owner, model, prerequisite, probe] = calls.as_slice() else {
+        return Err(format!("expected five read operations, got {calls:?}").into());
     };
     assert_eq!(devices, &["devices"]);
-    for call in [owner, prerequisite, probe] {
+    assert_eq!(model[3], "getprop ro.product.device 2>/dev/null || true");
+    for call in [owner, model, prerequisite, probe] {
         assert_eq!(call[..3], ["-s", "SYNTHETIC-DEVICE", "shell"]);
         assert_eq!(call.len(), 4);
     }
@@ -182,8 +183,8 @@ fn t3_install_disk_preflight_exact_legacy_budget_continues_to_install() -> Resul
     assert_eq!(result["setup"], "complete");
     assert_eq!(fs::read(private)?, b"synthetic retained config");
     let calls = fixture.ledger()?;
-    assert_eq!(calls[3][3], "sh -s -- --device install-capacity legacy");
-    assert_eq!(calls[4][3], "sh -s -- --device stop");
+    assert_eq!(calls[4][3], "sh -s -- --device install-capacity legacy");
+    assert_eq!(calls[5][3], "sh -s -- --device stop");
     assert!(
         calls
             .iter()

@@ -10,7 +10,7 @@ use std::{
 use echo_boot::Result;
 
 use super::{
-    Install,
+    Install, Request,
     files::{self, Files, Owner},
     parse, policy,
     transaction::{self, RebootFailure, Service, Step},
@@ -135,6 +135,7 @@ impl Fixture {
             magiskpolicy: "/data/local/stage/magiskpolicy".into(),
             stage: Some("/data/local/stage".into()),
             reboot,
+            untested_board: false,
         };
         let root = self.root.path();
         let files = Files {
@@ -376,6 +377,20 @@ fn t3_a2_device_install_rejects_symlink_and_parallel_writer() {
     assert!(!fixture.path(format!("{START}/bin/.install")).exists());
     assert_eq!(fixture.host.calls, Vec::<String>::new());
     assert!(parse(&["--magiskpolicy", "/local/../untrusted"].map(OsString::from)).is_none());
+}
+
+#[test]
+fn t3_a2_device_install_opts_into_an_untested_board_only_on_a_fresh_install() {
+    let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+    let fresh = args(&["--magiskpolicy", "/data/local/stage/magiskpolicy"]);
+    let opted = args(&["--magiskpolicy", "/data/local/stage/magiskpolicy", "--untested-board"]);
+    let untested = |args: &[OsString]| match parse(args) {
+        Some(Request::Activate(install)) => Some(install.untested_board),
+        _ => None,
+    };
+    assert_eq!(untested(&fresh), Some(false));
+    assert_eq!(untested(&opted), Some(true));
+    assert!(parse(&args(&["--rollback", "--untested-board"])).is_none());
 }
 
 #[test]

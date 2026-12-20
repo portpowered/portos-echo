@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 20
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -22,6 +22,9 @@ The release installer accepts only these models and firmware builds, and refuses
 | --- | --- | --- |
 | Echo Show 8 (2nd gen, 2021) | `athena` | `ro.build.display.id` `PS75751.7809N` or `PS75741.7080N` |
 | Echo Show 5 (2nd gen, 2021) | `cronos` | `ro.build.version.incremental` `0013759593604` (NS65751) or `0013222532484` (NS65741, 8149) |
+
+`echo-setup install --untested-board` also takes the untested Echo Show 5 and 8 (1st gen, `checkers` and `crown`)
+on any firmware build. The quickstart never does. [Other Echo Show models](devices.md) has the details.
 
 On athena, the installer adds its SELinux rules to `/vendor/etc/selinux/precompiled_sepolicy` and puts the
 original back on uninstall. cronos has no such file; its policy lives in the boot image. Root cronos with the root

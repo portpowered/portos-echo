@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 20
 status: active; documentation index
 ---
 
@@ -13,6 +13,7 @@ status: active; documentation index
 
 - [Guide](guide.md)
 - [Quickstart](quickstart.md)
+- [Other Echo Show models (untested)](devices.md)
 - [Configuration and voice agent access](configuration.md)
 - [Create and install a screen pack](create-screen-pack.md)
 

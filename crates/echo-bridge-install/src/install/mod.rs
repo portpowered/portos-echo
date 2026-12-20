@@ -26,7 +26,7 @@ mod volume;
 mod wake;
 
 const USAGE: &str = "\
-Usage: echo-bridge install --magiskpolicy ABSOLUTE_PATH [--stage ABSOLUTE_PATH] [--no-reboot]
+Usage: echo-bridge install --magiskpolicy ABSOLUTE_PATH [--stage ABSOLUTE_PATH] [--no-reboot] [--untested-board]
        echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]
        echo-bridge install --repair --stage ABSOLUTE_PATH --host-stage --no-reboot
        echo-bridge install --rollback [--no-reboot]
@@ -38,6 +38,8 @@ struct Install {
     stage: Option<PathBuf>,
     reboot: bool,
     host_stage: bool,
+    /// `--untested-board`: install on a model docs/devices.md lists as untested.
+    untested_board: bool,
 }
 
 enum Request<'a> {
@@ -138,6 +140,7 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
     let mut purge = false;
     let mut reboot = true;
     let mut host_stage = false;
+    let mut untested_board = false;
     while let Some(argument) = args.next() {
         let slot = match argument.to_str()? {
             "--magiskpolicy" if magiskpolicy.is_none() => &mut magiskpolicy,
@@ -158,6 +161,10 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
                 host_stage = true;
                 continue;
             }
+            "--untested-board" if !untested_board => {
+                untested_board = true;
+                continue;
+            }
             _ => return None,
         };
         let path = args.next()?.to_str()?;
@@ -169,6 +176,10 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
     if host_stage && (!matches!(action, None | Some("--repair")) || stage.is_none() || reboot) {
         return None;
     }
+    // Only a fresh install opts in: the others act on an install that already did.
+    if untested_board && action.is_some() {
+        return None;
+    }
     match (action, magiskpolicy, stage, purge) {
         (Some("--repair"), None, Some(stage), false) if host_stage => Some(Request::Repair(stage)),
         (None, Some(tool), stage, false) => Some(Request::Activate(Install {
@@ -176,6 +187,7 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
             stage: stage.map(PathBuf::from),
             reboot,
             host_stage,
+            untested_board,
         })),
         (Some("--update"), None, Some(stage), false) => Some(Request::Lifecycle(Action::Update(stage), reboot)),
         (Some("--rollback"), None, None, false) => Some(Request::Lifecycle(Action::Rollback, reboot)),
@@ -204,7 +216,13 @@ fn execute(request: Request<'_>) -> echo_boot::Result<String> {
 #[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
 fn execute(request: Request<'_>) -> echo_boot::Result<String> {
     match request {
-        Request::Activate(install) => drop((install.magiskpolicy, install.stage, install.reboot, install.host_stage)),
+        Request::Activate(install) => drop((
+            install.magiskpolicy,
+            install.stage,
+            install.reboot,
+            install.host_stage,
+            install.untested_board,
+        )),
         Request::Repair(stage) => {
             let _ = stage;
         }
