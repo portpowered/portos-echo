@@ -511,6 +511,16 @@ speaks or plays an emote, 10 while she sleeps and 20 otherwise, and none while
 Settings covers the stage. Disabled greys the stage as it does a clip pack's
 rest still.
 
+An Echo that reports 1 GB of memory (`navigator.deviceMemory` at most 1, the
+Echo Show 5 2nd gen) draws her lean: at most 15 frames a second while she
+speaks or plays an emote, 5 while she sleeps and 10 otherwise; every image of
+the model scaled to at most 1024 pixels on its longer edge as it loads; and the
+portrait's contact pass without multisampling. On every Echo each image is
+uploaded once the model loads and its decoded copy is let go. The mouth follows
+the voice's timeline between frames, so 15 frames a second show the same mouth
+that 60 would at that moment. The caps live in `web/screen/src/vrm/budget/budget.ts`.
+The canvas reports `data-budget="lean"` or `"full"`.
+
 An Emotion frame is always the character's: the page fetches
 `/emotes/v1/{name}` with its pairing and plays the definition while the frame
 lasts ([emotes](emotes.md)). An emote the library lacks, or one that fails to

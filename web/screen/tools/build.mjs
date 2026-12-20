@@ -43,6 +43,8 @@ await build({
         "src/vrm/portrait/cage.ts",
         "src/vrm/portrait/cage-data.ts",
         "src/vrm/portrait/lighting.ts",
+        "src/vrm/budget/budget.ts",
+        "src/vrm/budget/textures.ts",
     ],
     outdir: "dist/lib/vrm",
     platform: "neutral",

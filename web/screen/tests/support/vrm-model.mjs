@@ -2,6 +2,10 @@
 // on its head and one on its hips, every expression preset (without binds),
 // and nothing from a third-party model. `vrmModel()` is a VRM 1.0 binary
 // glTF; `vrmModel("0.0")` the same figure as VRM 0.x, which faces -Z.
+// `textures` adds a textured quad per [width, height], a solid PNG each, as a
+// VRoid export carries its atlases.
+import { crc32, deflateSync } from "node:zlib";
+
 // [name, parent, offset] with her left at +X, facing +Z (VRM 1.0).
 function skeleton() {
     const bones = [
@@ -101,7 +105,7 @@ const PRESETS_0 = {
     neutral: "Neutral",
 };
 
-export function vrmModel(version = "1.0") {
+export function vrmModel(version = "1.0", { textures = [] } = {}) {
     const v0 = version === "0.0";
     const bones = skeleton();
     const index = new Map(bones.map(([name], i) => [name, i]));
@@ -174,6 +178,60 @@ export function vrmModel(version = "1.0") {
         pbrMetallicRoughness: { baseColorFactor, metallicFactor: 0 },
         extensions: { KHR_materials_unlit: {} },
     }));
+    const images = textures.map(([width, height], i) => {
+        const bytes = png(width, height);
+        const bufferView = bufferViews.push({
+            buffer: 0,
+            byteOffset: offset,
+            byteLength: bytes.length,
+        });
+        chunks.push(pad(bytes, 0));
+        offset += pad(bytes, 0).length;
+        // A quad in front of the head, drawn with this image.
+        const position = add(
+            new Float32Array([
+                -0.05, 0, 0.1, 0.05, 0, 0.1, -0.05, 0.1, 0.1, 0.05, 0.1, 0.1,
+            ]),
+            34962,
+            "VEC3",
+            5126,
+            4,
+            { min: [-0.05, 0, 0.1], max: [0.05, 0.1, 0.1] },
+        );
+        const uv = add(
+            new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]),
+            34962,
+            "VEC2",
+            5126,
+            4,
+        );
+        const indices = add(
+            new Uint16Array([0, 1, 2, 2, 1, 3]),
+            34963,
+            "SCALAR",
+            5123,
+            6,
+        );
+        materials.push({
+            pbrMetallicRoughness: {
+                baseColorTexture: { index: i },
+                metallicFactor: 0,
+            },
+            extensions: { KHR_materials_unlit: {} },
+        });
+        meshes.push({
+            primitives: [
+                {
+                    attributes: { POSITION: position, TEXCOORD_0: uv },
+                    indices,
+                    material: materials.length - 1,
+                },
+            ],
+        });
+        nodes.push({ name: `atlas_${i}`, mesh: meshes.length - 1 });
+        nodes[index.get("head")].children.push(nodes.length - 1);
+        return { bufferView: bufferView - 1, mimeType: "image/png" };
+    });
     const humanoid = v0
         ? {
               humanBones: bones.map(([name], node) => ({
@@ -266,8 +324,37 @@ export function vrmModel(version = "1.0") {
         bufferViews,
         buffers: [{ byteLength: binary.length }],
         extensions,
+        ...(images.length && {
+            images,
+            textures: images.map((_, source) => ({ source })),
+        }),
     };
     return glb(json, binary);
+}
+
+// A solid grey RGBA PNG, one zlib stream of filter-0 rows.
+function png(width, height) {
+    const row = Buffer.alloc(1 + width * 4, 0x80);
+    row[0] = 0;
+    const raw = Buffer.concat(Array.from({ length: height }, () => row));
+    const chunk = (type, body) => {
+        const head = Buffer.alloc(8);
+        head.writeUInt32BE(body.length, 0);
+        head.write(type, 4, "latin1");
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), body])), 0);
+        return Buffer.concat([head, body, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr.set([8, 6, 0, 0, 0], 8);
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk("IHDR", ihdr),
+        chunk("IDAT", deflateSync(raw)),
+        chunk("IEND", Buffer.alloc(0)),
+    ]);
 }
 
 function pad(bytes, fill) {

@@ -67,13 +67,17 @@ const fragmentShader = `
     }
 `;
 
-function contactPass(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+function contactPass(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    samples: number,
+) {
     const target = new THREE.WebGLRenderTarget(1, 1, {
         type: renderer.extensions.has("EXT_color_buffer_float")
             ? THREE.HalfFloatType
             : THREE.UnsignedByteType,
         depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
-        samples: Math.min(4, renderer.capabilities.maxSamples),
+        samples: Math.min(samples, renderer.capabilities.maxSamples),
         minFilter: THREE.NearestFilter,
         magFilter: THREE.NearestFilter,
     });
@@ -211,6 +215,8 @@ export function portrait(
     scene: THREE.Scene,
     camera: THREE.Camera,
     key: THREE.DirectionalLight,
+    // A lean budget skips multisampling: 4x is 60 bytes a pixel, 0x is 12.
+    samples = 4,
 ) {
     let restore: (() => void) | undefined;
     const original = key.clone();
@@ -225,6 +231,7 @@ export function portrait(
     let pass: ReturnType<typeof contactPass> | undefined = contactPass(
         renderer,
         camera,
+        samples,
     );
     return {
         render() {
