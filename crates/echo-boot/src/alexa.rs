@@ -44,10 +44,10 @@ pub const LEGACY_HOME: &str = "org.hassmic.home";
 pub const KEPT_WHEN_PERSISTENT: &[&str] = &["amazon.speech.sim"];
 
 /// `(kept, needed)`: while the takeover keeps persistent `kept`, the rule in [`crate::apps`] leaves `needed`
-/// alone, and hands it back if an earlier takeover closed it. The Echo Show 5's kept SpeechUi starts the DAVS
+/// alone, and hands it back if an earlier takeover closed it. The Echo Show 5's kept speech UI starts the DAVS
 /// service; with it closed, `InCoreService.onCreate` threw `GenericDavsService UnAvailable` in bursts about
 /// every 5 minutes, and `com.android.systemui` then `SimClient was never got created` (2026-12-22). Where
-/// SpeechUi is not persistent both are closed.
+/// the speech UI is not persistent both are closed.
 pub const NEEDED_WHEN_KEPT: &[(&str, &str)] = &[("amazon.speech.sim", "amazon.speech.davs.davcservice")];
 
 pub const SETTINGS: &[(&str, &str, &str)] = &[
