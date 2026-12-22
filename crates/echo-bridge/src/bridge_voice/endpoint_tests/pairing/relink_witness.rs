@@ -265,6 +265,10 @@ async fn t3_endpoint_pair_retries_a_token_refresh_that_met_no_answer() {
         let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
         settings.save(false, "Hall Echo").await;
         gateway.assert_disconnect().await;
+        // Let the claimed endpoint token expire, so pairing again must refresh it.
+        for _ in 0..61 {
+            advance(Duration::from_secs(60)).await;
+        }
         let refused = ("/custom/token".into(), 503, json!({"error":"server_error"}));
         let registration = mock.state.lock().unwrap().fault.replace(refused);
         settings.save(true, "Hall Echo").await;

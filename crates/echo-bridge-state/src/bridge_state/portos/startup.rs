@@ -25,7 +25,7 @@ pub(super) fn prepare(layout: &Layout) -> io::Result<(Boot, Option<u64>)> {
     };
     let live = store_io::read_file(&binding.path)?;
     let outcome = match guard.state {
-        Status::Blocked | Status::Attempted => unresolved(layout, binding, guard, live.as_deref())?,
+        Status::Blocked | Status::Attempted => unresolved(layout, binding, &guard, live.as_deref())?,
         Status::Staged => staged(layout, binding, guard, live.as_deref())?,
         Status::Eligible => eligible(layout, binding, live.as_deref())?,
     };
@@ -38,7 +38,7 @@ pub(super) fn prepare(layout: &Layout) -> io::Result<(Boot, Option<u64>)> {
 /// met no refusal: the copy committed at that generation is staged again. A
 /// deliberate unlink and a refused restore removed that copy first. A missing
 /// or damaged record says nothing about its generation, so it stays unlinked.
-fn unresolved(layout: &Layout, binding: &Binding, guard: Guard, live: Option<&[u8]>) -> io::Result<Boot> {
+fn unresolved(layout: &Layout, binding: &Binding, guard: &Guard, live: Option<&[u8]>) -> io::Result<Boot> {
     let Some(record) = live
         .and_then(|bytes| GrantRecord::read(bytes).ok())
         .filter(|record| binding.matches(record))
@@ -57,7 +57,7 @@ fn unresolved(layout: &Layout, binding: &Binding, guard: Guard, live: Option<&[u
 }
 
 /// Stage the last-good copy committed at the guard's generation and confirm it.
-fn recover(layout: &Layout, binding: &Binding, guard: Guard) -> io::Result<Boot> {
+fn recover(layout: &Layout, binding: &Binding, guard: &Guard) -> io::Result<Boot> {
     let Some(copy) = key(layout).and_then(|key| read_backup(layout, &layout.current().join(key)).ok().flatten()) else {
         return Ok(Boot::Ordinary);
     };
@@ -68,7 +68,7 @@ fn recover(layout: &Layout, binding: &Binding, guard: Guard) -> io::Result<Boot>
     }
     let guard = Guard {
         grant_sha256: Some(digest(&copy)),
-        ..guard
+        ..*guard
     };
     let guard = stage(layout, binding, guard, &copy)?;
     staged(layout, binding, guard, Some(&copy))
