@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 22
 status: proposed
 ---
 
@@ -242,8 +242,9 @@ Open, cronos only:
 - Since 2026-12-19 the takeover also closes every other Amazon app one rule lets go, on both models
   (`echo_boot::apps`, ADR 0039): persistent apps, the WebView, library providers, framework and vendor apps and
   the download provider stay. It reaches an installed Echo one update after the release that ships it, since
-  `bin/boot` runs the takeover. Whether a kept persistent app crashes without a closed one is to be seen on the
-  device (`logcat -b crash`); a crash is fixed by widening the keep rules, which hands the app back.
+  `bin/boot` runs the takeover. A kept persistent app can crash without a closed one; a crash is fixed by widening
+  the keep rules, which hands the app back. On cronos the kept SpeechUi needed `amazon.speech.davs.davcservice`
+  (`GenericDavsService UnAvailable` in `logcat -b crash`), which the takeover keeps beside it since 2026-12-22.
 - Making the fixed list per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
   works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.

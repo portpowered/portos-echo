@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2026, december, 22
 status: accepted for the A2 boot role
 ---
 
@@ -143,6 +143,16 @@ Other persistent packages, such as `com.amazon.bishop` and `com.amazon.whad`,
 stay disabled; they do not crash. A non-persistent `amazon.speech.sim` is
 still disabled.
 
+What the kept SpeechUi needs (2026-12-22): closing the other Amazon apps
+(below) closed `amazon.speech.davs.davcservice`, and the kept SpeechUi crashed
+again in bursts about every 5 minutes: `InCoreService.onCreate` threw
+`GenericDavsService UnAvailable`, then `com.android.systemui` threw
+`SimClient was never got created`. While the takeover keeps a persistent
+package, the rule leaves the packages
+`echo_boot::alexa::NEEDED_WHEN_KEPT` pairs with it alone, and hands back a
+journaled one exactly as above. If the kept package's state cannot be read,
+they stay too. Where SpeechUi is not persistent, both are closed.
+
 Closing the other Amazon apps (2026-12-19): the owner asked that every Amazon
 app we do not need is closed by default. On the Echo Show 5 the voice call
 lagged with 26 MB free, swap full, a load of about 15 and 110 Amazon packages
@@ -159,6 +169,8 @@ first because a hundred `pm` runs on a loaded Echo take minutes. The rule keeps:
 - a package with `PERSISTENT` in `pkgFlags`: Android keeps it running whatever
   its enabled state, and disabled it crash-loops (SpeechUi above). Packages of
   the fixed list keep their behaviour above;
+- what a kept persistent package needs: `amazon.speech.davs.davcservice`
+  beside a persistent SpeechUi (above);
 - `com.amazon.webview` and `com.amazon.webview.chromium`, the system WebView
   our screen renders in;
 - a package that declares a shared or static library (`libraries:` or

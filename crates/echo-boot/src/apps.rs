@@ -7,6 +7,7 @@
 //! (`docs/re-checkers.md`, `docs/re-crown.md`, `devices/*/device.conf` `STOCK_APPS_OUT` there). We disable
 //! instead of moving, so we also leave alone what `pm disable` cannot control: Android keeps a `PERSISTENT` app
 //! running whatever its enabled state, and disabled it crash-loops ([`crate::alexa::KEPT_WHEN_PERSISTENT`]).
+//! The takeover also leaves alone what such a kept app needs ([`crate::alexa::NEEDED_WHEN_KEPT`]).
 
 use crate::alexa::PACKAGES;
 
