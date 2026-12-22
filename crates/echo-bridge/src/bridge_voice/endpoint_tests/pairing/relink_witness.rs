@@ -251,27 +251,28 @@ async fn t3_endpoint_token_lost_in_transit_keeps_the_grant_and_reconnects() {
     .await;
 }
 
-/// A token refresh that fails while the endpoint pairs, as at boot before the
-/// network or the token endpoint is ready, is not a relink: pairing retries
-/// with backoff, the grant stays, and the gateway connects once it answers.
+/// A token refresh that fails while the endpoint pairs after a restart, as at
+/// boot before the network or the token endpoint is ready, is not a relink:
+/// pairing retries with backoff, the grant stays, and the gateway connects
+/// once the token endpoint answers.
 #[tokio::test(start_paused = true)]
 async fn t3_endpoint_pair_retries_a_token_refresh_that_met_no_answer() {
     Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
+        let started = Instant::now();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
         mock.enable_endpoint_audience().unwrap();
         let mut owner = registered(&mock, home.path()).await;
         let mut gateway = Gateway::open(&mock).await;
         let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
-        settings.save(false, "Hall Echo").await;
+        settings.close().await;
         gateway.assert_disconnect().await;
-        // Let the claimed endpoint token expire, so pairing again must refresh it.
-        for _ in 0..61 {
-            advance(Duration::from_secs(60)).await;
-        }
+        owner.close().await;
         let refused = ("/custom/token".into(), 503, json!({"error":"server_error"}));
         let registration = mock.state.lock().unwrap().fault.replace(refused);
-        settings.save(true, "Hall Echo").await;
+        // The restarted owner holds no endpoint token, so pairing must refresh.
+        let mut owner = grant_owner(&mock, home.path(), EPOCH + started.elapsed().as_secs()).await;
+        let settings = Settings::open(home.path(), &mock, &gateway, owner.grant.clone()).await;
         let rows = wait_event(home.path(), "endpoint.pair_failed").await;
         let failed: Vec<_> = rows
             .iter()
