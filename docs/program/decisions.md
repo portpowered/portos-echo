@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2026, december, 22
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,13 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-22 the coordinator found on the Echo Show 5 (`cronos`) that closing the other Amazon apps (2026-12-19,
+below) brought back the "SpeechUi has stopped" loop: the kept persistent `amazon.speech.sim` needs
+`amazon.speech.davs.davcservice`, and with it closed `InCoreService.onCreate` threw `GenericDavsService UnAvailable`
+in bursts about every 5 minutes. `pm default-state` on that service stopped the crashes. The takeover now leaves a
+package in `echo_boot::alexa::NEEDED_WHEN_KEPT` alone while it keeps the persistent package that needs it, and hands
+back a journaled one. Where SpeechUi is not persistent both are still closed. The journal format is unchanged.
 
 On 2026-12-20 the coordinator found on the Echo Show 5 (`cronos`) that the mute button also cuts the camera in the
 kernel: a muted snapshot timed out after 3 s, and the sensor driver logged "Mute on will not init sensor". The

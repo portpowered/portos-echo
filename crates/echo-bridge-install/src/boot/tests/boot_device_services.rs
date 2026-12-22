@@ -19,6 +19,7 @@ const CANDIDATE: &str = "fixture-apk:version2";
 const INSTALLED: &str = "fixture-apk:version1";
 const RESOLVER: &str = "[dhcp.wlan0.dns1]: [192.0.2.53]\n";
 const USER_SETTING: &str = "synthetic owner setting";
+const DAVS: &str = "amazon.speech.davs.davcservice";
 const LIBRARY: &str = r#"<library name="amazon.jackson-19" file="/system/priv-app/amazon.jackson19/a.apk"/>"#;
 
 pub(super) fn fixture(root: &Path) -> (FilterFixture, DeviceIo) {
@@ -49,10 +50,11 @@ fn open(root: &Path) -> DeviceIo {
 
 fn original() -> Value {
     json!({
-        // The fixed list, then apps the rule closes, keeps (persistent, by name, library, framework) or ignores.
+        // The fixed list, then apps the rule closes, keeps (persistent, name, library, framework, needed) or ignores.
         "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2,
             "com.amazon.knight.hds": 0, "com.amazon.venezia": 1, "com.amazon.imp": 0, "com.amazon.webview.chromium": 0,
-            "com.amazon.dcp.contracts.library": 0, "amazon.jackson19": 0, "amazon.fireos": 0, "com.android.vending": 0},
+            "com.amazon.dcp.contracts.library": 0, "amazon.jackson19": 0, "amazon.fireos": 0, DAVS: 0,
+            "com.android.vending": 0},
         "persistent": ["amazon.speech.sim", "com.amazon.bishop", "com.amazon.imp"],
         "libraries": ["com.amazon.dcp.contracts.library"],
         "paths": {"amazon.fireos": "/system/framework/fireos-res.apk"},
@@ -67,11 +69,8 @@ fn state(filter: &FilterFixture) -> Value {
 }
 
 fn actions(filter: &FilterFixture, action: &str) -> usize {
-    filter
-        .read("device-commands")
-        .lines()
-        .filter(|line| line.contains(action))
-        .count()
+    let commands = filter.read("device-commands");
+    commands.lines().filter(|line| line.contains(action)).count()
 }
 
 fn prepare(device: &DeviceIo) {
@@ -166,33 +165,34 @@ fn assert_disabled(filter: &FilterFixture) {
 }
 
 #[test]
-fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_only() {
-    // An earlier takeover disabled SpeechUi and an app that is now persistent, and journaled both.
-    let journaled = json!({"amazon.speech.sim":"default"});
-    for (persistent, disabled, kept) in [(true, 0, json!({})), (false, 3, journaled.clone())] {
+fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_and_its_davs_only() {
+    // An earlier takeover disabled and journaled SpeechUi, the DAVS service it needs and a now persistent app.
+    let journaled = json!({"amazon.speech.sim":"default", DAVS:"default"});
+    for (persistent, disabled, kept) in [(true, 0, json!({})), (false, 3, journaled)] {
         let dir = tempfile::tempdir().unwrap();
         let (filter, device) = fixture(dir.path());
         let flags = &["com.amazon.imp", "amazon.speech.sim"][..=usize::from(persistent)];
-        let earlier =
-            json!({"packages": {"amazon.speech.sim": 3, "com.amazon.imp": 3}, "persistent": flags, "settings": {}});
+        let packages = json!({"amazon.speech.sim": 3, "com.amazon.imp": 3, DAVS: 3});
+        let earlier = json!({"packages": packages, "persistent": flags, "settings": {}});
         filter.write("device.json", &earlier.to_string());
-        let saved = json!({"amazon.speech.sim":"default","com.amazon.imp":"enabled"});
+        let saved = json!({"amazon.speech.sim":"default", DAVS:"default", "com.amazon.imp":"enabled"});
         let journal = json!({"version":1,"packages":saved,"settings":[],"wifi_diagnostics_restore_pending":true});
         filter.write("alexa.json", &journal.to_string());
         fixture_result(fs::set_permissions(&device.journal, fs::Permissions::from_mode(0o600)));
         for _ in 0..2 {
             prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
         }
-        assert_eq!(state(&filter)["packages"]["amazon.speech.sim"], disabled);
-        assert_eq!(state(&filter)["packages"]["com.amazon.imp"], 1);
-        let handed_back = "pm default-state --user 0 amazon.speech.sim";
-        assert_eq!(actions(&filter, handed_back), usize::from(persistent));
+        let left = json!({"amazon.speech.sim": disabled, "com.amazon.imp": 1, DAVS: disabled});
+        assert_eq!(state(&filter)["packages"], left);
+        let handed_back = "pm default-state --user 0 amazon.speech."; // SpeechUi and DAVS
+        assert_eq!(actions(&filter, handed_back), 2 * usize::from(persistent));
         assert_eq!(actions(&filter, "pm disable-user"), 0);
         let saved: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
         assert_eq!(saved["packages"], kept);
         restore(&open(dir.path()));
-        assert_eq!(state(&filter)["packages"]["amazon.speech.sim"], 0);
-        assert_eq!(actions(&filter, handed_back), 1);
+        let restored = json!({"amazon.speech.sim": 0, "com.amazon.imp": 1, DAVS: 0});
+        assert_eq!(state(&filter)["packages"], restored);
+        assert_eq!(actions(&filter, handed_back), 2);
     }
 }
 

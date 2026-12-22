@@ -43,6 +43,13 @@ pub const LEGACY_HOME: &str = "org.hassmic.home";
 /// an earlier takeover is restored and dropped. Other persistent packages stay disabled.
 pub const KEPT_WHEN_PERSISTENT: &[&str] = &["amazon.speech.sim"];
 
+/// `(kept, needed)`: while the takeover keeps persistent `kept`, the rule in [`crate::apps`] leaves `needed`
+/// alone, and hands it back if an earlier takeover closed it. The Echo Show 5's kept SpeechUi starts the DAVS
+/// service; with it closed, `InCoreService.onCreate` threw `GenericDavsService UnAvailable` in bursts about
+/// every 5 minutes, and `com.android.systemui` then `SimClient was never got created` (2026-12-22). Where
+/// SpeechUi is not persistent both are closed.
+pub const NEEDED_WHEN_KEPT: &[(&str, &str)] = &[("amazon.speech.sim", "amazon.speech.davs.davcservice")];
+
 pub const SETTINGS: &[(&str, &str, &str)] = &[
     ("global", "device_provisioned", "1"),
     ("secure", "user_setup_complete", "1"),
@@ -166,6 +173,10 @@ mod tests {
         assert!(PACKAGES.contains(&LEGACY_HOME));
         // A kept package's old journal entry must still validate so the takeover can restore it.
         assert!(KEPT_WHEN_PERSISTENT.iter().all(|name| PACKAGES.contains(name)));
+        // What a kept package needs is one the rule would close, so the journal may hold it.
+        let valid =
+            |&(kept, needed): &(&str, &str)| KEPT_WHEN_PERSISTENT.contains(&kept) && crate::apps::candidate(needed);
+        assert!(NEEDED_WHEN_KEPT.iter().all(valid));
         let saved = br#"{"version":1,"packages":{"org.hassmic.home":"default"},"settings":[]}"#;
         let journal = Journal::decode(saved).unwrap();
         assert!(journal.packages.get(LEGACY_HOME) == Some(&PackageState::Default));

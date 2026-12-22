@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, fs, io::Write, path::PathBuf, time::Duration};
 
 use echo_boot::{
     Result,
-    alexa::{Journal, KEPT_WHEN_PERSISTENT, PACKAGES, PackageState, SETTINGS},
+    alexa::{Journal, KEPT_WHEN_PERSISTENT, NEEDED_WHEN_KEPT, PACKAGES, PackageState, SETTINGS},
     apps::{self, PackageDump},
     layout,
 };
@@ -141,10 +141,11 @@ impl DeviceIo {
             )
             .collect();
         let libraries = self.library_files();
+        let needed = self.needed_by_kept();
         for name in names {
             let dump = self.package(&name);
             let result = dump.and_then(|dump| {
-                if apps::closes(&name, &dump, &libraries) {
+                if apps::closes(&name, &dump, &libraries) && !needed.contains(&name.as_str()) {
                     self.disable(&mut journal, &name, dump.state)
                 } else {
                     self.hand_back(&mut journal, &name)
@@ -155,6 +156,16 @@ impl DeviceIo {
             }
         }
         Ok(())
+    }
+
+    /// What the persistent packages the takeover keeps need left open. An unreadable state keeps it too: a
+    /// wrong close crash-loops the kept app, a wrong keep costs one idle service.
+    fn needed_by_kept(&self) -> Vec<&'static str> {
+        NEEDED_WHEN_KEPT
+            .iter()
+            .filter(|(kept, _)| self.package(kept).ok().is_none_or(|dump| dump.persistent))
+            .map(|&(_, needed)| needed)
+            .collect()
     }
 
     /// The `file=` paths of the permissions directory's `<library>` entries; unreadable files name none.
