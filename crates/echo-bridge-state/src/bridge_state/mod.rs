@@ -9,8 +9,9 @@
 //!
 //! Copies never leave the device: they stay beside the originals, owner-only
 //! (directories 0700, files 0600). Traces name items only:
-//! `state.saved{trigger,items}`, `state.restored{item}` and
-//! `state.restore_failed{item,reason}`. Contents, paths and digests are never
+//! `state.saved{trigger,items}`, `state.restored{item}`,
+//! `state.restore_failed{item,reason}` and, for a Port OS restore the issuer did
+//! not answer, `state.restore_deferred{item,reason}`. Contents, paths and digests are never
 //! printed or traced.
 //!
 //! Every hook here is a no-op unless boot ([`lock`], then [`Locked::reconcile`])
@@ -92,7 +93,12 @@ pub fn private_dir() -> Option<std::path::PathBuf> {
 /// Drop a credential the owner deliberately removed from every last-good set,
 /// so a later restore never brings it back. Operator snapshots are left alone.
 pub fn forget(item: Item) {
-    let Some(store) = STORE.get() else { return };
+    if let Some(store) = STORE.get() {
+        forget_in(store, item);
+    }
+}
+
+fn forget_in(store: &Store, item: Item) {
     let Some(entry) = store.layout.entry(item) else { return };
     let Ok(_updates) = store.updates.lock() else { return };
     let last_good = store.layout.last_good();

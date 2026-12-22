@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 22
 status: accepted
 ---
 
@@ -213,12 +213,46 @@ At Ready the grant owner can copy an admitted live record and trace the changed 
 does not establish recovery eligibility. Only the pairing and rotation commits can establish it.
 
 Port OS recovery requires the configured destination, a current generation and the exact saved grant bytes.
-An explicit null grant signals relink, including after an uncertain refresh. The CLI and automatic recovery
-can stage a known-current copy for a missing or damaged live file. Startup verifies the installed bytes and
-marks the attempt durably before the issuer refresh. An issuer-approved replacement is the success signal.
-If the attempt fails or the process exits before committing the replacement, the old grant stays fenced.
-A newly approved pairing advances past that fence. The existing ChatGPT recovery uses the app server's
+The CLI and automatic recovery can stage a known-current copy for a missing or damaged live file. Startup
+verifies the installed bytes and marks the attempt durably before the issuer refresh. An issuer-approved
+replacement is the success signal. The 2026-12-22 amendment below decides what a failed or interrupted
+attempt leaves. A newly approved pairing advances past that fence. The existing ChatGPT recovery uses the app server's
 account read and can put back the original file after a failed attempt.
+
+### Only the issuer's refusal unlinks (2026-12-22)
+
+An Echo Show 5 restarted on 2026-12-20 and stayed at Relink. At boot the endpoint's installation refresh
+rotated the MCP grant, committed and copied generation N, then fenced N and wrote ahead the record without
+its grant for the endpoint-audience refresh. That refresh met a status other than `invalid_grant`, traced as
+`token_transport`. The pinned grant owner puts the grant back only after an unanswered request, a 5xx, a
+408 or a 429. Every other status left the write-ahead record on disk. On the next start, the fence alone
+was read as a relink: the write-ahead record started unlinked, and a reinstated grant was discarded. The
+copy of N was never offered. The issuer rotates a refresh token only when it accepts it, so that copy was
+still valid.
+
+A fence that no commit followed says only that a refresh, a restore or an unlink began. Only the issuer's
+refusal of a refresh (`invalid_grant`) is definitive. At startup:
+
+- A linked live grant under a blocked or attempted fence serves, and the issuer decides at its next
+  refresh. It is confirmed again when it is the exact copy an earlier start attempted, because the
+  write-ahead precedes the request.
+- A live record of the fenced generation without its grant is a write-ahead whose request met no refusal.
+  The copy committed at that generation is staged and confirmed with one refresh. A missing or damaged
+  live record says nothing about its generation, so it stays unlinked.
+- A confirmation the issuer refuses discards the grant and removes the copy from every last-good set, so
+  it is never offered again (`state.restore_failed{reason:not_admitted}`). Any other failure keeps the
+  attempt for the next start (`state.restore_deferred{reason}`). A transient one has already put the grant
+  back, and it serves.
+- A deliberate unlink removes the copy before it revokes, so a cut-off revoke cannot come back.
+
+A refresh the issuer consumed whose answer was lost is asked once more. The issuer refuses the spent token
+and revokes its family; the device had lost the family's newest token anyway. The endpoint retries pairing
+with the exchange backoff (1 s doubling to 60 s) after every failure except a refused grant, which shows
+Relink. Grant writes stay atomic: a temporary file, an fsync, a rename and a directory fsync.
+
+A refusal that is neither `invalid_grant` nor transient still leaves the running process without its grant
+until the next start, because the pinned owner does not reinstate it. The grant owner should reinstate the
+grant on every answer except `invalid_grant`.
 
 ### Deferred Port OS gateway incident
 

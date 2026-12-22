@@ -278,21 +278,49 @@ impl Runtime {
             if follow {
                 sign_in::await_link(current_grant, || self.off()).await;
             }
-            self.status.send_replace(Status::Connecting);
-            let paired = match self.store(store) {
-                Ok(store) => self.pair(name, &store, current_grant).await,
-                Err(error) => Err(error),
-            };
-            let status = paired.unwrap_or_else(|error| {
-                let failed = serde_json::json!({ "reason": auth_reason(&error) });
-                note(self.transport.trace.as_ref(), "endpoint.pair_failed", failed);
-                auth_status(&error)
-            });
+            let status = self.pair_until_answered(name, store, current_grant).await;
             self.status.send_replace(status);
         } else {
             self.off();
         }
         pending::<()>().await;
+    }
+
+    /// Pair until it ends with a status. Only a refused grant ends it with
+    /// Relink. A token endpoint that is not answering, a network or clock not
+    /// ready at boot, or storage that failed once is retried with backoff while
+    /// Settings shows the endpoint unavailable.
+    async fn pair_until_answered(
+        &self,
+        name: &str,
+        store: &mut Option<Arc<EndpointRegistration>>,
+        current_grant: &impl Fn() -> Option<Arc<Grant>>,
+    ) -> Status {
+        let mut backoff = EXCHANGE_BACKOFF;
+        self.status.send_replace(Status::Connecting);
+        loop {
+            let paired = match self.store(store) {
+                Ok(store) => self.pair(name, &store, current_grant).await,
+                Err(error) => Err(error),
+            };
+            let error = match paired {
+                Ok(status) => return status,
+                Err(error) => error,
+            };
+            let status = auth_status(&error);
+            let retry = status != Status::Relink;
+            let failed = serde_json::json!({
+                "reason": auth_reason(&error),
+                "attempt": backoff.failures().saturating_add(1),
+                "retry": retry,
+            });
+            note(self.transport.trace.as_ref(), "endpoint.pair_failed", failed);
+            if !retry {
+                return status;
+            }
+            self.status.send_replace(status);
+            sleep(backoff.next_delay()).await;
+        }
     }
 
     fn off(&self) {
@@ -396,46 +424,6 @@ impl Runtime {
         }
         self.status.send_replace(Status::Connecting);
         Ok(None)
-    }
-
-    /// Read the paired route back for display and logs. Commands and reports
-    /// address the `deviceId`, so the bridge serves while discovery lags; a
-    /// found route makes the gateway report its full state again.
-    async fn discover(
-        &self,
-        store: &EndpointRegistration,
-        link: &str,
-        device_id: &str,
-        tokens: &dyn EndpointTokenSource,
-    ) {
-        let mut result = "unknown";
-        for (attempt, delay) in (1_u32..).zip(DISCOVERY_DELAYS) {
-            sleep(Duration::from_secs(delay)).await;
-            let mut scan = echo_mcp_auth::RouteScan::default();
-            let read = self.exchange.read_routes(tokens, device_id, link, &mut scan).await;
-            let (outcome, error) = match &read {
-                Ok(found) => (if found.is_some() { "found" } else { "none" }, None),
-                Err(error) => ("error", Some(*error)),
-            };
-            let fields = serde_json::json!({"attempt": attempt, "outcome": outcome,
-                "reason": error.map(ExchangeError::reason), "http_status": error.and_then(ExchangeError::http_status),
-                "pages": scan.pages, "results": scan.results, "routed": scan.routed, "restarts": scan.restarts});
-            note(self.transport.trace.as_ref(), "endpoint.route_attempt", fields);
-            match read {
-                Ok(Some(endpoint_id)) => {
-                    self.transport.route_found();
-                    self.own.send_replace(Some(endpoint_id.clone()));
-                    let stored = store.remember_endpoint(link, endpoint_id).await.is_ok();
-                    result = if stored { "found" } else { "unsaved" };
-                    break;
-                }
-                Ok(None) => {}
-                Err(error) if error.retryable() => {}
-                Err(_) => break,
-            }
-        }
-        let fields = serde_json::json!({ "result": result });
-        note(self.transport.trace.as_ref(), "endpoint.route", fields);
     }
 }
 

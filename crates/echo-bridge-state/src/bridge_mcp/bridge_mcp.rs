@@ -320,34 +320,55 @@ async fn open_client(
             .map_err(Error::Mcp);
     };
     let (boot, generation) = backup.prepare().map_err(|_| Error::Mcp(AuthError::Storage))?;
+    let refusal = backup.refusal();
     let opened = AuthClient::open_configured(options, epoch, settings.ca_pem.as_deref()).await;
-    if boot == Boot::Confirm && opened.is_err() {
-        record_restore(trace, false);
-    }
-    let client = opened.map_err(Error::Mcp)?.with_grant_backup(backup, generation);
-    match boot {
-        Boot::Confirm => {
-            let admitted = client.force_refresh().await.is_ok();
-            if !admitted {
-                client.discard_restored_grant().await.map_err(Error::Mcp)?;
+    let client = match opened {
+        Ok(client) => client.with_grant_backup(backup, generation),
+        Err(error) => {
+            if boot == Boot::Confirm {
+                record_restore(trace, Err(&error));
             }
-            record_restore(trace, admitted);
+            return Err(Error::Mcp(error));
         }
+    };
+    match boot {
+        Boot::Confirm => confirm_restored(&client, &refusal, trace).await?,
         Boot::Discard => client.discard_restored_grant().await.map_err(Error::Mcp)?,
         Boot::Ordinary => (),
     }
     Ok(client)
 }
 
-fn record_restore(trace: &mut crate::bridge_trace::Trace, admitted: bool) {
+/// Send the restored grant's one refresh. Only the issuer's refusal
+/// (`invalid_grant`) discards it, and the copy with it, so nothing offers it
+/// again. Any other failure keeps the attempt for the next start: a transient
+/// one already put the grant back and it serves.
+async fn confirm_restored(
+    client: &AuthClient,
+    refusal: &crate::bridge_state::portos::Refusal,
+    trace: &mut crate::bridge_trace::Trace,
+) -> Result<(), Error> {
+    let confirmed = client.force_refresh().await.map(drop);
+    if confirmed == Err(AuthError::RelinkRequired) {
+        refusal.refused();
+        client.discard_restored_grant().await.map_err(Error::Mcp)?;
+    }
+    record_restore(trace, confirmed.as_ref().copied());
+    Ok(())
+}
+
+fn record_restore(trace: &mut crate::bridge_trace::Trace, confirmed: Result<(), &AuthError>) {
     let item = crate::bridge_state::Item::PortosGrant.name();
-    let (event, fields) = if admitted {
-        ("state.restored", serde_json::json!({"item": item}))
-    } else {
-        (
+    let (event, fields) = match confirmed {
+        Ok(()) => ("state.restored", serde_json::json!({"item": item})),
+        Err(AuthError::RelinkRequired) => (
             "state.restore_failed",
             serde_json::json!({"item": item, "reason": "not_admitted"}),
-        )
+        ),
+        Err(error) => (
+            "state.restore_deferred",
+            serde_json::json!({"item": item, "reason": category(error)}),
+        ),
     };
     let _ = trace.record(event, None, fields);
 }

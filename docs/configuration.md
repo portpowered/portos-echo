@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2026, december, 22
 status: active; accepted bridge configuration reference
 ---
 
@@ -1051,11 +1051,14 @@ bin/echo-bridge state restore --config private/bridge.toml --last-good
 
 Restore writes eligible items to the paths the set's `bridge.toml` names, with mode 0600 (0700 for `launch.sh`),
 and prints `restored:` and the items. A Port OS copy older than the live generation prints
-`portos_grant: skipped (older than live)`. An explicit unlink prints `portos_grant: skipped (relink required)`.
+`portos_grant: skipped (older than live)`. A live record without a grant prints
+`portos_grant: skipped (relink required)` and is left to the next start. An explicit unlink or an issuer
+refusal removes the copy from every set, so the summary leaves it out.
 An unverifiable copy prints `portos_grant: skipped (freshness unverified)`. A Port OS item in the `restored:`
 summary has been staged for issuer validation on the next start. If the bridge shows Link required, use
-**Settings > Accounts > Port OS** to link again. After a refused or interrupted refresh, the same grant copy
-cannot restore the link. Restore ignores files outside the state set, such as a copied binary.
+**Settings > Accounts > Port OS** to link again. Only the issuer's refusal of a refresh requires that. When
+a refresh is cut off or answered with anything else, the next start confirms the copy committed at that
+generation with one refresh. Restore ignores files outside the state set, such as a copied binary.
 It refuses with `state: a bridge holds the run lock` while a bridge runs, and never writes an API-key file as
 ChatGPT `auth.json`. Snapshots are not pruned; delete old ones by hand. The commands do not roll back binaries,
 copy anything off the device or include the Codex SQLite databases.

@@ -313,6 +313,17 @@ pub(crate) enum Boot {
     Discard,
 }
 
+/// The issuer refused a copy a start restored (`invalid_grant`): that is the
+/// one definitive answer, so the copy leaves every last-good set and is never
+/// offered again. Only a new pairing links again.
+pub(crate) struct Refusal(&'static Store);
+
+impl Refusal {
+    pub(crate) fn refused(&self) {
+        super::forget_in(self.0, Item::PortosGrant);
+    }
+}
+
 impl Backup {
     pub(crate) fn new(options: &AuthOptions<LinkClient>, trace: &Trace) -> Option<Self> {
         let store = STORE.get()?;
@@ -330,62 +341,12 @@ impl Backup {
     }
 
     pub(crate) fn prepare(&self) -> io::Result<(Boot, Option<u64>)> {
-        let layout = &self.store.layout;
-        let Some(guard) = Guard::read(layout) else {
-            return Ok((Boot::Ordinary, None));
-        };
-        let generation = Some(guard.generation);
-        let Some(binding) = &layout.portos else {
-            return Ok((Boot::Ordinary, generation));
-        };
-        let live = store_io::read_file(&binding.path)?;
-        let record = live.as_deref().and_then(|bytes| GrantRecord::read(bytes).ok());
-        let outcome = match guard.state {
-            Status::Blocked | Status::Attempted
-                if record.as_ref().is_some_and(|record| {
-                    record.linked && binding.matches(record) && record.generation <= generation
-                }) =>
-            {
-                Boot::Discard
-            }
-            Status::Blocked | Status::Attempted => Boot::Ordinary,
-            Status::Staged => Self::staged(layout, binding, guard, live.as_deref())?,
-            Status::Eligible => Self::eligible(layout, binding, live.as_deref())?,
-        };
-        Ok((outcome, generation))
+        startup::prepare(&self.store.layout)
     }
 
-    fn staged(layout: &Layout, binding: &Binding, mut guard: Guard, live: Option<&[u8]>) -> io::Result<Boot> {
-        let Some(bytes) = live else { return Ok(Boot::Ordinary) };
-        let Ok(record) = GrantRecord::read(bytes) else {
-            return Ok(Boot::Ordinary);
-        };
-        if !record.linked || !binding.matches(&record) {
-            return Ok(Boot::Ordinary);
-        }
-        if guard.matches(bytes, record.generation) {
-            guard.state = Status::Attempted;
-            guard.save(layout)?;
-            Ok(Boot::Confirm)
-        } else if record.generation <= Some(guard.generation) {
-            Ok(Boot::Discard)
-        } else {
-            Ok(Boot::Ordinary)
-        }
-    }
-
-    fn eligible(layout: &Layout, binding: &Binding, live: Option<&[u8]>) -> io::Result<Boot> {
-        let Some(key) = key(layout) else {
-            return Ok(Boot::Ordinary);
-        };
-        let Some(candidate) = read_backup(layout, &layout.current().join(key)).ok().flatten() else {
-            return Ok(Boot::Ordinary);
-        };
-        if let Policy::Restore(guard) = policy(layout, binding, &candidate, live) {
-            let guard = stage(layout, binding, guard, &candidate)?;
-            return Self::staged(layout, binding, guard, Some(&candidate));
-        }
-        Ok(Boot::Ordinary)
+    /// Where to record that the issuer refused a restored copy.
+    pub(crate) fn refusal(&self) -> Refusal {
+        Refusal(self.store)
     }
 
     fn copy(&self, generation: u64, bytes: &[u8]) -> io::Result<()> {
@@ -466,5 +427,6 @@ impl GrantBackup for Backup {
     }
 }
 
+mod startup;
 #[cfg(test)]
 mod tests;

@@ -121,6 +121,29 @@ impl Journey {
         }
     }
 
+    fn token_path(&self) -> String {
+        let issuer = &self.issuer.mock;
+        let token_path = metadata(&issuer.base)["token_endpoint"].as_str().unwrap().to_owned();
+        token_path.strip_prefix(&issuer.base).unwrap().to_owned()
+    }
+
+    /// Answer one operator refresh with `status` and expect its `error`.
+    async fn refresh_fails(&self, status: u16, code: &str, error: &str) {
+        let fault = (self.token_path(), status, json!({ "error": code }));
+        let registration = self.issuer.mock.state.lock().unwrap().fault.replace(fault);
+        let response = self
+            .client
+            .post(operator_url(&self.path("trace")))
+            .bearer_auth("synthetic-screen-pair")
+            .json(&json!({"operation":"refresh"}))
+            .send()
+            .await
+            .unwrap();
+        self.issuer.mock.state.lock().unwrap().fault = registration;
+        assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({ "error": error }));
+    }
+
     async fn restore(&self, before_summary: &str, items: &str) {
         self.fixture
             .invoke(RESTORE, 0, &format!("{before_summary}restored: {items}\n"), "")
@@ -220,9 +243,8 @@ async fn t3_portos_grant_restart_refuses_once_then_repairs_by_fresh_pairing() {
     assert_eq!(journey.refreshes(), [400]);
     let unlinked = fs::read(journey.path(LIVE)).unwrap();
     assert!(!echo_mcp_auth::GrantRecord::read(&unlinked).unwrap().linked);
-    journey
-        .restore("portos_grant: skipped (relink required)\n", OTHER_ITEMS)
-        .await;
+    assert!(!journey.path(COPY).exists(), "the refused copy stayed");
+    journey.restore("", OTHER_ITEMS).await;
     for _ in 0..3 {
         journey.cycle("link_required").await;
         journey.restore_events(0, 0);
@@ -259,15 +281,16 @@ async fn assert_relinked(journey: &Journey) {
     journey.restore_events(0, 0);
 }
 
+/// The issuer consumed the restored refresh but the process died before the
+/// answer reached it. Nothing on disk tells that apart from a request that never
+/// arrived, so the next start asks once more; the issuer refuses the spent
+/// refresh and only that requires link. No later start asks again.
 #[tokio::test]
 #[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
-async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_process_loss() {
+async fn t3_portos_grant_restart_asks_again_after_process_loss_until_the_issuer_refuses() {
     let journey = Journey::paired().await;
-    let old = fs::read(journey.path(COPY)).unwrap();
     let issuer = &journey.issuer.mock;
-    let token_path = metadata(&issuer.base)["token_endpoint"].as_str().unwrap().to_owned();
-    let token_path = token_path.strip_prefix(&issuer.base).unwrap();
-    issuer.state.lock().unwrap().hold = Some(token_path.into());
+    issuer.state.lock().unwrap().hold = Some(journey.token_path());
     fs::remove_file(journey.path(LIVE)).unwrap();
     let mut process = journey.spawn();
     let connected = connect_satellite(&journey.fixture.satellite).await;
@@ -288,23 +311,56 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
     issuer.release.notify_one();
 
     journey.cycle("link_required").await;
-    journey.restore_events(0, 0);
-    assert!(
-        fs::read(journey.path(LIVE)).unwrap() == write_ahead,
-        "live null changed"
-    );
-
-    // Model interruption between the durable attempt and the live null write.
-    fs::write(journey.path(LIVE), old).unwrap();
+    journey.restore_events(0, 1);
+    assert_eq!(journey.refreshes(), [200, 400]);
+    let refused = fs::read(journey.path(LIVE)).unwrap();
+    assert!(!echo_mcp_auth::GrantRecord::read(&refused).unwrap().linked);
     journey.cycle("link_required").await;
     journey.restore_events(0, 0);
-    assert_eq!(journey.refreshes(), [200]);
-    let live = fs::read(journey.path(LIVE)).unwrap();
-    assert!(!echo_mcp_auth::GrantRecord::read(&live).unwrap().linked);
+    assert_eq!(journey.refreshes(), [200, 400]);
+    assert!(fs::read(journey.path(LIVE)).unwrap() == refused, "live null changed");
     assert_newer_live_wins(&journey, attempted).await;
     writeln!(
         std::io::stdout().lock(),
-        "issuer consumed 1 grant before process exit; next startup requires link with 0 replays"
+        "issuer consumed 1 grant before process exit; the next start asked once, the refusal required link, then 0 replays"
+    )
+    .unwrap();
+}
+
+/// The device regression: a rotation commits, the next refresh meets a status
+/// that is not `invalid_grant`, and the process ends. The restart confirms the
+/// committed copy with one refresh. A refresh that met a server error keeps the
+/// grant, which serves across a restart without any refresh.
+#[tokio::test]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
+async fn t3_portos_grant_restart_survives_refreshes_the_issuer_did_not_refuse() {
+    let journey = Journey::paired().await;
+    let mut process = journey.spawn();
+    let connected = ready(&journey.fixture.satellite, &mut process).await;
+    journey.operate("refresh", "refreshed").await;
+    copied(journey.fixture.root(), 1);
+    journey.refresh_fails(401, "invalid_client", "transport").await;
+    process.finish(0).await;
+    drop(connected);
+    let write_ahead = fs::read(journey.path(LIVE)).unwrap();
+    assert!(!echo_mcp_auth::GrantRecord::read(&write_ahead).unwrap().linked);
+    journey.cycle("linked").await;
+    journey.restore_events(1, 0);
+    assert_eq!(journey.refreshes(), [200, 401, 200]);
+    let restored = copied(journey.fixture.root(), 2);
+
+    let mut process = journey.spawn();
+    let connected = ready(&journey.fixture.satellite, &mut process).await;
+    journey.refresh_fails(503, "server_error", "transport").await;
+    process.finish(0).await;
+    drop(connected);
+    assert!(fs::read(journey.path(LIVE)).unwrap() == restored, "kept grant changed");
+    journey.cycle("linked").await;
+    journey.restore_events(0, 0);
+    assert_eq!(journey.refreshes(), [200, 401, 200, 503]);
+    writeln!(
+        std::io::stdout().lock(),
+        "401 after a rotation: restart restored with 1 refresh; 503: grant kept, 0 refreshes at restart"
     )
     .unwrap();
 }
@@ -324,7 +380,7 @@ async fn assert_newer_live_wins(journey: &Journey, attempted: Vec<u8>) {
         fs::read(journey.path(LIVE)).unwrap() == committed,
         "newer grant changed"
     );
-    assert_eq!(journey.refreshes(), [200]);
+    assert_eq!(journey.refreshes(), [200, 400]);
 }
 
 #[tokio::test]
@@ -377,17 +433,16 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
         fs::read(journey.path(LIVE)).unwrap() == live,
         "switching stores changed the fenced grant"
     );
-    journey.cycle("link_required").await;
+    journey.cycle("linked").await;
     journey.restore_events(0, 0);
     assert!(
-        !echo_mcp_auth::GrantRecord::read(&fs::read(journey.path(LIVE)).unwrap())
-            .unwrap()
-            .linked
+        fs::read(journey.path(LIVE)).unwrap() == live,
+        "a fence alone changed the linked grant"
     );
     assert_eq!(journey.refreshes().len(), 0);
     writeln!(
         std::io::stdout().lock(),
-        "independent generation 0 remained linked; original fence survived switch-back with zero replays"
+        "independent generation 0 remained linked; the original fence alone kept its linked grant, zero replays"
     )
     .unwrap();
 }

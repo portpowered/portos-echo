@@ -250,3 +250,40 @@ async fn t3_endpoint_token_lost_in_transit_keeps_the_grant_and_reconnects() {
     }))
     .await;
 }
+
+/// A token refresh that fails while the endpoint pairs, as at boot before the
+/// network or the token endpoint is ready, is not a relink: pairing retries
+/// with backoff, the grant stays, and the gateway connects once it answers.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_pair_retries_a_token_refresh_that_met_no_answer() {
+    Box::pin(bridge_mcp::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        settings.save(false, "Hall Echo").await;
+        gateway.assert_disconnect().await;
+        let refused = ("/custom/token".into(), 503, json!({"error":"server_error"}));
+        let registration = mock.state.lock().unwrap().fault.replace(refused);
+        settings.save(true, "Hall Echo").await;
+        let rows = wait_event(home.path(), "endpoint.pair_failed").await;
+        let failed: Vec<_> = rows
+            .iter()
+            .filter(|row| row["event"] == "endpoint.pair_failed")
+            .collect();
+        assert_eq!(
+            failed,
+            [&json!({"event":"endpoint.pair_failed","reason":"token_transport","attempt":1,"retry":true})]
+        );
+        wait_warning(&settings, UNAVAILABLE).await;
+        assert_eq!(owner.grant.health_status(), "linked", "the grant stays");
+        mock.state.lock().unwrap().fault = registration;
+        assert_admitted(&mut gateway).await;
+        wait_warning(&settings, CONNECTED).await;
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}
