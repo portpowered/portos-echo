@@ -4,8 +4,6 @@ import java.util.function.Supplier;
 
 /** Main-thread state machine; callbacks carry an attempt identity, never a URL. */
 final class ScreenLoad {
-    private static final long LOAD_TIMEOUT_MS = 4000;
-
     interface Port {
         boolean userUnlocked();
         void cancel();
@@ -56,8 +54,9 @@ final class ScreenLoad {
     private void begin() {
         phase = Phase.LOADING;
         long id = ++attempt;
-        port.schedule(LOAD_TIMEOUT_MS, () -> error(id, true));
+        // The budget starts once the view exists: building a WebView is slow on a loaded board.
         port.load(url, id);
+        if (id == attempt && phase == Phase.LOADING) port.schedule(retry.nextTimeout(), () -> error(id, true));
     }
 
     void error(long id, boolean mainFrame) {

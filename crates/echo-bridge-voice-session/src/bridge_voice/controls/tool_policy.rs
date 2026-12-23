@@ -2,7 +2,7 @@
 //! World's tools reducer admits each effect before the journal write,
 //! authorizes it only after a written reservation and records its
 //! completion. This service keeps the journal file, approvals and the effect.
-use super::tool_ledger::Ledger;
+use super::tool_ledger::{Ledger, Opened};
 use crate::{
     bridge_presentation::Presentation,
     bridge_screen::approval::Approvals,
@@ -44,6 +44,15 @@ impl<H> Policy<H> {
             presentation,
             world: crate::bridge_world::current(),
         })))
+    }
+
+    /// What opening the reservation ledger repaired.
+    #[must_use]
+    pub fn ledger_opened(&self) -> Opened {
+        match self.0.ledger.lock() {
+            Ok(ledger) => ledger.opened(),
+            Err(_) => Opened::default(),
+        }
     }
 }
 

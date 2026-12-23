@@ -240,7 +240,8 @@ fn host_operations(root: &Scratch) -> Test<Vec<String>> {
 }
 
 /// An Echo that never joined Wi-Fi: no account work, the bridge is handed
-/// back (the device role serves Wi-Fi), and setup asks for Wi-Fi.
+/// back (the device role serves Wi-Fi), and setup asks for Wi-Fi. The 20 s
+/// setup deadline leaves no room to pause for a second probe.
 #[tokio::test]
 async fn t3_a2_install_without_internet_hands_the_echo_back_and_asks_for_wifi() -> Test {
     let (root, options, _service) = retained_a2("20")?;
@@ -261,10 +262,7 @@ async fn t3_a2_install_without_internet_hands_the_echo_back_and_asks_for_wifi() 
         .iter()
         .position(|op| op == "startup")
         .ok_or("missing startup")?;
-    assert_eq!(
-        operations[after + 1..],
-        ["doctor", "doctor", "doctor", "stop", "recarry", "start"]
-    );
+    assert_eq!(operations[after + 1..], ["doctor", "stop", "recarry", "start"]);
     let ledger = fs::read_to_string(root.0.join("ledger"))?;
     assert!(ledger.contains("wifi status"), "the Wi-Fi listener was not awaited");
     assert_eq!(fs::read(root.0.join("forwards.json"))?, b"[]");

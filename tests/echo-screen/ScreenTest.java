@@ -33,6 +33,8 @@ public final class ScreenTest {
         public void waiting(String value) { message = value; }
         public void load(Secret value, long id) {
             equal(activeAttempt, 0L);
+            // The load budget is armed only after the view is built.
+            equal(pending == null, true);
             equal(message, ScreenConfig.WAITING);
             activeAttempt = id;
             url = value;
@@ -156,6 +158,28 @@ public final class ScreenTest {
         System.out.println("screen-renderer-gone: view-discarded=1; fresh-load=3,4; stale-crash=ignored");
     }
 
+    private static void growingLoadBudget() {
+        Port port = new Port();
+        ScreenLoad load = new ScreenLoad(port);
+        load.start(() -> configured(new Store(), "http://localhost/"));
+        long[] budgets = {4000, 8000, 16000, 30000, 30000};
+        long[] pauses = {1000, 2000, 4000, 8000, 16000};
+        for (int i = 0; i < budgets.length; i++) {
+            equal(port.due - port.now, budgets[i]);
+            port.advanceTo(port.due);
+            equal(port.activeAttempt, 0L);
+            equal(port.due - port.now, pauses[i]);
+            port.advanceTo(port.due);
+        }
+        equal(port.loads.size(), 6);
+        load.finished(6);
+        load.rendererGone(6);
+        port.advanceTo(port.due);
+        equal(port.loads.size(), 7);
+        equal(port.due - port.now, 4000L);
+        System.out.println("screen-load-budget: stalled=4000,8000,16000,30000,30000ms; armed-after-view=1; after-shown=4000ms");
+    }
+
     private static void directBoot() {
         Port port = new Port();
         port.unlocked = false;
@@ -256,6 +280,7 @@ public final class ScreenTest {
         retryPolicy();
         loadPolicy();
         stalledLoad();
+        growingLoadBudget();
         directBoot();
         configuration();
         chrome();

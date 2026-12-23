@@ -199,7 +199,7 @@ async fn policy_cancelled_consent_retires_prompt_and_cannot_authorize_later_work
 }
 
 #[tokio::test(start_paused = true)]
-async fn policy_cancelled_effect_and_corrupt_ledger_fail_closed() {
+async fn policy_cancelled_effect_fails_closed() {
     let directory = tempfile::tempdir().unwrap();
     let (host, _) = policy(directory.path());
     let mut call = Box::pin(host.call_tool("test.wait", json!({}), "ambiguous"));
@@ -216,18 +216,6 @@ async fn policy_cancelled_effect_and_corrupt_ledger_fail_closed() {
         Err(ToolError::Denied)
     );
     assert!(host.0.host.0.lock().unwrap().is_empty());
-    drop(host);
-    std::fs::write(directory.path().join("codex-tool-ledger.jsonl"), b"\"partial").unwrap();
-    assert!(matches!(
-        Policy::new(
-            Host::default(),
-            &[],
-            directory.path(),
-            Approvals::default(),
-            Presentation::new(None)
-        ),
-        Err(ToolError::Transport)
-    ));
 }
 
 #[tokio::test(start_paused = true)]

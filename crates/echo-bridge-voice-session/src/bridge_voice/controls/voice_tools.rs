@@ -281,6 +281,7 @@ impl Tools {
             screen.presentation.clone(),
         )
         .map_err(|_| Error::Unavailable)?;
+        host.ledger_opened().record(trace)?;
         self.host = Some(Local {
             host,
             notes: Notes::new(config.home.as_ref(), trace.clone()),
