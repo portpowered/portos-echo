@@ -14,6 +14,22 @@ one place.
 
 ## Decided
 
+On 2026-12-23 the coordinator found on the Echo Show 5 (`cronos`) that a reboot within about 10 s of a takeover lost
+its hand-back of `com.amazon.device.messaging` and `com.amazon.device.settings`: `dumpsys` showed them restored, the
+journal entries were removed, and after the boot both were disabled-user again with no entry left. Android 7.1 applies
+a `pm` state change in memory at once but writes `package-restrictions.xml` about 10 s later; `SettingsProvider`
+writes settings within about 2 s. A journal entry is now removed only once those files under `/data/system/users/0`
+hold the restored state (`echo_boot::saved`). The takeover waits once, after closing the other apps, so the screen is
+not delayed; restore removes what is already saved as it goes, then waits at most 15 s for the rest, and fails while
+anything is unsaved, so finishing a retirement stops before cleanup deletes the journal. A read-only audit by the
+coordinator found two more in the same code, folded into the same change. A component still enabled right after a
+`pm disable` killed at its bound (10 s, which a loaded Echo reached) lost its entry, though Android may have taken
+the change; it now keeps it unless memory and disk both still show the component unchanged at the end of the
+preparation, and the bound is 30 s. Uninstall ran `restore-alexa` under one 30 s deadline that about 100 entries
+cannot fit, and a killed restore left a receipt every command refuses; the deadline is now 45 s plus 5 s per entry,
+and the first half checkpoints the retire step before a best-effort restore that finishing repeats. The journal
+format is unchanged (ADR 0039).
+
 On 2026-12-23 the coordinator found on the Echo Show 5 (`cronos`) that keeping `com.amazon.device.settings` (below)
 did not stop the "Settings has stopped" dialog about 30 s into every boot. Amazon's
 `SettingsInitializationHelperService` in Android's own `com.android.settings` syncs Alexa's requested locales once

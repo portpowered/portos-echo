@@ -121,14 +121,64 @@ installer can stop the supervisor and invoke the trusted boot image as root
 with `__boot-launch restore-alexa`, when retirement starts and again before
 `finish-retirement` deletes the journal. Restore returns explicit enables to
 `enabled`, default enables to `default`, and absent settings to absence.
-Verified restores remove their journal entries. Failed restores keep their
-entries for retry. The journal records `wifi_diagnostics_restore_pending`
+Verified restores remove their journal entries once Android has saved them
+(below). Failed restores keep their entries for retry. The journal records `wifi_diagnostics_restore_pending`
 before the Athena Wi-Fi diagnostics disable broadcast. Restore enables
 diagnostics after packages and settings have been restored, then clears the
 flag after a successful broadcast. A missing journal or completed restore
 issues no Android commands. Older journals with saved packages or settings
 are treated as pending. The package and settings data come from the MIT fork
 whose notice ships with the existing `echo-bridge notices` output.
+
+Saved before forgotten (2026-12-23): on Android 7.1 a `pm enable`, `disable`,
+`disable-user` or `default-state` takes effect in memory at once, so `dumpsys
+package` shows it, but `PackageManagerService` writes it to
+`/data/system/users/0/package-restrictions.xml` only about 10 s later
+(`scheduleWritePackageRestrictionsLocked`). A reboot or power loss inside that
+window drops the change. On the Echo Show 5 a takeover handed back
+`com.amazon.device.messaging` and `com.amazon.device.settings`, saw state 0 in
+`dumpsys` and removed their entries; the Echo rebooted within seconds, both
+came back disabled-user with no entry left, and no later takeover handed them
+back. `SettingsProvider` batches a `settings put` or `delete` the same way, for
+about 2 s, into `settings_global.xml`, `settings_secure.xml` and
+`settings_system.xml` there. A journal entry is therefore removed only once
+those files hold the restored state:
+[`echo_boot::saved`](../../crates/echo-boot/src/saved.rs) reads a package's
+`enabled` attribute (absent is the default), a component's place in the
+package's `<disabled-components>` or `<enabled-components>` (in neither is the
+default), and a setting's row (a deleted setting has none), and reads nothing
+from a document cut short while Android writes it. Boot runs as root, so it
+reads these `system:system` 0660 files. The wait reads every 500 ms for at
+most 15 s. The boot takeover hands packages back as before but does not delay
+the screen: it waits once at the end of the device preparation, after closing
+the other apps, then removes the entries Android saved. Restore removes, after
+each entry, those already saved, so a restore cut short keeps its progress,
+then waits once for the rest. An entry not saved in time stays, with the fixed
+log line `Android has not saved restored state`, and the next takeover or
+restore does it again; the actions are idempotent. Restore then fails, and
+finishing a retirement stops before cleanup deletes the journal, so the same
+command runs it again. An entry added before a disable needs no wait: a lost disable leaves the
+package enabled and listed, so the next takeover disables it again. The journal
+format is unchanged.
+
+A `pm` killed at its bound (2026-12-23): at load 10 to 15 on the Echo Show 5 a
+`pm` JVM reached the 10 s bound and was killed, possibly after
+`system_server` had taken the change. A component still in its journaled state
+right after `pm disable` therefore keeps its entry: the device preparation drops
+it at its end only while `dumpsys` and the saved file both still show that
+state, and keeps it with no wait when `dumpsys` shows it disabled after all, so
+restore turns it back on. Each `pm`, `dumpsys` and `settings` run is now bounded
+at 30 s instead of 10 s.
+
+The installer's restore (2026-12-23): since the takeover closes the other
+Amazon apps the journal holds about 100 entries, each a `pm` and a `dumpsys`,
+which one fixed 30 s deadline for `restore-alexa` could not fit. Killed, the
+first half of a retirement left the receipt in flight at its boot effects step,
+which every later command refuses. The deadline is now 45 s plus 5 s per
+journal entry, and the first half checkpoints the retire step before its
+restore, which becomes best effort: finishing runs the restore again before
+cleanup deletes the journal and fails until it is done, so a restore cut short
+leaves a retirement the same command finishes after the reboot.
 
 Persistent SpeechUi (2026-12-19): the takeover does not disable a package in
 `echo_boot::alexa::KEPT_WHEN_PERSISTENT`, today only `amazon.speech.sim`, when
@@ -137,7 +187,7 @@ persistent app running whatever its enabled state. On the Echo Show 5 the
 disabled SpeechUi could not find its own services and crashed every 1–3
 minutes with a "has stopped" dialog. In its default state it stopped crashing
 and recorded nothing. A journal entry from an earlier takeover is restored
-(`default-state` or `enable`, as journaled), then removed, so restore and
+(`default-state` or `enable`, as journaled), then removed once saved, so restore and
 uninstall have nothing left to do for it. The journal format is unchanged.
 Other persistent packages, such as `com.amazon.bishop` and `com.amazon.whad`,
 stay disabled; they do not crash. A non-persistent `amazon.speech.sim` is
@@ -188,8 +238,9 @@ PACKAGE/CLASS` (Android 7.1 drops `disable-user` for a component, and refuses
 any component change from the shell uid; boot runs as root), and checks the
 result. A missing package is skipped. A component already disabled and not
 journaled is someone else's and stays as it is. Where the class does not
-exist, `pm` fails without a change, and the entry is dropped again without a
-log line. Restore and uninstall return a journaled component with
+exist, `pm` fails without a change, and the entry is dropped without a log
+line once the device preparation ends with the component unchanged in memory
+and on disk (below). Restore and uninstall return a journaled component with
 `pm default-state` or `pm enable` (both take `PACKAGE/CLASS` on Android 7.1),
 or drop it without a `pm` run when it is already in that state. The
 `components` map is left out while empty, so a journal without one is byte for
@@ -240,7 +291,7 @@ and 9 and ran without them, minus what it moved that `pm disable` cannot
 control. Our screen needs no Amazon input method (the page brings its
 keyboard), and Wi-Fi goes through Android's `IWifiManager`, so neither is
 kept. A journaled package the rule now keeps is handed back and dropped from
-the journal, so widening the keep rules in a release repairs a device. The
+the journal once saved, so widening the keep rules in a release repairs a device. The
 journal now holds any Amazon package name and its limit is 64 KiB; a `bin/boot`
 older than this release rejects a journal with such names, which only a
 takeover run by hand from a newer `bin/current` can write. The takeover runs

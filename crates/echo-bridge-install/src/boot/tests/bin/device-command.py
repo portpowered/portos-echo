@@ -23,6 +23,24 @@ if (root / "fail").exists() and (root / "fail").read_text().split() == [tool.nam
     print("fixture raw diagnostic")
     sys.exit(7)
 
+# A `pm` killed at its bound after Android took the change: the dump right after still shows the old state, and
+# the one after that the new.
+late, pending, seen = root / "late", root / "late-pending.json", root / "late-seen"
+if late.exists() and late.read_text().split() == [tool.name, *args]:
+    late.unlink()
+    pending.write_text(json.dumps([args[-1], {"disable": 2, "default-state": 0, "enable": 1}[stage]]))
+    print("fixture killed at its bound")
+    sys.exit(7)
+if tool.name == "dumpsys" and pending.exists():
+    if seen.exists():
+        component, value = json.loads(pending.read_text())
+        components = state.setdefault("components", {})
+        components[component] = value
+        pending.unlink()
+        seen.unlink()
+    else:
+        seen.write_text("")
+
 if tool.name == "dumpsys":
     assert args == ["package", args[-1]]
     name = args[-1]

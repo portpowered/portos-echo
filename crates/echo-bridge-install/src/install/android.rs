@@ -32,6 +32,13 @@ pub(super) mod model;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
+// `restore-alexa` runs `pm` and `dumpsys` for each journal entry, each bounded in the boot role, then waits up
+// to 15 s for Android to save the restored state. Its deadline grows with the journal: since the takeover closes
+// the other Amazon apps it holds about 100 entries, far beyond one fixed 30 s.
+const RESTORE_BASE: Duration = Duration::from_secs(45);
+const RESTORE_PER_ENTRY: Duration = Duration::from_secs(5);
+const ALEXA_JOURNAL: &str = "/data/local/echo/bin/.boot/alexa.json";
+const ALEXA_JOURNAL_LIMIT: u64 = 64 * 1024;
 
 pub(super) struct Android {
     runtime: Runtime,
@@ -154,7 +161,7 @@ impl Android {
             boot,
             &[Path::new("__boot-launch"), Path::new("restore-alexa")],
             4096,
-            POLICY_DEADLINE,
+            restore_deadline(Path::new(ALEXA_JOURNAL)),
             "restore A2 Alexa and Wi-Fi effects",
         )
         .map(drop)
@@ -330,9 +337,40 @@ impl System for Android {
     }
 }
 
+/// The `restore-alexa` budget for the journal at `path`: the base alone when there is none or it is unreadable,
+/// which a cut-short restore survives, since it keeps every entry Android has not saved for the next run.
+fn restore_deadline(path: &Path) -> Duration {
+    use std::io::Read as _;
+
+    let mut bytes = Vec::new();
+    let entries = File::open(path)
+        .and_then(|file| file.take(ALEXA_JOURNAL_LIMIT).read_to_end(&mut bytes))
+        .ok()
+        .and_then(|_| echo_boot::alexa::Journal::decode(&bytes).ok())
+        .map_or(0, |journal| {
+            journal.packages.len() + journal.components.len() + journal.settings.len()
+        });
+    RESTORE_BASE + RESTORE_PER_ENTRY * u32::try_from(entries).unwrap_or(u32::MAX)
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{Service, service_state};
+    use std::time::Duration;
+
+    use super::{Service, restore_deadline, service_state};
+
+    #[test]
+    fn t3_a2_device_install_restore_budget_grows_with_the_alexa_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("alexa.json");
+        assert_eq!(restore_deadline(&path), Duration::from_secs(45));
+        let journal = br#"{"version":1,"packages":{"com.amazon.bishop":"enabled","com.amazon.paladin":"default"},
+            "settings":[{"namespace":"system","key":"smartconn_status","previous":null}]}"#;
+        std::fs::write(&path, journal).unwrap();
+        assert_eq!(restore_deadline(&path), Duration::from_secs(60));
+        std::fs::write(&path, b"not a journal").unwrap();
+        assert_eq!(restore_deadline(&path), Duration::from_secs(45));
+    }
 
     #[test]
     fn t3_a2_device_install_counts_restarting_service_as_running() {

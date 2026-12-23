@@ -1,6 +1,7 @@
 //! T3 controlled supervision using isolated child processes and a paused host clock.
 
 mod boot_assembled;
+mod boot_device_saved;
 mod boot_device_services;
 mod boot_firewall;
 mod boot_screen_install;

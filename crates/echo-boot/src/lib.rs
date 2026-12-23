@@ -4,6 +4,7 @@ pub mod alexa;
 pub mod apps;
 pub mod firewall;
 pub mod layout;
+pub mod saved;
 mod selection;
 mod services;
 mod supervisor;
