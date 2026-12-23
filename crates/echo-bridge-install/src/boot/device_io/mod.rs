@@ -1,10 +1,6 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Write,
-    path::PathBuf,
-    time::Duration,
-};
+mod saved;
+
+use std::{collections::BTreeSet, fs, io::Write, path::PathBuf, time::Duration};
 
 use echo_boot::{
     Result,
@@ -17,12 +13,14 @@ use echo_boot::{
 };
 use tokio::runtime::{Builder, Runtime};
 
+use self::saved::Restored;
 use super::{command_io, firewall_io::FirewallIo, layout_io};
 
 const ANDROID_LIMIT: Duration = Duration::from_secs(10);
 // Room for every Amazon package of a Fire OS image (about 130 on an Echo Show 5) and the settings.
 const JOURNAL_LIMIT: u64 = 64 * 1024;
 const PERMISSIONS: &str = "/system/etc/permissions";
+const SAVED: &str = "/data/system/users/0";
 // A one-package `dumpsys package` lists every intent filter of the package; Android's own Settings has hundreds.
 const DUMP_LIMIT: u64 = 1024 * 1024;
 const COMPONENT_STAGE: &str = "change Android component state";
@@ -35,6 +33,10 @@ pub(super) struct DeviceIo {
     pub(super) apk: PathBuf,
     /// Android's permissions directory, whose `<library>` entries name shared-library APKs.
     pub(super) permissions: PathBuf,
+    /// User 0's system directory, where Android saves package and settings state late ([`echo_boot::saved`]).
+    pub(super) saved: PathBuf,
+    /// Waits between reads of the saved state: a sleep on the device, a fake clock's step in tests.
+    pub(super) pause: Box<dyn Fn(Duration)>,
 }
 
 impl DeviceIo {
@@ -48,6 +50,8 @@ impl DeviceIo {
             journal: layout_io::boot_state()?.join(layout::ALEXA_STATE),
             apk: layout_io::legacy_apk(),
             permissions: PathBuf::from(PERMISSIONS),
+            saved: PathBuf::from(SAVED),
+            pause: Box::new(std::thread::sleep),
         })
     }
 
@@ -57,12 +61,17 @@ impl DeviceIo {
         first: bool,
         mut log: impl FnMut(&'static str),
     ) -> Result<()> {
-        if first && let Err(stage) = self.take_over(&mut log) {
+        let mut handed_back = Vec::new();
+        if first && let Err(stage) = self.take_over(&mut handed_back, &mut log) {
             log(stage);
         }
         let screen = self.prepare_screen(apk, &mut log);
         // After the screen, which must not wait for a hundred package changes.
-        if first && let Err(stage) = self.close_apps(&mut log) {
+        if first && let Err(stage) = self.close_apps(&mut handed_back, &mut log) {
+            log(stage);
+        }
+        // Once, last: Android saves a hand-back about 10 s later, and only a saved one is forgotten.
+        if let Err(stage) = self.forget_saved(handed_back, &mut log) {
             log(stage);
         }
         screen
@@ -87,9 +96,9 @@ impl DeviceIo {
         layout_io::write_journal(&self.journal, &bytes)
     }
 
-    fn take_over(&self, log: &mut impl FnMut(&'static str)) -> Result<()> {
+    fn take_over(&self, handed_back: &mut Vec<Restored>, log: &mut impl FnMut(&'static str)) -> Result<()> {
         let mut journal = self.load()?.unwrap_or_default();
-        if let Err(stage) = self.disable_alexa(&mut journal, log) {
+        if let Err(stage) = self.disable_alexa(&mut journal, handed_back, log) {
             log(stage);
         }
         for &(package, class) in CLOSED_COMPONENTS {
@@ -104,7 +113,12 @@ impl DeviceIo {
         self.wifi_diagnostics(false)
     }
 
-    fn disable_alexa(&self, journal: &mut Journal, log: &mut impl FnMut(&'static str)) -> Result<()> {
+    fn disable_alexa(
+        &self,
+        journal: &mut Journal,
+        handed_back: &mut Vec<Restored>,
+        log: &mut impl FnMut(&'static str),
+    ) -> Result<()> {
         let enabled = self.command(
             "pm",
             &["list", "packages", "--user", "0", "-e"],
@@ -114,7 +128,7 @@ impl DeviceIo {
             // A kept package an earlier takeover disabled is no longer listed; it is handed back.
             let journaled = KEPT_WHEN_PERSISTENT.contains(&name) && journal.packages.contains_key(name);
             if (listed(&enabled, name) || journaled)
-                && let Err(stage) = self.disable_package(journal, name)
+                && let Err(stage) = self.disable_package(journal, name, handed_back)
             {
                 log(stage);
             }
@@ -127,10 +141,10 @@ impl DeviceIo {
         Ok(())
     }
 
-    fn disable_package(&self, journal: &mut Journal, name: &str) -> Result<()> {
+    fn disable_package(&self, journal: &mut Journal, name: &str, handed_back: &mut Vec<Restored>) -> Result<()> {
         let dump = self.package(name)?;
         if dump.persistent && KEPT_WHEN_PERSISTENT.contains(&name) {
-            return self.hand_back(journal, name);
+            return self.hand_back(journal, name, handed_back);
         }
         self.disable(journal, name, dump.state)
     }
@@ -138,7 +152,7 @@ impl DeviceIo {
     /// Closes every other Amazon app `echo_boot::apps` lets go (owner, 2026-12-19). `pm disable-user` also
     /// stops it: the whole-package `PACKAGE_CHANGED` without `DONT_KILL_APP` makes `ActivityManager` kill its
     /// processes. A journaled app the rule now keeps is handed back, so widening the keep rules repairs a device.
-    fn close_apps(&self, log: &mut impl FnMut(&'static str)) -> Result<()> {
+    fn close_apps(&self, handed_back: &mut Vec<Restored>, log: &mut impl FnMut(&'static str)) -> Result<()> {
         let mut journal = self.load()?.unwrap_or_default();
         let enabled = self.command(
             "pm",
@@ -166,7 +180,7 @@ impl DeviceIo {
                 if apps::closes(&name, &dump, &libraries) && !needed.contains(&name.as_str()) {
                     self.disable(&mut journal, &name, dump.state)
                 } else {
-                    self.hand_back(&mut journal, &name)
+                    self.hand_back(&journal, &name, handed_back)
                 }
             });
             if let Err(stage) = result {
@@ -255,14 +269,15 @@ impl DeviceIo {
         self.change_package(name, "disable-user", 3)
     }
 
-    /// Returns a package the takeover now keeps to the state an earlier takeover journaled, then forgets it.
-    fn hand_back(&self, journal: &mut Journal, name: &str) -> Result<()> {
+    /// Returns a package the takeover now keeps to the state an earlier takeover journaled. Its entry stays
+    /// until `prepare` sees the state saved.
+    fn hand_back(&self, journal: &Journal, name: &str, handed_back: &mut Vec<Restored>) -> Result<()> {
         let Some(&previous) = journal.packages.get(name) else {
             return Ok(());
         };
         self.restore_package(name, previous)?;
-        journal.packages.remove(name);
-        self.save(journal)
+        handed_back.push(Restored::Package(name.to_owned(), previous));
+        Ok(())
     }
 
     fn restore_package(&self, name: &str, previous: PackageState) -> Result<()> {
@@ -334,29 +349,18 @@ impl DeviceIo {
             .ok_or(STAGE)
     }
 
+    /// Restores every journaled state. An entry is forgotten once Android has saved its state, so a reboot
+    /// right after leaves the journal to redo it; one not saved in time fails the restore.
     pub(super) fn restore(&self, mut log: impl FnMut(&'static str)) -> Result<()> {
-        let Some(mut journal) = self.load()? else {
+        let Some(journal) = self.load()? else {
             return Ok(());
         };
-        let mut failed = !self.restore_states(&mut journal, |j| &mut j.packages, Self::restore_package, &mut log)?;
-        failed |= !self.restore_states(&mut journal, |j| &mut j.components, Self::restore_component, &mut log)?;
-        let mut index = 0;
-        while let Some(entry) = journal.settings.get(index) {
-            match self.change_setting(&entry.namespace, &entry.key, entry.previous.as_deref()) {
-                Ok(()) => {
-                    journal.settings.remove(index);
-                    self.save(&journal)?;
-                }
-                Err(stage) => {
-                    log(stage);
-                    failed = true;
-                    index += 1;
-                }
-            }
-        }
+        let (pending, mut failed) = self.restore_all(&journal, &mut log)?;
+        failed |= !self.forget_saved(pending, &mut log)?;
         if failed {
             return Err("Alexa restore incomplete");
         }
+        let mut journal = self.load()?.unwrap_or_default();
         if journal.wifi_diagnostics_restore_pending == Some(true) {
             self.wifi_diagnostics(true)?;
             journal.wifi_diagnostics_restore_pending = Some(false);
@@ -365,28 +369,46 @@ impl DeviceIo {
         Ok(())
     }
 
-    /// Restores each entry of one journaled map with `restore` and drops it once verified; false if any failed.
-    fn restore_states(
-        &self,
-        journal: &mut Journal,
-        entries: fn(&mut Journal) -> &mut BTreeMap<String, PackageState>,
-        restore: fn(&Self, &str, PackageState) -> Result<()>,
-        log: &mut impl FnMut(&'static str),
-    ) -> Result<bool> {
-        let mut restored = true;
-        for (name, previous) in entries(journal).clone() {
-            match restore(self, &name, previous) {
-                Ok(()) => {
-                    entries(journal).remove(&name);
-                    self.save(journal)?;
-                }
+    /// Restores each entry of `journal`; returns those restored but not yet seen saved, and whether any failed.
+    /// What Android saves meanwhile, about every 10 s, is forgotten as it goes, so a restore cut short at its
+    /// deadline keeps its progress.
+    fn restore_all(&self, journal: &Journal, log: &mut impl FnMut(&'static str)) -> Result<(Vec<Restored>, bool)> {
+        let packages = journal.packages.iter().map(|(name, &previous)| {
+            (
+                self.restore_package(name, previous),
+                Restored::Package(name.clone(), previous),
+            )
+        });
+        let components = journal.components.iter().map(|(name, &previous)| {
+            (
+                self.restore_component(name, previous),
+                Restored::Component(name.clone(), previous),
+            )
+        });
+        let settings = journal.settings.iter().map(|entry| {
+            let restored = self.change_setting(&entry.namespace, &entry.key, entry.previous.as_deref());
+            let (namespace, key, previous) = (entry.namespace.clone(), entry.key.clone(), entry.previous.clone());
+            (
+                restored,
+                Restored::Setting {
+                    namespace,
+                    key,
+                    previous,
+                },
+            )
+        });
+        let (mut pending, mut failed) = (Vec::new(), false);
+        for (result, entry) in packages.chain(components).chain(settings) {
+            match result {
+                Ok(()) => pending.push(entry),
                 Err(stage) => {
                     log(stage);
-                    restored = false;
+                    failed = true;
                 }
             }
+            self.forget_saved_now(&mut pending)?;
         }
-        Ok(restored)
+        Ok((pending, failed))
     }
 
     fn wifi_diagnostics(&self, enabled: bool) -> Result<()> {

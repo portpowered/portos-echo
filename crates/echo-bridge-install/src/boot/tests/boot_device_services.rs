@@ -10,7 +10,7 @@ use echo_boot::{Role, Slot};
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
-use super::{fake::Fake, filter_fixture::FilterFixture, fixture_result};
+use super::{boot_device_saved::saving_pause, fake::Fake, filter_fixture::FilterFixture, fixture_result};
 use crate::boot::{Mode, device_io::DeviceIo, execute, firewall_io::FirewallIo};
 use crate::screen_apk::fixture_record;
 
@@ -39,22 +39,25 @@ pub(super) fn fixture(root: &Path) -> (FilterFixture, DeviceIo) {
     filter.write("device-commands", "");
     filter.write("device.json", &original().to_string());
     fixture_result(fs::create_dir(root.join("permissions")));
+    fixture_result(fs::create_dir(root.join("saved")));
     filter.write("permissions/amazon.xml", LIBRARY);
     let device = open(root);
     (filter, device)
 }
 
-fn open(root: &Path) -> DeviceIo {
+pub(super) fn open(root: &Path) -> DeviceIo {
     DeviceIo {
         commands: FirewallIo::fixture(root),
         runtime: fixture_result(Builder::new_current_thread().enable_all().build()),
         journal: root.join("alexa.json"),
         apk: root.join("bin/echo-screen.apk"),
         permissions: root.join("permissions"),
+        saved: root.join("saved"),
+        pause: saving_pause(root),
     }
 }
 
-fn original() -> Value {
+pub(super) fn original() -> Value {
     json!({
         // The fixed list, then apps the rule closes, keeps (persistent, name, library, framework, needed) or ignores.
         "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2,
@@ -71,11 +74,11 @@ fn original() -> Value {
     })
 }
 
-fn state(filter: &FilterFixture) -> Value {
+pub(super) fn state(filter: &FilterFixture) -> Value {
     fixture_result(serde_json::from_str(&filter.read("device.json")))
 }
 
-fn journal(filter: &FilterFixture) -> Value {
+pub(super) fn journal(filter: &FilterFixture) -> Value {
     fixture_result(serde_json::from_str(&filter.read("alexa.json")))
 }
 
@@ -90,7 +93,7 @@ pub(super) fn prepare_legacy(device: &DeviceIo, mut log: impl FnMut(&'static str
     }
 }
 
-fn restore(device: &DeviceIo) {
+pub(super) fn restore(device: &DeviceIo) {
     let mut stages = Vec::new();
     fixture_result(device.restore(|stage| stages.push(stage)));
     assert!(stages.is_empty(), "{stages:?}");

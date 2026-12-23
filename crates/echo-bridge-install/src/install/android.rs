@@ -32,6 +32,8 @@ pub(super) mod model;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
+// `restore-alexa` also waits up to 15 s for Android to save the restored state before it forgets an entry.
+const RESTORE_DEADLINE: Duration = Duration::from_secs(45);
 
 pub(super) struct Android {
     runtime: Runtime,
@@ -154,7 +156,7 @@ impl Android {
             boot,
             &[Path::new("__boot-launch"), Path::new("restore-alexa")],
             4096,
-            POLICY_DEADLINE,
+            RESTORE_DEADLINE,
             "restore A2 Alexa and Wi-Fi effects",
         )
         .map(drop)

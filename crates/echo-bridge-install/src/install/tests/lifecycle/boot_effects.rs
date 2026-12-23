@@ -7,6 +7,8 @@ use super::*;
 
 /// The fake Android package manager's record that the fork's HOME is off.
 const HOME_DISABLED: &str = "android-home-disabled";
+/// The fake Android's record that it has not yet saved the HOME app's restored state to disk.
+const HOME_UNSAVED: &str = "android-home-unsaved";
 
 fn journal(root: &Path) -> PathBuf {
     root.join(START)
@@ -40,13 +42,17 @@ pub(super) fn take_over(fixture: &Fixture) {
 }
 
 /// `__boot-launch restore-alexa`: re-enables what the journal records and
-/// drops each verified entry.
+/// drops each entry once Android has saved it, failing while it has not.
 pub(super) fn restore(host: &mut Fake, files: &Files<'_>) -> Result<()> {
     host.calls.push("restored boot effects".to_owned());
     let path = journal(files.root);
     let mut journal = saved(&path)?;
-    if journal.packages.remove(LEGACY_HOME).is_some() {
+    if journal.packages.contains_key(LEGACY_HOME) {
         files::remove(&files.root.join(HOME_DISABLED))?;
+        if files.root.join(HOME_UNSAVED).exists() {
+            return Err("Alexa restore incomplete");
+        }
+        journal.packages.remove(LEGACY_HOME);
         fs::write(&path, journal.encode()?).map_err(|_| "write Alexa journal fixture")?;
     }
     Ok(())
@@ -77,6 +83,32 @@ fn t3_a2_device_lifecycle_retirement_turns_the_fork_home_back_on() {
     // loaded) turned it off again; finishing deletes the journal.
     take_over(&fixture);
     boot_init(&mut fixture);
+    assert_eq!(action(&mut fixture, Action::FinishRetirement), Ok("retired".to_owned()));
+    check_retired_tree(&fixture, true, false);
+}
+
+#[test]
+fn t3_a2_device_lifecycle_finish_keeps_the_journal_until_the_home_restore_is_saved() {
+    let mut fixture = Fixture::new(true);
+    assert_eq!(fixture.call(false), Ok("installed"));
+    boot_init(&mut fixture);
+    assert_eq!(
+        action(&mut fixture, Action::Uninstall { purge: false }),
+        Ok("reboot to finish retirement".to_owned())
+    );
+    take_over(&fixture);
+    boot_init(&mut fixture);
+    assert!(home_disabled(&fixture));
+    // Android has not yet written the re-enabled HOME app to disk: a reboot now would lose it, so finishing
+    // stops before cleanup deletes the journal, and can run again.
+    fixture.write(HOME_UNSAVED, b"");
+    assert_eq!(
+        action(&mut fixture, Action::FinishRetirement),
+        Err("Alexa restore incomplete")
+    );
+    let path = journal(fixture.root.path());
+    assert!(saved(&path).unwrap().packages.get(LEGACY_HOME) == Some(&PackageState::Default));
+    fs::remove_file(fixture.path(HOME_UNSAVED)).unwrap();
     assert_eq!(action(&mut fixture, Action::FinishRetirement), Ok("retired".to_owned()));
     check_retired_tree(&fixture, true, false);
 }

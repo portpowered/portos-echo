@@ -250,6 +250,9 @@ Open, cronos only:
   that was never downloaded on cronos; since 2026-12-23 the takeover also disables that one service,
   `com.android.settings/com.amazon.settings.device.SettingsInitializationHelperService`, journaled, and hands it
   back on uninstall (`echo_boot::alexa::CLOSED_COMPONENTS`, ADR 0039).
+- Since 2026-12-23 a hand-back or restore forgets its journal entry only once Android has written the state to
+  `package-restrictions.xml` or the `settings_*.xml` files, about 10 s after the change on cronos; a reboot sooner
+  had brought ADM and the remote settings back disabled with no entry left (ADR 0039).
 - Making the fixed list per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
   works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.
