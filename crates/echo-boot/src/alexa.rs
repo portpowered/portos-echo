@@ -50,6 +50,32 @@ pub const KEPT_WHEN_PERSISTENT: &[&str] = &["amazon.speech.sim"];
 /// the speech UI is not persistent both are closed.
 pub const NEEDED_WHEN_KEPT: &[(&str, &str)] = &[("amazon.speech.sim", "amazon.speech.davs.davcservice")];
 
+/// `(package, class)`: single components the takeover disables with `pm disable`, journaled first as packages are,
+/// in packages it otherwise leaves alone. A missing package or class is skipped, and a component someone else
+/// already disabled stays as it is and is not journaled.
+///
+/// Amazon's `SettingsInitializationHelperService` in Android's own `com.android.settings` (`KnightSettings`)
+/// syncs Alexa's requested locales when setup completes. It reads its config from a bundle downloaded from Amazon's
+/// cloud (DAVS) into the app's files, located by a secure setting. On the Echo Show 5 that bundle was never
+/// downloaded: both bundle directories were empty since setup, before the takeover closed any app, and the
+/// setting was unset. About 30 s into every boot the service threw `FileNotFoundException:
+/// null/preference-settings.json` with a "Settings has stopped" dialog; keeping `com.amazon.device.settings`
+/// did not help. Alexa's locales mean nothing under the takeover. Disabled by hand it stayed quiet across a
+/// reboot (2026-12-23): it is not exported, and Settings starts it with `startService`, which a disabled
+/// component answers with nothing.
+///
+/// An entry is removed only with a hand-back: a journal naming a component outside this list is rejected.
+pub const CLOSED_COMPONENTS: &[(&str, &str)] = &[(
+    "com.android.settings",
+    "com.amazon.settings.device.SettingsInitializationHelperService",
+)];
+
+/// The `package/class` name `pm` takes and the journal keys a component by.
+#[must_use]
+pub fn component_name(package: &str, class: &str) -> String {
+    format!("{package}/{class}")
+}
+
 pub const SETTINGS: &[(&str, &str, &str)] = &[
     ("global", "device_provisioned", "1"),
     ("secure", "user_setup_complete", "1"),
@@ -81,6 +107,10 @@ pub struct Journal {
     pub packages: BTreeMap<String, PackageState>,
     pub settings: Vec<SavedSetting>,
     pub wifi_diagnostics_restore_pending: Option<bool>,
+    /// Components of [`CLOSED_COMPONENTS`] by [`component_name`]. Left out while empty, so a journal without one
+    /// still reads in a `bin/boot` from before components.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, PackageState>,
 }
 
 impl Default for Journal {
@@ -90,6 +120,7 @@ impl Default for Journal {
             packages: BTreeMap::new(),
             settings: Vec::new(),
             wifi_diagnostics_restore_pending: Some(false),
+            components: BTreeMap::new(),
         }
     }
 }
@@ -114,6 +145,11 @@ impl Journal {
                 .packages
                 .keys()
                 .any(|name| !PACKAGES.contains(&name.as_str()) && !crate::apps::amazon_name(name))
+            || self.components.keys().any(|name| {
+                !CLOSED_COMPONENTS
+                    .iter()
+                    .any(|&(package, class)| name.split_once('/') == Some((package, class)))
+            })
             || self.settings.iter().any(|entry| {
                 let key = (entry.namespace.as_str(), entry.key.as_str());
                 let invalid = keys.contains(&key)
@@ -192,6 +228,21 @@ mod tests {
             let bytes = format!(r#"{{"version":1,"packages":{{"{name}":"default"}},"settings":[]}}"#);
             assert!(Journal::decode(bytes.as_bytes()).is_err(), "{name}");
         }
+        // Only a listed component, and never a whole package, under components.
+        let (package, class) = CLOSED_COMPONENTS[0];
+        for (name, valid) in [
+            (component_name(package, class), true),
+            (component_name(package, "com.android.settings.Settings"), false),
+            (package.to_owned(), false),
+        ] {
+            let bytes = format!(r#"{{"version":1,"packages":{{}},"settings":[],"components":{{"{name}":"enabled"}}}}"#);
+            assert_eq!(Journal::decode(bytes.as_bytes()).is_ok(), valid, "{name}");
+        }
+        assert!(
+            !String::from_utf8(Journal::default().encode().unwrap())
+                .unwrap()
+                .contains("components")
+        );
     }
 
     #[test]

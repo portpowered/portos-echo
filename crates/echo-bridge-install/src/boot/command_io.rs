@@ -28,11 +28,23 @@ pub(super) fn run_bounded(
     stage: &'static str,
     deadline: Duration,
 ) -> Result<String> {
-    runtime.block_on(invoke(tool, args, input, stage, deadline))
+    runtime.block_on(invoke(tool, args, input, stage, deadline, LIMIT))
+}
+
+/// [`run_bounded`] for a command whose output may pass [`LIMIT`], up to `limit` bytes.
+pub(super) fn run_large(
+    runtime: &Runtime,
+    tool: &Path,
+    args: &[&str],
+    stage: &'static str,
+    deadline: Duration,
+    limit: u64,
+) -> Result<String> {
+    runtime.block_on(invoke(tool, args, None, stage, deadline, limit))
 }
 
 pub(super) async fn query(tool: &Path, stage: &'static str) -> Result<String> {
-    invoke(tool, &[], None, stage, DEADLINE).await
+    invoke(tool, &[], None, stage, DEADLINE, LIMIT).await
 }
 
 async fn invoke(
@@ -41,6 +53,7 @@ async fn invoke(
     input: Option<&str>,
     stage: &'static str,
     deadline: Duration,
+    limit: u64,
 ) -> Result<String> {
     let mut child = Command::new(tool)
         .args(args)
@@ -54,7 +67,7 @@ async fn invoke(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| stage)?;
-    if let Ok(Ok(output)) = tokio::time::timeout(deadline, exchange(&mut child, input)).await {
+    if let Ok(Ok(output)) = tokio::time::timeout(deadline, exchange(&mut child, input, limit)).await {
         Ok(output)
     } else {
         let _ = child.kill().await;
@@ -62,7 +75,7 @@ async fn invoke(
     }
 }
 
-async fn exchange(child: &mut Child, input: Option<&str>) -> std::io::Result<String> {
+async fn exchange(child: &mut Child, input: Option<&str>, limit: u64) -> std::io::Result<String> {
     let stdin = child.stdin.take();
     let Some(stdout) = child.stdout.take() else {
         return Err(std::io::Error::other("missing command output"));
@@ -75,8 +88,8 @@ async fn exchange(child: &mut Child, input: Option<&str>) -> std::io::Result<Str
     };
     let read = async {
         let mut output = String::new();
-        stdout.take(LIMIT + 1).read_to_string(&mut output).await?;
-        if output.len() as u64 > LIMIT {
+        stdout.take(limit + 1).read_to_string(&mut output).await?;
+        if output.len() as u64 > limit {
             return Err(std::io::Error::other("command output too large"));
         }
         Ok(output)

@@ -14,6 +14,17 @@ one place.
 
 ## Decided
 
+On 2026-12-23 the coordinator found on the Echo Show 5 (`cronos`) that keeping `com.amazon.device.settings` (below)
+did not stop the "Settings has stopped" dialog about 30 s into every boot. Amazon's
+`SettingsInitializationHelperService` in Android's own `com.android.settings` syncs Alexa's requested locales once
+setup completes, from a config bundle downloaded from Amazon's cloud. On this Echo the bundle was never downloaded:
+its directories were empty since setup, before the takeover closed any app, so the service threw
+`FileNotFoundException: null/preference-settings.json`. Alexa's locales mean nothing under the takeover, and the
+service disabled by hand stayed quiet across a reboot. The takeover now disables the components in
+`echo_boot::alexa::CLOSED_COMPONENTS`, today only this one, with `pm disable`, journaled first, and hands them back on
+uninstall; it skips a missing package or class and leaves a component someone else disabled alone. The journal gains
+a `components` map, left out while empty. It reaches an installed Echo one update after the release that ships it.
+
 On 2026-12-23 the coordinator found on the Echo Show 5 (`cronos`) two crashes about 2 minutes into every boot, both
 caused by closing the other Amazon apps (2026-12-19, below). Sidewalk's `com.ring.halo.messaging` (no Amazon name,
 so the rule never touches it) needs Amazon Device Messaging, `com.amazon.device.messaging`, and showed a "has

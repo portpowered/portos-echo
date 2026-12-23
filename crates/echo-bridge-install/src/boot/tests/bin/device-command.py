@@ -13,6 +13,8 @@ state_file = root / "device.json"
 state = json.loads(state_file.read_text())
 packages = state["packages"]
 settings = state["settings"]
+# "package/class": 0 default, 1 enabled, 2 disabled; a class not listed does not exist.
+components = state.get("components", {})
 installed = root / "installed/base.apk"
 with (root / "device-commands").open("a") as transcript:
     print((root / "time").read_text(), tool.name, *args, file=transcript)
@@ -24,12 +26,20 @@ if (root / "fail").exists() and (root / "fail").read_text().split() == [tool.nam
 if tool.name == "dumpsys":
     assert args == ["package", args[-1]]
     name = args[-1]
+    if name not in packages:
+        sys.exit(0)  # Android prints no package section for a missing package.
     flags = "SYSTEM HAS_CODE PERSISTENT" if name in state.get("persistent", []) else "SYSTEM HAS_CODE"
     print("    codePath=" + state.get("paths", {}).get(name, "/system/priv-app/" + name))
     print(f"    pkgFlags=[ {flags} ]\n    privatePkgFlags=[ PRIVILEGED ]")
     if name in state.get("libraries", []):
         print("    libraries:\n      " + name)
     print(f"  User 0: installed=true enabled={packages[args[-1]]}")
+    for header, wanted in (("disabledComponents:", 2), ("enabledComponents:", 1)):
+        listed = [c.split("/")[1] for c, value in components.items() if c.split("/")[0] == name and value == wanted]
+        if listed:
+            print("      " + header)
+            for cls in listed:
+                print("        " + cls)
 elif tool.name == "pm":
     if stage == "list":
         assert args[:4] == ["list", "packages", "--user", "0"]
@@ -63,6 +73,11 @@ elif tool.name == "pm":
     elif stage == "grant":
         assert args[1:] == ["--user", "0", "org.portos.echoscreen", "android.permission.CAMERA"]
         assert installed.exists()
+    elif "/" in args[-1]:
+        assert args[1:3] == ["--user", "0"] and len(args) == 4
+        if args[-1] not in components:
+            sys.exit(1)  # Pm's IllegalArgumentException for a missing package or class.
+        components[args[-1]] = {"disable": 2, "default-state": 0, "enable": 1}[stage]
     else:
         assert args[1:3] == ["--user", "0"]
         packages[args[-1]] = {"disable-user": 3, "default-state": 0, "enable": 1}[stage]

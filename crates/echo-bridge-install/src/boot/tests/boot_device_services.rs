@@ -2,33 +2,36 @@
 
 use std::{
     fs,
-    io::Cursor,
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
 };
 
-use echo_boot::{Result, Role, Slot};
+use echo_boot::{Role, Slot};
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 
 use super::{fake::Fake, filter_fixture::FilterFixture, fixture_result};
 use crate::boot::{Mode, device_io::DeviceIo, execute, firewall_io::FirewallIo};
-use crate::screen_apk::{embedded_fixture, fixture_record, selected};
+use crate::screen_apk::fixture_record;
 
-const CANDIDATE: &str = "fixture-apk:version2";
-const INSTALLED: &str = "fixture-apk:version1";
+pub(super) const CANDIDATE: &str = "fixture-apk:version2";
+pub(super) const INSTALLED: &str = "fixture-apk:version1";
 const RESOLVER: &str = "[dhcp.wlan0.dns1]: [192.0.2.53]\n";
 const USER_SETTING: &str = "synthetic owner setting";
 const DAVS: &str = "amazon.speech.davs.davcservice";
 // Kept by name: what Sidewalk and Android's own Settings need (2026-12-23).
 const ADM: &str = "com.amazon.device.messaging";
 const REMOTE: &str = "com.amazon.device.settings";
+// The one service the takeover closes in Android's own Settings (2026-12-23).
+const SETTINGS: &str = "com.android.settings";
+const SERVICE: &str = "com.android.settings/com.amazon.settings.device.SettingsInitializationHelperService";
+const OTHER: &str = "com.android.settings/com.android.settings.Settings";
 const LIBRARY: &str = r#"<library name="amazon.jackson-19" file="/system/priv-app/amazon.jackson19/a.apk"/>"#;
 
 pub(super) fn fixture(root: &Path) -> (FilterFixture, DeviceIo) {
     let filter = FilterFixture::new(root);
     let program = root.join("bin/device-command");
-    fixture_result(fs::write(&program, include_str!("device-command.py")));
+    fixture_result(fs::write(&program, include_str!("bin/device-command.py")));
     fixture_result(fs::set_permissions(&program, fs::Permissions::from_mode(0o700)));
     for name in ["pm", "dumpsys", "am", "settings", "hwclock"] {
         fixture_result(symlink("device-command", root.join("bin").join(name)));
@@ -57,7 +60,8 @@ fn original() -> Value {
         "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2,
             "com.amazon.knight.hds": 0, "com.amazon.venezia": 1, "com.amazon.imp": 0, "com.amazon.webview.chromium": 0,
             "com.amazon.dcp.contracts.library": 0, "amazon.jackson19": 0, "amazon.fireos": 0, DAVS: 0,
-            ADM: 0, REMOTE: 0, "com.android.vending": 0},
+            ADM: 0, REMOTE: 0, "com.android.vending": 0, SETTINGS: 0},
+        "components": {SERVICE: 0, OTHER: 0},
         "persistent": ["amazon.speech.sim", "com.amazon.bishop", "com.amazon.imp"],
         "libraries": ["com.amazon.dcp.contracts.library"],
         "paths": {"amazon.fireos": "/system/framework/fireos-res.apk"},
@@ -71,18 +75,16 @@ fn state(filter: &FilterFixture) -> Value {
     fixture_result(serde_json::from_str(&filter.read("device.json")))
 }
 
-fn actions(filter: &FilterFixture, action: &str) -> usize {
+fn journal(filter: &FilterFixture) -> Value {
+    fixture_result(serde_json::from_str(&filter.read("alexa.json")))
+}
+
+pub(super) fn actions(filter: &FilterFixture, action: &str) -> usize {
     let commands = filter.read("device-commands");
     commands.lines().filter(|line| line.contains(action)).count()
 }
 
-fn prepare(device: &DeviceIo) {
-    let mut stages = Vec::new();
-    prepare_legacy(device, |stage| stages.push(stage));
-    assert!(stages.is_empty(), "{stages:?}");
-}
-
-fn prepare_legacy(device: &DeviceIo, mut log: impl FnMut(&'static str)) {
+pub(super) fn prepare_legacy(device: &DeviceIo, mut log: impl FnMut(&'static str)) {
     if let Err(stage) = device.prepare(Ok(None), true, &mut log) {
         log(stage);
     }
@@ -92,28 +94,6 @@ fn restore(device: &DeviceIo) {
     let mut stages = Vec::new();
     fixture_result(device.restore(|stage| stages.push(stage)));
     assert!(stages.is_empty(), "{stages:?}");
-}
-
-#[test]
-fn t3_c1_paired_screen_grants_camera_and_launches_current_embedded_apk() {
-    let dir = tempfile::tempdir().unwrap();
-    let (filter, device) = fixture(dir.path());
-    let url = echo_screen_server::page_url(
-        "http://127.0.0.1:16900",
-        &echo_contracts::secret::Secret::new("synthetic-pair".into()),
-    )
-    .unwrap();
-    let mut diagnostics = Vec::new();
-    for _ in 0..2 {
-        device
-            .prepare_paired_screen(CANDIDATE.as_bytes().to_vec(), &url, |stage| diagnostics.push(stage))
-            .unwrap();
-    }
-    assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
-    assert_eq!(filter.read("installed/base.apk"), CANDIDATE);
-    assert_eq!(actions(&filter, "pm install -r"), 1);
-    assert_eq!(actions(&filter, "pm grant --user 0"), 2);
-    assert_eq!(actions(&filter, &format!("--es url {}", url.expose())), 2);
 }
 
 #[test]
@@ -145,9 +125,8 @@ fn boot_device_services_restores_default_enabled_disabled_and_unset_values() {
     assert_eq!(actions(&filter, "pm default-state --user 0 com.amazon.paladin"), 1);
     assert_eq!(actions(&filter, "settings --user 0 delete system smartconn_status"), 1);
     assert_eq!(actions(&filter, "--ez val true"), 1);
-    let journal: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
     let empty = json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":false});
-    assert_eq!(journal, empty);
+    assert_eq!(journal(&filter), empty);
 }
 
 fn assert_disabled(filter: &FilterFixture) {
@@ -157,6 +136,8 @@ fn assert_disabled(filter: &FilterFixture) {
         closed[name] = json!(3);
     }
     assert_eq!(disabled["packages"], closed);
+    assert_eq!(disabled["components"], json!({SERVICE: 2, OTHER: 0}));
+    assert_eq!(journal(filter)["components"], json!({SERVICE: "default"}));
     assert_eq!(disabled["settings"]["system"]["smartconn_status"], "enabled");
     assert_eq!(disabled["settings"]["system"]["screen_off_timeout"], "300000");
     assert_eq!(disabled["settings"]["global"]["auto_time_zone"], "1");
@@ -179,8 +160,8 @@ fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_its_davs_and
         filter.write("device.json", &earlier.to_string());
         let saved = json!({"amazon.speech.sim":"default", DAVS:"default", "com.amazon.imp":"enabled",
             ADM:"default", REMOTE:"default"});
-        let journal = json!({"version":1,"packages":saved,"settings":[],"wifi_diagnostics_restore_pending":true});
-        filter.write("alexa.json", &journal.to_string());
+        let before = json!({"version":1,"packages":saved,"settings":[],"wifi_diagnostics_restore_pending":true});
+        filter.write("alexa.json", &before.to_string());
         fixture_result(fs::set_permissions(&device.journal, fs::Permissions::from_mode(0o600)));
         for _ in 0..2 {
             prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
@@ -190,12 +171,35 @@ fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_its_davs_and
         let handed_back = "pm default-state --user 0 "; // SpeechUi and DAVS when persistent, ADM and remote settings
         assert_eq!(actions(&filter, handed_back), 2 + 2 * usize::from(persistent));
         assert_eq!(actions(&filter, "pm disable-user"), 0);
-        let saved: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
-        assert_eq!(saved["packages"], kept);
+        assert_eq!(journal(&filter)["packages"], kept);
         restore(&open(dir.path()));
         let restored = json!({"amazon.speech.sim": 0, "com.amazon.imp": 1, DAVS: 0, ADM: 0, REMOTE: 0});
         assert_eq!(state(&filter)["packages"], restored);
         assert_eq!(actions(&filter, handed_back), 4);
+    }
+}
+
+#[test]
+fn boot_device_services_skips_a_missing_or_already_disabled_settings_service() {
+    // A board without Android's Settings, one whose Settings lacks the class (`pm` fails without a change), and a
+    // service someone else disabled: none is journaled, logged or handed back.
+    for (installed, service, attempts) in [(false, None, 0), (true, None, 2), (true, Some(2), 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (filter, device) = fixture(dir.path());
+        let mut earlier = original();
+        if !installed {
+            earlier["packages"].as_object_mut().unwrap().remove(SETTINGS);
+        }
+        earlier["components"] = service.map_or(json!({}), |state| json!({SERVICE: state}));
+        filter.write("device.json", &earlier.to_string());
+        for _ in 0..2 {
+            prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
+        }
+        assert_eq!(actions(&filter, &format!("pm disable --user 0 {SERVICE}")), attempts);
+        assert_eq!(journal(&filter).get("components"), None);
+        restore(&open(dir.path()));
+        assert_eq!(state(&filter)["components"], earlier["components"]);
+        assert_eq!(actions(&filter, "com.android.settings/"), attempts);
     }
 }
 
@@ -208,7 +212,7 @@ fn boot_device_services_retries_failed_apply_and_restore_with_durable_original()
     prepare_legacy(&device, |stage| log.push(stage));
     assert_eq!(log, ["change Alexa package state", "screen APK unavailable"]);
     assert_eq!(state(&filter)["packages"]["com.amazon.bishop"], 1);
-    let pending: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
+    let pending = journal(&filter);
     assert_eq!(pending["packages"]["com.amazon.bishop"], "enabled");
 
     filter.remove("fail");
@@ -217,7 +221,7 @@ fn boot_device_services_retries_failed_apply_and_restore_with_durable_original()
     assert_eq!(state(&filter)["packages"]["com.amazon.bishop"], 3);
     filter.write("fail", "settings --user 0 put system screen_off_timeout 60000");
     assert_eq!(rebooted.restore(|_| ()), Err("Alexa restore incomplete"));
-    let pending: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
+    let pending = journal(&filter);
     let setting = json!([{"namespace":"system","key":"screen_off_timeout","previous":"60000"}]);
     assert_eq!(pending["settings"], setting);
     assert_eq!(pending["packages"], json!({}));
@@ -249,9 +253,8 @@ fn boot_device_services_retries_pending_diagnostics_after_restart() {
     );
     assert_eq!(device.restore(|_| ()), Err("set Echo Wi-Fi diagnostics"));
     assert_eq!(actions(&filter, "--ez val true"), 1);
-    let pending: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
-    let journal = json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":true});
-    assert_eq!(pending, journal);
+    let pending = json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":true});
+    assert_eq!(journal(&filter), pending);
 
     filter.remove("fail");
     restore(&open(dir.path()));
@@ -260,127 +263,6 @@ fn boot_device_services_retries_pending_diagnostics_after_restart() {
     restore(&open(dir.path()));
     assert_eq!(filter.read("device-commands"), transcript);
     assert_eq!(state(&filter), configured);
-}
-
-#[test]
-fn boot_device_services_installs_only_on_difference_and_launches_available_screen() {
-    let dir = tempfile::tempdir().unwrap();
-    let (filter, device) = fixture(dir.path());
-    filter.write("bin/echo-screen.apk", INSTALLED);
-    prepare(&device);
-    filter.write("bin/echo-screen.apk", CANDIDATE);
-    prepare(&device);
-    prepare(&device);
-    filter.remove("bin/echo-screen.apk");
-    prepare(&device);
-    assert_eq!(filter.read("installed/base.apk"), CANDIDATE);
-    assert_eq!(actions(&filter, "pm install -r"), 2);
-    assert_eq!(actions(&filter, "am start -W"), 4);
-}
-
-#[test]
-fn boot_device_services_preserves_prior_screen_when_candidate_or_activity_fails() {
-    let dir = tempfile::tempdir().unwrap();
-    let (filter, device) = fixture(dir.path());
-    prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
-    assert_eq!(actions(&filter, "am start -W"), 0);
-    fs::create_dir(dir.path().join("installed")).unwrap();
-    filter.write("installed/base.apk", INSTALLED);
-    filter.write("bin/echo-screen.apk", "corrupt");
-    let mut log = Vec::new();
-    prepare_legacy(&device, |stage| log.push(stage));
-    filter.write("fail", "am start -W --user 0 -n org.portos.echoscreen/.MainActivity");
-    prepare_legacy(&device, |stage| log.push(stage));
-    assert_eq!(
-        log,
-        [
-            "install staged screen APK",
-            "launch installed screen activity",
-            "install staged screen APK"
-        ]
-    );
-    assert_eq!(filter.read("installed/base.apk"), INSTALLED);
-    assert_eq!(actions(&filter, "am start -W"), 2);
-}
-
-fn embedded(device: &DeviceIo, record: Vec<u8>) -> Result<()> {
-    device.prepare_screen(selected(Cursor::new(record)), |stage| unreachable!("{stage}"))
-}
-
-#[test]
-fn boot_device_services_embedded_installs_missing_and_changed_once_and_launches_equal() {
-    let dir = tempfile::tempdir().unwrap();
-    let (filter, device) = fixture(dir.path());
-    let apk = embedded_fixture().unwrap_or_else(|| CANDIDATE.as_bytes().to_vec());
-    filter.write("bin/echo-screen.apk", "unused legacy APK");
-    for (record, install_count) in [
-        (fixture_record(INSTALLED.as_bytes()), 1),
-        ([vec![0; 8181], fixture_record(&apk)].concat(), 2),
-        (fixture_record(&apk), 2),
-    ] {
-        embedded(&device, record).unwrap();
-        assert_eq!(actions(&filter, "pm install -r"), install_count);
-        assert!(!dir.path().join("bin/.screen-stage.apk").exists());
-    }
-    assert_eq!(fs::read(dir.path().join("installed/base.apk")).unwrap(), apk);
-    let transcript = filter.read("device-commands");
-    let operations: Vec<_> = transcript
-        .lines()
-        .filter(|line| line.contains("pm install -r") || line.contains("am start -W"))
-        .map(|line| line.split_ascii_whitespace().nth(1).unwrap())
-        .collect();
-    assert_eq!(operations, ["pm", "am", "pm", "am", "am"]);
-}
-
-#[test]
-fn boot_device_services_embedded_rejects_failed_install_or_launch_without_ready() {
-    let dir = tempfile::tempdir().unwrap();
-    let (filter, device) = fixture(dir.path());
-    let record = || fixture_record(CANDIDATE.as_bytes());
-    filter.write("install-fails", "");
-    assert_eq!(embedded(&device, record()), Err("install staged screen APK"));
-    assert_eq!(actions(&filter, "am start -W"), 0);
-    assert!(!dir.path().join("bin/.screen-stage.apk").exists());
-
-    fs::create_dir(dir.path().join("installed")).unwrap();
-    filter.write("installed/base.apk", INSTALLED);
-    assert_eq!(embedded(&device, record()), Err("install staged screen APK"));
-    assert_eq!(actions(&filter, "am start -W"), 1);
-    assert_eq!(filter.read("installed/base.apk"), INSTALLED);
-    assert!(!dir.path().join("bin/.screen-stage.apk").exists());
-
-    filter.remove("install-fails");
-    filter.write("install-noop", "");
-    assert_eq!(embedded(&device, record()), Err("confirm installed screen APK digest"));
-    assert_eq!(actions(&filter, "am start -W"), 2);
-    assert_eq!(filter.read("installed/base.apk"), INSTALLED);
-    filter.remove("install-noop");
-
-    filter.write("fail", "am start -W --user 0 -n org.portos.echoscreen/.MainActivity");
-    assert_eq!(embedded(&device, record()), Err("launch installed screen activity"));
-    assert_eq!(actions(&filter, "pm install -r"), 4);
-    assert_eq!(filter.read("installed/base.apk"), CANDIDATE);
-    assert!(!dir.path().join("bin/.screen-stage.apk").exists());
-}
-
-#[test]
-fn boot_device_services_embedded_rejects_corrupt_bytes_and_unreadable_package_authority() {
-    let dir = tempfile::tempdir().unwrap();
-    let (filter, device) = fixture(dir.path());
-    fs::create_dir(dir.path().join("installed")).unwrap();
-    filter.write("installed/base.apk", INSTALLED);
-    let mut corrupt = fixture_record(CANDIDATE.as_bytes());
-    *corrupt.last_mut().unwrap() ^= 1;
-    assert_eq!(embedded(&device, corrupt), Err("verify selected screen APK digest"));
-    assert_eq!(actions(&filter, "am start -W"), 1);
-    filter.write("bad-path", "");
-    assert_eq!(
-        embedded(&device, fixture_record(CANDIDATE.as_bytes())),
-        Err("locate installed screen APK")
-    );
-    assert_eq!(actions(&filter, "pm install -r"), 0);
-    assert_eq!(actions(&filter, "am start -W"), 1);
-    assert_eq!(filter.read("installed/base.apk"), INSTALLED);
 }
 
 #[test]
