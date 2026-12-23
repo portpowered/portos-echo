@@ -96,7 +96,7 @@ async fn assert_signed_stream(key: &[u8; 32], vector: &[&str], look_only: bool) 
 #[tokio::test]
 async fn stream_accepts_look_rate_bounds_and_refuses_outside_them_before_sending() {
     let camera = Camera::default();
-    let (_connection, mut events) = camera.attach(ID.into()).unwrap();
+    let (_connection, mut events) = camera.attach(ID.into(), crate::camera::LEGACY_STILL_BUDGET).unwrap();
     let look_only = StreamRequest {
         look: true,
         frames: false,
@@ -170,7 +170,7 @@ async fn stream_needs_an_app_bounds_and_one_owner_and_stops_on_drop() {
         camera.stream("0", request(1_000)).err(),
         Some(CaptureError::Unavailable)
     );
-    let (_connection, mut events) = camera.attach(ID.into()).unwrap();
+    let (_connection, mut events) = camera.attach(ID.into(), crate::camera::LEGACY_STILL_BUDGET).unwrap();
     for refused in [request(99), request(60_001)] {
         assert_eq!(camera.stream("0", refused).err(), Some(CaptureError::Camera));
     }
@@ -200,7 +200,7 @@ async fn stream_needs_an_app_bounds_and_one_owner_and_stops_on_drop() {
 #[tokio::test]
 async fn stream_keeps_the_newest_frame_requires_rising_seq_and_ends_on_report() {
     let camera = Camera::default();
-    let (_connection, mut events) = camera.attach(ID.into()).unwrap();
+    let (_connection, mut events) = camera.attach(ID.into(), crate::camera::LEGACY_STILL_BUDGET).unwrap();
     let mut stream = camera.stream("0", request(1_000)).unwrap();
     let counted = stream.counted_frames();
     assert_eq!(*counted.borrow(), (0, None));

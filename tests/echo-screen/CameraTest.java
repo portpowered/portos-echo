@@ -47,12 +47,14 @@ public final class CameraTest {
         capture(wire, nonce, vectors.get(5).split("\t"));
         health(wire, nonce, vectors.get(6).split("\t"));
         replay(wire, sse(vectors.get(1)), sse(vectors.get(2)));
+        stillBudget(nonce);
         streams(wire, nonce, vectors);
         lookOnly(wire, sse(vectors.get(11)));
         replay(wire, sse(vectors.get(1)), sse(vectors.get(7)));
         pairing();
         System.out.println("camera JVM: signed vectors, capture report and decoded luma, stream events and frame"
-                + " proofs, lookHz=1..10, frames=false reports camera_error with 0 JPEG starts, replay refusal, pairing");
+                + " proofs, still budget 6000 kept and >10000 clamped, lookHz=1..10, frames=false reports camera_error"
+                + " with 0 JPEG starts, replay refusal, pairing");
     }
 
     /** The capture report is signed after the digest; dropping or changing it breaks the proof. */
@@ -91,6 +93,24 @@ public final class CameraTest {
         StillCapture.Health measured = StillCapture.Health.measure(1440, 1080, new int[] {dark}, 1);
         StillCapture.Result taken = StillCapture.Result.jpeg(jpeg, 1440, 1080, 125, measured);
         check(taken.health == measured && taken.reported(report).health == measured);
+    }
+
+    /** A still takes the bridge's deadline up to MAX_STILL_MS, a slow board's 6 s whole; more is clamped. */
+    private static void stillBudget(String nonce) throws Exception {
+        String capture = "{\"cameraId\":\"0\",\"captureId\":\"" + nonce + "\",\"remainingMs\":";
+        check(CameraWire.MAX_STILL_MS == 10000 && "X-Echo-Camera-Still-Max-Ms".equals(CameraWire.STILL_MAX));
+        check(CameraWire.decode("capture", capture + "6000}").remaining == 6000);
+        check(CameraWire.decode("capture", capture + "10000}").remaining == 10000);
+        check(CameraWire.decode("capture", capture + "10001}").remaining == 10000);
+        check(CameraWire.decode("capture", capture + "999999999}").remaining == 10000);
+        for (String refused : Arrays.asList("0}", "06000}", "\"6000\"}", "1000000000}")) {
+            try {
+                CameraWire.decode("capture", capture + refused);
+                throw new AssertionError("malformed still budget accepted");
+            } catch (IOException expected) {
+                // Only a canonical positive count is a budget.
+            }
+        }
     }
 
     /** Stream events decode within the wire's bounds; each frame and the end report carry their own proof. */

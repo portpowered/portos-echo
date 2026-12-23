@@ -37,7 +37,8 @@ async fn attach(state: &HttpState, camera: &Camera, request: Request) -> Result<
     if !wire::verify(key, nonce, &proof, &["attach"]) {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let (owner, frames) = camera.attach(nonce.to_owned()).ok_or(StatusCode::CONFLICT)?;
+    let still_max = wire::still_max(request.headers())?;
+    let (owner, frames) = camera.attach(nonce.to_owned(), still_max).ok_or(StatusCode::CONFLICT)?;
     let stream = Stream {
         owner,
         frames,

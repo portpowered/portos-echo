@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 23
 status: accepted
 ---
 
@@ -44,6 +44,13 @@ selects, and Android offers no per-node ACL for this node.
 The private screen exchange authenticates each operation with HMAC-SHA256 and
 the existing pairing digest. Its scoped dependencies already appear in the
 workspace lockfile.
+
+### Still budget (2026-12-23)
+
+A capture event's `remainingMs` is what is left of the bridge's capture deadline, at most 10 s on both sides of the
+exchange (`STILL_BUDGET_MAX`, `CameraWire.MAX_STILL_MS`). The app names the most it accepts on attach in
+`X-Echo-Camera-Still-Max-Ms`, outside the attach proof so an older bridge still verifies it. An app that names none
+is sent at most 3000 ms, the bound it enforces. The value only moves a time budget within the bridge's cap.
 
 ## Packages covered
 
