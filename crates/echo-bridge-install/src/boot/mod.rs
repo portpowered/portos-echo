@@ -28,10 +28,10 @@ mod tests;
 
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(super) use launcher::prepare_paired_screen;
-#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-pub(super) use processes::PARK_ACK;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use launcher::{guard_device_role, launch};
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(super) use processes::PARK_ACK;
 #[cfg(target_os = "android")]
 pub(super) use screen::installed_screen_signer;
 
