@@ -18,6 +18,7 @@ use super::fixture_result;
 const ADM: &str = "com.amazon.device.messaging";
 const REMOTE: &str = "com.amazon.device.settings";
 const UNSAVED: &str = "Android has not saved restored state";
+const SERVICE: &str = "com.android.settings/com.amazon.settings.device.SettingsInitializationHelperService";
 
 /// Each pause is logged to `pauses`, then Android writes what `device.json` holds, as it does about 10 s after a
 /// change, unless the fixture's `unsaved` file holds it back.
@@ -141,4 +142,24 @@ fn boot_device_saved_restore_keeps_entries_until_android_saves_them() {
     let empty = json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":false});
     assert_eq!(journal(&filter), empty);
     assert_eq!(state(&filter), original());
+}
+
+#[test]
+fn boot_device_saved_keeps_a_component_whose_killed_pm_took_after_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (filter, device) = fixture(dir.path());
+    // `pm disable` hits its bound and is killed after Android took the change; the check right after still sees
+    // the service in its default state.
+    let disable = format!("pm disable --user 0 {SERVICE}");
+    filter.write("late", &disable);
+    prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
+    assert_eq!(state(&filter)["components"][SERVICE], 2);
+    assert_eq!(journal(&filter)["components"], json!({SERVICE: "default"}));
+    assert_eq!(paused(dir.path()), 0);
+    // The next takeover finds it disabled and leaves it; uninstall still turns it back on.
+    prepare_legacy(&open(dir.path()), |stage| assert_eq!(stage, "screen APK unavailable"));
+    assert_eq!(actions(&filter, &disable), 1);
+    restore(&open(dir.path()));
+    assert_eq!(state(&filter)["components"][SERVICE], 0);
+    assert_eq!(journal(&filter).get("components"), None);
 }

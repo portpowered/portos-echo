@@ -19,10 +19,14 @@ const POLLS: u32 = 30;
 const FILE_LIMIT: u64 = 4 * 1024 * 1024;
 const UNSAVED: &str = "Android has not saved restored state";
 
-/// A journal entry whose state `pm` or `settings` restored and verified in memory.
+/// A journal entry whose state `pm` or `settings` restored and verified in memory, or one the takeover found
+/// unchanged after a failed change.
 pub(super) enum Restored {
     Package(String, PackageState),
     Component(String, PackageState),
+    /// A component still in its journaled state right after `pm disable`. `pm` may have been killed after Android
+    /// took the change, so it is forgotten only while memory and disk both still show the journaled state.
+    Unchanged(String, PackageState),
     Setting {
         namespace: String,
         key: String,
@@ -33,7 +37,7 @@ pub(super) enum Restored {
 impl Restored {
     fn file(&self) -> Option<&'static str> {
         match self {
-            Self::Package(..) | Self::Component(..) => Some(saved::PACKAGE_RESTRICTIONS),
+            Self::Package(..) | Self::Component(..) | Self::Unchanged(..) => Some(saved::PACKAGE_RESTRICTIONS),
             Self::Setting { namespace, .. } => saved::settings_file(namespace),
         }
     }
@@ -48,13 +52,10 @@ impl Restored {
                 };
                 PackageRestrictions::parse(xml).and_then(|file| file.state(name)) == Some(wanted)
             }
-            Self::Component(name, previous) => {
-                let wanted = match previous {
-                    PackageState::Default => ComponentState::Default,
-                    PackageState::Enabled => ComponentState::Enabled,
-                };
+            Self::Component(name, previous) | Self::Unchanged(name, previous) => {
                 name.split_once('/').is_some_and(|(package, class)| {
-                    PackageRestrictions::parse(xml).is_some_and(|file| file.component(package, class) == wanted)
+                    PackageRestrictions::parse(xml)
+                        .is_some_and(|file| file.component(package, class) == component_state(*previous))
                 })
             }
             Self::Setting { key, previous, .. } => {
@@ -67,7 +68,9 @@ impl Restored {
     fn forget(&self, journal: &mut Journal) -> bool {
         match self {
             Self::Package(name, previous) => remove(&mut journal.packages, name, *previous),
-            Self::Component(name, previous) => remove(&mut journal.components, name, *previous),
+            Self::Component(name, previous) | Self::Unchanged(name, previous) => {
+                remove(&mut journal.components, name, *previous)
+            }
             Self::Setting {
                 namespace,
                 key,
@@ -111,22 +114,45 @@ impl DeviceIo {
         self.forget(&saved)
     }
 
-    /// Moves out of `pending` the entries the saved state holds, reading each saved file once.
+    /// Moves out of `pending` the entries the saved state holds, reading each saved file once. An unchanged
+    /// component that memory now shows changed leaves `pending` without being forgotten: `pm` took after all, and
+    /// its entry stays for restore.
     fn take_saved(&self, pending: &mut Vec<Restored>) -> Vec<Restored> {
         let mut files = BTreeMap::new();
-        let (saved, left): (Vec<_>, Vec<_>) = pending.drain(..).partition(|entry: &Restored| {
-            entry
-                .file()
-                .and_then(|name| {
-                    files
-                        .entry(name)
-                        .or_insert_with(|| read(&self.saved.join(name)))
-                        .as_deref()
-                })
-                .is_some_and(|xml| entry.saved_in(xml))
-        });
-        *pending = left;
+        let mut saved = Vec::new();
+        for entry in std::mem::take(pending) {
+            match self.unchanged_in_memory(&entry) {
+                Some(true) => (),
+                Some(false) => continue,
+                None => {
+                    pending.push(entry);
+                    continue;
+                }
+            }
+            let xml = entry.file().and_then(|name| {
+                files
+                    .entry(name)
+                    .or_insert_with(|| read(&self.saved.join(name)))
+                    .as_deref()
+            });
+            if xml.is_some_and(|xml| entry.saved_in(xml)) {
+                saved.push(entry);
+            } else {
+                pending.push(entry);
+            }
+        }
         saved
+    }
+
+    /// Whether memory still shows an unchanged component's journaled state, or none if it cannot be read. Restored
+    /// entries are true: `pm` verified them.
+    fn unchanged_in_memory(&self, entry: &Restored) -> Option<bool> {
+        let Restored::Unchanged(name, previous) = entry else {
+            return Some(true);
+        };
+        let (package, class) = name.split_once('/')?;
+        let state = self.component(package, class).ok()?;
+        Some(state.is_none_or(|state| state == component_state(*previous)))
     }
 
     fn forget(&self, saved: &[Restored]) -> Result<()> {
@@ -141,6 +167,13 @@ impl DeviceIo {
             self.save(&journal)?;
         }
         Ok(())
+    }
+}
+
+fn component_state(previous: PackageState) -> ComponentState {
+    match previous {
+        PackageState::Default => ComponentState::Default,
+        PackageState::Enabled => ComponentState::Enabled,
     }
 }
 

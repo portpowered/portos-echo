@@ -16,7 +16,8 @@ use tokio::runtime::{Builder, Runtime};
 use self::saved::Restored;
 use super::{command_io, firewall_io::FirewallIo, layout_io};
 
-const ANDROID_LIMIT: Duration = Duration::from_secs(10);
+// A `pm` JVM on an Echo Show 5 at load 10 to 15 reached 10 s; killed then, it may already have changed the state.
+const ANDROID_LIMIT: Duration = Duration::from_secs(30);
 // Room for every Amazon package of a Fire OS image (about 130 on an Echo Show 5) and the settings.
 const JOURNAL_LIMIT: u64 = 64 * 1024;
 const PERMISSIONS: &str = "/system/etc/permissions";
@@ -102,7 +103,7 @@ impl DeviceIo {
             log(stage);
         }
         for &(package, class) in CLOSED_COMPONENTS {
-            if let Err(stage) = self.close_component(&mut journal, package, class) {
+            if let Err(stage) = self.close_component(&mut journal, package, class, handed_back) {
                 log(stage);
             }
         }
@@ -192,21 +193,28 @@ impl DeviceIo {
 
     /// Journals the state of an enabled component, then disables it for user 0 (`pm disable`; Android 7.1 drops
     /// `disable-user` for a component). A missing package, or a component someone else disabled, is left alone.
-    fn close_component(&self, journal: &mut Journal, package: &str, class: &str) -> Result<()> {
+    fn close_component(
+        &self,
+        journal: &mut Journal,
+        package: &str,
+        class: &str,
+        unchanged: &mut Vec<Restored>,
+    ) -> Result<()> {
         let previous = match self.component(package, class)? {
             None | Some(ComponentState::Disabled) => return Ok(()),
             Some(ComponentState::Default) => PackageState::Default,
             Some(ComponentState::Enabled) => PackageState::Enabled,
         };
         let name = component_name(package, class);
-        journal.components.entry(name.clone()).or_insert(previous);
+        let previous = *journal.components.entry(name.clone()).or_insert(previous);
         self.save(journal)?;
         let changed = self.command("pm", &["disable", "--user", "0", &name], COMPONENT_STAGE);
         if self.component(package, class)? == Some(ComponentState::Disabled) {
             return Ok(());
         }
-        journal.components.remove(&name);
-        self.save(journal)?;
+        // `pm` killed at its bound may have reached Android anyway, so the entry stays until `prepare` sees the
+        // component unchanged both in memory and on disk; restoring an unchanged one is a no-op.
+        unchanged.push(Restored::Unchanged(name, previous));
         match changed {
             // `pm` fails without a change where the package has no such class: boards without this one.
             Err(_) => Ok(()),

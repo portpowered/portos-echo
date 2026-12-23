@@ -81,9 +81,12 @@ pub(super) fn run(
             .map_err(|_| "restoration incomplete; retain installer recovery record")?;
         return Err(error);
     }
-    ops.restore_boot_effects(files)
-        .and_then(|()| checkpoint(files, ops, p, &mut pending, Step::Retire))
+    checkpoint(files, ops, p, &mut pending, Step::Retire)
         .map_err(|_| "retirement incomplete; retain installer recovery record")?;
+    // Best effort, after the checkpoint: finishing restores again before cleanup deletes the journal, and fails
+    // until the restore is done, so a restore cut short here (a deadline, a reboot) leaves a retirement the same
+    // command finishes after the reboot instead of a receipt every command refuses.
+    let _ = ops.restore_boot_effects(files);
     Ok(Outcome::RebootToRetire)
 }
 

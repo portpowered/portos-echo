@@ -88,20 +88,20 @@ fn t3_a2_device_lifecycle_retirement_turns_the_fork_home_back_on() {
 }
 
 #[test]
-fn t3_a2_device_lifecycle_finish_keeps_the_journal_until_the_home_restore_is_saved() {
+fn t3_a2_device_lifecycle_retirement_keeps_the_journal_until_the_home_restore_is_saved() {
     let mut fixture = Fixture::new(true);
     assert_eq!(fixture.call(false), Ok("installed"));
     boot_init(&mut fixture);
+    // Android has not yet written the re-enabled HOME app to disk, or the restore was cut short at its deadline: a
+    // reboot now would lose it. The first half still reboots to retire, and finishing stops before cleanup deletes
+    // the journal, and can run again.
+    fixture.write(HOME_UNSAVED, b"");
     assert_eq!(
         action(&mut fixture, Action::Uninstall { purge: false }),
         Ok("reboot to finish retirement".to_owned())
     );
     take_over(&fixture);
     boot_init(&mut fixture);
-    assert!(home_disabled(&fixture));
-    // Android has not yet written the re-enabled HOME app to disk: a reboot now would lose it, so finishing
-    // stops before cleanup deletes the journal, and can run again.
-    fixture.write(HOME_UNSAVED, b"");
     assert_eq!(
         action(&mut fixture, Action::FinishRetirement),
         Err("Alexa restore incomplete")

@@ -155,12 +155,30 @@ the other apps, then removes the entries Android saved. Restore removes, after
 each entry, those already saved, so a restore cut short keeps its progress,
 then waits once for the rest. An entry not saved in time stays, with the fixed
 log line `Android has not saved restored state`, and the next takeover or
-restore does it again; the actions are idempotent. Restore then fails, so
-retirement keeps its recovery record and the journal, and the installer can run
-it again. The installer gives `restore-alexa` 45 s instead of 30 s for the
-wait. An entry added before a disable needs no wait: a lost disable leaves the
+restore does it again; the actions are idempotent. Restore then fails, and
+finishing a retirement stops before cleanup deletes the journal, so the same
+command runs it again. An entry added before a disable needs no wait: a lost disable leaves the
 package enabled and listed, so the next takeover disables it again. The journal
 format is unchanged.
+
+A `pm` killed at its bound (2026-12-23): at load 10 to 15 on the Echo Show 5 a
+`pm` JVM reached the 10 s bound and was killed, possibly after
+`system_server` had taken the change. A component still in its journaled state
+right after `pm disable` therefore keeps its entry: the device preparation drops
+it at its end only while `dumpsys` and the saved file both still show that
+state, and keeps it with no wait when `dumpsys` shows it disabled after all, so
+restore turns it back on. Each `pm`, `dumpsys` and `settings` run is now bounded
+at 30 s instead of 10 s.
+
+The installer's restore (2026-12-23): since the takeover closes the other
+Amazon apps the journal holds about 100 entries, each a `pm` and a `dumpsys`,
+which one fixed 30 s deadline for `restore-alexa` could not fit. Killed, the
+first half of a retirement left the receipt in flight at its boot effects step,
+which every later command refuses. The deadline is now 45 s plus 5 s per
+journal entry, and the first half checkpoints the retire step before its
+restore, which becomes best effort: finishing runs the restore again before
+cleanup deletes the journal and fails until it is done, so a restore cut short
+leaves a retirement the same command finishes after the reboot.
 
 Persistent SpeechUi (2026-12-19): the takeover does not disable a package in
 `echo_boot::alexa::KEPT_WHEN_PERSISTENT`, today only `amazon.speech.sim`, when
@@ -220,8 +238,9 @@ PACKAGE/CLASS` (Android 7.1 drops `disable-user` for a component, and refuses
 any component change from the shell uid; boot runs as root), and checks the
 result. A missing package is skipped. A component already disabled and not
 journaled is someone else's and stays as it is. Where the class does not
-exist, `pm` fails without a change, and the entry is dropped again without a
-log line. Restore and uninstall return a journaled component with
+exist, `pm` fails without a change, and the entry is dropped without a log
+line once the device preparation ends with the component unchanged in memory
+and on disk (below). Restore and uninstall return a journaled component with
 `pm default-state` or `pm enable` (both take `PACKAGE/CLASS` on Android 7.1),
 or drop it without a `pm` run when it is already in that state. The
 `components` map is left out while empty, so a journal without one is byte for
