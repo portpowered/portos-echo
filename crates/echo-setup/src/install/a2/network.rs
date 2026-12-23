@@ -18,6 +18,9 @@ use tokio::time::Instant;
 /// fast on an Echo whose Wi-Fi works seconds later, so the probes spread over
 /// about 14 s; a slow resolver can also miss one 5 s connect.
 const PROBE_PAUSES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)];
+/// Probing never pauses into the hand-over's time before the setup deadline:
+/// its supervisor resume alone may take 20 s (`resumed`).
+const HAND_OVER_RESERVE: Duration = Duration::from_secs(20);
 /// How long setup waits for the resumed device role to answer `wifi status`.
 const LISTENER_WAIT: Duration = Duration::from_secs(60);
 const LISTENER_POLL: Duration = Duration::from_secs(1);
@@ -40,7 +43,8 @@ pub(super) async fn require_egress(adb: &Adb, deadline: Instant, cancelled: &Can
 }
 
 /// Probes until one does not fail, pausing between tries. A pause that would
-/// reach the setup deadline ends the probing. False when every probe failed.
+/// reach the hand-over's reserve before the setup deadline ends the probing.
+/// False when every probe failed.
 async fn egress_within<F>(deadline: Instant, mut probe: impl FnMut() -> F) -> Result<bool>
 where
     F: std::future::Future<Output = Result<Egress>>,
@@ -51,7 +55,9 @@ where
             return Ok(true);
         }
         match pauses.next() {
-            Some(pause) if Instant::now() + *pause < deadline => tokio::time::sleep(*pause).await,
+            Some(pause) if Instant::now() + *pause + HAND_OVER_RESERVE < deadline => {
+                tokio::time::sleep(*pause).await;
+            }
             _ => return Ok(false),
         }
     }
@@ -157,8 +163,8 @@ mod tests {
         let late_wifi = [Egress::Failed, Egress::Failed, Egress::Reachable];
         assert_eq!(probes(600, &late_wifi).await, (true, vec![0, 2, 6]));
         assert_eq!(probes(600, &[Egress::Unknown]).await, (true, vec![0]));
-        // The 8 s pause after the probe at 6 s would pass a 7 s deadline.
-        assert_eq!(probes(7, &[]).await, (false, vec![0, 2, 6]));
+        // The 8 s pause after the probe at 6 s would reach the 20 s hand-over reserve of a 27 s deadline.
+        assert_eq!(probes(27, &[]).await, (false, vec![0, 2, 6]));
     }
 
     #[test]
