@@ -15,15 +15,14 @@ use super::{
 };
 pub(super) use declaration::Declared;
 use echo_contracts::endpoint::{Report, wire};
-use echo_mcp_auth::{AuthError, EndpointTokenSource};
+use echo_mcp_auth::EndpointTokenSource;
 use futures_util::StreamExt;
 pub(super) use portos_device::REQUEST_TIMEOUT;
 use portos_device::{
     Command, CommandHandler, Delivery, Device, Ended, Failure, Gateway, Job, Jobs, LinkEvents, LinkState, Outbox,
-    REPLY_WINDOW, Routes, auth_reason,
+    REPLY_WINDOW, Routes,
 };
 use serde_json::json;
-use std::sync::OnceLock;
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
@@ -58,9 +57,7 @@ impl Transport {
 
     /// Hold the gateway connection for `auth_link`; commands address `device_id`.
     /// `declared` names the route and keeps the hash of the last declaration
-    /// Port OS accepted. A link that stopped on a token the grant owner refused
-    /// without unlinking (any answer but `invalid_grant`) returns that error, so
-    /// pairing retries it with backoff instead of staying unavailable.
+    /// Port OS accepted.
     pub(super) async fn serve(
         &self,
         auth_link: &str,
@@ -68,7 +65,7 @@ impl Transport {
         declared: &Declared<'_>,
         tokens: &dyn EndpointTokenSource,
         state: &watch::Sender<Status>,
-    ) -> Result<Status, AuthError> {
+    ) -> Status {
         let served = Served {
             transport: self,
             device_id,
@@ -78,16 +75,12 @@ impl Transport {
         let events = Events {
             state,
             trace: self.trace.as_ref(),
-            stopped: OnceLock::new(),
         };
         // Boxed: the link's futures are deep, and the bridge's own sit above them.
         let link = Box::pin(self.link.serve(auth_link, tokens, &routes, &served, &events));
         match link.await {
-            Ended::Unavailable => match events.stopped.get().copied().and_then(token_refusal) {
-                Some(error) => Err(error),
-                None => Ok(Status::Unavailable),
-            },
-            Ended::Relink => Ok(Status::Relink),
+            Ended::Unavailable => Status::Unavailable,
+            Ended::Relink => Status::Relink,
         }
     }
 
@@ -235,22 +228,6 @@ impl CommandHandler for Served<'_> {
 struct Events<'a> {
     state: &'a watch::Sender<Status>,
     trace: Option<&'a crate::bridge_trace::Trace>,
-    /// The reason of the upgrade failure that stopped the link, if one did.
-    stopped: OnceLock<&'static str>,
-}
-
-/// The grant failure behind an upgrade that stopped on its token, unless it
-/// is a relink (the link ends `Relink`) or unanswered (the link retries it).
-fn token_refusal(reason: &str) -> Option<AuthError> {
-    [
-        AuthError::Protocol,
-        AuthError::Storage,
-        AuthError::Discovery,
-        AuthError::RegistrationUnavailable,
-        AuthError::AccessDenied,
-    ]
-    .into_iter()
-    .find(|error| auth_reason(error) == reason)
 }
 
 impl LinkEvents for Events<'_> {
@@ -288,9 +265,6 @@ impl LinkEvents for Events<'_> {
             "http_status": failure.http_status, "attempt": failure.attempt, "retry": failure.retry,
         });
         note(self.trace, "endpoint.gateway_failed", fields);
-        if !failure.retry {
-            let _ = self.stopped.set(failure.reason);
-        }
     }
 }
 
