@@ -44,7 +44,12 @@ impl Transport {
         Ok((release, read(response, limit).await?))
     }
 
-    pub async fn archive(&self, target: Url, destination: &std::path::Path) -> Result<(), crate::packs::Error> {
+    pub async fn archive(
+        &self,
+        target: Url,
+        destination: &std::path::Path,
+        progress: &tokio::sync::Notify,
+    ) -> Result<(), crate::packs::Error> {
         let file = target
             .path()
             .rsplit('/')
@@ -55,7 +60,7 @@ impl Transport {
             .response(target, &file)
             .await
             .map_err(|_| crate::packs::Error::Download)?;
-        download::body(response, destination).await
+        download::body(response, destination, progress).await
     }
 
     async fn response(&self, mut target: Url, file: &str) -> Result<(Option<String>, Response), Fault> {

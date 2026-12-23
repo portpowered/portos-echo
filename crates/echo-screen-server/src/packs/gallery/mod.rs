@@ -70,8 +70,13 @@ impl Gallery {
         Ok(bytes)
     }
 
-    pub(super) async fn download(&self, url: Url, destination: &std::path::Path) -> Result<(), super::Error> {
-        self.transport.archive(url, destination).await
+    pub(super) async fn download(
+        &self,
+        url: Url,
+        destination: &std::path::Path,
+        progress: &tokio::sync::Notify,
+    ) -> Result<(), super::Error> {
+        self.transport.archive(url, destination, progress).await
     }
 }
 

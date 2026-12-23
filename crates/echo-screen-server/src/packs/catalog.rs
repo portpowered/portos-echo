@@ -154,6 +154,9 @@ const STAMP_LIMIT: usize = 4096;
 /// Identify everything under the pack root by name, kind, size and file
 /// identity, without opening a file. Any edit `fingerprint` reports changes
 /// this value too, so an unchanged stamp means a new scan would say the same.
+/// Dot entries at the root are skipped as `view::scan` skips them: a growing
+/// download or stage must not trigger a scan on every watcher tick. Dot
+/// entries inside a pack still count, since the scan reads those.
 pub(super) fn stamp(root: &Path) -> Result<[u8; 32], Error> {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
@@ -164,7 +167,11 @@ pub(super) fn stamp(root: &Path) -> Result<[u8; 32], Error> {
         match fs::read_dir(&dir) {
             Ok(entries) => {
                 for entry in entries {
-                    paths.push(entry.map_err(|_| Error::Storage)?.path());
+                    let entry = entry.map_err(|_| Error::Storage)?;
+                    if dir == root && entry.file_name().as_encoded_bytes().starts_with(b".") {
+                        continue;
+                    }
+                    paths.push(entry.path());
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && dir == root => {}
