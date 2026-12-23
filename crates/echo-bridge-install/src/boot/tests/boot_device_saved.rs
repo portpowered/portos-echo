@@ -45,12 +45,14 @@ fn save(root: &Path) {
         let enabled = enabled.map_or(String::new(), |state| format!(" enabled=\"{state}\""));
         fixture_result(write!(xml, "  <pkg name=\"{name}\" ceDataInode=\"1\"{enabled}>"));
         for (list, wanted) in [("disabled-components", 2), ("enabled-components", 1)] {
-            let items: String = components
+            let items = components
                 .iter()
                 .filter_map(|(component, state)| Some((component.split_once('/')?, state)))
                 .filter(|((package, _), state)| package == name && **state == wanted)
-                .map(|((_, class), _)| format!("<item name=\"{class}\" />"))
-                .collect();
+                .fold(String::new(), |mut items, ((_, class), _)| {
+                    fixture_result(write!(items, "<item name=\"{class}\" />"));
+                    items
+                });
             if !items.is_empty() {
                 fixture_result(write!(xml, "<{list}>{items}</{list}>"));
             }

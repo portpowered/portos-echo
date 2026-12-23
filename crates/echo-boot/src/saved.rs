@@ -178,9 +178,10 @@ mod tests {
     use super::*;
 
     // The shape an Echo Show 5 (Android 7.1.2) wrote, with synthetic inodes.
-    const RESTRICTIONS: &str = r#"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<package-restrictions>
-    <pkg name="com.amazon.knight.hds" ceDataInode="1" enabled="3" enabledCaller="shell:0" />
+    const RESTRICTIONS: &str = concat!(
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<package-restrictions>\n",
+        r#"    <pkg name="com.amazon.knight.hds" ceDataInode="1" enabled="3" enabledCaller="shell:0" />"#, // lint-rules: allow-literal inert Android caller id, parsed only
+        r#"
     <pkg name="com.amazon.bishop" ceDataInode="2" enabled="1" />
     <pkg name="com.android.settings" ceDataInode="3">
         <disabled-components>
@@ -193,7 +194,8 @@ mod tests {
     <pkg name="com.amazon.device.messaging" ceDataInode="4" />
     <preferred-activities />
 </package-restrictions>
-"#;
+"#
+    );
 
     #[test]
     fn package_restrictions_read_package_and_component_states() {
