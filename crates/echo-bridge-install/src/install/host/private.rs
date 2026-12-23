@@ -98,7 +98,7 @@ pub(super) fn park_fresh(files: &Files<'_>) -> Result<()> {
 fn wait_for_park(files: &Files<'_>, previous: Option<&File>) -> Result<()> {
     let old = previous.map(marker_identity).transpose()?;
     request_park(files)?;
-    let deadline = SystemClock.now().monotonic + Duration::from_secs(8);
+    let deadline = SystemClock.now().monotonic + crate::boot::PARK_ACK;
     loop {
         if parked_identity(files).is_ok_and(|current| Some(current) != old) {
             return Ok(());
