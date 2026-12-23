@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 22
+last modified: 2026, december, 23
 status: accepted for the A2 boot role
 ---
 
@@ -153,6 +153,19 @@ package, the rule leaves the packages
 journaled one exactly as above. If the kept package's state cannot be read,
 they stay too. Where SpeechUi is not persistent, both are closed.
 
+What apps the takeover leaves running need (2026-12-23): on the Echo Show 5
+two crashes repeated about 2 minutes into every boot. Sidewalk's
+`com.ring.halo.messaging`, a `/system/app` package without an Amazon name,
+threw a null `CloudMessagingClient` with a "has stopped" dialog: Amazon Device
+Messaging, `com.amazon.device.messaging`, was closed. Disabling Sidewalk by
+hand did not hold; Fire OS enabled it again at the next boot. Android's own
+`com.android.settings` threw `FileNotFoundException:
+null/preference-settings.json` from Amazon code whose config directory comes
+from `com.amazon.device.settings`, which was closed too. Both were enabled and
+quiet before the rule below. `echo_boot::apps::KEPT` now keeps both by name on
+every board, harmless where they do not exist, and the next takeover hands back
+their journal entries as above. The journal format is unchanged.
+
 Closing the other Amazon apps (2026-12-19): the owner asked that every Amazon
 app we do not need is closed by default. On the Echo Show 5 the voice call
 lagged with 26 MB free, swap full, a load of about 15 and 110 Amazon packages
@@ -173,6 +186,8 @@ first because a hundred `pm` runs on a loaded Echo take minutes. The rule keeps:
   beside a persistent SpeechUi (above);
 - `com.amazon.webview` and `com.amazon.webview.chromium`, the system WebView
   our screen renders in;
+- `com.amazon.device.messaging` and `com.amazon.device.settings`, which
+  Sidewalk and Android's own Settings need (above);
 - a package that declares a shared or static library (`libraries:` or
   `static library:` in `dumpsys package`), or whose APK a `<library file=…>`
   entry in `/system/etc/permissions` names: others load them, and with them

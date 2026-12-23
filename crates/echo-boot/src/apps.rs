@@ -7,16 +7,32 @@
 //! (`docs/re-checkers.md`, `docs/re-crown.md`, `devices/*/device.conf` `STOCK_APPS_OUT` there). We disable
 //! instead of moving, so we also leave alone what `pm disable` cannot control: Android keeps a `PERSISTENT` app
 //! running whatever its enabled state, and disabled it crash-loops ([`crate::alexa::KEPT_WHEN_PERSISTENT`]).
-//! The takeover also leaves alone what such a kept app needs ([`crate::alexa::NEEDED_WHEN_KEPT`]).
+//! The takeover also leaves alone what such a kept app needs ([`crate::alexa::NEEDED_WHEN_KEPT`]), and what apps
+//! it does not or cannot close need ([`KEPT`]).
 
 use crate::alexa::PACKAGES;
 
 /// Amazon's package name prefixes. `android.amazon.perm` (Amazon's permission definitions) has neither.
 const PREFIXES: [&str; 2] = ["com.amazon.", "amazon."];
 
-/// Kept by name: the system web view provider. `org.portos.echoscreen` renders in it, and without it Android
-/// has no web view at all (`No WebView installed`, echo-dot-assist on crown, 2026-10-14).
-pub const KEPT: &[&str] = &["com.amazon.webview", "com.amazon.webview.chromium"];
+/// Kept by name on every board; harmless where a package does not exist. A journal entry an earlier takeover
+/// left for one is handed back.
+pub const KEPT: &[&str] = &[
+    // The system web view provider. `org.portos.echoscreen` renders in it, and without it Android has no web view
+    // at all (`No WebView installed`, echo-dot-assist on crown, 2026-10-14).
+    "com.amazon.webview",
+    "com.amazon.webview.chromium",
+    // Amazon Device Messaging. With it closed, Sidewalk's `com.ring.halo.messaging` (`/system/app`, not Amazon's
+    // name, not persistent) threw a null `CloudMessagingClient` in `SidewalkDeviceService.onStartCommand` about 2
+    // minutes into every boot, with a "has stopped" dialog, on the Echo Show 5 (2026-12-23). Closing Sidewalk too
+    // does not hold: Fire OS enabled it again at the next boot.
+    "com.amazon.device.messaging",
+    // Fire OS's remote settings, which hold the config directory of the Amazon code in Android's own
+    // `com.android.settings`. With it closed, `SettingsInitializationHelperService` threw
+    // `FileNotFoundException: null/preference-settings.json` about 2 minutes into every boot (Echo Show 5,
+    // 2026-12-23).
+    "com.amazon.device.settings",
+];
 
 /// Kept by APK folder, as echo-dot-assist names them: Fire OS's download provider, which Android's
 /// `com.android.providers.downloads` loads its library from (`docs/re-crown.md` there).
@@ -231,6 +247,8 @@ mod tests {
             assert!(!amazon_name(name), "{name}");
         }
         assert!(!candidate("com.amazon.paladin") && !candidate("com.amazon.webview"));
+        // Never closed, and an earlier takeover's journal entry still validates so it can be handed back.
+        assert!(KEPT.iter().all(|name| amazon_name(name) && !candidate(name)));
     }
 
     #[test]

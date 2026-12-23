@@ -20,6 +20,9 @@ const INSTALLED: &str = "fixture-apk:version1";
 const RESOLVER: &str = "[dhcp.wlan0.dns1]: [192.0.2.53]\n";
 const USER_SETTING: &str = "synthetic owner setting";
 const DAVS: &str = "amazon.speech.davs.davcservice";
+// Kept by name: what Sidewalk and Android's own Settings need (2026-12-23).
+const ADM: &str = "com.amazon.device.messaging";
+const REMOTE: &str = "com.amazon.device.settings";
 const LIBRARY: &str = r#"<library name="amazon.jackson-19" file="/system/priv-app/amazon.jackson19/a.apk"/>"#;
 
 pub(super) fn fixture(root: &Path) -> (FilterFixture, DeviceIo) {
@@ -54,7 +57,7 @@ fn original() -> Value {
         "packages": {"amazon.speech.sim": 0, "com.amazon.bishop": 1, "com.amazon.paladin": 0, "com.amazon.whad": 2,
             "com.amazon.knight.hds": 0, "com.amazon.venezia": 1, "com.amazon.imp": 0, "com.amazon.webview.chromium": 0,
             "com.amazon.dcp.contracts.library": 0, "amazon.jackson19": 0, "amazon.fireos": 0, DAVS: 0,
-            "com.android.vending": 0},
+            ADM: 0, REMOTE: 0, "com.android.vending": 0},
         "persistent": ["amazon.speech.sim", "com.amazon.bishop", "com.amazon.imp"],
         "libraries": ["com.amazon.dcp.contracts.library"],
         "paths": {"amazon.fireos": "/system/framework/fireos-res.apk"},
@@ -143,10 +146,8 @@ fn boot_device_services_restores_default_enabled_disabled_and_unset_values() {
     assert_eq!(actions(&filter, "settings --user 0 delete system smartconn_status"), 1);
     assert_eq!(actions(&filter, "--ez val true"), 1);
     let journal: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
-    assert_eq!(
-        journal,
-        json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":false})
-    );
+    let empty = json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":false});
+    assert_eq!(journal, empty);
 }
 
 fn assert_disabled(filter: &FilterFixture) {
@@ -165,34 +166,36 @@ fn assert_disabled(filter: &FilterFixture) {
 }
 
 #[test]
-fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_and_its_davs_only() {
-    // An earlier takeover disabled and journaled SpeechUi, the DAVS service it needs and a now persistent app.
+fn boot_device_services_hands_back_a_journaled_persistent_speech_ui_its_davs_and_apps_kept_by_name() {
+    // An earlier takeover disabled and journaled SpeechUi, the DAVS service it needs, a now persistent app, ADM
+    // and the remote settings; the last two are handed back whatever SpeechUi is.
     let journaled = json!({"amazon.speech.sim":"default", DAVS:"default"});
     for (persistent, disabled, kept) in [(true, 0, json!({})), (false, 3, journaled)] {
         let dir = tempfile::tempdir().unwrap();
         let (filter, device) = fixture(dir.path());
         let flags = &["com.amazon.imp", "amazon.speech.sim"][..=usize::from(persistent)];
-        let packages = json!({"amazon.speech.sim": 3, "com.amazon.imp": 3, DAVS: 3});
+        let packages = json!({"amazon.speech.sim": 3, "com.amazon.imp": 3, DAVS: 3, ADM: 3, REMOTE: 3});
         let earlier = json!({"packages": packages, "persistent": flags, "settings": {}});
         filter.write("device.json", &earlier.to_string());
-        let saved = json!({"amazon.speech.sim":"default", DAVS:"default", "com.amazon.imp":"enabled"});
+        let saved = json!({"amazon.speech.sim":"default", DAVS:"default", "com.amazon.imp":"enabled",
+            ADM:"default", REMOTE:"default"});
         let journal = json!({"version":1,"packages":saved,"settings":[],"wifi_diagnostics_restore_pending":true});
         filter.write("alexa.json", &journal.to_string());
         fixture_result(fs::set_permissions(&device.journal, fs::Permissions::from_mode(0o600)));
         for _ in 0..2 {
             prepare_legacy(&device, |stage| assert_eq!(stage, "screen APK unavailable"));
         }
-        let left = json!({"amazon.speech.sim": disabled, "com.amazon.imp": 1, DAVS: disabled});
+        let left = json!({"amazon.speech.sim": disabled, "com.amazon.imp": 1, DAVS: disabled, ADM: 0, REMOTE: 0});
         assert_eq!(state(&filter)["packages"], left);
-        let handed_back = "pm default-state --user 0 amazon.speech."; // SpeechUi and DAVS
-        assert_eq!(actions(&filter, handed_back), 2 * usize::from(persistent));
+        let handed_back = "pm default-state --user 0 "; // SpeechUi and DAVS when persistent, ADM and remote settings
+        assert_eq!(actions(&filter, handed_back), 2 + 2 * usize::from(persistent));
         assert_eq!(actions(&filter, "pm disable-user"), 0);
         let saved: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
         assert_eq!(saved["packages"], kept);
         restore(&open(dir.path()));
-        let restored = json!({"amazon.speech.sim": 0, "com.amazon.imp": 1, DAVS: 0});
+        let restored = json!({"amazon.speech.sim": 0, "com.amazon.imp": 1, DAVS: 0, ADM: 0, REMOTE: 0});
         assert_eq!(state(&filter)["packages"], restored);
-        assert_eq!(actions(&filter, handed_back), 2);
+        assert_eq!(actions(&filter, handed_back), 4);
     }
 }
 
@@ -215,10 +218,8 @@ fn boot_device_services_retries_failed_apply_and_restore_with_durable_original()
     filter.write("fail", "settings --user 0 put system screen_off_timeout 60000");
     assert_eq!(rebooted.restore(|_| ()), Err("Alexa restore incomplete"));
     let pending: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
-    assert_eq!(
-        pending["settings"],
-        json!([{"namespace":"system","key":"screen_off_timeout","previous":"60000"}])
-    );
+    let setting = json!([{"namespace":"system","key":"screen_off_timeout","previous":"60000"}]);
+    assert_eq!(pending["settings"], setting);
     assert_eq!(pending["packages"], json!({}));
     assert_eq!(state(&filter)["settings"]["system"]["owner_value"], USER_SETTING);
     assert_eq!(actions(&filter, "--ez val true"), 0);
@@ -249,10 +250,8 @@ fn boot_device_services_retries_pending_diagnostics_after_restart() {
     assert_eq!(device.restore(|_| ()), Err("set Echo Wi-Fi diagnostics"));
     assert_eq!(actions(&filter, "--ez val true"), 1);
     let pending: Value = serde_json::from_str(&filter.read("alexa.json")).unwrap();
-    assert_eq!(
-        pending,
-        json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":true})
-    );
+    let journal = json!({"version":1,"packages":{},"settings":[],"wifi_diagnostics_restore_pending":true});
+    assert_eq!(pending, journal);
 
     filter.remove("fail");
     restore(&open(dir.path()));
