@@ -289,10 +289,13 @@ impl Runtime {
         pending::<()>().await;
     }
 
-    /// Pair until it ends with a status. Only a refused grant ends it with
-    /// Relink. A token endpoint that is not answering, a network or clock not
-    /// ready at boot, or storage that failed once is retried with backoff while
-    /// Settings shows the endpoint unavailable.
+    /// Pair until it ends with Relink: only a refused grant ends it; an unlink or
+    /// a name change cancels it. Everything else is retried with backoff while
+    /// Settings shows the endpoint unavailable: a token endpoint that is not
+    /// answering, a network or clock not ready at boot, storage that failed
+    /// once, a refused exchange, and a gateway link that stopped unavailable
+    /// (an upgrade refused during a Port OS deploy, a replaced connection, or a
+    /// token refused other than as spent, such as a skewed clock's `DPoP` proof).
     async fn pair_until_answered(
         &self,
         name: &str,
@@ -306,14 +309,14 @@ impl Runtime {
                 Ok(store) => self.pair(name, &store, current_grant).await,
                 Err(error) => Err(error),
             };
-            let error = match paired {
+            let (status, reason) = match paired {
+                Ok(Status::Unavailable) => (Status::Unavailable, "unavailable"),
                 Ok(status) => return status,
-                Err(error) => error,
+                Err(error) => (auth_status(&error), auth_reason(&error)),
             };
-            let status = auth_status(&error);
             let retry = status != Status::Relink;
             let failed = serde_json::json!({
-                "reason": auth_reason(&error),
+                "reason": reason,
                 "attempt": backoff.failures().saturating_add(1),
                 "retry": retry,
             });

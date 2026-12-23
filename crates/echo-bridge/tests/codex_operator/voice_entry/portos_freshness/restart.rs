@@ -328,9 +328,9 @@ async fn t3_portos_grant_restart_asks_again_after_process_loss_until_the_issuer_
 }
 
 /// The device regression: a rotation commits, the next refresh meets a status
-/// that is not `invalid_grant`, and the process ends. The restart confirms the
-/// committed copy with one refresh. A refresh that met a server error keeps the
-/// grant, which serves across a restart without any refresh.
+/// that is not `invalid_grant` (here a 401 refusal), and the process ends. The
+/// pinned grant owner puts the grant back after any such answer, so the
+/// committed copy serves across a restart without any refresh or restore.
 #[tokio::test]
 #[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_survives_refreshes_the_issuer_did_not_refuse() {
@@ -338,29 +338,17 @@ async fn t3_portos_grant_restart_survives_refreshes_the_issuer_did_not_refuse() 
     let mut process = journey.spawn();
     let connected = ready(&journey.fixture.satellite, &mut process).await;
     journey.operate("refresh", "refreshed").await;
-    copied(journey.fixture.root(), 1);
+    let committed = copied(journey.fixture.root(), 1);
     journey.refresh_fails(401, "invalid_client", "transport").await;
     process.finish(0).await;
     drop(connected);
-    let write_ahead = fs::read(journey.path(LIVE)).unwrap();
-    assert!(!echo_mcp_auth::GrantRecord::read(&write_ahead).unwrap().linked);
-    journey.cycle("linked").await;
-    journey.restore_events(1, 0);
-    assert_eq!(journey.refreshes(), [200, 401, 200]);
-    let restored = copied(journey.fixture.root(), 2);
-
-    let mut process = journey.spawn();
-    let connected = ready(&journey.fixture.satellite, &mut process).await;
-    journey.refresh_fails(503, "server_error", "transport").await;
-    process.finish(0).await;
-    drop(connected);
-    assert!(fs::read(journey.path(LIVE)).unwrap() == restored, "kept grant changed");
+    assert!(fs::read(journey.path(LIVE)).unwrap() == committed, "kept grant changed");
     journey.cycle("linked").await;
     journey.restore_events(0, 0);
-    assert_eq!(journey.refreshes(), [200, 401, 200, 503]);
+    assert_eq!(journey.refreshes(), [200, 401]);
     writeln!(
         std::io::stdout().lock(),
-        "401 after a rotation: restart restored with 1 refresh; 503: grant kept, 0 refreshes at restart"
+        "401 after a rotation: grant kept, 0 refreshes and 0 restores at restart"
     )
     .unwrap();
 }

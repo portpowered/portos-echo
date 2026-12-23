@@ -151,10 +151,10 @@ async fn t3_endpoint_sign_in_after_unlink_restarts_pairing() {
 }
 
 /// A link Port OS refuses for the current sign-in (its tokens lose the claim
-/// although that sign-in paired) stops after one refreshed retry. Nothing
-/// re-exchanges and nothing reconnects afterwards.
+/// although that sign-in paired) stops after one refreshed retry. Pairing then
+/// tries the same installation again with backoff; nothing re-exchanges.
 #[tokio::test(start_paused = true)]
-async fn t3_endpoint_forbidden_link_stops_after_one_refreshed_retry() {
+async fn t3_endpoint_forbidden_link_stops_then_pairs_again() {
     Box::pin(bridge_mcp::drive(async {
         let home = tempfile::tempdir().unwrap();
         let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
@@ -173,14 +173,24 @@ async fn t3_endpoint_forbidden_link_stops_after_one_refreshed_retry() {
             let event = next_event(&mut gateway, Duration::from_secs(30)).await;
             assert!(matches!(event, Some(GatewayEvent::Forbidden(_))), "got {event:?}");
         }
-        assert_eq!(next_event(&mut gateway, Duration::from_secs(600)).await, None);
-        assert_eq!(exchanges(&mock).len(), 1);
         wait_warning(&settings, UNAVAILABLE).await;
-        let rows = wait_event(home.path(), "endpoint.gateway_closed").await;
+        let event = next_event(&mut gateway, Duration::from_secs(30)).await;
+        assert!(
+            matches!(event, Some(GatewayEvent::Forbidden(_))),
+            "pairs again: {event:?}"
+        );
+        assert_eq!(exchanges(&mock).len(), 1);
+        let rows = wait_event(home.path(), "endpoint.pair_failed").await;
+        let first = rows.iter().find(|row| row["event"] == "endpoint.pair_failed");
+        assert_eq!(
+            first,
+            Some(&json!({"event":"endpoint.pair_failed","reason":"unavailable","attempt":1,"retry":true}))
+        );
         let closes: Vec<_> = rows
             .iter()
             .filter(|row| row["event"] == "endpoint.gateway_closed")
             .map(|row| (row["close_code"].clone(), row["next"].clone()))
+            .take(3)
             .collect();
         assert_eq!(
             closes,
@@ -287,6 +297,54 @@ async fn t3_endpoint_pair_retries_a_token_refresh_that_met_no_answer() {
         mock.state.lock().unwrap().fault = registration;
         assert_admitted(&mut gateway).await;
         wait_warning(&settings, CONNECTED).await;
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}
+
+/// A fresh token the issuer refuses other than as spent (a `DPoP` proof a
+/// skewed clock signed) stops the gateway link but not the endpoint: the
+/// grant stays, pairing retries with backoff, and the gateway connects again
+/// once the token endpoint accepts.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_link_stopped_on_a_refused_token_pairs_again() {
+    Box::pin(bridge_mcp::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        let refused = ("/custom/token".into(), 400, json!({"error":"invalid_dpop_proof"}));
+        mock.state.lock().unwrap().fault = Some(refused);
+        // 4401 makes the link fetch a fresh token, which the issuer refuses.
+        gateway.close(4401).await;
+        gateway.assert_disconnect().await;
+        let rows = wait_event(home.path(), "endpoint.pair_failed").await;
+        let failed: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row["event"].as_str(),
+                    Some("endpoint.gateway_failed" | "endpoint.pair_failed")
+                )
+            })
+            .collect();
+        assert_eq!(
+            failed,
+            [
+                &json!({"event":"endpoint.gateway_failed","reason":"token_protocol","http_class":null,
+                    "http_status":null,"attempt":1,"retry":false}),
+                &json!({"event":"endpoint.pair_failed","reason":"unavailable","attempt":1,"retry":true}),
+            ]
+        );
+        wait_warning(&settings, UNAVAILABLE).await;
+        assert_eq!(owner.grant.health_status(), "linked", "the grant stays");
+        mock.state.lock().unwrap().fault = None;
+        assert_admitted(&mut gateway).await;
+        wait_warning(&settings, CONNECTED).await;
+        assert_eq!(exchanges(&mock).len(), 1, "the installation serves again unchanged");
         settings.close().await;
         owner.close().await;
     }))

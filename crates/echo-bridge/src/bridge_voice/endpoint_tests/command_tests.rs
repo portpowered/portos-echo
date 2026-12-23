@@ -147,7 +147,7 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
         assert_eq!(refreshes(&mock), refreshed + 1);
         gateway.close(4403).await;
         gateway.assert_disconnect().await;
-        assert_gateway_stopped(&settings, &mut gateway).await;
+        assert_gateway_pairs_again(&settings, &mut gateway, home.path()).await;
         assert_eq!(refreshes(&mock), refreshed + 1);
 
         settings.close().await;
@@ -185,7 +185,7 @@ async fn t3_endpoint_gateway_stop_origin_unauthorized() {
         }
         gateway.close(4401).await;
         gateway.assert_disconnect().await;
-        assert_gateway_stopped(&settings, &mut gateway).await;
+        assert_gateway_pairs_again(&settings, &mut gateway, home.path()).await;
         assert_eq!(refreshes(&mock), initial + 2);
         assert_gateway_closes(
             home.path(),
@@ -225,7 +225,7 @@ async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
 
         gateway.close(4409).await;
         gateway.assert_disconnect().await;
-        assert_gateway_stopped(&settings, &mut gateway).await;
+        assert_gateway_pairs_again(&settings, &mut gateway, home.path()).await;
         assert_eq!(refreshes(&mock), initial);
         assert_gateway_closes(
             home.path(),
@@ -242,10 +242,27 @@ async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
     .await;
 }
 
-async fn assert_gateway_stopped(settings: &Settings, gateway: &mut Gateway) {
+/// The link stopped for good, but the endpoint does not: Settings shows it
+/// unavailable, pairing traces the stop, and after the first exchange backoff
+/// (1 s) it pairs again and upgrades. The running grant owner keeps its
+/// claimed endpoint token, so pairing again refreshes nothing.
+async fn assert_gateway_pairs_again(settings: &Settings, gateway: &mut Gateway, home: &Path) {
     setup_tests::wait_warning(settings, UNAVAILABLE).await;
-    settle(Duration::from_secs(120)).await;
-    assert_eq!(gateway.received.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    settle(Duration::from_secs(5)).await;
+    let event = gateway.received.try_recv();
+    assert!(
+        matches!(&event, Ok(gateway_test_peer::GatewayEvent::Upgrade(_, _, false))),
+        "no upgrade within 5 s of the stop: {event:?}"
+    );
+    let rows = setup_tests::lifecycle(home);
+    let failed: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "endpoint.pair_failed")
+        .collect();
+    assert_eq!(
+        failed,
+        [&json!({"event":"endpoint.pair_failed","reason":"unavailable","attempt":1,"retry":true})]
+    );
 }
 
 fn assert_gateway_closes(home: &Path, expected: &[(Option<u16>, &str, &str)]) {

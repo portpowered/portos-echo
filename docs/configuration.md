@@ -142,7 +142,8 @@ is the `deviceId` sent at pairing and its `associatedAuthLinkId` is the current 
 `authLinkId`. A route that an earlier pairing left for the same `deviceId` therefore never matches.
 The bridge sends a text `ping` on the gateway every 45 seconds. Close 4000 reconnects at once, 4503
 backs off with the same token, 4401 retries with a refreshed token up to three times, 4403 stops
-after one refreshed retry, and 4409 stops. Snapshot replies are always inline base64 JPEG stamped
+after one refreshed retry, and 4409 stops. A stopped link shows the endpoint unavailable, and pairing
+starts it again on the exchange backoff (1 s doubling to 60 s). Snapshot replies are always inline base64 JPEG stamped
 with the capture time.
 
 Remote and wake sessions share one voice slot. A text start can speak a reply without opening
