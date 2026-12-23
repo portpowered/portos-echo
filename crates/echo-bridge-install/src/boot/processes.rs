@@ -15,13 +15,23 @@ use rustix::{
 
 const CHECK: Duration = Duration::from_millis(10);
 /// From spawn to the launcher's self-stop: an exec of `bin/boot`, the slot
-/// checks and the credential drop. Warm it takes milliseconds; on the Echo
-/// Show 5 (slow eMMC, ~1 GB RAM, CPU busy with Amazon's apps) a cold exec of an
-/// 85 MB release missed 2 s three times in a row. 30 s still ends well inside
-/// the 60 s stability window that starts after it.
-const LAUNCH: Duration = Duration::from_secs(30);
+/// checks and the credential drop, so one cold exec on the slowest board
+/// ([`echo_boot::COLD_EXEC`]). 30 s still ends well inside the 60 s stability
+/// window that starts after it.
+const LAUNCH: Duration = echo_boot::COLD_EXEC;
 const GRACE: Duration = Duration::from_secs(2);
 const REAP: Duration = Duration::from_secs(2);
+/// How long an installer waits for the supervisor to acknowledge a park: 50 s.
+/// Before it acknowledges, the supervisor may first finish a role launch in
+/// progress, which sees the stop only after it returns: at most [`LAUNCH`],
+/// then a stop if it timed out. It then stops the exec, core and device roles
+/// ([`GRACE`] and [`REAP`] each) and the clock and device jobs ([`REAP`]
+/// each), and runs the acknowledgement helper, a fresh exec of the release.
+/// Only one cold exec is counted: after a launch the helper's binary is warm.
+#[cfg(any(target_os = "android", test))]
+pub(crate) const PARK_ACK: Duration = LAUNCH
+    .saturating_add(GRACE.saturating_add(REAP).saturating_mul(4))
+    .saturating_add(REAP.saturating_mul(2));
 
 pub(super) struct RoleChild {
     child: Child,

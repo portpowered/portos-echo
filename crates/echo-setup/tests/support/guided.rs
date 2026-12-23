@@ -372,7 +372,8 @@ async fn t3_guided_expired_settlement_is_cleanup_refusal_not_provider_timeout() 
         socket = ready(&barrier) => socket?,
     };
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(11)).await;
+    // Past the 60 s account cleanup budget (`ACCOUNT_CLEANUP`).
+    tokio::time::advance(Duration::from_secs(61)).await;
     tokio::time::resume();
     assert_eq!(guided.await, Err(Failure("setup_account_unsettled")));
     drop(child);

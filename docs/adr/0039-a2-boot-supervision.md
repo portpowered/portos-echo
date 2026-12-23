@@ -259,10 +259,18 @@ core can start immediately. A new resolver set settles for 5 s, allowing
 the firewall watcher to pick it up. The first core start waits at most 10 s
 even when Wi-Fi is offline. The trusted running boot image runs the existing
 clock sync as uid 0 with gid 3990 after network admission and then every 6 h
-while connected. Link loss or a 6 s deadline cancels a pending sync. Only a
-successful adjustment writes the UTC RTC. Android keeps its existing time
-zone. A stop acknowledgement follows cleanup of the startup and clock jobs
-as well as both product roles.
+after a success while connected. Link loss or a 40 s deadline cancels a pending
+sync: one cold exec of the release (`echo_boot::COLD_EXEC`, 30 s) plus the
+command's 5 s SNTP bound and 5 s of headroom. A sync cancelled by link loss runs
+again once the network is back; a failed, refused or timed-out one is retried
+after 30 s, then 1, 2, 4, 8 and 16 minutes, then every 30 minutes until one
+succeeds (2026-12-23: the firewall blocks Android's own NTP, so one miss at
+cold boot used to leave the clock unset for 6 h). Only a successful adjustment
+writes the UTC RTC. Android keeps its existing time zone. A stop
+acknowledgement follows cleanup of the startup and clock jobs as well as both
+product roles. The installer waits 50 s for it (`PARK_ACK`): a role launch in
+progress, a stop of each role and job, and the acknowledgement helper's exec,
+counting one cold exec.
 
 ## Firewall release overlap (2026-12-03)
 

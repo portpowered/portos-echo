@@ -191,7 +191,8 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
      with the rest.
    - starts the **device** role: `device -P wyoming -D -E` as uid 1000 in the `hassmic` SELinux domain, serving
      Wyoming on `/data/misc/portos-echo-device/wyoming.sock` (`system:3990`, 0750 directory, 0660 socket).
-   - waits for Wi-Fi and resolvers (at most 10 s on first start), then runs clock sync as root and every 6 h.
+   - waits for Wi-Fi and resolvers (at most 10 s on first start), then runs clock sync as root and every 6 h;
+     a failed sync is retried after 30 s, doubling to every 30 minutes until one succeeds.
    - starts the **core** in its own session as nobody (uid 9999, gid 3990, groups 3990, 3003 `inet`, 1004
      `input`) with `private/bridge.toml`, `private/bridge.trace` and `home/`. It holds the core's stdin open;
      closing it is the clean stop.
@@ -823,8 +824,10 @@ SQLite databases are outside these state sets.
 
 The bridge does not rely on Android's network time. The boot supervisor, as root with gid 3990, runs
 `echo-bridge clock sync` after network admission and every 6 h while connected; only a successful adjustment
-writes the RTC. The core also measures its offset by SNTP against `[clock] servers` at startup and every
-`clock.interval_seconds`. One answer per synchronized server counts; the answers within 1 s of their median must be
+writes the RTC. Each sync has 40 s, enough for a cold exec on an Echo Show 5 at boot load; a failed or timed-out
+one is retried after 30 s, then 1, 2, 4, 8 and 16 minutes, then every 30 minutes, and only a success waits 6 h.
+The core also measures its offset by SNTP against `[clock] servers` at startup and every `clock.interval_seconds`.
+One answer per synchronized server counts; the answers within 1 s of their median must be
 a majority and at least two. While the system clock is more than 2 s off, the call-start time both models are told
 and the UTC day of the daily cap use the measured time. Each measurement is traced as `clock.offset` without names
 or addresses. `clock check` only measures. Code:

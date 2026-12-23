@@ -9,6 +9,11 @@ use crate::{Failure, Result, adb::Adb, cli::Options};
 use echo_contracts::secret::Secret;
 use tokio::time::Instant;
 
+/// The cleanup budget for settling an account attempt with the device's `stop`: the supervisor's 50 s park
+/// acknowledgement deadline (`PARK_ACK` in echo-bridge-install, which an Echo Show 5 at boot load can need), plus
+/// 10 s for adb and the account lock.
+const ACCOUNT_CLEANUP: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Device selection is retained across config/pairing reads. Neither private
 /// bytes nor the selected identity implement Debug/Display through this owner.
 pub struct InstalledConnection {
@@ -158,7 +163,7 @@ impl InstalledConnection {
 
     pub(super) async fn recover_account(&self) -> Result<()> {
         if self.account.unsettled() {
-            let cleanup = Instant::now() + std::time::Duration::from_secs(10);
+            let cleanup = Instant::now() + ACCOUNT_CLEANUP;
             self.settle_account(cleanup).await.map_err(|error| {
                 if error == Failure("setup_timeout") {
                     Failure("setup_account_unsettled")

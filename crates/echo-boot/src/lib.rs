@@ -16,6 +16,12 @@ pub use supervisor::{ChildStatus, HostOps, Log, Stop, supervise};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
+/// One cold exec of the release binary on the slowest board, up to the point where our code runs. Warm it takes
+/// milliseconds; on the Echo Show 5 (slow eMMC, about 1 GB RAM and mostly full swap, the CPU busy with Amazon's
+/// apps) a cold exec of an 85 MB release missed 2 s three times in a row. Role launches, the clock job and the
+/// park acknowledgement helper each pay one.
+pub const COLD_EXEC: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Role {
     Device,

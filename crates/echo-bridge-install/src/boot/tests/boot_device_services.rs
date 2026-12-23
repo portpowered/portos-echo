@@ -322,7 +322,8 @@ fn boot_device_services_settles_new_resolver_and_writes_rtc_on_clock_adjustment(
 #[test]
 fn boot_device_services_terminates_stalled_clock_at_deadline_or_link_loss() {
     for (loss, deadline, stage) in [
-        (false, 6000, "clock sync timed out"),
+        // The limit covers a cold exec of the release (`echo_boot::COLD_EXEC`) plus the SNTP bound.
+        (false, 40_000, "clock sync timed out"),
         (true, 2000, "clock sync lost network"),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -333,7 +334,7 @@ fn boot_device_services_terminates_stalled_clock_at_deadline_or_link_loss() {
                 .push((2000, |fixture| fixture.write("sys/class/net/wlan0/carrier", "0\n")));
         }
         let path = dir.path().join("selection.json");
-        let mut host = Fake::new(&path, 7500);
+        let mut host = Fake::new(&path, deadline + 1500);
         host.services = Some(device);
         host.service_timeline = Some(timeline);
         host.clock_delay = None;
