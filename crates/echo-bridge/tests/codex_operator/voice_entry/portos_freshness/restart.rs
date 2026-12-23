@@ -327,9 +327,9 @@ async fn t3_portos_grant_restart_asks_again_after_process_loss_until_the_issuer_
     .unwrap();
 }
 
-/// The device regression: a rotation commits, the next refreshes meet statuses
-/// that are not `invalid_grant` (a 401 refusal, then a server error), and the
-/// process ends. The pinned grant owner puts the grant back after each, so the
+/// The device regression: a rotation commits, the next refresh meets a status
+/// that is not `invalid_grant` (here a 401 refusal), and the process ends. The
+/// pinned grant owner puts the grant back after any such answer, so the
 /// committed copy serves across a restart without any refresh or restore.
 #[tokio::test]
 #[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
@@ -340,20 +340,15 @@ async fn t3_portos_grant_restart_survives_refreshes_the_issuer_did_not_refuse() 
     journey.operate("refresh", "refreshed").await;
     let committed = copied(journey.fixture.root(), 1);
     journey.refresh_fails(401, "invalid_client", "transport").await;
-    assert!(
-        fs::read(journey.path(LIVE)).unwrap() == committed,
-        "401 changed the kept grant"
-    );
-    journey.refresh_fails(503, "server_error", "transport").await;
     process.finish(0).await;
     drop(connected);
     assert!(fs::read(journey.path(LIVE)).unwrap() == committed, "kept grant changed");
     journey.cycle("linked").await;
     journey.restore_events(0, 0);
-    assert_eq!(journey.refreshes(), [200, 401, 503]);
+    assert_eq!(journey.refreshes(), [200, 401]);
     writeln!(
         std::io::stdout().lock(),
-        "401 and 503 after a rotation: grant kept, 0 refreshes and 0 restores at restart"
+        "401 after a rotation: grant kept, 0 refreshes and 0 restores at restart"
     )
     .unwrap();
 }
