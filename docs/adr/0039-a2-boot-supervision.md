@@ -166,6 +166,41 @@ quiet before the rule below. `echo_boot::apps::KEPT` now keeps both by name on
 every board, harmless where they do not exist, and the next takeover hands back
 their journal entries as above. The journal format is unchanged.
 
+One service of Android's Settings (2026-12-23): keeping
+`com.amazon.device.settings` did not stop the Settings crash. Amazon's
+`SettingsInitializationHelperService` in `com.android.settings`
+(`KnightSettings`) syncs Alexa's requested locales once setup completes, from a
+config bundle downloaded from Amazon's cloud (DAVS) into the app's files and
+located by a secure setting. On the Echo Show 5 that bundle was never
+downloaded: both bundle directories were empty since setup, before the
+takeover closed any app, and the setting was unset. About 30 s into every boot
+the service threw `FileNotFoundException: null/preference-settings.json` with a
+"Settings has stopped" dialog. Alexa's locales mean nothing under the takeover.
+Disabled by hand with `pm disable`, it stayed quiet across a reboot, and the
+state held; it is not exported, and Settings starts it with `startService`,
+which a disabled component answers with nothing. The takeover now closes the
+components in `echo_boot::alexa::CLOSED_COMPONENTS`, today only this service,
+and no other component or package-level state of `com.android.settings`. It
+reads user 0's state from the `disabledComponents:` and `enabledComponents:`
+lists of `dumpsys package`, journals `default` or `enabled` in a new
+`components` map of `alexa.json` first, runs `pm disable --user 0
+PACKAGE/CLASS` (Android 7.1 drops `disable-user` for a component, and refuses
+any component change from the shell uid; boot runs as root), and checks the
+result. A missing package is skipped. A component already disabled and not
+journaled is someone else's and stays as it is. Where the class does not
+exist, `pm` fails without a change, and the entry is dropped again without a
+log line. Restore and uninstall return a journaled component with
+`pm default-state` or `pm enable` (both take `PACKAGE/CLASS` on Android 7.1),
+or drop it without a `pm` run when it is already in that state. The
+`components` map is left out while empty, so a journal without one is byte for
+byte the earlier format; a `bin/boot` older than this release rejects a
+journal that holds one, as with the package names below, and a rollback
+re-links `bin/boot` to a release no older than the one that wrote it. A
+one-package dump of Settings lists hundreds of intent filters, so `dumpsys
+package` output may now reach 1 MiB. Like the rest of the takeover this runs
+from `bin/boot`, so an installed Echo closes the service from the update after
+the one that ships it.
+
 Closing the other Amazon apps (2026-12-19): the owner asked that every Amazon
 app we do not need is closed by default. On the Echo Show 5 the voice call
 lagged with 26 MB free, swap full, a load of about 15 and 110 Amazon packages

@@ -27,10 +27,10 @@ pub const KEPT: &[&str] = &[
     // minutes into every boot, with a "has stopped" dialog, on the Echo Show 5 (2026-12-23). Closing Sidewalk too
     // does not hold: Fire OS enabled it again at the next boot.
     "com.amazon.device.messaging",
-    // Fire OS's remote settings, which hold the config directory of the Amazon code in Android's own
-    // `com.android.settings`. With it closed, `SettingsInitializationHelperService` threw
-    // `FileNotFoundException: null/preference-settings.json` about 2 minutes into every boot (Echo Show 5,
-    // 2026-12-23).
+    // Fire OS's remote settings, kept since `SettingsInitializationHelperService` in Android's own
+    // `com.android.settings` threw `FileNotFoundException: null/preference-settings.json` on every boot (Echo
+    // Show 5, 2026-12-23). Keeping it did not stop that crash: its config bundle was never downloaded, and the
+    // takeover now closes that one service ([`crate::alexa::CLOSED_COMPONENTS`]).
     "com.amazon.device.settings",
 ];
 
@@ -53,14 +53,27 @@ pub struct PackageDump {
     system: bool,
     library: bool,
     code_path: Option<String>,
+    /// User 0's `disabledComponents:` and `enabledComponents:` class names.
+    disabled: Vec<String>,
+    enabled: Vec<String>,
+}
+
+/// A component's own enabled state for user 0, as `pm default-state`, `enable` and `disable` set it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ComponentState {
+    Default,
+    Enabled,
+    Disabled,
 }
 
 impl PackageDump {
-    /// Reads the first `User 0:` state, any `PERSISTENT` or `SYSTEM` in `pkgFlags`, the first `codePath=`, and
-    /// whether the package declares a shared or static library (`libraries:`, `static library:`).
+    /// Reads the first `User 0:` state and the component lists under it, any `PERSISTENT` or `SYSTEM` in
+    /// `pkgFlags`, the first `codePath=`, and whether the package declares a shared or static library
+    /// (`libraries:`, `static library:`).
     #[must_use]
     pub fn parse(dump: &str) -> Option<Self> {
         let lines = || dump.lines().map(str::trim_start);
+        let (disabled, enabled) = user_components(dump);
         let state = lines()
             .find_map(|line| line.strip_prefix("User 0:"))?
             .split_ascii_whitespace()
@@ -80,8 +93,54 @@ impl PackageDump {
             code_path: lines()
                 .find_map(|line| line.strip_prefix("codePath="))
                 .map(str::to_owned),
+            disabled,
+            enabled,
         })
     }
+
+    /// The state user 0 holds for the package's component `class`.
+    #[must_use]
+    pub fn component(&self, class: &str) -> ComponentState {
+        if self.disabled.iter().any(|name| name == class) {
+            ComponentState::Disabled
+        } else if self.enabled.iter().any(|name| name == class) {
+            ComponentState::Enabled
+        } else {
+            ComponentState::Default
+        }
+    }
+}
+
+/// The class names listed under `disabledComponents:` and `enabledComponents:` in the block indented under the
+/// first `User 0:` line (Android 7.1's `Settings.dumpPackageLPr`); other lists there, such as runtime
+/// permissions, end a list.
+fn user_components(dump: &str) -> (Vec<String>, Vec<String>) {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let (mut disabled, mut enabled) = (Vec::new(), Vec::new());
+    let mut lines = dump
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with("User 0:"));
+    let Some(user) = lines.next().map(indent) else {
+        return (disabled, enabled);
+    };
+    let mut list: Option<(usize, bool)> = None;
+    for line in lines.take_while(|line| line.trim().is_empty() || indent(line) > user) {
+        let name = line.trim();
+        match list {
+            Some((header, is_disabled)) if indent(line) > header && !name.is_empty() => {
+                let names = if is_disabled { &mut disabled } else { &mut enabled };
+                names.push(name.to_owned());
+            }
+            _ => {
+                list = match name {
+                    "disabledComponents:" => Some((indent(line), true)),
+                    "enabledComponents:" => Some((indent(line), false)),
+                    _ => None,
+                };
+            }
+        }
+    }
+    (disabled, enabled)
 }
 
 /// Whether `name` is an Amazon package name the journal may hold: an Amazon prefix and Android's package name
@@ -169,6 +228,18 @@ mod tests {
         ] {
             assert!(dump("com.amazon.dcp.contracts.library", "SYSTEM", "/system/app/c", section).library);
         }
+        let first_user =
+            "    User 0: installed=true enabled=0\n      runtime permissions:\n        a.B: granted=true\n";
+        let lists = "      disabledComponents:\n        a.Off\n      enabledComponents:\n        a.On\n";
+        let other = "    User 10: enabled=0\n      disabledComponents:\n        a.On\n";
+        let settings = PackageDump::parse(&format!("{first_user}{lists}{other}")).unwrap();
+        let states = ["a.Off", "a.On", "a.B: granted=true", "a.Other"].map(|class| settings.component(class));
+        let (off, on, default) = (
+            ComponentState::Disabled,
+            ComponentState::Enabled,
+            ComponentState::Default,
+        );
+        assert_eq!(states, [off, on, default, default]);
         assert_eq!(PackageDump::parse("    codePath=/system/app/x\n"), None);
         assert_eq!(PackageDump::parse("    User 0: installed=true enabled=7\n"), None);
     }

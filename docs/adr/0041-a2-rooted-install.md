@@ -246,7 +246,10 @@ Open, cronos only:
   the keep rules, which hands the app back. On cronos the kept SpeechUi needed `amazon.speech.davs.davcservice`
   (`GenericDavsService UnAvailable` in `logcat -b crash`), which the takeover keeps beside it since 2026-12-22.
   Sidewalk and Android's Settings crashed without `com.amazon.device.messaging` and `com.amazon.device.settings`,
-  kept by name since 2026-12-23.
+  kept by name since 2026-12-23. Settings kept crashing, because its Alexa locale sync reads a config bundle
+  that was never downloaded on cronos; since 2026-12-23 the takeover also disables that one service,
+  `com.android.settings/com.amazon.settings.device.SettingsInitializationHelperService`, journaled, and hands it
+  back on uninstall (`echo_boot::alexa::CLOSED_COMPONENTS`, ADR 0039).
 - Making the fixed list per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
   works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.

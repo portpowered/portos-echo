@@ -28,7 +28,7 @@ impl FilterFixture {
         fixture_result(fs::create_dir_all(root.join("bin")));
         fixture_result(fs::create_dir_all(root.join("proc/net")));
         let program = root.join("bin/command");
-        fixture_result(fs::write(&program, include_str!("filter-command.py")));
+        fixture_result(fs::write(&program, include_str!("bin/filter-command.py")));
         fixture_result(fs::set_permissions(&program, fs::Permissions::from_mode(0o700)));
         for name in [
             "iptables",

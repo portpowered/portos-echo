@@ -3,6 +3,7 @@
 mod boot_assembled;
 mod boot_device_services;
 mod boot_firewall;
+mod boot_screen_install;
 mod fake;
 mod filter_fixture;
 

@@ -1,9 +1,18 @@
-use std::{collections::BTreeSet, fs, io::Write, path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::PathBuf,
+    time::Duration,
+};
 
 use echo_boot::{
     Result,
-    alexa::{Journal, KEPT_WHEN_PERSISTENT, NEEDED_WHEN_KEPT, PACKAGES, PackageState, SETTINGS},
-    apps::{self, PackageDump},
+    alexa::{
+        CLOSED_COMPONENTS, Journal, KEPT_WHEN_PERSISTENT, NEEDED_WHEN_KEPT, PACKAGES, PackageState, SETTINGS,
+        component_name,
+    },
+    apps::{self, ComponentState, PackageDump},
     layout,
 };
 use tokio::runtime::{Builder, Runtime};
@@ -14,6 +23,10 @@ const ANDROID_LIMIT: Duration = Duration::from_secs(10);
 // Room for every Amazon package of a Fire OS image (about 130 on an Echo Show 5) and the settings.
 const JOURNAL_LIMIT: u64 = 64 * 1024;
 const PERMISSIONS: &str = "/system/etc/permissions";
+// A one-package `dumpsys package` lists every intent filter of the package; Android's own Settings has hundreds.
+const DUMP_LIMIT: u64 = 1024 * 1024;
+const COMPONENT_STAGE: &str = "change Android component state";
+const PACKAGE_STAGE: &str = "read Alexa package state";
 
 pub(super) struct DeviceIo {
     pub(super) commands: FirewallIo,
@@ -78,6 +91,11 @@ impl DeviceIo {
         let mut journal = self.load()?.unwrap_or_default();
         if let Err(stage) = self.disable_alexa(&mut journal, log) {
             log(stage);
+        }
+        for &(package, class) in CLOSED_COMPONENTS {
+            if let Err(stage) = self.close_component(&mut journal, package, class) {
+                log(stage);
+            }
         }
         if journal.wifi_diagnostics_restore_pending != Some(true) {
             journal.wifi_diagnostics_restore_pending = Some(true);
@@ -158,6 +176,52 @@ impl DeviceIo {
         Ok(())
     }
 
+    /// Journals the state of an enabled component, then disables it for user 0 (`pm disable`; Android 7.1 drops
+    /// `disable-user` for a component). A missing package, or a component someone else disabled, is left alone.
+    fn close_component(&self, journal: &mut Journal, package: &str, class: &str) -> Result<()> {
+        let previous = match self.component(package, class)? {
+            None | Some(ComponentState::Disabled) => return Ok(()),
+            Some(ComponentState::Default) => PackageState::Default,
+            Some(ComponentState::Enabled) => PackageState::Enabled,
+        };
+        let name = component_name(package, class);
+        journal.components.entry(name.clone()).or_insert(previous);
+        self.save(journal)?;
+        let changed = self.command("pm", &["disable", "--user", "0", &name], COMPONENT_STAGE);
+        if self.component(package, class)? == Some(ComponentState::Disabled) {
+            return Ok(());
+        }
+        journal.components.remove(&name);
+        self.save(journal)?;
+        match changed {
+            // `pm` fails without a change where the package has no such class: boards without this one.
+            Err(_) => Ok(()),
+            Ok(_) => Err(COMPONENT_STAGE),
+        }
+    }
+
+    /// Returns a journaled component to its saved state. One already there, such as a class that never existed
+    /// on this board, takes no `pm` run.
+    fn restore_component(&self, name: &str, previous: PackageState) -> Result<()> {
+        let (package, class) = name.split_once('/').ok_or(COMPONENT_STAGE)?;
+        let (wanted, action) = match previous {
+            PackageState::Default => (ComponentState::Default, "default-state"),
+            PackageState::Enabled => (ComponentState::Enabled, "enable"),
+        };
+        if self.component(package, class)?.is_none_or(|state| state == wanted) {
+            return Ok(());
+        }
+        self.command("pm", &[action, "--user", "0", name], COMPONENT_STAGE)?;
+        (self.component(package, class)? == Some(wanted))
+            .then_some(())
+            .ok_or(COMPONENT_STAGE)
+    }
+
+    /// User 0's state of `class`, or none if `package` is not installed.
+    fn component(&self, package: &str, class: &str) -> Result<Option<ComponentState>> {
+        Ok(self.installed(package)?.map(|dump| dump.component(class)))
+    }
+
     /// What the persistent packages the takeover keeps need left open. An unreadable state keeps it too: a
     /// wrong close crash-loops the kept app, a wrong keep costs one idle service.
     fn needed_by_kept(&self) -> Vec<&'static str> {
@@ -213,9 +277,15 @@ impl DeviceIo {
     }
 
     fn package(&self, name: &str) -> Result<PackageDump> {
-        const STAGE: &str = "read Alexa package state";
-        let dump = self.command("dumpsys", &["package", name], STAGE)?;
-        PackageDump::parse(&dump).ok_or(STAGE)
+        self.installed(name)?.ok_or(PACKAGE_STAGE)
+    }
+
+    /// The package's dump, or none when it has no user 0 state: not installed.
+    fn installed(&self, name: &str) -> Result<Option<PackageDump>> {
+        let tool = self.commands.find("dumpsys")?.ok_or(PACKAGE_STAGE)?;
+        let args = ["package", name];
+        let dump = command_io::run_large(&self.runtime, &tool, &args, PACKAGE_STAGE, ANDROID_LIMIT, DUMP_LIMIT)?;
+        Ok(PackageDump::parse(&dump))
     }
 
     fn change_package(&self, name: &str, action: &str, expected: u8) -> Result<()> {
@@ -268,19 +338,8 @@ impl DeviceIo {
         let Some(mut journal) = self.load()? else {
             return Ok(());
         };
-        let mut failed = false;
-        for (name, previous) in journal.packages.clone() {
-            match self.restore_package(&name, previous) {
-                Ok(()) => {
-                    journal.packages.remove(&name);
-                    self.save(&journal)?;
-                }
-                Err(stage) => {
-                    log(stage);
-                    failed = true;
-                }
-            }
-        }
+        let mut failed = !self.restore_states(&mut journal, |j| &mut j.packages, Self::restore_package, &mut log)?;
+        failed |= !self.restore_states(&mut journal, |j| &mut j.components, Self::restore_component, &mut log)?;
         let mut index = 0;
         while let Some(entry) = journal.settings.get(index) {
             match self.change_setting(&entry.namespace, &entry.key, entry.previous.as_deref()) {
@@ -304,6 +363,30 @@ impl DeviceIo {
             self.save(&journal)?;
         }
         Ok(())
+    }
+
+    /// Restores each entry of one journaled map with `restore` and drops it once verified; false if any failed.
+    fn restore_states(
+        &self,
+        journal: &mut Journal,
+        entries: fn(&mut Journal) -> &mut BTreeMap<String, PackageState>,
+        restore: fn(&Self, &str, PackageState) -> Result<()>,
+        log: &mut impl FnMut(&'static str),
+    ) -> Result<bool> {
+        let mut restored = true;
+        for (name, previous) in entries(journal).clone() {
+            match restore(self, &name, previous) {
+                Ok(()) => {
+                    entries(journal).remove(&name);
+                    self.save(journal)?;
+                }
+                Err(stage) => {
+                    log(stage);
+                    restored = false;
+                }
+            }
+        }
+        Ok(restored)
     }
 
     fn wifi_diagnostics(&self, enabled: bool) -> Result<()> {
