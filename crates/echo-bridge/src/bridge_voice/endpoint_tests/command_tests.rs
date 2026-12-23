@@ -148,7 +148,7 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
         gateway.close(4403).await;
         gateway.assert_disconnect().await;
         assert_gateway_pairs_again(&settings, &mut gateway, home.path()).await;
-        assert_eq!(refreshes(&mock), refreshed + 2);
+        assert_eq!(refreshes(&mock), refreshed + 1);
 
         settings.close().await;
         assert_gateway_closes(
@@ -186,7 +186,7 @@ async fn t3_endpoint_gateway_stop_origin_unauthorized() {
         gateway.close(4401).await;
         gateway.assert_disconnect().await;
         assert_gateway_pairs_again(&settings, &mut gateway, home.path()).await;
-        assert_eq!(refreshes(&mock), initial + 3);
+        assert_eq!(refreshes(&mock), initial + 2);
         assert_gateway_closes(
             home.path(),
             &[
@@ -226,7 +226,7 @@ async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
         gateway.close(4409).await;
         gateway.assert_disconnect().await;
         assert_gateway_pairs_again(&settings, &mut gateway, home.path()).await;
-        assert_eq!(refreshes(&mock), initial + 1);
+        assert_eq!(refreshes(&mock), initial);
         assert_gateway_closes(
             home.path(),
             &[
@@ -244,7 +244,8 @@ async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
 
 /// The link stopped for good, but the endpoint does not: Settings shows it
 /// unavailable, pairing traces the stop, and after the first exchange backoff
-/// (1 s) it pairs again, with one installation refresh, and upgrades.
+/// (1 s) it pairs again and upgrades. The running grant owner keeps its
+/// claimed endpoint token, so pairing again refreshes nothing.
 async fn assert_gateway_pairs_again(settings: &Settings, gateway: &mut Gateway, home: &Path) {
     setup_tests::wait_warning(settings, UNAVAILABLE).await;
     settle(Duration::from_secs(5)).await;
