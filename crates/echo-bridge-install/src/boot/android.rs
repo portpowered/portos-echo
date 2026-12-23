@@ -187,6 +187,17 @@ impl HostOps for Android {
             .save(selection)
     }
 
+    fn proven(&mut self) -> Option<Digest> {
+        self.layout.as_ref()?.proven()
+    }
+
+    fn save_proven(&mut self, digest: &Digest) -> Result<()> {
+        self.layout
+            .as_ref()
+            .ok_or("supervisor layout unavailable")?
+            .save_proven(digest)
+    }
+
     fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>> {
         if role == Role::Core {
             self.exec_wanted = layout_io::exec_configured();

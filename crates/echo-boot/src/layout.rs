@@ -9,6 +9,11 @@ pub const PREVIOUS: &str = "previous";
 pub const SCREEN_APK: &str = "echo-screen.apk";
 pub const BOOT_STATE: &str = ".boot";
 pub const SELECTION: &str = "selection.json";
+/// Beside the journal: the digest of the release boot last saw stabilize as
+/// `current`, 64 lowercase hex bytes. A release named here has proven itself
+/// on this Echo, so boot charges it no tries. A separate file keeps
+/// `selection.json` readable by every older boot and installer (ADR 0039).
+pub const PROVEN: &str = "proven.sha256";
 pub const ALEXA_STATE: &str = "alexa.json";
 pub const PRIVATE: &str = "private";
 pub const CONFIG: &str = "bridge.toml";

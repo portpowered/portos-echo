@@ -178,8 +178,9 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
    - picks the slot: it records an attempt before each `current` start; the core must print `bridge.ready`, or
      `bridge.awaiting_signin` while it waits for ChatGPT sign-in on the screen, and stay up 60 s to clear failed
      tries. After three failed tries it validates and runs `previous` instead. With no `previous` slot, as after
-     a first install, it keeps `current` on trial at two failed tries and starts it again.
-     Promotion stays an installer action.
+     a first install, it keeps `current` on trial at two failed tries and starts it again. A release that met the
+     60 s rule once is proven (`bin/.boot/proven.sha256`): its starts open no attempt, so an unplug or a killed
+     core never demotes it (2026-12-23). Promotion stays an installer action.
    - disables Alexa's packages and the fork's home app, saving their states for uninstall, and installs the
      embedded, release-signed screen APK with `pm install -r` when its SHA-256 differs from the installed one. It
      then launches `org.portos.echoscreen`, the only HOME. A persistent `amazon.speech.sim` stays enabled

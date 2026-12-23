@@ -42,6 +42,17 @@ impl Layout {
     pub(super) fn save(&self, selection: &Selection) -> Result<()> {
         write_journal(&self.state.join(layout::SELECTION), &selection.encode()?)
     }
+
+    /// Lenient by design: anything but a safe file of one digest reads as
+    /// none, and the release stays on trial (`HostOps::proven`).
+    pub(super) fn proven(&self) -> Option<Digest> {
+        let bytes = read_journal(&self.state.join(layout::PROVEN), 64).ok().flatten()?;
+        Digest::parse(String::from_utf8(bytes).ok()?).ok()
+    }
+
+    pub(super) fn save_proven(&self, digest: &Digest) -> Result<()> {
+        write_journal(&self.state.join(layout::PROVEN), digest.as_str().as_bytes())
+    }
 }
 
 pub(super) fn read_journal(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {

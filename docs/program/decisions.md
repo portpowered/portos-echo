@@ -14,6 +14,20 @@ one place.
 
 ## Decided
 
+On 2026-12-23 the owner asked the coordinator to fix every finding of a read-only audit of the slowest board, the Echo
+Show 5 (about 1 GB RAM, swap mostly full, cold boot about 60 s): "fix all of them, find any other bugs". One finding
+was boot's try accounting. Every core start opened an attempt that closed only after 60 s ready, so an unplug, an OOM
+kill or a slow start inside that minute spent a try even for a release stable for weeks; three in a row moved the
+selection to `previous` until the next install, silently. The same open attempt made an update refuse with `no
+stable A2 release to retain` within a minute of every core start, and for good on a first install that never
+stabilized. Coordinator: a release that met the 60 s rule once is recorded in `bin/.boot/proven.sha256` and charged
+no tries; a release on trial keeps the three-tries fallback, an interrupted attempt included. An update retains a
+stable `current`, else an existing `previous`, else nothing, and never refuses for want of a stable release.
+`selection.json` keeps its format, since older boot and installer releases deny unknown fields; the record is a
+separate file they ignore, and the supervisor half applies one update after it ships
+([ADR 0039](../adr/0039-a2-boot-supervision.md),
+[ADR 0041](../adr/0041-a2-rooted-install.md#try-accounting-at-update-2026-12-23)).
+
 On 2026-12-23 the coordinator found on the Echo Show 5 (`cronos`) that a reboot within about 10 s of a takeover lost
 its hand-back of `com.amazon.device.messaging` and `com.amazon.device.settings`: `dumpsys` showed them restored, the
 journal entries were removed, and after the boot both were disabled-user again with no entry left. Android 7.1 applies

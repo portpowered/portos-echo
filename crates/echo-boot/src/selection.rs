@@ -121,7 +121,7 @@ impl Selection {
 
     /// With no previous release to fall back to, the current one keeps its
     /// trial: one more failed try exhausts it again. The journal never shows
-    /// it stable (no tries), so an update still refuses to retain it.
+    /// it stable (no tries), so an update replaces it without retaining it.
     pub(crate) fn retry_current(&mut self) {
         self.cancel();
         self.failed_tries = LIMIT - 1;

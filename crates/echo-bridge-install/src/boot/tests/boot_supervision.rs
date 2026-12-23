@@ -153,6 +153,58 @@ fn boot_supervision_counts_interrupted_attempt_once_and_honors_exact_boundary() 
     assert_eq!(verified.acks, [(0, true)]);
 }
 
+/// A release that stabilized once is proven (`layout::PROVEN`). Unplugs, OOM
+/// kills and slow starts on a loaded Echo Show 5 restart it without a try, so
+/// it is never demoted. A release still on trial falls back after three
+/// interrupted starts, as before, and a fallback's ready previous release
+/// proves nothing about the current one.
+#[test]
+fn boot_supervision_charges_no_tries_to_a_proven_release() {
+    fn attempt(host: &mut Fake<'_>) -> bool {
+        serde_json::to_value(host.journal()).unwrap()["attempt_in_progress"] == true
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let proven = dir.path().join("proven.sha256");
+    let mut first = Fake::new(&path, 60_100);
+    supervise(&mut first).unwrap();
+    assert_eq!(std::fs::read_to_string(&proven).unwrap(), "a".repeat(64));
+
+    let mut unplugged = Fake::new(&path, 200);
+    let mut killed = Fake::new(&path, 3_200);
+    killed.exits = vec![(100, Role::Core)];
+    let mut slow = Fake::new(&path, 60_100);
+    slow.ready_current = false;
+    for host in [&mut unplugged, &mut killed, &mut slow, &mut Fake::new(&path, 200)] {
+        supervise(host).unwrap();
+        assert_eq!(host.tries, [(0, 0)]);
+        assert_eq!((host.journal().slot(), attempt(host)), (Slot::Current, false));
+    }
+    assert_eq!(killed.times(Role::Core), [0, 3_100]);
+    assert!(slow.stops.iter().any(|stop| stop.2 == Stop::Timeout));
+
+    // An unreadable record proves nothing: the release is on trial, and boot runs.
+    std::fs::write(&proven, b"not a digest").unwrap();
+    let mut unproven = Fake::new(&path, 200);
+    supervise(&mut unproven).unwrap();
+    assert!(attempt(&mut unproven));
+
+    // A new release on trial: three interrupted starts, then the fourth boot falls back.
+    std::fs::write(&proven, "a".repeat(64)).unwrap();
+    for tries in [0, 1, 2] {
+        let mut trial = Fake::new(&path, 200);
+        trial.current = "c".repeat(64);
+        supervise(&mut trial).unwrap();
+        assert_eq!(trial.journal().failed_tries(), tries);
+    }
+    let mut fallen = Fake::new(&path, 60_100);
+    fallen.current = "c".repeat(64);
+    supervise(&mut fallen).unwrap();
+    assert!(fallen.starts.iter().all(|start| start.2 == Slot::Previous));
+    assert_eq!(fallen.journal().slot(), Slot::Previous);
+    assert_eq!(std::fs::read_to_string(&proven).unwrap(), "a".repeat(64));
+}
+
 #[test]
 fn boot_supervision_classifies_exits_at_the_stability_boundary() {
     for (exit_at, observed_at, ready, report_exit_time, slot, tries) in [

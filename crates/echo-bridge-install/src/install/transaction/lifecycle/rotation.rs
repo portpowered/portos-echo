@@ -37,19 +37,17 @@ pub(super) fn update(
             Err("requested version is not the stable installed release")
         };
     }
-    let good = retained(selected)?;
-    let good_digest = slot(files, p, good.name())?;
-    if digest == current || digest == good_digest {
+    let retain = retained(selected, active.previous_release.is_some())
+        .map(|good| retention(files, p, active, good))
+        .transpose()?;
+    if digest == current || retain.as_ref().is_some_and(|(_, good, _)| *good == digest) {
         return Err("different release has an identical executable");
     }
-    let good_version = match good {
-        Slot::Current => active.current_release.clone(),
-        Slot::Previous => active.previous_release.clone(),
-    }
-    .ok_or("missing stable release version")?;
     if release.native {
         let signer = slot_signer(files, &candidate)?;
-        require_signer(signer, slot_signer(files, &p.bin.join(good.name()))?)?;
+        if let Some((good, _, _)) = &retain {
+            require_signer(signer, slot_signer(files, &p.bin.join(good.name()))?)?;
+        }
         check_installed_signer(files, ops, signer)?;
     }
     let native = release.native;
@@ -57,7 +55,7 @@ pub(super) fn update(
         candidate,
         digest,
         version: release.version,
-        retain: Some((good, good_digest, good_version)),
+        retain,
         operation: Operation::Update,
     };
     let outcome = rotate(files, ops, p, active, &rotation)?;
@@ -78,19 +76,32 @@ pub(super) fn update(
     Ok(outcome)
 }
 
-/// The slot an update keeps as the fallback. The current slot qualifies only
-/// when stable: no attempt in progress and no failed tries. The previous slot
-/// qualifies whenever boot selected it. Boot never attempts it, and an update
-/// only ever retains a release it already trusted. Its failed tries count the
-/// current release that failed and stay until the previous one reports ready
-/// again, which an older release may never do; requiring zero would refuse
-/// the very update that replaces the failed release.
-fn retained(selected: Option<(Slot, bool)>) -> Result<Slot> {
+/// The slot an update keeps as the fallback, if any. The current slot
+/// qualifies only when stable (`lifecycle::selection`). Otherwise an existing
+/// previous slot does, whether or not boot selected it: boot never attempts
+/// it, and an update only ever retains a release it already trusted. Its
+/// failed tries count the current release and stay until the previous one
+/// reports ready again, which an older release may never do. With neither,
+/// the update replaces the unproven current release and retains nothing.
+///
+/// Refusing instead blocked the update meant to fix a bad release: within a
+/// minute of every core start on supervisors before 2026-12-23, and for good
+/// on a first install whose release never stabilized (2026-12-23).
+fn retained(selected: Option<(Slot, bool)>, previous: bool) -> Option<Slot> {
     match selected {
-        Some((Slot::Current, true)) => Ok(Slot::Current),
-        Some((Slot::Previous, _)) => Ok(Slot::Previous),
-        _ => Err("no stable A2 release to retain"),
+        Some((Slot::Current, true)) => Some(Slot::Current),
+        _ => previous.then_some(Slot::Previous),
     }
+}
+
+/// The retained slot, its verified digest and its release version.
+fn retention(files: &Files<'_>, p: &Paths, active: &Receipt, good: Slot) -> Result<(Slot, String, String)> {
+    let version = match good {
+        Slot::Current => active.current_release.clone(),
+        Slot::Previous => active.previous_release.clone(),
+    }
+    .ok_or("missing stable release version")?;
+    Ok((good, slot(files, p, good.name())?, version))
 }
 
 /// The installed owners on the device; a non-root test run owns everything.
@@ -234,13 +245,17 @@ fn rotate(
     // The supervisor follows the release that already ran: the retained one
     // after an update, the restored one after a rollback. Its earlier file
     // goes with its last link. A failure here keeps the earlier supervisor,
-    // which is still a whole release.
-    let boot = if change.retain.is_some() {
-        layout::PREVIOUS
-    } else {
-        layout::CURRENT
+    // which is still a whole release. An update that retains nothing keeps
+    // the supervisor that is running now, the replaced release's, so the
+    // candidate is never the supervisor that judges it.
+    let boot = match (&change.retain, change.operation) {
+        (Some(_), _) => Some(layout::PREVIOUS),
+        (None, Operation::Rollback) => Some(layout::CURRENT),
+        (None, _) => None,
     };
-    let _ = files::link_boot(&p.bin, boot);
+    if let Some(boot) = boot {
+        let _ = files::link_boot(&p.bin, boot);
+    }
     // Only a committed rotation frees a retired asset, and only when no
     // release left in `bin` needs it. A failure or crash here keeps the asset,
     // which the next rotation frees; the rotation itself already succeeded.
@@ -264,8 +279,9 @@ fn plan<'a>(change: &Rotation, next: &'a Path, current: &'a Path, previous: &'a 
                 Move::Rename(next, previous)
             },
         ],
-        // current := candidate; previous stays the retained release.
-        (Operation::Update, Some((Slot::Previous, _, _))) => vec![Move::Exchange(next, current)],
+        // current := candidate; previous stays the retained release, or with
+        // none retained the old current leaves both slots.
+        (Operation::Update, Some((Slot::Previous, _, _)) | None) => vec![Move::Exchange(next, current)],
         // current := previous; the old current leaves both slots.
         (Operation::Rollback, None) => vec![Move::Exchange(previous, current), Move::Rename(previous, next)],
         _ => return Err("invalid slot rotation"),
