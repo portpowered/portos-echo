@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 22
+last modified: 2026, december, 23
 status: proposed
 ---
 
@@ -245,6 +245,8 @@ Open, cronos only:
   `bin/boot` runs the takeover. A kept persistent app can crash without a closed one; a crash is fixed by widening
   the keep rules, which hands the app back. On cronos the kept SpeechUi needed `amazon.speech.davs.davcservice`
   (`GenericDavsService UnAvailable` in `logcat -b crash`), which the takeover keeps beside it since 2026-12-22.
+  Sidewalk and Android's Settings crashed without `com.amazon.device.messaging` and `com.amazon.device.settings`,
+  kept by name since 2026-12-23.
 - Making the fixed list per-model changes the journal contract that an athena `bin/boot` validates.
 - `echo-setup wifi` tries the Android 9 `IWifiManager` signatures first, then 7.1's (ADR 0034). `wifi status`
   works on a cronos device once the device role runs (2026-12-18); `wifi join` is unproven there.

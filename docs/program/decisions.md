@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 22
+last modified: 2026, december, 23
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,14 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-23 the coordinator found on the Echo Show 5 (`cronos`) two crashes about 2 minutes into every boot, both
+caused by closing the other Amazon apps (2026-12-19, below). Sidewalk's `com.ring.halo.messaging` (no Amazon name,
+so the rule never touches it) needs Amazon Device Messaging, `com.amazon.device.messaging`, and showed a "has
+stopped" dialog each boot; disabling Sidewalk by hand did not hold, as Fire OS enabled it again at the next boot.
+Android's own `com.android.settings` needs the config directory of `com.amazon.device.settings` and threw
+`FileNotFoundException: null/preference-settings.json`. Both are now kept by name in `echo_boot::apps::KEPT` on
+every board, and the next takeover hands back their journal entries. The journal format is unchanged.
 
 On 2026-12-22 the coordinator found on the Echo Show 5 (`cronos`) that closing the other Amazon apps (2026-12-19,
 below) brought back the "SpeechUi has stopped" loop: the kept persistent `amazon.speech.sim` needs

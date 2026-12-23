@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 22
+last modified: 2026, december, 23
 status: current; describes release v0.2.0 plus main
 ---
 
@@ -185,9 +185,10 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
      then launches `org.portos.echoscreen`, the only HOME. A persistent `amazon.speech.sim` stays enabled
      (2026-12-19, [ADR 0039](adr/0039-a2-boot-supervision.md)); HOME resolves to the screen's unguarded `.Home`
      alias ([ADR 0023](adr/0023-echo-screen.md)). After the screen it closes every other Amazon app except
-     persistent ones, the WebView, library providers, framework and vendor apps, the download provider and the
-     DAVS service a kept persistent SpeechUi needs (`echo_boot::apps`, 2026-12-19 and 2026-12-22), journaled with
-     the rest.
+     persistent ones, the WebView, library providers, framework and vendor apps, the download provider, the
+     DAVS service a kept persistent SpeechUi needs, and Amazon Device Messaging and the remote settings that
+     Sidewalk and Android's Settings need (`echo_boot::apps`, 2026-12-19, 2026-12-22 and 2026-12-23), journaled
+     with the rest.
    - starts the **device** role: `device -P wyoming -D -E` as uid 1000 in the `hassmic` SELinux domain, serving
      Wyoming on `/data/misc/portos-echo-device/wyoming.sock` (`system:3990`, 0750 directory, 0660 socket).
    - waits for Wi-Fi and resolvers (at most 10 s on first start), then runs clock sync as root and every 6 h.
