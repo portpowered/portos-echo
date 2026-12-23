@@ -292,3 +292,51 @@ async fn t3_endpoint_pair_retries_a_token_refresh_that_met_no_answer() {
     }))
     .await;
 }
+
+/// A fresh token the issuer refuses other than as spent (a `DPoP` proof a
+/// skewed clock signed) stops the gateway link but not the endpoint: the
+/// grant stays, pairing retries with backoff, and the gateway connects again
+/// once the token endpoint accepts.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_link_stopped_on_a_refused_token_pairs_again() {
+    Box::pin(bridge_mcp::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        let refused = ("/custom/token".into(), 400, json!({"error":"invalid_dpop_proof"}));
+        mock.state.lock().unwrap().fault = Some(refused);
+        // 4401 makes the link fetch a fresh token, which the issuer refuses.
+        gateway.close(4401).await;
+        gateway.assert_disconnect().await;
+        let rows = wait_event(home.path(), "endpoint.pair_failed").await;
+        let failed: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row["event"].as_str(),
+                    Some("endpoint.gateway_failed" | "endpoint.pair_failed")
+                )
+            })
+            .collect();
+        assert_eq!(
+            failed,
+            [
+                &json!({"event":"endpoint.gateway_failed","reason":"token_protocol","http_class":null,
+                    "http_status":null,"attempt":1,"retry":false}),
+                &json!({"event":"endpoint.pair_failed","reason":"token_protocol","attempt":1,"retry":true}),
+            ]
+        );
+        wait_warning(&settings, UNAVAILABLE).await;
+        assert_eq!(owner.grant.health_status(), "linked", "the grant stays");
+        mock.state.lock().unwrap().fault = None;
+        assert_admitted(&mut gateway).await;
+        wait_warning(&settings, CONNECTED).await;
+        assert_eq!(exchanges(&mock).len(), 1, "the installation serves again unchanged");
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}

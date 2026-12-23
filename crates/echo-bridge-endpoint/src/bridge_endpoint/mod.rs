@@ -291,8 +291,9 @@ impl Runtime {
 
     /// Pair until it ends with a status. Only a refused grant ends it with
     /// Relink. A token endpoint that is not answering, a network or clock not
-    /// ready at boot, or storage that failed once is retried with backoff while
-    /// Settings shows the endpoint unavailable.
+    /// ready at boot, storage that failed once, or a gateway link that stopped
+    /// on a token refused other than as spent (a skewed clock's `DPoP` proof) is
+    /// retried with backoff while Settings shows the endpoint unavailable.
     async fn pair_until_answered(
         &self,
         name: &str,
@@ -372,11 +373,11 @@ impl Runtime {
         tokio::pin!(serve);
         if install.endpoint_id.is_none() {
             tokio::select! {
-                status = &mut serve => return Ok(status),
+                result = &mut serve => return result,
                 () = self.discover(store, &install.auth_link_id, &device_id, &tokens) => {}
             }
         }
-        Ok(serve.await)
+        serve.await
     }
 
     /// Send the committed exchange for this name and sign-in until Port OS

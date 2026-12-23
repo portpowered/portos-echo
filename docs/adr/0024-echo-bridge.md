@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 22
+last modified: 2026, december, 23
 status: accepted
 ---
 
@@ -250,9 +250,10 @@ and revokes its family; the device had lost the family's newest token anyway. Th
 with the exchange backoff (1 s doubling to 60 s) after every failure except a refused grant, which shows
 Relink. Grant writes stay atomic: a temporary file, an fsync, a rename and a directory fsync.
 
-A refusal that is neither `invalid_grant` nor transient still leaves the running process without its grant
-until the next start, because the pinned owner does not reinstate it. The grant owner should reinstate the
-grant on every answer except `invalid_grant`.
+Since 2026-12-23 the pinned grant owner (portos-rs #15) reinstates the grant on every answer except
+`invalid_grant`, so a refusal such as `invalid_dpop_proof` from a clock still skewed at boot no longer erases
+it. The gateway link still stops on such a refused token (`token_protocol`); the endpoint then pairs again
+with the same exchange backoff instead of staying unavailable for the rest of the run.
 
 ### Deferred Port OS gateway incident
 
