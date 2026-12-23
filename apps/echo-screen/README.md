@@ -41,8 +41,10 @@ URL; an invalid extra shows a fixed error and retains the saved configuration.
 Without configuration, the Activity shows `Screen URL is not configured`.
 
 The native view shows `Waiting for bridge` from the start of a configured load.
-A stalled attempt times out at 4 seconds. Initial failures retry at 1, 2, 4, 8,
-16, 30, 30... seconds. A replacement intent or Activity destruction cancels
+Each attempt's load budget starts once its WebView is built and doubles per
+stalled attempt: 4, 8, 16, 30, 30... seconds, so a board under boot load still
+gets the page up. Initial failures retry at 1, 2, 4, 8, 16, 30, 30... seconds; a
+shown page resets both. A replacement intent or Activity destruction cancels
 pending work. Each native attempt uses a fresh WebView, isolating stale callbacks.
 
 With the legacy HOME enabled or uncertain window bounds, the Activity keeps

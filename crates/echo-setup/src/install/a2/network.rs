@@ -14,13 +14,15 @@ use crate::{Cancellation, Failure, Result, adb::Adb};
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// A failed probe is asked again: a slow resolver can miss one 5 s connect.
-const PROBES: usize = 3;
+/// Pauses before each repeat of a failed probe. Just after boot, DNS can fail
+/// fast on an Echo whose Wi-Fi works seconds later, so the probes spread over
+/// about 14 s; a slow resolver can also miss one 5 s connect.
+const PROBE_PAUSES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)];
 /// How long setup waits for the resumed device role to answer `wifi status`.
 const LISTENER_WAIT: Duration = Duration::from_secs(60);
 const LISTENER_POLL: Duration = Duration::from_secs(1);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Egress {
     Reachable,
     Failed,
@@ -29,14 +31,30 @@ enum Egress {
 }
 
 pub(super) async fn require_egress(adb: &Adb, deadline: Instant, cancelled: &Cancellation) -> Result<()> {
-    for _ in 0..PROBES {
-        if cancelled.until(probe(adb)).await? != Egress::Failed {
-            return Ok(());
-        }
+    if cancelled.until(egress_within(deadline, || probe(adb))).await? {
+        return Ok(());
     }
     hand_over(adb, deadline).await?;
     cancelled.until(listening(adb, deadline)).await?;
     Err(Failure("setup_wifi_required"))
+}
+
+/// Probes until one does not fail, pausing between tries. A pause that would
+/// reach the setup deadline ends the probing. False when every probe failed.
+async fn egress_within<F>(deadline: Instant, mut probe: impl FnMut() -> F) -> Result<bool>
+where
+    F: std::future::Future<Output = Result<Egress>>,
+{
+    let mut pauses = PROBE_PAUSES.iter();
+    loop {
+        if probe().await? != Egress::Failed {
+            return Ok(true);
+        }
+        match pauses.next() {
+            Some(pause) if Instant::now() + *pause < deadline => tokio::time::sleep(*pause).await,
+            _ => return Ok(false),
+        }
+    }
 }
 
 /// Hands the bridge to the Echo: carry the fork's newer credentials into a
@@ -115,7 +133,33 @@ async fn listening(adb: &Adb, deadline: Instant) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Egress, carry_receipt, egress};
+    use super::{Egress, carry_receipt, egress, egress_within};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    /// The instants, in seconds from the start, at which each probe ran.
+    async fn probes(deadline: u64, verdicts: &[Egress]) -> (bool, Vec<u64>) {
+        let start = Instant::now();
+        let mut seen = Vec::new();
+        let mut verdicts = verdicts.iter();
+        let reachable = egress_within(start + Duration::from_secs(deadline), || {
+            seen.push(start.elapsed().as_secs());
+            std::future::ready(Ok(verdicts.next().copied().unwrap_or(Egress::Failed)))
+        })
+        .await
+        .unwrap();
+        (reachable, seen)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_probes_back_off_within_the_setup_deadline() {
+        assert_eq!(probes(600, &[]).await, (false, vec![0, 2, 6, 14]));
+        let late_wifi = [Egress::Failed, Egress::Failed, Egress::Reachable];
+        assert_eq!(probes(600, &late_wifi).await, (true, vec![0, 2, 6]));
+        assert_eq!(probes(600, &[Egress::Unknown]).await, (true, vec![0]));
+        // The 8 s pause after the probe at 6 s would pass a 7 s deadline.
+        assert_eq!(probes(7, &[]).await, (false, vec![0, 2, 6]));
+    }
 
     #[test]
     fn egress_reads_only_one_exact_doctor_verdict() {
