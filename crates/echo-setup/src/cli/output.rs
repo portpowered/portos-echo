@@ -26,6 +26,7 @@ pub fn exit_code(event: &Value) -> i32 {
         Some(
             "setup_timeout"
                 | "setup_voice_unready"
+                | "setup_wake_unheard"
                 | "setup_call_start_failed"
                 | "setup_wake_dropped"
                 | "a2_boot_timeout"
@@ -119,6 +120,9 @@ fn install_fix(error: &str) -> &'static str {
         }
         "setup_voice_unready" => {
             "The bridge started but did not report voice ready (bridge.ready) before the deadline, so no wake was asked for. Installed files and config remain. Run doctor, then run the same command again."
+        }
+        "setup_wake_unheard" => {
+            "The Echo is installed and running, but no \"Computer\" was heard before the deadline. Say \"Computer\" near the Echo to check voice, or run install again to wait for it."
         }
         "update_config_requires_force" => {
             "Update keeps the installed config. Nothing changed. Add --force to replace it with --config FILE, or omit --config."

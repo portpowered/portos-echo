@@ -539,6 +539,11 @@ function Invoke-EchoQuickstart {
                 [Console]::Error.WriteLine('echo-quickstart: install stopped; follow the echo-setup message above, then run this script again.')
                 return $result.Code
             }
+            # The release is installed, started and admits voice; only the closing wake check found no "Computer".
+            if ($result.Failure -ceq 'setup_wake_unheard') {
+                Write-EchoLine ('The install itself is done: the Echo is installed and running. No "Computer" was ' +
+                    'heard in time; say "Computer" near the Echo to check voice, or resume to wait for it.')
+            }
             if (-not (Read-EchoYes 'Run install again with the same options to resume?')) {
                 Write-EchoLine 'Stopped. Run this script again with the same options to resume.'
                 return $result.Code

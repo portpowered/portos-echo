@@ -11,6 +11,9 @@ use tokio::time::Instant;
 mod trace;
 
 const UNAVAILABLE: Failure = Failure("setup_wake_unavailable");
+/// The deadline passed while the log showed no fresh wake: the release is
+/// installed and admits voice, but nobody said Computer in time.
+const UNHEARD: Failure = Failure("setup_wake_unheard");
 
 /// Wake, link, run admission and playback from the same invocation's log baselines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +97,8 @@ impl WakeConfirmation {
 
     /// # Errors
     /// Fixed observation failure or the absolute setup deadline; no partial success.
+    /// The deadline is `setup_wake_unheard` when the log was read and showed no fresh wake;
+    /// once a wake is seen, or before any read completes, it stays `setup_timeout`.
     pub async fn wait(&self) -> Result<ConfirmationEvidence> {
         wait_for_reply(self.deadline, || self.observe()).await
     }
@@ -103,8 +108,15 @@ async fn wait_for_reply<F: Future<Output = Result<ConfirmationEvidence>>>(
     deadline: Instant,
     mut observe: impl FnMut() -> F,
 ) -> Result<ConfirmationEvidence> {
+    // None until an observation completes: only a wait that looked and saw
+    // no wake may say that nobody was heard.
+    let mut heard = None;
     loop {
-        let observed = bounded(deadline, observe()).await?;
+        let observed = match bounded(deadline, observe()).await {
+            Err(Failure("setup_timeout")) if heard == Some(false) => return Err(UNHEARD),
+            observed => observed?,
+        };
+        heard = Some(heard == Some(true) || observed.detected);
         if observed.complete() {
             return Ok(observed);
         }

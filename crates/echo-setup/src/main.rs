@@ -159,6 +159,7 @@ mod tests {
             (true, "", 0),
             (false, "setup_timeout", 3),
             (false, "setup_voice_unready", 3),
+            (false, "setup_wake_unheard", 3),
             (false, "update_config_requires_force", 1),
             (false, "install_config_requires_force", 1),
             (false, "setup_call_start_failed", 3),

@@ -120,3 +120,32 @@ fn t3_quickstart_updates_an_echo_that_runs_another_release() -> Result {
     }
     Ok(())
 }
+
+/// Nobody said "Computer" before the deadline: the quickstart says the install itself is done and still offers
+/// the resume. A declined resume exits 3, as echo-setup did.
+#[test]
+fn t3_quickstart_says_the_install_is_done_when_no_wake_was_heard() -> Result {
+    let unheard = "echo-setup: setup_wake_unheard. The Echo is installed and running, but no \"Computer\" was heard.";
+    for shell in SHELLS {
+        let fixture = Fixture::new()?;
+        fixture.replies(&json!({
+            "devices": [devices(DEVICE)],
+            "wifi-status": [wifi(&json!({"ok":true, "ssid":"Home", "reachable":true}))],
+            "install": [{"err": unheard, "code": 3}],
+            "status": [status("0.2.0")],
+        }))?;
+        let output = fixture.run(shell, false, true, &["-ReleaseDir", &fixture.path("release")], &["n"])?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(code(&output), Some(3), "{stdout}");
+        assert!(stdout.contains("The install itself is done"), "{stdout}");
+        let prompts = fixture.lines("prompts");
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts[0].contains("resume"), "{prompts:?}");
+        let operations: Vec<_> = fixture.calls("setup")?.iter().map(|call| call[..2].join(" ")).collect();
+        assert_eq!(
+            operations,
+            ["wifi status", "status --json", "install --from-dir", "wifi status"]
+        );
+    }
+    Ok(())
+}

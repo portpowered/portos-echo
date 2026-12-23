@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2026, december, 23
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -87,7 +87,9 @@ it against the release's `SHA256SUMS`. You only answer its prompts:
 2. ChatGPT sign-in on the Echo screen, the Port OS code approved in a browser, and **Computer**, said near the
    Echo.
 3. `Run install again with the same options to resume?` after a timeout or an expired code (`echo-setup` exit 3),
-   or once the Echo is on Wi-Fi. Other failures stop with `echo-setup`'s message and its fix.
+   or once the Echo is on Wi-Fi. Other failures stop with `echo-setup`'s message and its fix. When no **Computer**
+   was heard before the deadline (`setup_wake_unheard`), it first says that the install itself is done; say
+   **Computer** to check voice, or resume to wait for it.
 
 Before each run it reads `status --json`. On an Echo that already runs another release, it prints
 `Updating the Echo from X to Y.` and runs `update` with the same release and device options instead of
