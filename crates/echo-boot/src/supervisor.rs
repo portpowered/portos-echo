@@ -69,6 +69,14 @@ pub trait HostOps {
     /// # Errors
     /// The selection journal could not be saved durably.
     fn save_selection(&mut self, selection: &Selection) -> Result<()>;
+    /// The release boot last saw stabilize as `current` (`layout::PROVEN`).
+    /// A missing, unreadable or invalid record reads as none, so the release
+    /// stays on trial: the record can only spare tries, never cost a boot.
+    fn proven(&mut self) -> Option<Digest>;
+    /// # Errors
+    /// The record could not be saved durably. Boot carries on, and the
+    /// release is on trial again at the next boot.
+    fn save_proven(&mut self, digest: &Digest) -> Result<()>;
     /// The inner error is a launch that failed (setup refused or timed out)
     /// and left nothing running: the supervisor retries it on the role's
     /// backoff.
@@ -152,6 +160,9 @@ struct Supervisor {
     core: Lifecycle,
     exec: Lifecycle,
     selection: Option<Selection>,
+    /// The current release has stabilized once on this Echo: its core starts
+    /// open no attempt, so nothing charges it a try (ADR 0039, 2026-12-23).
+    proven: bool,
     parked: bool,
     firewall_retry_at: Duration,
     firewall_error: Option<&'static str>,
@@ -252,11 +263,17 @@ impl Supervisor {
     fn resume(&mut self, host: &mut impl HostOps) -> Result<()> {
         host.acknowledge(false)?;
         let current = host.candidate(Slot::Current)?;
+        self.proven = host.proven().is_some_and(|proven| proven == current);
         let stored = host.load_selection()?;
         let mut selection = stored
             .filter(|state| *state.current() == current)
             .unwrap_or_else(|| Selection::new(current));
-        selection.fail();
+        if self.proven {
+            // A proven release opens no attempt; one left open is not its try.
+            selection.cancel();
+        } else {
+            selection.fail();
+        }
         host.save_selection(&selection)?;
         if selection.slot() == Slot::Previous {
             host.candidate(Slot::Previous)?;
@@ -309,8 +326,11 @@ impl Supervisor {
         if life.started.is_some() || host.now() < life.restart_at {
             return Ok(());
         }
+        let proven = self.proven;
         let selection = self.selection()?;
-        if role == Role::Core {
+        // A proven release is never on trial again: an unplug, an OOM kill or
+        // a slow start on a loaded Echo Show 5 restarts it without a try.
+        if role == Role::Core && !proven {
             selection.attempt();
             host.save_selection(selection)?;
         }
@@ -357,6 +377,7 @@ impl Supervisor {
                 selection.stabilize();
                 host.save_selection(selection)?;
                 self.core.stable = true;
+                self.prove(host)?;
             } else if !exited {
                 return self.restart_after_stop(host, role, Stop::Timeout, now, elapsed);
             }
@@ -383,6 +404,26 @@ impl Supervisor {
             host.save_selection(selection)?;
             self.switch_if_needed(host)?;
         }
+        Ok(())
+    }
+
+    /// Records that the current release stabilized, once per release. Only
+    /// the current slot proves itself: a fallback's previous release that
+    /// reports ready says nothing about the current one.
+    fn prove(&mut self, host: &mut impl HostOps) -> Result<()> {
+        if self.proven {
+            return Ok(());
+        }
+        let selection = self.selection()?;
+        if selection.slot() != Slot::Current {
+            return Ok(());
+        }
+        let current = selection.current().clone();
+        self.proven = true;
+        // Best effort: a lost record only leaves the release on trial at the
+        // next boot, as before proven releases. Ending boot over it instead
+        // would stop a stable core and repeat the failed write.
+        let _ = host.save_proven(&current);
         Ok(())
     }
 

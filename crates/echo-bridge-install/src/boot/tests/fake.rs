@@ -268,6 +268,16 @@ impl HostOps for Fake<'_> {
         Ok(())
     }
 
+    fn proven(&mut self) -> Option<Digest> {
+        let bytes = fs::read(self.state.with_file_name(echo_boot::layout::PROVEN)).ok()?;
+        Digest::parse(String::from_utf8(bytes).ok()?).ok()
+    }
+
+    fn save_proven(&mut self, digest: &Digest) -> Result<()> {
+        fs::write(self.state.with_file_name(echo_boot::layout::PROVEN), digest.as_str())
+            .map_err(|_| "write fake proven record")
+    }
+
     fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<Result<()>> {
         if self.stuck == Some(role) {
             return Err("role did not exit");

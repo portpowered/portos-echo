@@ -69,9 +69,10 @@ after account admission, then captures the local run cursor before asking the op
 A2 wake confirmation uses a fresh run from the local satellite and the existing paired setup observations.
 
 An A2 update verifies the staged release, waits for the supervisor to park, and promotes the candidate while retaining
-the last stable release. `bin/boot`, the supervisor the init hook runs, is never a copy: a first install makes it a
-second hard link to the installed release, and every update or rollback re-links it to the release that already ran
-(the retained previous slot, or the restored current one). One file exists per release, and a bad update can never be
+the last stable release ([try accounting at update](#try-accounting-at-update-2026-12-23)). `bin/boot`, the
+supervisor the init hook runs, is never a copy: a first install makes it a second hard link to the installed release,
+and every update or rollback re-links it to the release that already ran (the retained previous slot, or the restored
+current one; an update that retains nothing keeps it). One file exists per release, and a bad update can never be
 the supervisor that judges it. The slot checks allow a link count of two only when the other link is `boot`, `current`
 or `previous` in the same root-owned `bin` directory. The current and previous slots share the CA bundle and, for a
 format 1 release, the screen APK. Updates require those assets to match byte for byte so boot can switch slots without
@@ -315,6 +316,24 @@ behind. The voice step itself runs no parking operation.
   has exited. A cancellation before an account command started on the Echo is treated like any other step.
 
 No `--host` operation, frame or receipt changed.
+
+### Try accounting at update (2026-12-23)
+
+An update retains `current` when it is stable: boot's proven record (`bin/.boot/proven.sha256`,
+[ADR 0039](0039-a2-boot-supervision.md)) names it, or the journal shows no attempt open and no failed tries. Otherwise
+it retains an existing `previous` slot, whether or not boot selected it, since only an update that trusted a release
+puts it there. With neither, as on a first install whose release never stabilized, it replaces `current` and retains
+nothing; `bin/boot` then stays the replaced release's supervisor, which already ran, so the candidate never judges
+itself. The update no longer refuses with `no stable A2 release to retain`. That refusal held within 60 s of every
+core start, since supervisors before 2026-12-23 open an attempt at each start, and for good on a first install that
+never stabilized, which is exactly when an update is needed.
+
+The update reads the journal before it parks the supervisor. Parking cancels the attempt, and the journal of an older
+supervisor cannot then tell a stable release that just restarted from a new release on its first try; trusting the
+second would retain a release that never proved itself. Until a supervisor that writes the record is `bin/boot`, an
+update within a minute of a core start therefore retains `previous`, or nothing, in place of a stable `current`.
+Status reads the same stability. No receipt, journal or frame format changed: the record is a separate file that older
+releases ignore.
 
 ## Deferred
 

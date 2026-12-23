@@ -181,26 +181,39 @@ fn checkpoint(files: &Files<'_>, ops: &mut impl System, p: &Paths, pending: &mut
     save(files, p, pending)
 }
 
-/// The slot boot selected for the installed `current` digest and whether it is
-/// stable: no attempt in progress and no failed tries. `None` when there is no
-/// journal or it names another `current`. Status reports a running core only
-/// on a stable slot; an update decides what it retains in `rotation`.
+/// The slot boot selected for the installed `current` digest and whether the
+/// release is stable: boot's proven record names it, or the journal shows no
+/// attempt in progress and no failed tries. `None` when there is no journal
+/// or it names another `current`. Status reports a running core only on a
+/// stable slot; an update decides what it retains in `rotation`.
+///
+/// Supervisors from 2026-12-23 open no attempt for a proven release, so its
+/// journal reads stable at any time. Older ones open one at every core start;
+/// the proven record, which they never write, cannot help there, and the
+/// journal alone still decides (ADR 0039, try accounting).
 pub(in crate::install) fn selection(files: &Files<'_>, current: &str) -> Result<Option<(Slot, bool)>> {
-    let path = files
-        .path(layout::ROOT)
-        .join(layout::BIN)
-        .join(layout::BOOT_STATE)
-        .join(layout::SELECTION);
+    let state = files.path(layout::ROOT).join(layout::BIN).join(layout::BOOT_STATE);
+    let path = state.join(layout::SELECTION);
     if !files::exists(&path)? {
         return Ok(None);
     }
     let document = files::read_text(files.trusted_file(&path)?, 1024)?;
     let selection = Selection::decode(document.as_bytes())?;
     let generation: BootGeneration = serde_json::from_str(&document).map_err(|_| "invalid boot generation")?;
+    let proven = selection.slot() == Slot::Current && proven_names(files, &state.join(layout::PROVEN), current);
     Ok((generation.current_sha256 == current).then_some((
         selection.slot(),
-        !generation.attempt_in_progress && selection.failed_tries() == 0,
+        proven || (!generation.attempt_in_progress && selection.failed_tries() == 0),
     )))
+}
+
+/// Whether boot's proven record names `current`. Read leniently, as boot
+/// reads it: anything unreadable names nothing.
+fn proven_names(files: &Files<'_>, path: &Path, current: &str) -> bool {
+    files
+        .trusted_file(path)
+        .and_then(|file| files::read_text(file, 64))
+        .is_ok_and(|digest| digest == current)
 }
 
 // Read the boot journal without rewriting its selection or attempts.

@@ -34,6 +34,31 @@ previous slot falls back as before. It never exits, so init does not
 crash-loop on a journal it cannot satisfy (2026-12-18).
 A root-only journal is atomically replaced and synced in `bin/.boot`.
 
+Proven releases (2026-12-23): only a release that has never proven itself is
+on trial. The first time the current slot's core meets the 60 s rule, boot
+writes that release's digest to `bin/.boot/proven.sha256`. While that record
+names `bin/current`, a core start opens no attempt, and an attempt a resume
+finds open is cancelled, not charged. An unplug, an OOM kill or a start that
+misses the 60 s rule on a loaded Echo Show 5 (about 1 GB RAM, cold boot
+about 60 s) therefore restarts a proven core on the usual backoff without a
+try. Before, every core start opened an attempt, three such interruptions in a
+row moved the selection to `previous` until the next install, and nothing told
+the user. A release still on trial keeps the rules above: an interrupted
+attempt, including a reboot or power loss, spends a try, since the release
+itself may have caused it. A previous release that reports ready after a
+fallback proves nothing about `current` and writes no record. The record is
+best effort and read leniently: a failed write leaves the release on trial at
+the next boot, and a missing, unsafe or malformed record reads as none. Every
+update changes `bin/current`, so a new release is on trial until it proves
+itself, and a rollback's restored release proves itself again. The 60 s rule
+still stops a proven core that is not ready, but only on its backoff.
+`selection.json` is unchanged. `Selection` denies unknown fields, and both an
+older `bin/boot` and an older installer must read what a newer `bin/boot`
+writes, which a new field would break. Older supervisors ignore the separate
+file and keep charging every start, so the fix applies once a release that
+has it becomes `bin/boot`, one update after it ships. The installer reads the
+record too (ADR 0041, try accounting at update).
+
 Device runs the A1 satellite with `device -P wyoming -D -E` and the existing
 Android Unix socket. It uses uid 1000, real gid 3990, effective and saved gid
 1000, supplementary groups 1000, 1005, 3003, 1004, 1002 and
