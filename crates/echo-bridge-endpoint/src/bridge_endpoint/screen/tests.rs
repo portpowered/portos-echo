@@ -121,7 +121,7 @@ async fn prepare(
     // A screen command is answered by one plain report; anything else fails the caller's assertions.
     match prepared {
         Prepared::Reply(report) => report,
-        Prepared::Snapshot { .. } | Prepared::Speaker { .. } => Value::Null,
+        Prepared::Snapshot(_) | Prepared::Speaker { .. } => Value::Null,
     }
 }
 

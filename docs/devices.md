@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2026, december, 23
 status: active; unverified research on Echo Show models beyond athena and cronos
 ---
 
@@ -82,9 +82,11 @@ mute is microphone-only, and the camera follows its shutter alone (high).
   camera, every camera path refuses at once while the Echo is muted, with no capture attempt: the Port OS snapshot
   (`CAMERA_MUTED`), the agent's own snapshot and camera view, the streams and the self-check (`muted`, a warning in
   `echo-setup doctor`). On a model with no fact, a camera failure while muted is reported as `CAMERA_MUTED` too.
-- **Snapshot window.** The same file gives each board its snapshot window, from the command's arrival to the reply
-  reaching Port OS. athena keeps 3 s. cronos's legacy camera returns its still about 2.9 s after the command, so
-  cronos gets 6 s, and so do checkers, crown (the same legacy family, unverified) and any model with no fact.
+- **Snapshot window.** The same file gives each board its snapshot window, from the command's arrival to the end of
+  the capture. athena keeps 3 s. cronos's legacy camera returns its still about 2.9 s after the command, so
+  cronos gets 6 s, and so do checkers, crown (the same legacy family, unverified) and any model with no fact. Since
+  2026-12-23 the reply's upload has its own budget after the capture, until 8 s after the command on every board: a
+  loaded cronos once had its still at 3.2 s and missed a 6 s window that also held the upload.
 - **Screen.** The screen app runs on API 25 (Android 7.1) or later, like cronos. On a 1 GB model the character
   renders in its lean mode (#774).
 

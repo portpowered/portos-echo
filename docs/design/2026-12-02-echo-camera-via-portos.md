@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2026, december, 23
 status: proposed; design approved by the owner 2026-12-02, not yet submitted to the factory
 ---
 
@@ -156,7 +156,8 @@ The screen app holds `android.permission.CAMERA` (granted).
    A repeating `TEMPLATE_PREVIEW` request on it runs auto-exposure. The still is taken when `CONTROL_AE_STATE` reports
    `CONVERGED`, or after a frame cap, or when the time left drops to the still's reserve, whichever comes first. A
    capture that did not converge is still returned, and its result says so. The app gets at most 3 s of the
-   bridge's window (`remainingMs`); 2026-12-20 gave slow boards a 6 s window (below).
+   bridge's window (`remainingMs`); 2026-12-20 gave slow boards a 6 s window, and 2026-12-23 gave the reply's
+   upload its own budget after the capture (below).
 2. **Report the capture result.** The app sends the still's AE state, exposure time, sensitivity, the number of
    warm-up frames and its open, configured, converged and captured times with the JPEG. These go over the paired
    screen exchange (`CameraWire`), are covered by its HMAC proof and are written to the bridge trace beside the
@@ -242,10 +243,32 @@ window by 110 to 200 ms. Port OS waits 30 s, so the limit was ours.
 
 The window is now a board fact (`echo_camera::Board::capture_window`): athena keeps 3 s; cronos, checkers, crown and
 any board with no fact get 6 s. It bounds the snapshot from the command's arrival to the reply's upload
-(`transport/uplink.rs`), the agent's own snapshot and the still in `echo-setup doctor`'s self-check (whose whole run
-is at most 6 + 5 = 11 s). The app still gets at most 3 s (`remainingMs`, bounded on both sides of the screen
-exchange), so its warm-up and the image it returns do not change; the rest of the window holds the delivery to the
-app, the decode and the upload.
+(`transport/uplink.rs`; since 2026-12-23 only to the capture's end, below), the agent's own snapshot and the still in
+`echo-setup doctor`'s self-check (whose whole run is at most 6 + 5 = 11 s). The app still gets at most 3 s
+(`remainingMs`, bounded on both sides of the screen exchange), so its warm-up and the image it returns do not change;
+the rest of the window holds the delivery to the app, the decode and the upload.
+
+### 2026-12-23: the upload gets its own budget
+
+On cronos, about 6 minutes after a reboot with a load average near 13, a `get-snapshot` ended in `TIMEOUT` at 6000 ms
+though the capture succeeded: the still was ready 3.2 s after the command (`endpoint.snapshot_capture`, encoded at
+2676 ms, a JPEG of about 95 KB). The roughly 130 KB base64 reply then had only the 2.8 s left of the same 6 s window.
+The upload missed it, and the `TIMEOUT` sent after it reached Port OS, so the link worked. A retry 20 s later answered
+in 2688 ms. Port OS returned `PROVIDER_TIMEOUT` to the caller; it waits 30 s itself. The trace did not say how the
+upload ended.
+
+The capture keeps its board window. The upload now starts when the capture ends and runs until the command's reply
+deadline less 2 s (`TIMEOUT_RESERVE` in `transport/uplink.rs`). That deadline is the gateway's 10 s reply window from
+the command's arrival (`portos-device` `REPLY_WINDOW`, which also bounds its repeat filter), so the image has until
+about 8 s after the command: at least 2 s after a full 6 s capture, and 4.8 s after the cronos capture above. The 2 s
+left are for the small `TIMEOUT` body. An upload that expires, or that Port OS refuses (a non-5xx status other than
+404), answers `TIMEOUT` at once. One that Port OS answers 404 has no caller waiting, so nothing follows it. A media
+fence that moves during the upload still answers `CAMERA_BUSY`. The app's 3 s (`remainingMs`) does not change.
+
+Each upload is traced once as `endpoint.snapshot_reply`: `outcome` (`answered`, `unrouted`, `refused`, `expired`, or
+`fenced`), `http_status` (404 for `unrouted`, the status for `refused`; `portos-device` does not return the 2xx of
+`answered`), `upload_ms`, `budget_ms` and `body_bytes`, never the image. `portos-device` does not say whether an
+expired upload met 5xx answers or request timeouts; that would need a change there.
 
 So the call admission now adds one line to each prompt while this Echo is paired and has a camera
 (`OwnCamera::guidance`, joined by `Tools::append_guidance` in `admitted_instructions`):

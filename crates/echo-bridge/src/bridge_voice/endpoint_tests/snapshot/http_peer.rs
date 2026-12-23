@@ -239,6 +239,9 @@ async fn observe_cancelled_upload(gateway: &Gateway, mock: &Mock, app: &mut Peer
     assert!(start.elapsed() < Duration::from_secs(3));
 }
 
+/// The image's upload has its own budget after the capture: a retry past
+/// the capture window still delivers it, and no `TIMEOUT` follows. Each
+/// outcome's timing and trace row are T1 cases (`transport/uplink_tests.rs`).
 async fn observe_uplink_deadline(gateway: &Gateway, mock: &Mock, app: &mut Peer) {
     let request_id = "native-uplink-deadline";
     // Fail before the mock accepts the report or consumes the command ID.
@@ -264,15 +267,15 @@ async fn observe_uplink_deadline(gateway: &Gateway, mock: &Mock, app: &mut Peer)
     advance(Duration::from_millis(199)).await;
     assert_eq!(start.elapsed(), Duration::from_millis(2999));
     assert_eq!(receipt_attempts(mock, request_id).len(), 1);
-    assert_uplink_timeout(mock, request_id, start).await;
+    assert_upload_past_window(mock, request_id, start).await;
 }
 
-async fn assert_uplink_timeout(mock: &Mock, request_id: &str, start: Instant) {
+async fn assert_upload_past_window(mock: &Mock, request_id: &str, start: Instant) {
     let observe_until = start + Duration::from_millis(3300);
     while receipt_attempts(mock, request_id).len() == 1 {
         assert!(
             Instant::now() < observe_until,
-            "missing uplink result at the snapshot deadline"
+            "missing upload retry after the capture window"
         );
         advance(Duration::from_millis(1)).await;
     }
@@ -284,10 +287,10 @@ async fn assert_uplink_timeout(mock: &Mock, request_id: &str, start: Instant) {
     assert_eq!(attempts[1].status, Some(202));
     assert!(attempts[1].received >= start + Duration::from_secs(3));
     assert_eq!(
-        attempts[1].json.as_ref().unwrap()["payload"],
-        json!({"error":{"type":"PROVIDER_TIMEOUT","family":"PROVIDER_TIMEOUT","code":"TIMEOUT",
-            "message":"The Echo did not answer in time; try again."}})
+        attempts[1].headers["idempotency-key"],
+        attempts[0].headers["idempotency-key"]
     );
+    assert_eq!(attempts[1].message_body, attempts[0].message_body);
 }
 
 fn receipt_attempts(mock: &Mock, request_id: &str) -> Vec<echo_mcp_auth::mock::Request> {
