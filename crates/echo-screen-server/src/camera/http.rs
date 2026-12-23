@@ -49,9 +49,13 @@ async fn attach(state: &HttpState, camera: &Camera, request: Request) -> Result<
     };
     drop(core);
     let frames = futures_util::stream::unfold(stream, Stream::next);
-    Ok(Sse::new(frames)
+    let mut response = Sse::new(frames)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(5)).text("idle"))
-        .into_response())
+        .into_response();
+    if let Some(camera_id) = camera.warm_header() {
+        response.headers_mut().insert(super::warm::HEADER, camera_id);
+    }
+    Ok(response)
 }
 
 impl Stream {

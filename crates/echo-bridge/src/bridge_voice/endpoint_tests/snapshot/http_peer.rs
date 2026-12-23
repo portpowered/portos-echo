@@ -249,7 +249,8 @@ async fn observe_uplink_deadline(gateway: &Gateway, mock: &Mock, app: &mut Peer)
     send(gateway, &snapshot_request(request_id, "BASE64")).await;
     let capture = app.event("capture").await;
     let start = Instant::now();
-    assert_eq!(capture["remainingMs"], 3000);
+    // The 3 s window less the 500 ms the result needs to come back.
+    assert_eq!(capture["remainingMs"], 2500);
     advance(Duration::from_millis(2800)).await;
     assert_eq!(
         app.result(
@@ -304,7 +305,8 @@ async fn observe_timeout(gateway: &Gateway, mock: &Mock, app: &mut Peer) -> Stri
     send(gateway, &snapshot_request("native-timeout", "BASE64")).await;
     let capture = app.event("capture").await;
     assert_eq!(capture["cameraId"], "0");
-    assert_eq!(capture["remainingMs"], 3000);
+    // The 3 s window less the 500 ms the result needs to come back.
+    assert_eq!(capture["remainingMs"], 2500);
     let stale = capture["captureId"].as_str().unwrap();
     advance(Duration::from_millis(2999)).await;
     assert!(!command_tests::receipts(mock).iter().any(|reply| {

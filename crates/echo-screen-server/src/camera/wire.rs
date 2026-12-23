@@ -127,8 +127,13 @@ pub(super) fn named(event: Option<Event>) -> Option<(&'static str, String)> {
             deadline,
             max,
         }) => {
-            // The bridge's real capture deadline, up to what the app accepts.
-            let remaining = deadline.checked_duration_since(Instant::now())?.min(max).as_millis();
+            // The bridge's capture deadline less the result's way back, up to
+            // what the app accepts.
+            let remaining = deadline
+                .checked_duration_since(Instant::now())?
+                .saturating_sub(super::RESULT_RESERVE)
+                .min(max)
+                .as_millis();
             if remaining == 0 {
                 return None;
             }

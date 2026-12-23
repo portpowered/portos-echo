@@ -1,6 +1,6 @@
 use echo_contracts::endpoint::MAX_SNAPSHOT_BYTES as MAX_JPEG_BYTES;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
 use tokio::{
@@ -12,6 +12,7 @@ pub(crate) mod check;
 pub(crate) mod http;
 mod report;
 pub(crate) mod stream;
+mod warm;
 mod wire;
 
 pub use check::{CameraCheck, CheckFuture};
@@ -32,6 +33,12 @@ const STILL_BUDGET_MAX: Duration = Duration::from_millis(10_000);
 /// absent). Apps built before 2026-12-23 refuse a `remainingMs` above 3000 and
 /// drop the event stream, so they are never sent more.
 const LEGACY_STILL_BUDGET: Duration = Duration::from_millis(3000);
+
+/// Kept off a still's `remainingMs` for its result to reach the bridge: the
+/// event's delivery to the app, which starts the app's own clock that much
+/// later, and the result's upload and check. The app's image or its own
+/// `timeout` then arrives before the capture deadline.
+const RESULT_RESERVE: Duration = Duration::from_millis(500);
 
 pub struct Sample {
     pub jpeg: Vec<u8>,
@@ -126,6 +133,8 @@ pub enum Refused {
 pub struct Camera {
     session: Arc<Mutex<Option<Session>>>,
     link: Arc<watch::Sender<Link>>,
+    /// Names the still camera to an attaching app while the bridge allows (`warm`).
+    warm: Arc<OnceLock<warm::Warm>>,
 }
 
 impl Default for Camera {
@@ -133,6 +142,7 @@ impl Default for Camera {
         Self {
             session: Arc::default(),
             link: Arc::new(watch::channel(Link::default()).0),
+            warm: Arc::default(),
         }
     }
 }
@@ -155,6 +165,19 @@ impl Camera {
     pub(crate) fn refused(&self, reason: Refused) {
         self.link
             .send_if_modified(|link| link.refused.replace(reason) != Some(reason));
+    }
+
+    /// Let an attaching app read `camera_id`'s characteristics ahead of its
+    /// first still while `allows` says the camera may open (`warm`). The first
+    /// bind holds; an id the app would refuse binds nothing.
+    pub fn warm_when(&self, camera_id: &str, allows: Arc<dyn Fn() -> bool + Send + Sync>) {
+        if let Some(warm) = warm::Warm::new(camera_id, allows) {
+            let _ = self.warm.set(warm);
+        }
+    }
+
+    fn warm_header(&self) -> Option<axum::http::HeaderValue> {
+        self.warm.get().and_then(warm::Warm::value)
     }
 
     #[must_use]
@@ -369,7 +392,7 @@ impl Drop for Capture {
 
 #[cfg(test)]
 mod tests {
-    use super::{Camera, Event, LEGACY_STILL_BUDGET, Link, Refused, STILL_BUDGET_MAX, wire};
+    use super::{Camera, Event, LEGACY_STILL_BUDGET, Link, RESULT_RESERVE, Refused, STILL_BUDGET_MAX, wire};
     use std::time::Duration;
     use tokio::time::Instant;
 
@@ -387,16 +410,23 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_still_gets_the_bridge_deadline_up_to_the_apps_cap() {
+    async fn a_still_gets_the_bridge_deadline_less_the_result_reserve_up_to_the_apps_cap() {
         let slow = Duration::from_secs(6);
-        // A slow board's 6 s window reaches an app that names the cap whole.
-        assert_eq!(remaining_ms(STILL_BUDGET_MAX, slow), 6000);
+        // A slow board's 6 s window reaches an app that names the cap, less the
+        // 500 ms its result needs to come back before the bridge's deadline.
+        assert_eq!(RESULT_RESERVE, Duration::from_millis(500));
+        assert_eq!(remaining_ms(STILL_BUDGET_MAX, slow), 5500);
         // The server's cap holds whatever the deadline or the app's claim.
         assert_eq!(remaining_ms(STILL_BUDGET_MAX, Duration::from_secs(12)), 10_000);
         assert_eq!(remaining_ms(Duration::from_secs(60), Duration::from_secs(12)), 10_000);
         // An app that names no budget is never sent more than it accepts.
         assert_eq!(remaining_ms(LEGACY_STILL_BUDGET, slow), 3000);
-        assert_eq!(remaining_ms(LEGACY_STILL_BUDGET, Duration::from_millis(2999)), 2999);
+        assert_eq!(remaining_ms(LEGACY_STILL_BUDGET, Duration::from_millis(2999)), 2499);
+        // A deadline inside the reserve sends no capture: its result could not return.
+        let camera = Camera::default();
+        let (_connection, mut events) = camera.attach("app".into(), STILL_BUDGET_MAX).unwrap();
+        let (_capture, _result) = camera.request("0", Instant::now() + RESULT_RESERVE).unwrap();
+        assert!(wire::named(Some(events.try_recv().unwrap())).is_none());
     }
 
     #[test]

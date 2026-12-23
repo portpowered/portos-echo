@@ -89,6 +89,14 @@ mute is microphone-only, and the camera follows its shutter alone (high).
   loaded cronos once had its still at 3.2 s and missed a 6 s window that also held the upload. Also since
   2026-12-23 the screen app's still may use the whole window (at most 10 s); before, the app gave up after 3 s, and
   a cold capture just after a reboot on cronos ran out.
+- **First still after a reboot.** cronos's camera is a Camera1 HAL behind Android 7.1's Camera2 shim (LEGACY). The
+  first characteristics read after cameraserver starts makes cameraserver open the HAL as itself to cache the
+  Camera1 parameters. It does this once per cameraserver process (AOSP `CameraService::initializeShimMetadata`).
+  On a loaded cronos that took 1.75 s and pushed the first snapshot after a reboot past its 6 s window (high:
+  measured on the device, 2026-12-23). The screen app now makes that read when it attaches, and only when the
+  bridge's attach reply names the camera (`X-Echo-Camera-Warm`); the bridge names none while a mute that may cut
+  the camera is on. The app's still now keeps a third of its budget, at least 1 s, after the warm-up, and the
+  bridge keeps 500 ms of its deadline for the result's return. athena's camera has a Camera2 HAL and no such read.
 - **Screen.** The screen app runs on API 25 (Android 7.1) or later, like cronos. On a 1 GB model the character
   renders in its lean mode (#774).
 

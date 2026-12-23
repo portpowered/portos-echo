@@ -29,6 +29,11 @@ final class CameraWire {
      * crates/echo-screen-server/src/camera/mod.rs; keep them equal. A larger value is clamped to this.
      */
     static final int MAX_STILL_MS = 10000;
+    /**
+     * On the attach reply: the camera the app may read ahead of its first still, sent only while the bridge's mute
+     * leaves the camera on. Absent from older bridges, which the app then never warms for.
+     */
+    static final String WARM = "X-Echo-Camera-Warm";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern PROOF_TEXT = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern FIELD = Pattern.compile(
