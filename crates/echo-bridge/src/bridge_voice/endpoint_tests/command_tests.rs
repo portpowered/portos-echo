@@ -246,14 +246,13 @@ async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
 /// unavailable, pairing traces the stop, and after the first exchange backoff
 /// (1 s) it pairs again, with one installation refresh, and upgrades.
 async fn assert_gateway_pairs_again(settings: &Settings, gateway: &mut Gateway, home: &Path) {
-    let stopped = Instant::now();
     setup_tests::wait_warning(settings, UNAVAILABLE).await;
-    let event = gateway.received.recv().await;
+    settle(Duration::from_secs(5)).await;
+    let event = gateway.received.try_recv();
     assert!(
-        matches!(&event, Some(gateway_test_peer::GatewayEvent::Upgrade(_, _, false))),
-        "{event:?}"
+        matches!(&event, Ok(gateway_test_peer::GatewayEvent::Upgrade(_, _, false))),
+        "no upgrade within 5 s of the stop: {event:?}"
     );
-    assert!(stopped.elapsed() < Duration::from_secs(5), "the first retry waits 1 s");
     let rows = setup_tests::lifecycle(home);
     let failed: Vec<_> = rows
         .iter()
