@@ -15,6 +15,11 @@ use std::{
 };
 use tokio::sync::{Mutex, mpsc, watch};
 
+/// Hashing, gunzip and extraction of a fetched archive, timed apart from the
+/// download. A 48 MiB model on the slowest board (idle load 10-15) needs far
+/// more than the old shared minute.
+const EXTRACT_BUDGET: Duration = Duration::from_mins(5);
+
 pub(crate) struct Downloads {
     pub home: PathBuf,
     pub ca: Option<PathBuf>,
@@ -48,8 +53,12 @@ pub(crate) async fn start(
     files: Arc<super::Files>,
     requests: mpsc::Receiver<jobs::Request>,
 ) {
+    let root = downloads.home.join("screens");
+    // A core killed mid-install leaves its stage and download behind.
+    let swept = root.clone();
+    let _ = tokio::task::spawn_blocking(move || archive::sweep(&swept)).await;
     let worker = Worker {
-        root: downloads.home.join("screens"),
+        root,
         client: download::client(downloads.ca.as_deref()).await,
         core,
         stop,
@@ -171,10 +180,10 @@ enum Transfer<'a> {
 }
 
 impl Transfer<'_> {
-    async fn fetch(self, destination: &std::path::Path) -> Result<(), Error> {
+    async fn fetch(self, destination: &std::path::Path, progress: &tokio::sync::Notify) -> Result<(), Error> {
         match self {
-            Self::Url(client, url) => download::fetch(client, url, destination).await,
-            Self::Gallery(gallery, url) => gallery.download(url, destination).await,
+            Self::Url(client, url) => download::fetch(client, url, destination, progress).await,
+            Self::Gallery(gallery, url) => gallery.download(url, destination, progress).await,
             Self::Bytes(bytes) => tokio::fs::write(destination, bytes).await.map_err(|_| Error::Storage),
         }
     }
@@ -194,16 +203,17 @@ impl Worker {
             return Err(Error::Storage);
         }
         let compressed = tempfile::Builder::new()
-            .prefix(".pack-download-")
+            .prefix(archive::DOWNLOAD)
             .tempfile_in(root)
             .map_err(|_| Error::Storage)?;
         let cancellation = Cancellation(Arc::new(AtomicBool::new(false)));
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let progress = tokio::sync::Notify::new();
         tokio::select! {
             biased;
             () = self.cancelled(revoked.clone()) => return Err(Error::Cancelled),
-            result = tokio::time::timeout_at(deadline, transfer.fetch(compressed.path())) => result.map_err(|_| Error::Deadline)??,
+            result = download::bounded(transfer.fetch(compressed.path(), &progress), &progress) => result?,
         }
+        let deadline = tokio::time::Instant::now() + EXTRACT_BUDGET;
         let root_owned = root.to_owned();
         let digest = digest.to_owned();
         let cancelled = cancellation.0.clone();

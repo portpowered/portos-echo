@@ -1,7 +1,13 @@
 use super::{Error, TRANSFER_LIMIT};
 use reqwest::{Client, Url};
-use std::path::Path;
-use tokio::io::AsyncWriteExt;
+use std::{path::Path, time::Duration};
+use tokio::{io::AsyncWriteExt, sync::Notify};
+
+/// A download fails when no byte arrives for this long. A slow link that
+/// keeps moving is never cut off by a fixed budget.
+pub(super) const IDLE: Duration = Duration::from_secs(30);
+/// The whole download's cap: 65 MiB at about 55 KiB/s.
+pub(super) const CAP: Duration = Duration::from_mins(20);
 
 pub(super) fn url(value: &str) -> Result<Url, Error> {
     let url = Url::parse(value).map_err(|_| Error::Url)?;
@@ -48,7 +54,21 @@ pub(super) fn client_builder() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
 }
 
-pub(super) async fn fetch(client: &Client, initial: &str, destination: &Path) -> Result<(), Error> {
+/// Run `fetch` until it ends, `progress` stays silent for `IDLE`, or `CAP`.
+pub(super) async fn bounded(fetch: impl Future<Output = Result<(), Error>>, progress: &Notify) -> Result<(), Error> {
+    tokio::select! {
+        result = fetch => result,
+        () = stalled(progress) => Err(Error::Deadline),
+        () = tokio::time::sleep(CAP) => Err(Error::Deadline),
+    }
+}
+
+async fn stalled(progress: &Notify) {
+    // A notification sent while nobody waits is kept for the next wait.
+    while tokio::time::timeout(IDLE, progress.notified()).await.is_ok() {}
+}
+
+pub(super) async fn fetch(client: &Client, initial: &str, destination: &Path, progress: &Notify) -> Result<(), Error> {
     let mut target = url(initial)?;
     for redirects in 0..=3 {
         let response = client.get(target.clone()).send().await.map_err(|_| Error::Download)?;
@@ -68,12 +88,15 @@ pub(super) async fn fetch(client: &Client, initial: &str, destination: &Path) ->
         if !response.status().is_success() {
             return Err(Error::Download);
         }
-        return body(response, destination).await;
+        return body(response, destination, progress).await;
     }
     Err(Error::Download)
 }
 
-pub(super) async fn body(mut response: reqwest::Response, destination: &Path) -> Result<(), Error> {
+/// Write the response body to `destination`, signalling `progress` for the
+/// headers and for every chunk.
+pub(super) async fn body(mut response: reqwest::Response, destination: &Path, progress: &Notify) -> Result<(), Error> {
+    progress.notify_one();
     if response.content_length().is_some_and(|n| n > TRANSFER_LIMIT) {
         return Err(Error::Transfer);
     }
@@ -90,6 +113,50 @@ pub(super) async fn body(mut response: reqwest::Response, destination: &Path) ->
             return Err(Error::Transfer);
         }
         file.write_all(&chunk).await.map_err(|_| Error::Storage)?;
+        progress.notify_one();
     }
     file.flush().await.map_err(|_| Error::Storage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::{Instant, sleep};
+
+    /// A transfer that signals progress every `step`, `steps` times.
+    async fn trickle(progress: &Notify, step: Duration, steps: u32) -> Result<(), Error> {
+        for _ in 0..steps {
+            sleep(step).await;
+            progress.notify_one();
+        }
+        Ok(())
+    }
+
+    // T1: under a paused clock, a download that keeps moving runs well past
+    // the old fixed 60 s budget; silence for `IDLE` fails it.
+    #[tokio::test(start_paused = true)]
+    async fn pack_download_slow_but_moving_outlives_the_old_budget_and_silence_fails() {
+        let progress = Notify::new();
+        let started = Instant::now();
+        let step = IDLE.saturating_sub(Duration::from_secs(1));
+        assert_eq!(bounded(trickle(&progress, step, 20), &progress).await, Ok(()));
+        assert_eq!(started.elapsed(), step * 20);
+        assert!(started.elapsed() > Duration::from_secs(60));
+
+        let progress = Notify::new();
+        let started = Instant::now();
+        let silent = trickle(&progress, IDLE + Duration::from_secs(1), 1);
+        assert_eq!(bounded(silent, &progress).await, Err(Error::Deadline));
+        assert_eq!(started.elapsed(), IDLE);
+    }
+
+    // T1: progress alone never extends a download past the overall cap.
+    #[tokio::test(start_paused = true)]
+    async fn pack_download_overall_cap_bounds_a_trickle() {
+        let progress = Notify::new();
+        let started = Instant::now();
+        let endless = trickle(&progress, Duration::from_secs(1), u32::MAX);
+        assert_eq!(bounded(endless, &progress).await, Err(Error::Deadline));
+        assert_eq!(started.elapsed(), CAP);
+    }
 }

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 19
+last modified: 2026, december, 23
 status: accepted; operator-authorized screen-pack archive dependencies
 ---
 
@@ -34,10 +34,23 @@ advisory checks remain authoritative; no exception or baseline is added.
 Digest verification precedes archive parsing and extracted writes. Read raw tar
 entries to reject links, special files, GNU/PAX extensions and sparse metadata.
 Bound compressed transfer, decompressed bytes including padding, expanded file
-payload, file count and clip size. Validate normalized paths, role-specific file
-extensions, the manifest and conservative CSS before staging any extracted file.
+payload, file count and clip size. Validate each entry's normalized path,
+role-specific extension and size limits before it is written into a hidden
+`.pack-stage-*` directory. Entries stream to that stage, so a large model or clip
+is never held in memory whole. The manifest and conservative CSS are validated
+before the stage is published; a refused archive removes the whole stage.
 The blocking validation owner cooperatively cancels and is joined at shutdown;
 publication rechecks the screen lifetime and revocation gate.
+
+Publication survives a power cut. Every extracted file and stage directory is
+synced before the rename, the pack root is synced after it, and the pin marker
+`.{id}.sha256` is written last. Installing an already-installed identity again
+compares the installed files with the verified archive: a same-pin copy whose
+bytes differ is replaced, and an unmarked copy is adopted only when its bytes
+already match. The worker removes `.pack-stage-*`, `.pack-download-*` and
+`.pack-pin-*` leftovers when it starts. A download fails after 30 s without a
+byte or after 20 minutes in all; hashing and extraction have their own
+5-minute budget.
 
 HTTPS uses only the configured PEM roots, without proxies, retries or an HTTP
 downgrade. Failed jobs produce fixed diagnostics, retain installed identities

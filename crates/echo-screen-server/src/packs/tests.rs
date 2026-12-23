@@ -163,7 +163,7 @@ pub(super) fn archive(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
     gzip(&archive.into_inner().unwrap())
 }
 
-fn prepare(root: &std::path::Path, bytes: &[u8], digest: Option<&str>) -> Result<archive::Prepared, Error> {
+pub(super) fn prepare(root: &std::path::Path, bytes: &[u8], digest: Option<&str>) -> Result<archive::Prepared, Error> {
     let mut compressed = tempfile::NamedTempFile::new().unwrap();
     compressed.write_all(bytes).unwrap();
     let good: String = Sha256::digest(bytes)

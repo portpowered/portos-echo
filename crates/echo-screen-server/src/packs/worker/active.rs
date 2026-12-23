@@ -347,4 +347,25 @@ mod tests {
         }
         assert!(matches!(catalog::stamp(&root), Err(crate::packs::Error::Count)));
     }
+
+    // T1: a download growing beside the packs, a stage and a pin marker do
+    // not move the stamp, so the watcher runs no scan for them. A dot file
+    // inside a pack still does: the scan reads it as part of the pack.
+    #[test]
+    fn pack_stamp_ignores_root_dot_entries_but_not_dot_files_in_a_pack() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("screens");
+        write_pack(&root, "generated-rest");
+        let before = catalog::stamp(&root).unwrap();
+        let download = root.join(".pack-download-Ab12Cd");
+        std::fs::write(&download, "partial").unwrap();
+        assert_eq!(catalog::stamp(&root).unwrap(), before);
+        std::fs::write(&download, "partial and growing").unwrap();
+        std::fs::create_dir(root.join(".pack-stage-Ef34Gh")).unwrap();
+        std::fs::write(root.join(".pack-stage-Ef34Gh/model.vrm"), "glTF").unwrap();
+        std::fs::write(root.join(".template.sha256"), "0".repeat(64)).unwrap();
+        assert_eq!(catalog::stamp(&root).unwrap(), before);
+        std::fs::write(root.join("template/.hidden.png"), "inside").unwrap();
+        assert_ne!(catalog::stamp(&root).unwrap(), before);
+    }
 }
