@@ -428,7 +428,9 @@ continues only when FILE has the installed bytes (CRLF read as LF); a different 
 `install_config_requires_force`. Without a readable installed config, FILE seeds it as before. Setup asks for the wake
 only after the bridge reports voice ready (`bridge.ready`). If that does not happen before the deadline
 (`--timeout-seconds`, default 300, shared by the whole command), setup exits 3 with `setup_voice_unready` and no wake
-line; `setup_timeout` after the wake line means no played reply arrived in time. A first-takeover rollback puts mutable
+line. After the wake line, `setup_wake_unheard` (exit 3) means the Echo is installed and running but no wake was heard
+before the deadline; say **Computer** to check voice, or run install again to wait for it. `setup_timeout` there means
+a wake was heard but no played reply arrived in time. A first-takeover rollback puts mutable
 data back on the fork path only if the retained fork data still matches the recorded preimage. The on-device satellite's
 state (volumes, wake word, screen home) lives in `/data/local/echo/device-state/`, owned by the device role; its first
 start copies it from the fork's `/data/local/hassmic/state` and leaves the original. Uninstall keeps the A2 private,

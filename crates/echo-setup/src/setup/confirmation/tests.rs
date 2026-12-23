@@ -73,10 +73,29 @@ async fn only_admission_and_a_played_reply_in_an_open_local_run_can_confirm_befo
             observe_reply(evidence(guards)?, &projection)
         })
         .await;
-        assert_eq!(result, Err(Failure("setup_timeout")), "{rows}");
+        // Only a guard that never saw the wake names it unheard.
+        let expected = if guards.starts_with("wake=pending") {
+            "setup_wake_unheard"
+        } else {
+            "setup_timeout"
+        };
+        assert_eq!(result, Err(Failure(expected)), "{rows}");
         assert_eq!(start.elapsed(), Duration::from_secs(1));
         assert_eq!(polls.get(), 4);
     }
+    Ok(())
+}
+
+/// Nobody says Computer: every read shows no wake until the deadline, which is not a generic timeout.
+#[tokio::test(start_paused = true)]
+async fn a_wake_wait_that_hears_no_wake_by_the_deadline_is_unheard() -> Result<()> {
+    let start = Instant::now();
+    let result = wait_for_reply(start + Duration::from_secs(1), || async {
+        evidence("wake=pending\nlink=pending\nrun=pending\n")
+    })
+    .await;
+    assert_eq!(result, Err(Failure("setup_wake_unheard")));
+    assert_eq!(start.elapsed(), Duration::from_secs(1));
     Ok(())
 }
 
