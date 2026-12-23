@@ -19,6 +19,15 @@ interface StillCapture {
 
     Cancel start(String id, int timeout, Complete complete);
 
+    /**
+     * Read the camera's static characteristics ahead of the first still, off the camera thread, and keep them for
+     * it. On a LEGACY HAL the first read after cameraserver starts makes it open the HAL once to cache the Camera1
+     * parameters (about 1.7 s on cronos); no device, session or frame is opened here. A failure is logged once and
+     * changes nothing, and a still that starts meanwhile proceeds.
+     */
+    default void warm(String id) {
+    }
+
     interface Scheduler {
         long now();
         void post(Runnable task);
@@ -94,8 +103,13 @@ interface StillCapture {
     final class SingleShot implements StillCapture {
         /** Warm-up frames before the still is taken anyway: about 1 to 1.5 s at the Echo's 10 to 15 fps. */
         static final int FRAME_CAP = 15;
-        /** Time kept for the still, its scaling and the upload when exposure has not settled. */
+        /**
+         * The least time kept for the still, its scaling and encoding when exposure has not settled. A longer
+         * budget keeps a third of it (reserve): the bridge gives slow boards the longer window, and their still
+         * takes longer too (cronos, 2026-12-23: the LEGACY shim applies the still up to 0.5 s after the request).
+         */
         static final long STILL_RESERVE = 1000;
+        private static final int RESERVE_SHARE = 3;
         private static final int CONVERGED = 2;
         private static final int FLASH_REQUIRED = 4;
         private final Backend backend;
@@ -104,6 +118,11 @@ interface StillCapture {
         SingleShot(Backend backend, Scheduler scheduler) {
             this.backend = backend;
             this.scheduler = scheduler;
+        }
+
+        /** The time before the still's deadline at which the warm-up ends regardless (STILL_RESERVE). */
+        static long reserve(int timeout) {
+            return Math.max(STILL_RESERVE, timeout / RESERVE_SHARE);
         }
 
         @Override public Cancel start(String id, int timeout, Complete complete) {
@@ -115,6 +134,7 @@ interface StillCapture {
         private final class Operation {
             private final long started;
             private final long expires;
+            private final long reserved;
             private final Complete complete;
             private final Lifetime lifetime = new Lifetime();
             private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -135,6 +155,7 @@ interface StillCapture {
             Operation(long started, int timeout, Complete complete) {
                 this.started = started;
                 this.expires = started + timeout;
+                this.reserved = reserve(timeout);
                 this.complete = complete;
             }
 
@@ -203,7 +224,7 @@ interface StillCapture {
                     step(() -> still("none"));
                     return;
                 }
-                scheduler.postDelayed(reserve, Math.max(0, expires - STILL_RESERVE - scheduler.now()));
+                scheduler.postDelayed(reserve, Math.max(0, expires - reserved - scheduler.now()));
                 step(() -> acquired.warm(this::warmed));
             }
 

@@ -27,10 +27,13 @@ public final class StillCaptureTest {
         cancellation();
         legacyAlone();
         described();
+        warmedAtAttach();
         System.out.println("still capture JVM: full-view mode, zero opens on refusal, warm-up ends on converged/"
                 + "frames=" + StillCapture.SingleShot.FRAME_CAP + "/reserve=" + StillCapture.SingleShot.STILL_RESERVE
-                + "ms, signed report fields, typed failures, deadline, release session>device>warmup>reader, LEGACY"
-                + " JPEG alone when the warm-up is refused, camera id/facing/level/advertised sizes in the report");
+                + "ms (" + StillCapture.SingleShot.reserve(5500) + "ms of a 5500ms budget), signed report fields,"
+                + " typed failures, deadline, release session>device>warmup>reader, LEGACY JPEG alone when the warm-up"
+                + " is refused, camera id/facing/level/advertised sizes in the report, characteristics read at attach"
+                + " only when the bridge names the camera");
     }
 
     private static void modes() {
@@ -132,6 +135,41 @@ public final class StillCaptureTest {
         check(reserved.capture.warmup.equals("reserve") && reserved.capture.ae.equals("unknown")
                 && reserved.capture.frames == 1 && reserved.capture.settled == 2000);
         check(fake.closed.equals(concat(RELEASED, RELEASED)));
+
+        // A slow board's longer budget keeps a third of it for the still, not 1 s (cronos, 2026-12-23).
+        check(StillCapture.SingleShot.reserve(3000) == 1000 && StillCapture.SingleShot.reserve(2500) == 1000
+                && StillCapture.SingleShot.reserve(5500) == 1833 && StillCapture.SingleShot.reserve(6000) == 2000);
+        fake.start("0", 5500);
+        fake.clock.advance(300);
+        fake.configure();
+        for (int frame = 1; frame < 10; frame++) fake.frame.completed(SEARCHING);
+        fake.clock.advance(5500 - 1833 - 300 - 1);
+        check(fake.exposures == 2);
+        fake.clock.advance(1);
+        check(fake.exposures == 3);
+        fake.take(SEARCHING);
+        StillCapture.Result slow = fake.assertJpeg(1920, 1080);
+        check(slow.capture.warmup.equals("reserve") && slow.capture.frames == 9 && slow.capture.settled == 3667);
+    }
+
+    /** Once per attach the client reads the camera the bridge names; a muted or older bridge names none. */
+    private static void warmedAtAttach() {
+        List<String> warmed = new ArrayList<>();
+        StillCapture camera = new StillCapture() {
+            @Override public StillCapture.Cancel start(String id, int timeout, StillCapture.Complete complete) {
+                throw new AssertionError("a warm-up never starts a still");
+            }
+            @Override public void warm(String id) {
+                warmed.add(id);
+            }
+        };
+        check("X-Echo-Camera-Warm".equals(CameraWire.WARM));
+        NativeCameraClient.warm(camera, "0");
+        check(warmed.equals(Collections.singletonList("0")));
+        for (String refused : new String[] {null, "", "0;x=1", "a b", "12345678901234567"}) {
+            NativeCameraClient.warm(camera, refused);
+        }
+        check(warmed.size() == 1);
     }
 
     /** The image may arrive before its capture result; the result is sent once both are in. */

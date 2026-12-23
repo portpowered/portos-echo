@@ -31,14 +31,20 @@ final class CameraDescription {
 
     /** Null when the id is not a short plain token, so the report never carries arbitrary text. */
     static CameraDescription of(String id, Integer facing, Integer level) {
-        if (id == null || id.isEmpty() || id.length() > MAX_ID) return null;
+        if (!plain(id)) return null;
+        return new CameraDescription(id, word(facing, FACING), word(level, LEVEL));
+    }
+
+    /** A short plain camera id: 1 to MAX_ID of {@code [0-9A-Za-z_.-]}. */
+    static boolean plain(String id) {
+        if (id == null || id.isEmpty() || id.length() > MAX_ID) return false;
         for (int i = 0; i < id.length(); i++) {
             char c = id.charAt(i);
             boolean plain = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
                     || c == '_' || c == '.' || c == '-';
-            if (!plain) return null;
+            if (!plain) return false;
         }
-        return new CameraDescription(id, word(facing, FACING), word(level, LEVEL));
+        return true;
     }
 
     static String word(Integer value, String[] words) {

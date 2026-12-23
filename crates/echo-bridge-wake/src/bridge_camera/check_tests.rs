@@ -314,6 +314,21 @@ async fn a_mic_only_mute_still_captures_and_only_an_unknown_board_blames_a_failu
 }
 
 #[test]
+fn the_app_reads_the_camera_ahead_of_a_still_only_while_mute_leaves_it_on() {
+    for (cuts, muted_allows) in [
+        (MuteCuts::Camera, false),
+        (MuteCuts::Unknown, false),
+        (MuteCuts::MicOnly, true),
+    ] {
+        let (muted, unmuted) = (watch::channel(true).1, watch::channel(false).1);
+        assert_eq!(Mute::new(cuts, muted).allows_warm(), muted_allows, "{cuts:?}");
+        assert!(Mute::new(cuts, unmuted).allows_warm(), "{cuts:?}");
+    }
+    // A bridge that knows no mute lets it warm, as it lets a snapshot run.
+    assert!(Mute::default().allows_warm());
+}
+
+#[test]
 fn verdicts_follow_the_shutter_then_the_still_then_the_stream() {
     use Shutter::{Closed, Open, Unknown};
     for (shutter, still, stream, expected) in [

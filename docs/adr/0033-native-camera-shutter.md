@@ -52,6 +52,13 @@ exchange (`STILL_BUDGET_MAX`, `CameraWire.MAX_STILL_MS`). The app names the most
 `X-Echo-Camera-Still-Max-Ms`, outside the attach proof so an older bridge still verifies it. An app that names none
 is sent at most 3000 ms, the bound it enforces. The value only moves a time budget within the bridge's cap.
 
+Later on 2026-12-23 `remainingMs` became that deadline less 500 ms, kept for the event's delivery and the result's
+upload (`RESULT_RESERVE`). The bridge's reply to the attach may also carry `X-Echo-Camera-Warm`. That names the still
+camera, whose characteristics the app then reads ahead of its first still, and only while the camera may open (the
+bridge's mute gate). Like the still budget header it is outside every proof: an older app ignores it, and a changed
+value can only start a read of static camera facts, never a frame. The app reads it only after the stream's signed
+`ready` event.
+
 ## Packages covered
 
 - `echo-camera` (new local workspace package)

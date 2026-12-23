@@ -158,7 +158,8 @@ The screen app holds `android.permission.CAMERA` (granted).
    capture that did not converge is still returned, and its result says so. The app gets what is left of the
    bridge's window (`remainingMs`), at most 10 s; until 2026-12-23 that was at most 3 s. 2026-12-20 gave slow
    boards a 6 s window, and 2026-12-23 gave the reply's upload its own budget after the capture and the still the
-   whole window (below).
+   whole window less 500 ms for its result's return, with a third of it, at least 1 s, as the still's reserve
+   (below).
 2. **Report the capture result.** The app sends the still's AE state, exposure time, sensitivity, the number of
    warm-up frames and its open, configured, converged and captured times with the JPEG. These go over the paired
    screen exchange (`CameraWire`), are covered by its HMAC proof and are written to the bridge trace beside the
@@ -299,14 +300,89 @@ With more time, the warm-up on a slow board may now run to its 15-frame cap inst
 `duration_ms` and `encoded_ms` limit of 3000 does not change here.
 
 The app does not poll or wait for a busy camera. It opens the camera at once; Android's camera service may first
-evict another client, which the release just before the app's open in the log above fits, or the open fails at once
-with `busy`. A still that arrives
+evict another client, or the open fails at once with `busy`. (The release just before the app's open in the log
+above was not another client: it was cameraserver's own read of the Camera1 parameters, below.) A still that arrives
 while the app's own stream runs closes that stream's capture first (`NativeCameraClient.pauseStream`). Both happen
 inside the still's budget, which now has the room for them.
 
 Two other 3 s bounds stay. `STALE_UPLOAD_TIMEOUT` bounds only the body read of a result whose capture has already
 ended; a live still's body runs to its capture deadline. The 3 s in `camera/stream.rs` bounds the body read of one
 stream frame, not a still.
+
+### 2026-12-23: the first still after a reboot
+
+On cronos (0.3.2-dev.10, main bd389793), about 75 s after a reboot with a load average near 16, the first
+`get-snapshot` still ended in `TIMEOUT` at 6006 ms; every later one answered in about 3.2 s. Android's log for the
+first one, with the command at about 27.45 s:
+
+| Time (s) | What happened |
+| --- | --- |
+| 27.54 | The screen app's `CameraManager` connects to the camera service |
+| 27.59 | `CameraService::connect` for package "cameraserver", camera 0, Camera API 1 |
+| 28.56 to 28.91 | The ISP clock comes on, the sensor opens and initializes, the ISP is released |
+| 28.95 | The camera service disconnects its own client (the cameraserver process) |
+| 29.29 | The app: "Using legacy camera HAL", then its own connect |
+| 29.79 to 30.80 | Configuring, idle, then the warm-up preview |
+| 33.09 to 33.33 | The still's parameters are set and the capture starts |
+| 33.45 | The bridge's 6 s capture deadline; the app's client disconnects at 33.62 |
+
+The dev.9 failure showed the same connect by "cameraserver" just before the app's. No later still has it.
+
+**Cause, from AOSP 7.1.2.** `CameraManager.getCameraCharacteristics` (frameworks/base) asks a camera with no
+Camera2 HAL for `ICameraService.getLegacyParameters` and builds the characteristics from them; it caches nothing,
+and `openCameraDeviceUserAsync` reads the characteristics itself before it connects. In frameworks/av,
+`CameraService::getLegacyParametersLazy` returns the camera's cached `CameraState` shim parameters when there are
+any. Otherwise it runs `initializeShimMetadata`. That calls `connectHelper` with API 1, the internal package name
+"cameraserver" and `shimUpdateOnly`. It opens the HAL, stores `Client::getParameters()` with
+`CameraState::setShimParams` and disconnects before the read returns. Any API 1 connect, the app's own legacy one
+included, refreshes the cache. It is cleared only when the camera turns `NOT_PRESENT` (`onDeviceStatusChanged`).
+So the HAL open happens once in each cameraserver process's life, on the first characteristics read. The app made
+that read inside the still's budget: `SingleShot` asks the backend for its modes first. Here that read took 1.75 s
+(27.54 to 29.29), so the warm-up started at 30.80 instead of about 29.05.
+
+**The app reads the characteristics when it attaches.** The bridge's reply to the app's attach names the still
+camera in `X-Echo-Camera-Warm` (`camera/warm.rs`), but only while the camera may open: `Mute::allows_warm` refuses
+while the Echo is muted unless the board's mute is known to be microphone-only. The bridge sets this gate when it
+binds the endpoint's camera (`Runtime::bind_camera`); before that, or on a bridge older than this change, the
+reply names no camera. After the signed `ready` event the app passes the named camera to
+`AndroidStillCapture.warm`. That reads its characteristics once on a thread of its own and keeps them for the life
+of the process (`FACTS`); each still read them about six times, and on a LEGACY HAL each read rebuilt them from
+the Camera1 parameters. No device, session or frame is opened by the app. cameraserver closes its HAL open before
+the read returns, so nothing holds the camera. A still that starts meanwhile proceeds: its first characteristics
+read waits on `CameraManager`'s lock until the warm-up's read returns, the read it would otherwise have made
+itself. A failure writes one line, `EchoCamera: camera warm-up failed: <reason>`, and changes nothing.
+
+Three cases still pay the one-time read inside a still: the app attached while the Echo was muted (the reply
+named no camera, so the first still after unmuting pays it, as before), the app attached in the moment between the
+screen server's start and the endpoint's camera bind, and cameraserver restarted after the app attached.
+
+**The app ends its warm-up early enough.** The bridge computes `remainingMs` when it writes the capture event;
+the app starts its clock when it reads it. So the app's deadline trails the bridge's by the delivery delay, and the
+result's upload comes after that. With 1 s kept for the still, the app's still could start too late for its image
+to reach the bridge in time. In the trace the warm-up ran from 30.80 to 33.09. The log does not show whether the
+15-frame cap or the reserve ended it, since the LEGACY shim applies a still up to about 0.5 s after the request.
+The capture started at 33.33, 0.12 s before the bridge's deadline at 33.45. Two changes, each skew-safe on its
+own and neither a wire change:
+
+- The bridge keeps `RESULT_RESERVE` (500 ms) off `remainingMs` (`camera/wire.rs`), for the event's delivery and the
+  result's upload. The app's image, or its own `timeout`, then arrives before the capture deadline. An app with no
+  `X-Echo-Camera-Still-Max-Ms` still gets at most 3000 ms: on a 6 s board that cap still applies, and on athena's
+  3 s window it gets 2500 ms, where it captured in about 1.4 s. A capture deadline within 500 ms sends no event.
+- The app keeps a third of its budget for the still, at least 1 s (`SingleShot.reserve`): 1833 ms of the 5500 a new
+  bridge sends for a 6 s window, 2000 ms of an older bridge's 6000, and 1000 ms of 3000 or less, as before.
+
+With both, the warm-up on cronos ends at least 2.33 s before the bridge's deadline. On 2026-12-20 the still took
+about 0.8 s from its start to the encoded JPEG; in this loaded trace it needed more than 0.5 s for the capture
+alone. With the parameter read moved to attach, the warm-up there starts about 1.75 s earlier and usually ends on
+its frame cap or on convergence before the reserve.
+
+T1 and JVM tests: the attach reply names the camera only while the bound gate allows, never for a refused id, and a
+second bind cannot widen the first (`camera::warm`). `Mute::allows_warm` refuses while muted on cronos and on a
+board with no fact, and allows a microphone-only mute (`check_tests`). `remainingMs` is the deadline less 500 ms, up to
+the app's cap (`camera::tests`). In `StillCaptureTest`, the client warms exactly the named camera once per attach,
+and nothing for no header or a malformed one; on a fake clock a 5500 ms still ends its warm-up by the reserve at
+3667 ms. On the device, after the next deploy and a reboot, the first snapshot's camera log should show no
+"cameraserver" connect between the command and the app's own connect.
 
 So the call admission now adds one line to each prompt while this Echo is paired and has a camera
 (`OwnCamera::guidance`, joined by `Tools::append_guidance` in `admitted_instructions`):

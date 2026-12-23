@@ -123,9 +123,12 @@ impl Runtime {
     }
 
     /// The screen's camera, refused while a mute that cuts this board's camera
-    /// is on, with this board's snapshot window.
+    /// is on, with this board's snapshot window. The app may read the camera's
+    /// characteristics when it attaches, under the same mute.
     #[cfg(target_os = "android")]
     pub fn bind_camera(&mut self, exchange: echo_screen_server::Camera, id: String, mute: snapshot::Mute) {
+        let gate = mute.clone();
+        exchange.warm_when(&id, Arc::new(move || gate.allows_warm()));
         self.transport.camera.source = Some(Arc::new(snapshot::NativeCamera::new(exchange, id)));
         self.transport.camera.mute = mute;
         self.transport.camera.window = snapshot::Board::this().capture_window;

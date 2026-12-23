@@ -116,6 +116,14 @@ impl Mute {
         self.cuts == MuteCuts::Camera && self.muted()
     }
 
+    /// Whether the camera may open now with no capture asked for: the app's
+    /// read of its characteristics ahead of the first still. Not while muted
+    /// unless this board's mute is known to leave the camera alone.
+    #[must_use]
+    pub fn allows_warm(&self) -> bool {
+        self.cuts == MuteCuts::MicOnly || !self.muted()
+    }
+
     /// A camera failure while muted is the mute's, unless this board's mute is
     /// known to leave the camera alone: the fallback for a board with no fact.
     #[must_use]

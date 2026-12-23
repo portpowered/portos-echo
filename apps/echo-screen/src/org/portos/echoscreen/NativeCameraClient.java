@@ -90,6 +90,7 @@ final class NativeCameraClient implements AutoCloseable {
                 StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)))) {
             CameraWire.Stream stream = wire.new Stream();
             stream.next(input);
+            warm(camera, connection.getHeaderField(CameraWire.WARM));
             for (;;) {
                 CameraWire.Frame frame = stream.next(input);
                 if ("cancel".equals(frame.event)) {
@@ -103,6 +104,14 @@ final class NativeCameraClient implements AutoCloseable {
                 }
             }
         }
+    }
+
+    /**
+     * Once per attach, after the signed ready event: read the named camera's characteristics ahead of the first
+     * still. The bridge names it only while its mute leaves the camera on; an older bridge names none.
+     */
+    static void warm(StillCapture camera, String named) {
+        if (CameraDescription.plain(named)) camera.warm(named);
     }
 
     private synchronized void capture(CameraWire wire, CameraWire.Frame frame) throws IOException {

@@ -21,6 +21,7 @@ import android.media.ImageReader;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.util.Log;
 import android.util.Size;
 import android.view.Surface;
 import java.io.ByteArrayOutputStream;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -38,6 +40,12 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
     private static final int SCALED_QUALITY = 85;
     /** A full-view source is scaled down before the wire's 4 MiB limit applies. */
     private static final int MAX_SOURCE = 4 * CameraWire.MAX_JPEG;
+    private static final String TAG = "EchoCamera";
+    /**
+     * Each camera's static characteristics, read once per process: a still read them about six times, and on a
+     * LEGACY HAL each read rebuilds them from the Camera1 parameters. They never change while the app runs.
+     */
+    private static final ConcurrentHashMap<String, CameraCharacteristics> FACTS = new ConcurrentHashMap<>();
     private final Context context;
     private final CameraManager cameras;
     private final Handler handler = CallbackThread.HANDLER;
@@ -55,6 +63,33 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
 
     @Override public Cancel start(String id, int timeout, Complete complete) {
         return capture.start(id, timeout, complete);
+    }
+
+    /**
+     * The first characteristics read after cameraserver starts runs {@code CameraService::initializeShimMetadata}
+     * on a LEGACY HAL: cameraserver opens the HAL as itself, caches the Camera1 parameters and closes it before
+     * the read returns. A still that starts meanwhile waits for that read inside CameraManager, then proceeds.
+     */
+    @Override public void warm(String id) {
+        if (cameras == null) return;
+        new Thread(() -> {
+            try {
+                characteristics(cameras, lens(cameras, id));
+            } catch (Fault fault) {
+                Log.w(TAG, "camera warm-up failed: " + fault.failure.wire);
+            } catch (CameraAccessException | RuntimeException error) {
+                Log.w(TAG, "camera warm-up failed: " + error.getClass().getSimpleName());
+            }
+        }, "echo-camera-warm").start();
+    }
+
+    /** The camera's characteristics, read from the system once and then kept (FACTS). */
+    static CameraCharacteristics characteristics(CameraManager cameras, String lens) throws CameraAccessException {
+        CameraCharacteristics known = FACTS.get(lens);
+        if (known != null) return known;
+        CameraCharacteristics read = cameras.getCameraCharacteristics(lens);
+        CameraCharacteristics kept = FACTS.putIfAbsent(lens, read);
+        return kept == null ? read : kept;
     }
 
     // An open callback can arrive after Activity destruction. The callback
@@ -82,7 +117,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
 
     @Override public boolean legacy(String id) {
         try {
-            Integer level = cameras.getCameraCharacteristics(lens(cameras, id))
+            Integer level = characteristics(cameras, lens(cameras, id))
                     .get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL);
             return level != null && level == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
         } catch (CameraAccessException | Fault | RuntimeException error) {
@@ -93,7 +128,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
     @Override public CameraDescription describe(String id) {
         try {
             String chosen = lens(cameras, id);
-            CameraCharacteristics characteristics = cameras.getCameraCharacteristics(chosen);
+            CameraCharacteristics characteristics = characteristics(cameras, chosen);
             return CameraDescription.of(chosen, characteristics.get(CameraCharacteristics.LENS_FACING),
                     characteristics.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL));
         } catch (CameraAccessException | Fault | RuntimeException error) {
@@ -108,7 +143,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
             List<CameraChoice.Lens> lenses = new ArrayList<>();
             for (String listed : cameras.getCameraIdList()) {
                 lenses.add(new CameraChoice.Lens(listed,
-                        cameras.getCameraCharacteristics(listed).get(CameraCharacteristics.LENS_FACING)));
+                        characteristics(cameras, listed).get(CameraCharacteristics.LENS_FACING)));
             }
             String chosen = CameraChoice.lens(id, lenses);
             if (chosen == null) throw new Fault(Failure.CAMERA);
@@ -121,7 +156,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
     /** The output sizes the camera advertises for a format; empty when it advertises none. */
     static List<Size> sizes(CameraManager cameras, String id, int format) throws Fault {
         try {
-            StreamConfigurationMap streams = cameras.getCameraCharacteristics(lens(cameras, id))
+            StreamConfigurationMap streams = characteristics(cameras, lens(cameras, id))
                     .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             Size[] sizes = streams == null ? null : streams.getOutputSizes(format);
             return sizes == null ? Collections.<Size>emptyList() : Arrays.asList(sizes);
