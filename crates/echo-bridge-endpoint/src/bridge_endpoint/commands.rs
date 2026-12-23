@@ -20,20 +20,23 @@ use tokio::time::Instant;
 
 pub(super) enum Prepared<T> {
     Reply(T),
-    Snapshot {
-        body: T,
-        timeout: T,
-        busy: T,
-        fence: super::snapshot::MediaFence,
-        received: Instant,
-        /// The command's arrival plus this board's snapshot window.
-        expires: Instant,
-    },
+    Snapshot(Snapshot<T>),
     /// A speaker ack, traced with its delivery; `code` is `OK` or the refusal.
     Speaker {
         body: T,
         code: &'static str,
     },
+}
+
+/// A captured snapshot's reply and the two refusals that may replace it. The
+/// capture had this board's window from `received`; the upload has its own
+/// budget (`transport/uplink.rs`).
+pub(super) struct Snapshot<T> {
+    pub(super) body: T,
+    pub(super) timeout: T,
+    pub(super) busy: T,
+    pub(super) fence: super::snapshot::MediaFence,
+    pub(super) received: Instant,
 }
 
 /// Every interface this Echo declares, with its configuration, for the
@@ -86,14 +89,13 @@ pub(super) async fn reply<T>(
                 })
                 .await;
             match prepared.and_then(|body| Ok((body, fence?))) {
-                Ok((body, fence)) => Prepared::Snapshot {
+                Ok((body, fence)) => Prepared::Snapshot(Snapshot {
                     body,
                     timeout: prepare(Report::reply(&header.id, refusal("TIMEOUT"))),
                     busy: prepare(Report::reply(&header.id, refusal("CAMERA_BUSY"))),
                     fence,
                     received,
-                    expires: received + camera.window,
-                },
+                }),
                 Err(reply) => {
                     audit(trace, name, reply.code(), received);
                     Prepared::Reply(prepare(Report::reply(&header.id, reply)))

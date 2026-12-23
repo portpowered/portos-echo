@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 22
+last modified: 2026, december, 23
 status: active; accepted bridge configuration reference
 ---
 
@@ -959,9 +959,16 @@ observation. A closed shutter returns `SHUTTERED`. A missing or unreliable
 switch returns `CAMERA_ERROR`. Microphone mute allows capture on the Echo Show 8;
 on the Echo Show 5 the mute button also cuts the camera, so a muted Echo Show 5
 returns `CAMERA_MUTED` at once ([devices](devices.md)). The exchange
-holds the image in memory. The full request expires after three seconds on the
+holds the image in memory. The capture expires after three seconds on the
 Echo Show 8 and six on the Echo Show 5, whose legacy camera is slower, and on
-any board with no fact; the app itself gets at most three of them.
+any board with no fact; the app itself gets at most three of them. The reply's
+upload then has until 8 s after the command: the gateway's 10 s reply window
+less 2 s kept for a `TIMEOUT` reply (2026-12-23). An upload that expires or is
+refused answers `TIMEOUT` at once; a 404 means no caller waits, and nothing
+follows. Each upload is traced as `endpoint.snapshot_reply` with its `outcome`
+(`answered`, `unrouted`, `refused`, `expired` or `fenced`), `http_status` (404
+for `unrouted`, the status for `refused`), `upload_ms`, `budget_ms` and
+`body_bytes`; never the image.
 
 ### Show, edit or upload a photo
 
