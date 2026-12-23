@@ -811,8 +811,11 @@ covers configuration and credentials; a bad release is covered separately by the
 At Port OS startup, a missing or damaged live grant can use a known-current copy for the same configuration. The
 offline restore command can stage that copy, and startup checks its exact bytes against the private guard. The
 core persists the attempt before sending a single issuer refresh. When the issuer accepts it, the grant owner
-commits the rotated credential and the core records `state.restored{item}`. A rejected or uncertain attempt leaves
-the candidate ineligible across restarts. Otherwise the operator must link again. Off-device backup and the Codex
+commits the rotated credential and the core records `state.restored{item}`. Only the issuer's refusal
+(`invalid_grant`) discards the candidate and removes it from every set. Any other failure records
+`state.restore_deferred{item,reason}`, and the next start asks again. A refresh that met no refusal and left
+its write-ahead record makes the next start confirm the copy committed at that generation. Otherwise the
+operator must link again. Off-device backup and the Codex
 SQLite databases are outside these state sets.
 
 ### Clock

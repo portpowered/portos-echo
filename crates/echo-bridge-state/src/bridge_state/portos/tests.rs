@@ -166,3 +166,59 @@ fn portos_grant_policy_scope_write_failure_preserves_the_original_fence() {
     assert_eq!(guard.generation, 3);
     assert!(guard.state == Status::Blocked);
 }
+
+/// The device sequence: a rotation commits generation 3 at boot, the endpoint
+/// refresh fences it and writes ahead, the token endpoint answers without
+/// `invalid_grant` and the process ends. The next start stages the committed
+/// copy for one confirming refresh instead of starting unlinked, and again
+/// after a start killed during that refresh. Once the issuer refused it, the
+/// copy is gone and nothing is offered again.
+#[test]
+fn portos_grant_boot_recovers_the_committed_copy_after_an_unanswered_refresh() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = configured(root.path());
+    let live = layout.portos.as_ref().unwrap().path.clone();
+    let current = record(Some(3), true);
+    let write_ahead = record(Some(3), false);
+    copy_committed(&layout, 3, &current).unwrap();
+    Guard::blocked(3).save(&layout).unwrap();
+    store_io::write_atomic(&live, &write_ahead, 0o600).unwrap();
+    assert!(startup::prepare(&layout).unwrap() == (Boot::Confirm, Some(3)));
+    assert_eq!(fs::read(&live).unwrap(), current);
+    let guard = Guard::read(&layout).unwrap();
+    assert!(guard.state == Status::Attempted && guard.generation == 3);
+
+    store_io::write_atomic(&live, &write_ahead, 0o600).unwrap();
+    assert!(startup::prepare(&layout).unwrap() == (Boot::Confirm, Some(3)));
+
+    fs::remove_file(layout.current().join(key(&layout).unwrap())).unwrap();
+    store_io::write_atomic(&live, &write_ahead, 0o600).unwrap();
+    assert!(startup::prepare(&layout).unwrap() == (Boot::Ordinary, Some(3)));
+    assert_eq!(fs::read(&live).unwrap(), write_ahead);
+}
+
+/// A fence alone never unlinks a grant still on disk: the issuer decides at its
+/// next refresh. A staged copy whose attempt left it on disk is confirmed
+/// again, since the write-ahead precedes the request; a newer grant serves.
+#[test]
+fn portos_grant_boot_serves_a_fenced_grant_that_is_still_linked() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = configured(root.path());
+    let live = layout.portos.as_ref().unwrap().path.clone();
+    let current = record(Some(3), true);
+    copy_committed(&layout, 3, &current).unwrap();
+    store_io::write_atomic(&live, &current, 0o600).unwrap();
+    Guard::blocked(3).save(&layout).unwrap();
+    assert!(startup::prepare(&layout).unwrap() == (Boot::Ordinary, Some(3)));
+    let attempted = Guard {
+        state: Status::Attempted,
+        grant_sha256: Some(digest(&current)),
+        ..Guard::blocked(3)
+    };
+    attempted.save(&layout).unwrap();
+    assert!(startup::prepare(&layout).unwrap() == (Boot::Confirm, Some(3)));
+    let newer = record(Some(4), true);
+    store_io::write_atomic(&live, &newer, 0o600).unwrap();
+    assert!(startup::prepare(&layout).unwrap() == (Boot::Ordinary, Some(3)));
+    assert_eq!(fs::read(&live).unwrap(), newer);
+}

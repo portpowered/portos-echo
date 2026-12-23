@@ -260,6 +260,9 @@ async fn execute(
         Operation::Refresh => grant.client.force_refresh().await.map(|_| ()),
         Operation::Unlink => {
             grant.reject(RELINK);
+            // A deliberate unlink never comes back from a last-good copy, not
+            // even when the revoke is cut off after its write-ahead.
+            crate::bridge_state::forget(crate::bridge_state::Item::PortosGrant);
             grant.client.revoke().await
         }
     };
@@ -282,10 +285,6 @@ async fn execute(
         }
     }
     result?;
-    if operation == Operation::Unlink {
-        // A deliberate unlink must not come back from a last-good copy.
-        crate::bridge_state::forget(crate::bridge_state::Item::PortosGrant);
-    }
     let event = match operation {
         Operation::Link => "mcp.link.approved",
         Operation::Refresh => "mcp.refresh.committed",
