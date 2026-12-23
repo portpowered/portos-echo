@@ -155,9 +155,10 @@ The screen app holds `android.permission.CAMERA` (granted).
 1. **Warm up, then capture.** The session gets a second, small YUV output (640x480, two buffers, frames discarded).
    A repeating `TEMPLATE_PREVIEW` request on it runs auto-exposure. The still is taken when `CONTROL_AE_STATE` reports
    `CONVERGED`, or after a frame cap, or when the time left drops to the still's reserve, whichever comes first. A
-   capture that did not converge is still returned, and its result says so. The app gets at most 3 s of the
-   bridge's window (`remainingMs`); 2026-12-20 gave slow boards a 6 s window, and 2026-12-23 gave the reply's
-   upload its own budget after the capture (below).
+   capture that did not converge is still returned, and its result says so. The app gets what is left of the
+   bridge's window (`remainingMs`), at most 10 s; until 2026-12-23 that was at most 3 s. 2026-12-20 gave slow
+   boards a 6 s window, and 2026-12-23 gave the reply's upload its own budget after the capture and the still the
+   whole window (below).
 2. **Report the capture result.** The app sends the still's AE state, exposure time, sensitivity, the number of
    warm-up frames and its open, configured, converged and captured times with the JPEG. These go over the paired
    screen exchange (`CameraWire`), are covered by its HMAC proof and are written to the bridge trace beside the
@@ -244,9 +245,10 @@ window by 110 to 200 ms. Port OS waits 30 s, so the limit was ours.
 The window is now a board fact (`echo_camera::Board::capture_window`): athena keeps 3 s; cronos, checkers, crown and
 any board with no fact get 6 s. It bounds the snapshot from the command's arrival to the reply's upload
 (`transport/uplink.rs`; since 2026-12-23 only to the capture's end, below), the agent's own snapshot and the still in
-`echo-setup doctor`'s self-check (whose whole run is at most 6 + 5 = 11 s). The app still gets at most 3 s
-(`remainingMs`, bounded on both sides of the screen exchange), so its warm-up and the image it returns do not change;
-the rest of the window holds the delivery to the app, the decode and the upload.
+`echo-setup doctor`'s self-check (whose whole run is at most 6 + 5 = 11 s). The app still got at most 3 s
+(`remainingMs`, bounded on both sides of the screen exchange), so its warm-up and the image it returned did not
+change; the rest of the window held the delivery to the app, the decode and the upload. Since 2026-12-23 the app gets
+the whole window (below).
 
 ### 2026-12-23: the upload gets its own budget
 
@@ -263,12 +265,48 @@ the command's arrival (`portos-device` `REPLY_WINDOW`, which also bounds its rep
 about 8 s after the command: at least 2 s after a full 6 s capture, and 4.8 s after the cronos capture above. The 2 s
 left are for the small `TIMEOUT` body. An upload that expires, or that Port OS refuses (a non-5xx status other than
 404), answers `TIMEOUT` at once. One that Port OS answers 404 has no caller waiting, so nothing follows it. A media
-fence that moves during the upload still answers `CAMERA_BUSY`. The app's 3 s (`remainingMs`) does not change.
+fence that moves during the upload still answers `CAMERA_BUSY`. The app's 3 s (`remainingMs`) did not change here;
+the next section lifts it.
 
 Each upload is traced once as `endpoint.snapshot_reply`: `outcome` (`answered`, `unrouted`, `refused`, `expired`, or
 `fenced`), `http_status` (404 for `unrouted`, the status for `refused`; `portos-device` does not return the 2xx of
 `answered`), `upload_ms`, `budget_ms` and `body_bytes`, never the image. `portos-device` does not say whether an
 expired upload met 5xx answers or request timeouts; that would need a change there.
+
+### 2026-12-23: the still gets the whole window
+
+On cronos on the same release, about 90 s after a reboot with a load average near 12, the first `get-snapshot`
+ended in `TIMEOUT` at 3575 ms with no `endpoint.snapshot_capture` row and no `endpoint.snapshot_reply`. Android's
+camera log showed another client release camera 0 about 1.2 s after the command, the screen app open it 0.12 s later
+and close it 2.4 s after that, about 3.6 s after the command. The app had given up: the still's budget on the screen
+exchange (`remainingMs`) was cut to 3 s on both sides, well under the board's 6 s window, so a cold capture that also
+waited for the other client had no room. A retry 20 s later answered in 3200 ms (encoded at 2383 ms, upload 215 ms).
+
+The still now gets what is left of the bridge's capture deadline, up to 10 s: `STILL_BUDGET_MAX` in
+`crates/echo-screen-server/src/camera/mod.rs` and `CameraWire.MAX_STILL_MS` in the app, kept equal. That covers a
+6 s window whole. The app clamps a larger value to its cap rather than refusing it.
+
+Apps built before this change refuse a `remainingMs` above 3000 and drop the event stream, so the bridge must not
+send them more. The app therefore names its cap when it attaches, in `X-Echo-Camera-Still-Max-Ms: 10000`. The header
+is not part of the attach proof, so an older bridge, which ignores it, still verifies the attach. The bridge takes
+the smaller of that value and its own cap; an app that sends no header gets at most 3000 ms
+(`LEGACY_STILL_BUDGET`), as before, and a malformed one is refused. So every mix is safe: a new app with an old
+bridge is sent at most 3000; an old app with a new bridge is sent at most 3000; only a new pair uses the whole
+window. A changed header can only move the still's budget within the bridge's cap.
+
+With more time, the warm-up on a slow board may now run to its 15-frame cap instead of being ended by the reserve
+1 s before a 3 s budget, so a still there can be taken a little later and better exposed. The T5 `open` row's
+`duration_ms` and `encoded_ms` limit of 3000 does not change here.
+
+The app does not poll or wait for a busy camera. It opens the camera at once; Android's camera service may first
+evict another client, which the release just before the app's open in the log above fits, or the open fails at once
+with `busy`. A still that arrives
+while the app's own stream runs closes that stream's capture first (`NativeCameraClient.pauseStream`). Both happen
+inside the still's budget, which now has the room for them.
+
+Two other 3 s bounds stay. `STALE_UPLOAD_TIMEOUT` bounds only the body read of a result whose capture has already
+ended; a live still's body runs to its capture deadline. The 3 s in `camera/stream.rs` bounds the body read of one
+stream frame, not a still.
 
 So the call admission now adds one line to each prompt while this Echo is paired and has a camera
 (`OwnCamera::guidance`, joined by `Tools::append_guidance` in `admitted_instructions`):

@@ -21,6 +21,14 @@ final class CameraWire {
     static final String PROOF = "X-Echo-Camera-Proof";
     static final String CAPTURE = "X-Echo-Camera-Capture";
     static final int MAX_JPEG = 4 * 1024 * 1024;
+    /** Sent on attach so the bridge gives a still more than the 3 s apps before 2026-12-23 accepted. */
+    static final String STILL_MAX = "X-Echo-Camera-Still-Max-Ms";
+    /**
+     * The most of the bridge's capture deadline a still takes ({@code remainingMs}); it covers the slow boards'
+     * 6 s window. The bridge's bound is {@code STILL_BUDGET_MAX} in
+     * crates/echo-screen-server/src/camera/mod.rs; keep them equal. A larger value is clamped to this.
+     */
+    static final int MAX_STILL_MS = 10000;
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern PROOF_TEXT = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern FIELD = Pattern.compile(
@@ -143,7 +151,8 @@ final class CameraWire {
                     !"false".equals(fields.get("frames")));
         }
         if (!"capture".equals(event) || fields.size() != 3) throw new IOException();
-        return new Frame(event, id, camera, bounded(fields.get("remainingMs"), 1, 3000));
+        return new Frame(event, id, camera, Math.min(bounded(fields.get("remainingMs"), 1, Integer.MAX_VALUE),
+                MAX_STILL_MS));
     }
 
     private static int bounded(String text, int min, int max) throws IOException {

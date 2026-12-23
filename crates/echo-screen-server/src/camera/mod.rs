@@ -18,7 +18,20 @@ pub use check::{CameraCheck, CheckFuture};
 pub use report::{CameraDescription, CaptureReport, ImageHealth};
 pub use stream::{FrameStream, StreamFrame, StreamRequest};
 
+/// How long a result whose capture already ended may take to send its body.
+/// It bounds only stale reads; a live still's body runs to its capture deadline.
 const STALE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The most of the bridge's capture deadline a still is given on the wire
+/// (`remainingMs`). It covers the slow boards' 6 s window
+/// (`echo_camera::Board::capture_window`) with room to spare. The app's own
+/// bound is `CameraWire.MAX_STILL_MS` in `apps/echo-screen`; keep them equal.
+const STILL_BUDGET_MAX: Duration = Duration::from_millis(10_000);
+
+/// The budget an app gets when its attach names none (`x-echo-camera-still-max-ms`
+/// absent). Apps built before 2026-12-23 refuse a `remainingMs` above 3000 and
+/// drop the event stream, so they are never sent more.
+const LEGACY_STILL_BUDGET: Duration = Duration::from_millis(3000);
 
 pub struct Sample {
     pub jpeg: Vec<u8>,
@@ -58,6 +71,8 @@ struct Upload {
 
 struct Session {
     nonce: String,
+    /// The most `remainingMs` this app accepts, at most `STILL_BUDGET_MAX`.
+    still_max: Duration,
     generation: Arc<()>,
     events: mpsc::Sender<Event>,
     pending: Option<Pending>,
@@ -71,6 +86,8 @@ pub(super) enum Event {
         id: String,
         camera_id: String,
         deadline: Instant,
+        /// The attached app's still budget cap (`Session::still_max`).
+        max: Duration,
     },
     Cancel(String),
     Stream {
@@ -183,6 +200,7 @@ impl Camera {
                 id: id.clone(),
                 camera_id: camera_id.into(),
                 deadline,
+                max: session.still_max,
             })
             .map_err(|_| CaptureError::Unavailable)?;
         let (result, received) = oneshot::channel();
@@ -202,7 +220,7 @@ impl Camera {
         ))
     }
 
-    fn attach(&self, nonce: String) -> Option<(Connection, mpsc::Receiver<Event>)> {
+    fn attach(&self, nonce: String, still_max: Duration) -> Option<(Connection, mpsc::Receiver<Event>)> {
         let mut lock = self.session.lock().ok()?;
         if lock.is_some() {
             return None;
@@ -211,6 +229,7 @@ impl Camera {
         let generation = Arc::new(());
         *lock = Some(Session {
             nonce: nonce.clone(),
+            still_max: still_max.min(STILL_BUDGET_MAX),
             generation: generation.clone(),
             events,
             pending: None,
@@ -350,7 +369,35 @@ impl Drop for Capture {
 
 #[cfg(test)]
 mod tests {
-    use super::{Camera, Link, Refused};
+    use super::{Camera, Event, LEGACY_STILL_BUDGET, Link, Refused, STILL_BUDGET_MAX, wire};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    /// The still's `remainingMs` as the app would read it, for an app that
+    /// names `still_max` and a capture deadline `window` from now.
+    fn remaining_ms(still_max: Duration, window: Duration) -> serde_json::Value {
+        let camera = Camera::default();
+        let (_connection, mut events) = camera.attach("app".into(), still_max).unwrap();
+        let (_capture, _result) = camera.request("0", Instant::now() + window).unwrap();
+        let event = events.try_recv().unwrap();
+        assert!(matches!(event, Event::Capture { .. }));
+        let (name, data) = wire::named(Some(event)).unwrap();
+        assert_eq!(name, "capture");
+        serde_json::from_str::<serde_json::Value>(&data).unwrap()["remainingMs"].clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_still_gets_the_bridge_deadline_up_to_the_apps_cap() {
+        let slow = Duration::from_secs(6);
+        // A slow board's 6 s window reaches an app that names the cap whole.
+        assert_eq!(remaining_ms(STILL_BUDGET_MAX, slow), 6000);
+        // The server's cap holds whatever the deadline or the app's claim.
+        assert_eq!(remaining_ms(STILL_BUDGET_MAX, Duration::from_secs(12)), 10_000);
+        assert_eq!(remaining_ms(Duration::from_secs(60), Duration::from_secs(12)), 10_000);
+        // An app that names no budget is never sent more than it accepts.
+        assert_eq!(remaining_ms(LEGACY_STILL_BUDGET, slow), 3000);
+        assert_eq!(remaining_ms(LEGACY_STILL_BUDGET, Duration::from_millis(2999)), 2999);
+    }
 
     #[test]
     fn link_follows_attach_refusal_and_detach() {
@@ -366,13 +413,13 @@ mod tests {
         camera.refused(Refused::Unauthorized);
         assert!(!link.has_changed().unwrap(), "a repeated refusal is one state");
 
-        let (connection, events) = camera.attach("first".into()).unwrap();
+        let (connection, events) = camera.attach("first".into(), LEGACY_STILL_BUDGET).unwrap();
         let attached = Link {
             attached: true,
             refused: None,
         };
         assert_eq!(*link.borrow_and_update(), attached);
-        assert!(camera.attach("second".into()).is_none());
+        assert!(camera.attach("second".into(), LEGACY_STILL_BUDGET).is_none());
         camera.refused(Refused::Conflict);
         let contended = Link {
             attached: true,

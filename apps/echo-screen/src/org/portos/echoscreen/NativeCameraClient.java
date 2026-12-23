@@ -57,6 +57,7 @@ final class NativeCameraClient implements AutoCloseable {
                 HttpURLConnection connection = open("/camera/v1/events");
                 connection.setRequestProperty(CameraWire.NONCE, wire.nonce);
                 connection.setRequestProperty(CameraWire.PROOF, wire.attach());
+                connection.setRequestProperty(CameraWire.STILL_MAX, Integer.toString(CameraWire.MAX_STILL_MS));
                 synchronized (this) {
                     if (closed) return;
                     stream = connection;

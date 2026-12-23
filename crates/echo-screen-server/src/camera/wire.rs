@@ -15,6 +15,11 @@ use tokio::time::Instant;
 
 pub(super) const NONCE: &str = "x-echo-camera-nonce";
 pub(super) const PROOF: &str = "x-echo-camera-proof";
+/// The most `remainingMs` the attaching app accepts. Unsigned on purpose: an
+/// older bridge ignores it and still verifies the attach proof, and the bridge
+/// caps it at `STILL_BUDGET_MAX`, so a changed value only moves a time budget
+/// within that cap.
+const STILL_MAX: &str = "x-echo-camera-still-max-ms";
 const WIDTH: &str = "x-echo-camera-width";
 const HEIGHT: &str = "x-echo-camera-height";
 const SAMPLED_AT: &str = "x-echo-camera-sampled-at-ms";
@@ -46,6 +51,19 @@ fn mac(key: &[u8; 32], direction: &str, nonce: &str, fields: &[&str]) -> Option<
         mac.update(value.as_bytes());
     }
     Some(mac)
+}
+
+/// The still budget the attaching app accepts: `LEGACY_STILL_BUDGET` when it
+/// names none, else its canonical positive millisecond count. The caller caps it.
+pub(super) fn still_max(headers: &HeaderMap) -> Result<Duration, StatusCode> {
+    if !headers.contains_key(STILL_MAX) {
+        return Ok(super::LEGACY_STILL_BUDGET);
+    }
+    header(headers, STILL_MAX)
+        .and_then(decimal::<u64>)
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .ok_or(StatusCode::BAD_REQUEST)
 }
 
 pub(super) fn proof(headers: &HeaderMap) -> Option<[u8; 32]> {
@@ -107,8 +125,10 @@ pub(super) fn named(event: Option<Event>) -> Option<(&'static str, String)> {
             id,
             camera_id,
             deadline,
+            max,
         }) => {
-            let remaining = deadline.checked_duration_since(Instant::now())?.as_millis().min(3000);
+            // The bridge's real capture deadline, up to what the app accepts.
+            let remaining = deadline.checked_duration_since(Instant::now())?.min(max).as_millis();
             if remaining == 0 {
                 return None;
             }
@@ -253,6 +273,21 @@ mod tests {
             let calculated = mac(&key, direction, nonce, &signed).unwrap().finalize().into_bytes();
             assert_eq!(hex::encode(calculated), expected);
         }
+    }
+
+    #[test]
+    fn camera_wire_reads_the_apps_still_budget_or_the_legacy_one() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(still_max(&headers), Ok(super::super::LEGACY_STILL_BUDGET));
+        headers.insert(STILL_MAX, "10000".parse().unwrap());
+        assert_eq!(still_max(&headers), Ok(Duration::from_millis(10_000)));
+        for rejected in ["0", "010000", "+10000", "10000ms", ""] {
+            headers.insert(STILL_MAX, rejected.parse().unwrap());
+            assert_eq!(still_max(&headers), Err(StatusCode::BAD_REQUEST), "{rejected:?}");
+        }
+        headers.insert(STILL_MAX, "6000".parse().unwrap());
+        headers.append(STILL_MAX, "6000".parse().unwrap());
+        assert_eq!(still_max(&headers), Err(StatusCode::BAD_REQUEST));
     }
 
     #[test]
