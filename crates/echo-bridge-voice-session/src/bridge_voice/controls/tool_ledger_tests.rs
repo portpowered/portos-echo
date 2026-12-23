@@ -55,10 +55,8 @@ fn bad_lines_are_skipped_counted_and_traced() {
 
 #[test]
 fn a_long_ledger_keeps_its_newest_keys_and_its_lock() {
-    let mut lines = String::new();
-    for index in 0..=LIMIT {
-        lines.push_str(&format!("\"k{index}\"\n"));
-    }
+    let keys: Vec<String> = (0..=LIMIT).map(|index| format!("\"k{index}\"\n")).collect();
+    let lines = keys.concat();
     let (directory, mut ledger) = ledger_with(lines.as_bytes());
     let dropped = LIMIT + 1 - KEEP;
     assert_eq!(
