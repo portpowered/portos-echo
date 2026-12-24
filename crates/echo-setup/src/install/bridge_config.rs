@@ -1,6 +1,6 @@
 //! The one reader of a `bridge.toml`, local or installed. It parses the text once and
-//! projects only what setup needs: `[live]`'s mode and credential path, and `[screen]`'s
-//! loopback port. Referenced files are never opened.
+//! projects only what setup needs: `[live]`'s mode and credential path, `[screen]`'s
+//! loopback port and `[connections]`'s callback port. Referenced files are never opened.
 //!
 //! It is deliberately not echo-config's loader. That loader validates paths with the host's
 //! `Path::is_absolute`, so an Android path such as `codex.home` fails on Windows, and it
@@ -33,6 +33,11 @@ struct Screen {
     // Lip-sync timing is the bridge's too.
     #[serde(rename = "mouth_delay_ms", default)]
     _mouth_delay_ms: serde::de::IgnoredAny,
+}
+
+#[derive(Deserialize, Default)]
+struct Connections {
+    codex_callback_port: Option<u16>,
 }
 
 fn default_listen() -> std::net::SocketAddr {
@@ -82,6 +87,19 @@ impl BridgeConfig {
             return Err(INVALID);
         }
         Ok(screen.listen.port())
+    }
+
+    /// The Echo's loopback port that a connection's sign-in returns to; the
+    /// default is echo-config's.
+    /// # Errors
+    /// `setup_config_invalid` for a malformed `[connections]` or a reserved port.
+    pub(crate) fn callback_port(&self) -> Result<u16> {
+        let connections = match self.0.get("connections") {
+            Some(value) => Connections::deserialize(value.clone()).map_err(|_| INVALID)?,
+            None => Connections::default(),
+        };
+        let port = connections.codex_callback_port.unwrap_or(8766);
+        if port < 1024 { Err(INVALID) } else { Ok(port) }
     }
 }
 
@@ -151,6 +169,12 @@ mod tests {
         let config = BridgeConfig::parse(&BASE.replace("mode = \"chatgpt\"", "mode = \"other\""))?;
         assert_eq!(config.screen_port(false), Ok(16900));
         assert_eq!(config.live(), Err(INVALID));
+        assert_eq!(config.callback_port(), Ok(8766));
+        for (value, port) in [("18766", Ok(18766)), ("80", Err(INVALID)), ("'x'", Err(INVALID))] {
+            let raw = format!("{BASE}\n[connections]\ncodex_callback_port = {value}\n");
+            let config = BridgeConfig::parse(&raw)?;
+            assert_eq!((config.callback_port(), config.screen_port(false)), (port, Ok(16900)));
+        }
         Ok(())
     }
 }
