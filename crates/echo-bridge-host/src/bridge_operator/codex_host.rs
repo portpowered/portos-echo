@@ -1,5 +1,6 @@
 //! Runtime admission is separate from offline configuration parsing.
-use crate::Error;
+use crate::bridge_connections::{ConnectionBoard, connection_env, sign_in};
+use crate::{Error, bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_bridge_state::codex_env::{certificates, codex_env};
 use echo_codex::codex_supervisor::{ExecEnvironment, HomeMode, ProcessError, Supervisor, SupervisorConfig};
 use echo_config::{CodexConfig, CodexExec, LiveMode};
@@ -12,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// The ceiling of one account operation, from its start to its last prompt.
 pub const ACCOUNT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -76,8 +77,8 @@ pub fn process_error(error: ProcessError) -> Error {
     }
 }
 
-/// Prepare Codex's process environment (configured trust and `CODEX_HOME`)
-/// before starting the operator or voice runtime. A process whose environment
+/// Prepare Codex's process environment (configured trust, `CODEX_HOME` and the
+/// connections' secrets, whose files are read here and nowhere later) before starting the operator or voice runtime. A process whose environment
 /// differs re-executes its own image once with the values set.
 ///
 /// # Errors
@@ -87,6 +88,15 @@ pub fn prepare_codex_env(config: &CodexConfig) -> Result<(), Error> {
     if vars.is_empty() {
         return Ok(());
     }
+    let vars: Vec<_> = vars
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), Some(value)))
+        .chain(
+            crate::bridge_state::private_dir()
+                .iter()
+                .flat_map(|private| connection_env(private)),
+        )
+        .collect();
     crate::bridge_settings::settings_process::ProcessImage::prepare_codex_env(&vars)
 }
 
@@ -117,6 +127,31 @@ pub(crate) async fn screen_account(
         .map_err(account_error)
     })
     .await
+}
+
+/// Run the Settings page's queued connection sign-in after the voice generation
+/// has released its home. The page reads its outcome from the board.
+pub(crate) async fn connection_signin(
+    host: &HostOptions<'_>,
+    board: &ConnectionBoard,
+    screen: (Presentation, Trace),
+    stop: impl std::future::Future<Output = ()>,
+) {
+    tokio::pin!(stop);
+    if let Ok(mut supervisor) =
+        routed_supervisor(host.config, host.mode, host.credential_source, host.routes, host.launch)
+    {
+        let started = tokio::select! {
+            biased;
+            () = stop.as_mut() => false,
+            started = timeout(ACCOUNT_TIMEOUT, supervisor.start()) => matches!(started, Ok(Ok(()))),
+        };
+        if started && let Ok(io) = supervisor.io() {
+            Box::pin(sign_in(board, screen, io, stop)).await;
+        }
+        let _ = supervisor.shutdown().await;
+    }
+    board.give_up();
 }
 
 /// The bridge's fixed diagnostic for a failed operator account operation.

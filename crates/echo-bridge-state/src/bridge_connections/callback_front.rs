@@ -7,11 +7,13 @@
 //! else gets 404. A front answers at most [`REQUEST_CAP`] requests, request heads
 //! are capped at [`HEAD_BYTES`], and the phone sees one of two fixed pages: no
 //! Codex body text is ever copied. Closing the front releases the port.
-use super::connect_tls::CertPair;
+//!
+//! A front can also serve one one-time page (`signin/one_time.rs`), at its own path.
+use super::{connect_tls::CertPair, signin::one_time::Page};
 use crate::Error;
 use axum::{
     Router,
-    extract::State,
+    extract::{Request, State},
     http::{Method, StatusCode, Uri, header, uri::PathAndQuery},
     response::{IntoResponse as _, Response},
 };
@@ -45,6 +47,8 @@ pub(crate) const HEAD_BYTES: usize = 8192;
 const CONNECTIONS: usize = 16;
 const CONNECTION_DEADLINE: Duration = Duration::from_secs(30);
 const CODEX_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a finished front waits for the phone to get its last page.
+pub(crate) const LAST_PAGE: Duration = Duration::from_secs(2);
 const STATUS_LINE_BYTES: u64 = 256;
 
 const DONE: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" \
@@ -55,9 +59,10 @@ const RETRY: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewpor
 /// A listening front. Dropping it stops the listener too; [`CallbackFront::close`]
 /// also waits until the port is released.
 pub(crate) struct CallbackFront {
-    stop: oneshot::Sender<()>,
+    stop: oneshot::Sender<Duration>,
     task: JoinHandle<()>,
     counts: Arc<Counts>,
+    codex_port: u16,
     #[cfg_attr(not(test), expect(dead_code, reason = "tests reach the front at its bound port"))]
     local: SocketAddr,
 }
@@ -83,11 +88,18 @@ struct Counts {
 struct Front {
     counts: Arc<Counts>,
     codex_port: u16,
+    page: Option<Page>,
 }
 
 impl CallbackFront {
-    /// Listen on `bind` with `cert`, forwarding callbacks to `127.0.0.1:{codex_port}`.
-    pub(crate) async fn open(cert: &CertPair, bind: SocketAddr, codex_port: u16) -> Result<Self, Error> {
+    /// Listen on `bind` with `cert`, forwarding callbacks to `127.0.0.1:{codex_port}`
+    /// and serving `page` when there is one.
+    pub(crate) async fn open(
+        cert: &CertPair,
+        bind: SocketAddr,
+        codex_port: u16,
+        page: Option<Page>,
+    ) -> Result<Self, Error> {
         let tls = acceptor(cert)?;
         let listener = TcpListener::bind(bind).await.map_err(|_| Error::Unavailable)?;
         let local = listener.local_addr().map_err(|_| Error::Unavailable)?;
@@ -95,6 +107,7 @@ impl CallbackFront {
         let app = Router::new().fallback(handle).with_state(Front {
             counts: Arc::clone(&counts),
             codex_port,
+            page,
         });
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(serve(listener, tls, app, stopped));
@@ -102,14 +115,31 @@ impl CallbackFront {
             stop,
             task,
             counts,
+            codex_port,
             local,
         })
     }
 
     /// Stop listening, drop every open connection and wait for the port to be released.
     pub(crate) async fn close(self) {
-        let _ = self.stop.send(());
+        self.stop(Duration::ZERO).await;
+    }
+
+    /// Stop listening, let the phone get the page being sent, then close.
+    pub(crate) async fn finish(self) {
+        self.stop(LAST_PAGE).await;
+    }
+
+    pub(crate) async fn stop(self, grace: Duration) {
+        let _ = self.stop.send(grace);
         let _ = self.task.await;
+    }
+
+    /// Give Codex's listener a callback the phone brought another way, and say
+    /// whether it accepted it.
+    pub(crate) async fn pass(&self, target: &str) -> bool {
+        self.counts.forwarded.fetch_add(1, Ordering::SeqCst);
+        accepted(forward(self.codex_port, target).await)
     }
 
     /// Watch this front's listener task. It owns the listening socket, so once
@@ -142,22 +172,25 @@ fn acceptor(cert: &CertPair) -> Result<TlsAcceptor, Error> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
-async fn serve(listener: TcpListener, tls: TlsAcceptor, app: Router, mut stopped: oneshot::Receiver<()>) {
+async fn serve(listener: TcpListener, tls: TlsAcceptor, app: Router, mut stopped: oneshot::Receiver<Duration>) {
     let mut connections = JoinSet::new();
-    loop {
+    let grace = loop {
         tokio::select! {
             biased;
-            _ = &mut stopped => break,
+            grace = &mut stopped => break grace.unwrap_or_default(),
             Some(_) = connections.join_next() => {},
             accepted = listener.accept() => {
-                let Ok((socket, _)) = accepted else { break; };
+                let Ok((socket, _)) = accepted else { break Duration::ZERO; };
                 if connections.len() < CONNECTIONS {
                     connections.spawn(connection(socket, tls.clone(), app.clone()));
                 }
             }
         }
-    }
+    };
     drop(listener);
+    if !grace.is_zero() {
+        let _ = tokio::time::timeout(grace, async { while connections.join_next().await.is_some() {} }).await;
+    }
     connections.shutdown().await;
 }
 
@@ -175,7 +208,11 @@ async fn connection(socket: TcpStream, tls: TlsAcceptor, app: Router) {
     let _ = tokio::time::timeout(CONNECTION_DEADLINE, exchange).await;
 }
 
-async fn handle(State(front): State<Front>, method: Method, uri: Uri) -> Response {
+async fn handle(State(front): State<Front>, request: Request) -> Response {
+    let (method, uri) = (request.method().clone(), request.uri().clone());
+    if let Some(page) = front.page.as_ref().filter(|page| page.owns(uri.path())) {
+        return page.answer(request).await;
+    }
     if front.counts.requests.fetch_add(1, Ordering::SeqCst) >= REQUEST_CAP {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
@@ -183,10 +220,15 @@ async fn handle(State(front): State<Front>, method: Method, uri: Uri) -> Respons
         return StatusCode::NOT_FOUND.into_response();
     };
     front.counts.forwarded.fetch_add(1, Ordering::SeqCst);
-    match forward(front.codex_port, target).await {
-        Ok(status) if (200..300).contains(&status) => page(StatusCode::OK, DONE),
-        _ => page(StatusCode::BAD_GATEWAY, RETRY),
+    if accepted(forward(front.codex_port, target).await) {
+        page(StatusCode::OK, DONE)
+    } else {
+        page(StatusCode::BAD_GATEWAY, RETRY)
     }
+}
+
+fn accepted(status: io::Result<u16>) -> bool {
+    status.is_ok_and(|status| (200..300).contains(&status))
 }
 
 /// The request target to forward: `GET /callback` or `GET /callback/<segment>`,
