@@ -4,6 +4,7 @@
 use super::super::{
     credentials,
     driver::{ConnectionDriver, Outgoing},
+    fixed_name::NameOptions,
     owner::{AppServer, Connections, ConnectionsOptions},
     signin::{ConnectionDesk, keys::Keys},
     tools::ConnectionTool,
@@ -15,6 +16,7 @@ use echo_config::{AgentTools, BridgeConfig, HomeConfig, LiveMode, SettingsConnec
 use echo_screen_contract::UiState;
 use serde_json::{Value, json};
 use std::{
+    net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -194,6 +196,11 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
         timeout,
         poll: Duration::from_millis(100),
         address: Arc::new(move || address.map(String::from).ok_or(Error::Unavailable)),
+        // This world's own port on the group, and no client document.
+        name: NameOptions {
+            group: SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), phone_port),
+            document: "http://127.0.0.1:1/client.json".into(), // lint-rules: allow-literal a closed loopback port
+        },
         fronts: Some(sender),
     };
     let saves = Arc::new(AtomicU32::new(0));

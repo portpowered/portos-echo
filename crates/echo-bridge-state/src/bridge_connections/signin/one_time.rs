@@ -77,6 +77,8 @@ struct Served {
     /// Where the user makes the key or the app; for an address, the service's
     /// sign-in page, once Codex has started the login.
     link: OnceLock<Secret<String>>,
+    /// The redirect address the user has to register in their own app.
+    redirect: OnceLock<String>,
     taken: AtomicBool,
     requests: AtomicU32,
     submissions: mpsc::Sender<Submission>,
@@ -97,6 +99,7 @@ impl OneTime {
             ask,
             service: service.to_owned(),
             link: OnceLock::new(),
+            redirect: OnceLock::new(),
             taken: AtomicBool::new(false),
             requests: AtomicU32::new(0),
             submissions: sender,
@@ -118,6 +121,11 @@ impl OneTime {
 
     pub(crate) fn link(&self, url: &str) {
         let _ = self.page.0.link.set(Secret::new(url.to_owned()));
+    }
+
+    /// Show the address the user's own app must list, exactly as it is sent.
+    pub(crate) fn register(&self, redirect: String) {
+        let _ = self.page.0.redirect.set(redirect);
     }
 
     /// The next submit. Cancellation safe.
@@ -182,6 +190,12 @@ impl Page {
                     "<p>None yet? <a href=\"{url}\" target=\"_blank\" rel=\"noreferrer\">Make one at {service}</a>.</p>"
                 )
             });
+        let redirect = self.0.redirect.get().map_or_default(|url| {
+            format!(
+                "<p>Add this redirect address to your {service} app, exactly as it is:</p><p><code>{}</code></p>",
+                escaped(url)
+            )
+        });
         let mut body = message.map_or_else(String::new, |text| format!("<p role=\"alert\"><b>{text}</b></p>"));
         let secret = "type=\"password\" autocomplete=\"off\" maxlength=\"4096\" required";
         let _ = match self.0.ask {
@@ -191,7 +205,7 @@ impl Page {
             ),
             Ask::App => write!(
                 body,
-                "<p>Paste the client id and secret of your own {service} app.</p>{make}{FORM}<label>Client id<input \
+                "<p>Paste the client id and secret of your own {service} app.</p>{make}{redirect}{FORM}<label>Client id<input \
                  name=\"client_id\" autocomplete=\"off\" maxlength=\"512\" required></label><label>Client \
                  secret<input name=\"client_secret\" {secret}></label>"
             ),
@@ -228,7 +242,7 @@ fn html(status: StatusCode, body: &str) -> Response {
     let page = format!(
         "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
          <title>Echo</title><style>body{{font:18px sans-serif;margin:24px;max-width:30em}}\
-         input,button{{display:block;font:inherit;width:100%;box-sizing:border-box;margin:12px 0;padding:10px}}\
+         input,button{{display:block;font:inherit;width:100%;box-sizing:border-box;margin:12px 0;padding:10px}}code{{overflow-wrap:anywhere}}\
          </style>{body}"
     );
     let headers = [

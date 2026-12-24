@@ -5,6 +5,7 @@ use super::{
     super::{
         callback_front::{CallbackFront, LAST_PAGE},
         config_edits, credentials,
+        fixed_name::Callback,
         login::announce,
         owner::{AppServer, Connections},
     },
@@ -96,6 +97,9 @@ impl Connections {
         let service = self.offered().into_iter().find(|service| service.name == entry.name);
         if let Some(setup) = service.and_then(|service| service.setup_url.as_deref()) {
             page.link(setup);
+        }
+        if let Some(redirect) = self.registered(&entry).filter(|_| ask == Ask::App) {
+            page.register(redirect);
         }
         let life = self.options.timeout.min(PAGE_LIFE);
         let url = format!("https://{address}:{}{}", self.options.phone_port, page.path());
@@ -246,7 +250,7 @@ impl Connections {
     }
 
     /// The saved list as the app server's config, with this owner's secrets.
-    pub(crate) fn edits(&self, callback: Option<&str>) -> serde_json::Value {
+    pub(crate) fn edits(&self, callback: Option<&Callback>) -> serde_json::Value {
         config_edits::edits(&self.base, callback, self.options.codex_port, Some(&self.keys))
     }
 }

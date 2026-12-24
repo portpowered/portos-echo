@@ -95,6 +95,17 @@ fn every_catalog_entry_is_usable_by_name() {
     }
 }
 
+/// Notion works with the IP address today, and Google takes only loopback.
+#[test]
+fn catalog_names_the_sign_ins_that_use_the_fixed_name() {
+    let named: Vec<&str> = connection_catalog()
+        .iter()
+        .filter(|entry| entry.fixed_name)
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(named, ["linear", "zapier", "stripe", "monday", "slack", "asana"]);
+}
+
 /// Every picture is a small, inert file with a row in `NOTICE.md`, and no file
 /// lies unused.
 #[test]

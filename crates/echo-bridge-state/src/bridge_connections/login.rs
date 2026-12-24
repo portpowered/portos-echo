@@ -7,6 +7,7 @@
 //! browser would bring back for the same `state`.
 use super::{
     credentials,
+    fixed_name::{HOST, WayBack},
     owner::{AppServer, Connections, means, normal, portos_name},
     signin::{
         attempt::{Attempt, Phone, Redirect, Waiting, token},
@@ -37,6 +38,8 @@ const CODEX_SLACK: Duration = Duration::from_secs(30);
 /// Why a device-side connect did not start.
 enum Failure {
     Save,
+    /// The user's own app knows only the fixed name, which cannot be used now.
+    Name,
     Start,
 }
 
@@ -135,6 +138,10 @@ impl Connections {
             }
             return refused(match failure {
                 Failure::Save => format!("{display} could not be saved."),
+                Failure::Name => format!(
+                    "Your {display} app sends the phone back to {HOST}, and the Echo cannot use that name right now. \
+                     Try again in a minute."
+                ),
                 Failure::Start => format!("Signing in to {display} could not start."),
             });
         }
@@ -162,18 +169,17 @@ impl Connections {
     ) -> Result<(), Failure> {
         let name = entry.name.as_str();
         self.save_entry(entry).map_err(|_| Failure::Save)?;
+        let back = self.way_back(entry, address).await.ok_or(Failure::Name)?;
         // A stored registration names the old redirect; register again (design section 6).
         let cleared = self
             .codex_home()
             .map_or(Ok(0), |home| credentials::remove_server_tokens(&home, name));
         cleared.map_err(|_| Failure::Start)?;
         self.board.unobserve(name);
-        // Without a callback URL Codex sends its own loopback one.
-        let loopback = self.loopback_only(name);
-        let callback = format!("https://{address}:{}/callback", self.options.phone_port);
-        let callback = (!loopback).then_some(callback.as_str());
-        self.render(app, callback).await.map_err(|_| Failure::Start)?;
-        if self.start_login(app, name, loopback, address).await.is_err() {
+        self.render(app, back.callback.as_ref())
+            .await
+            .map_err(|_| Failure::Start)?;
+        if self.start_login(app, name, back, address).await.is_err() {
             let _ = self.render(app, None).await;
             return Err(Failure::Start);
         }
@@ -234,13 +240,15 @@ impl Connections {
         &mut self,
         app: &mut impl AppServer,
         name: &str,
-        loopback: bool,
+        back: WayBack,
         address: &str,
     ) -> Result<(), Error> {
-        let paste = loopback
+        let paste = back
+            .callback
+            .is_none()
             .then(|| OneTime::new(Ask::Address, &self.display(name)))
             .transpose()?;
-        let front = self.open_front(paste.as_ref()).await?;
+        let front = self.open_front(paste.as_ref()).await?.with_name(back.responder);
         app.await_login(Some(name));
         let timeout = (self.options.timeout + CODEX_SLACK).as_secs();
         let reply = app
@@ -269,7 +277,11 @@ impl Connections {
             paste,
         };
         self.wait_for(app, name, waiting, self.options.timeout).await?;
-        self.record("connection.connect", json!({"name": name, "source": "device"}));
+        let mut fields = json!({"name": name, "source": "device", "redirect": back.redirect});
+        if let Some(fallback) = back.fallback {
+            fields["fallback"] = fallback.into();
+        }
+        self.record("connection.connect", fields);
         Ok(())
     }
 

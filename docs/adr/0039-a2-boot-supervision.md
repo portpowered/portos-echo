@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: accepted for the A2 boot role
 ---
 
@@ -464,6 +464,28 @@ keeps exactly one copy and deletes duplicates.
 Overlap: the earlier checks accept this table, since they look for their rules and allow extra accepts. This
 release's check accepts the earlier table without the rule, as it does the table before 5037. Only the writer
 insists on the rule, and adds it on its next tick.
+
+## Sign-in name port amendment (2026-12-24)
+
+Some services accept only a return address that never changes, so the bridge answers the name `portos-echo.local`
+over multicast DNS while such a sign-in waits. The owner approved opening UDP 5353 for that time (2026-12-24). The
+IPv4 writer adds `-A INPUT -d 224.0.0.251/32 -i wlan0 -p udp -m udp --dport 5353 -j ACCEPT` while the bridge holds
+the port, and deletes it otherwise. The rule names the multicast group because the bridge binds the group's address
+and needs nothing else. IPv6 gains nothing.
+
+The root writer decides by itself, on each 5 s tick, from the kernel's socket list: `/proc/net/udp` must show a
+socket on local port 5353 owned by the core role's uid (9999). There is no signal file and no message from the
+bridge. A bridge that dies loses its socket, so the rule goes at the next tick. Android's own `mdnsd` uses the same
+port under another uid and never opens the rule; while the rule is there, `mdnsd` can hear the group too. When the
+list cannot be read, the port stays closed and the firewall still counts as healthy.
+
+Consequences:
+
+- The rule follows the socket by up to 5 s, in both directions.
+- The supervisor's check accepts the table with and without the rule, so a tick that has not come yet never stops
+  the roles. The earlier checks accept it too, as an extra accept.
+- A writer of an earlier release does not know the rule. After a rollback while a sign-in waits, the rule stays
+  until the Echo restarts, and only `mdnsd` could then hear the port.
 
 ## Deferred
 

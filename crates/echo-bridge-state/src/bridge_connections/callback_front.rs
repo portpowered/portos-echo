@@ -9,7 +9,7 @@
 //! Codex body text is ever copied. Closing the front releases the port.
 //!
 //! A front can also serve one one-time page (`signin/one_time.rs`), at its own path.
-use super::{connect_tls::CertPair, signin::one_time::Page};
+use super::{connect_tls::CertPair, fixed_name::Responder, signin::one_time::Page};
 use crate::Error;
 use axum::{
     Router,
@@ -63,6 +63,7 @@ pub(crate) struct CallbackFront {
     task: JoinHandle<()>,
     counts: Arc<Counts>,
     codex_port: u16,
+    name: Option<Responder>,
     #[cfg_attr(not(test), expect(dead_code, reason = "tests reach the front at its bound port"))]
     local: SocketAddr,
 }
@@ -116,8 +117,15 @@ impl CallbackFront {
             task,
             counts,
             codex_port,
+            name: None,
             local,
         })
+    }
+
+    /// Answer the fixed sign-in name for exactly as long as this front is open.
+    pub(crate) fn with_name(mut self, name: Option<Responder>) -> Self {
+        self.name = name;
+        self
     }
 
     /// Stop listening, drop every open connection and wait for the port to be released.
@@ -132,6 +140,9 @@ impl CallbackFront {
 
     pub(crate) async fn stop(self, grace: Duration) {
         let _ = self.stop.send(grace);
+        if let Some(name) = self.name {
+            name.close().await;
+        }
         let _ = self.task.await;
     }
 

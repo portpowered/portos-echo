@@ -97,6 +97,9 @@ pub struct CatalogEntry {
     pub notice: Option<String>,
     /// `web/screen/assets/connections/<picture>.svg`; absent is a lettered tile.
     pub picture: Option<String>,
+    /// The phone comes back to `portos-echo.local`, not to the Echo's IP address.
+    #[serde(default)]
+    pub fixed_name: bool,
 }
 
 fn phone_only() -> Vec<ConnectionAuth> {
