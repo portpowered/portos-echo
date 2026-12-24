@@ -40,6 +40,7 @@ function everything() {
 const CATEGORIES = [
     "Accounts",
     "Voice & Assistant",
+    "Connections",
     "Display",
     "Port OS",
     "Device",

@@ -448,7 +448,7 @@ impl<'a> View<'a> {
             self.show_relink()?;
         } else if !relink {
             self.screen
-                .publish(echo_bridge_world::bridge_presentation::failure_state(false))?;
+                .publish(echo_bridge_world::bridge_presentation::call_failure(error))?;
         }
         if self.idle_probe != IdleProbe::RepeatedFailure {
             self.trace.record(
@@ -475,7 +475,7 @@ impl<'a> View<'a> {
             self.screen.flush().await?;
         } else {
             self.screen
-                .publish_confirmed(echo_bridge_world::bridge_presentation::failure_state(false))
+                .publish_confirmed(echo_bridge_world::bridge_presentation::call_failure(error))
                 .await?;
         }
         self.trace.record(

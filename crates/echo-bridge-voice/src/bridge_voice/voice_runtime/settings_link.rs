@@ -3,6 +3,7 @@ use super::{RuntimeOptions, View};
 use crate::bridge_endpoint::SettingsService;
 use crate::bridge_settings::{openai_account::Account, portos_permissions::PortosPermissions};
 use crate::{Error, bridge_health::Health, bridge_trace::Trace};
+use echo_config::LiveProtocol;
 use echo_screen_contract::settings_v1::LinkStatusV1;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
@@ -55,7 +56,11 @@ impl<'a> SettingsLink<'a> {
             }
             // Only the Realtime API (v2) takes image items; a GPT-Live call never
             // streams the camera, and its prompt never mentions the camera view.
-            let vision_allowed = config.live.protocol == echo_config::LiveProtocol::Realtime;
+            // The Live API takes a video track, which no call sends yet.
+            let vision_allowed = match config.live.protocol {
+                LiveProtocol::Realtime => true,
+                LiveProtocol::Live | LiveProtocol::LiveApi => false,
+            };
             let own_camera = self
                 .own_camera
                 .clone()

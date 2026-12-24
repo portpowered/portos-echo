@@ -186,7 +186,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
 }
 
 /// Captions of her speech and faces from her words on this run's screen:
-/// faces only for a GPT-Live voice with `[screen] faces_from_transcript`.
+/// faces only for a GPT-Live or Live API voice with `[screen] faces_from_transcript`.
 fn screen_tasks(
     options: &RuntimeOptions<'_>,
     screen: &Screen,

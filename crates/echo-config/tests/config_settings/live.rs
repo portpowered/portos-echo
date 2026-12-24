@@ -49,6 +49,24 @@ fn voice_model_settings_override_the_base_and_merge_sparsely() {
     assert_eq!(effective.vision.keep_frames, base.vision.keep_frames);
 }
 
+/// Owner, 2026-12-23: a saved protocol wins over the API key's own default,
+/// and Settings that never chose one leaves that default alone.
+#[test]
+fn a_saved_protocol_wins_over_the_api_key_default() {
+    let base = BridgeConfig::from_toml_str(&MINIMAL.replace("[live]\n", "[live]\nmode='api_key'\n")).unwrap();
+    for (saved, protocol) in [
+        ("[live]\nlive_voice='cedar'", LiveProtocol::LiveApi),
+        ("[live]\nprotocol='live'", LiveProtocol::Live),
+        ("[live]\nprotocol='realtime'", LiveProtocol::Realtime),
+    ] {
+        assert_eq!(
+            overlay(saved).apply_to(&base).unwrap().live.protocol,
+            protocol,
+            "{saved}"
+        );
+    }
+}
+
 #[test]
 fn voice_model_patch_builds_the_same_overlay_as_stored_text() {
     let patch = SettingsOverlay::default().with_live(SettingsLive {

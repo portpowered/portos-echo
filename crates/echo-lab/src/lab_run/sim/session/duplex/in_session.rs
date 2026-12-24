@@ -159,7 +159,7 @@ fn configure(root: &Path, outcome: Outcome) -> Result<(), String> {
     let mut text = match outcome {
         Outcome::Cap => text.replace("session_max_seconds = 600 ", "session_max_seconds = 36 "),
         Outcome::Handback => text,
-        _ => text.replace("[live]\n", "[live]\nprotocol = \"realtime\"\n"),
+        _ => text.replace("protocol = \"live\"", "protocol = \"realtime\""),
     };
     if outcome == Outcome::TimerVoice {
         // The Echo's own setting: the loop armed in the session still listens.

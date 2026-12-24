@@ -21,7 +21,7 @@ pub(super) fn configure(
     let text = format!("{}[mcp]\nserver = []\n\n{}", &template[..start], &template[end..])
         .replace("echo.example.invalid", "127.0.0.1")
         .replace("wyoming_port = 16700", &format!("wyoming_port = {port}"))
-        .replace("mode = \"chatgpt\"", "mode = \"api_key\"")
+        .replace("mode = \"chatgpt\"", "mode = \"api_key\"\nprotocol = \"live\"")
         .replace("credentials/live.json", "key")
         .replace("voice = \"default\"\n", "")
         .replace("0.0.0.0:16900", "127.0.0.1:0") // lint-rules: allow-literal inert example listener replaced with loopback
