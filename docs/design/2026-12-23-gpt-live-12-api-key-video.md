@@ -415,7 +415,12 @@ client's fixed redirect URIs. Three pieces solve this together, and the document
    (`rmcp-client/src/oauth_client_registration.rs`). With the Echo's LAN callback it falls back to DCR every time.
    A config key, `mcp_oauth_client_metadata_url`, makes it name ours for our callback. Servers without CIMD keep DCR.
 3. **A fixed name**, `https://portos-echo.local:8765/callback`, because the document's redirects must match exactly.
-   The Echo answers that name over mDNS only while a sign-in waits, so two Echos in one home do not clash. Codex
+   The Echo answers that name over mDNS only while a sign-in waits, so two Echos in one home do not clash. The boot
+   firewall admits UDP 5353 from Wi-Fi only while the bridge itself holds that port (owner, 2026-12-24), so Android's
+   own mDNS service stays closed off. Linear, Zapier, Stripe, monday.com, Slack and Asana use the name. Notion, and
+   servers added by address, keep the IP address, which works for them today. When the name cannot be served, or the
+   document does not answer, a phone sign-in falls back to the IP address and DCR; an own app cannot, because the user
+   registered the name in it. Codex
    adds a per-server id to the path for servers that do not name themselves in the reply, so the document lists one
    redirect per catalog server. A server added by address that needs such an id stays on DCR.
 
@@ -428,8 +433,9 @@ PKCE. Loopback means the device the browser runs on, never the Echo, so somethin
 Two ways do that with nothing in the cloud, in this order:
 
 1. **On a PC:** `echo-setup connection signin <name>` runs `adb forward` from the PC's `127.0.0.1:8766` to Codex's own
-   listener on the Echo's `127.0.0.1:8766`, and opens the sign-in page in the PC's browser. Google returns to the PC's
-   loopback, which is now the Echo's. Codex on the Echo exchanges the code, so no token is ever on the PC.
+   listener on the Echo's `127.0.0.1:8766`, and opens the sign-in in the PC's browser. For Google that is first the
+   Echo's own one-time page, where the user picks **Sign in**, so the PC must be on the Echo's Wi-Fi. Google returns
+   to the PC's loopback, which is now the Echo's. Codex on the Echo exchanges the code, so no token is ever on the PC.
 2. **On a phone, with one paste:** after sign-in the phone goes to its own `127.0.0.1`, where nothing listens, and
    shows an error page. The user copies that page's address into a one-time page on the Echo (the same HTTPS front as
    the key page, 6.4). The front checks that the address is the expected redirect and passes only its query to Codex,
@@ -446,8 +452,7 @@ names Desktop only as an alternative, so the probe must also show that the serve
 portos page its fine"). It is built only if both loopback ways fail. It would be a fixed public address that forwards
 the phone's browser to the Echo and stores nothing.
 
-Signing in on the Echo's own screen stays out: the screen app cannot reach the internet (the boot firewall lets
-only gid 3990 out), and Google refuses sign-in inside an embedded WebView.
+Signing in on the Echo's own screen stays out: Google refuses sign-in inside an embedded WebView.
 
 ### 6.4 Key-based auth
 
@@ -460,9 +465,9 @@ For servers that take a static key (a personal access token, an API key, or a se
   serves on the same HTTPS front (`https://<echo-wifi-ip>:8765/key/<one-time id>`), open only while the card
   waits, at most 5 minutes and one submit. The phone pastes the key and the page answers "Saved". The on-screen
   keyboard is the fallback. The key never appears on the Echo's screen after entry, only "Key set".
-- **`echo-setup` for the operator.** `echo-setup connection add --name docs --url https://… --key-file docs.key`
-  streams the key over adb stdin, as `--openai-api-key-file` does. `connection list` and `connection remove` round
-  it out.
+- **`echo-setup` for the operator.** `echo-setup connection add https://… --name docs --auth key` asks for the key
+  without showing it, or reads it as one line of piped stdin. No argument, environment variable or file holds it.
+  `list`, `key`, `app`, `signin`, `approval` and `remove` round it out.
 - **Storage.** `<private>/connections/<name>.key`, 0600, owned by the bridge user. Never in TOML, a trace, a log,
   a Settings response or the repository. Settings and `echo-setup status` show only "Key set". Replacing keeps one
   `.previous`, as the API key does.
