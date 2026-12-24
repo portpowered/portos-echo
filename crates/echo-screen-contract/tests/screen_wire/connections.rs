@@ -18,6 +18,7 @@ fn a_connections_snapshot_round_trips_without_any_secret_field() -> Result<(), B
                 picture: None,
                 notice: None,
                 setup_url: None,
+                redirect_url: None,
             }],
             connections: vec![SavedConnectionV2 {
                 name: "docs".into(),

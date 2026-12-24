@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*_v{1,2}.json by tools/screen-schema.mjs.
-// Schema SHA-256: 465285f34efca8b87c40413dc359518b24f18431b73f5329acd4e9aecd371ef4
+// Schema SHA-256: f0d17ac033cbf29fd8fd76a77cafa0ef5e14c2b2a55c2af7ad12d48075265583
 export type AgentValuesV1 = {
     daily_request_cap: DailyCapV1;
     max_tool_calls: number;
@@ -252,6 +252,7 @@ export type CatalogConnectionV2 = {
     auth: Array<ConnectionAuthV2>;
     notice?: string;
     picture?: string;
+    redirect_url?: string;
     setup_url?: string;
 };
 export type ConnectionApprovalV2 = "approve" | "read_only";

@@ -23,6 +23,7 @@ const SECRET: &str = "SYNTHETIC_VALUE";
 const READ: &str = "GET /settings/v2/connections";
 const SEND: &str = "POST /settings/v2/connections";
 const PAGE: &str = "https://signin.example.invalid/a"; // lint-rules: allow-literal synthetic sign-in page, never opened
+const REDIRECT: &str = "https://echo.example.invalid:8765/callback/SYNTHETIC_ID"; // lint-rules: allow-literal synthetic redirect address, never contacted
 const SERVER: &str = "https://mcp.example.invalid/mcp"; // lint-rules: allow-literal synthetic server address, never contacted
 
 struct Fixture {
@@ -165,7 +166,7 @@ fn state(saved: Option<(&str, &str)>) -> Value {
         .collect();
     json!({"version":2, "connections":connections, "catalog":[
         {"name":"docs", "display_name":"Docs", "auth":["key", "oauth"]},
-        {"name":"mail", "display_name":"Mail", "auth":["own_app"]}
+        {"name":"mail", "display_name":"Mail", "auth":["own_app"], "redirect_url":REDIRECT}
     ]})
 }
 
@@ -195,8 +196,42 @@ fn t3_list_names_what_is_saved_and_what_can_be_added() -> Result {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(output.stdout)?,
-        "docs (Docs), key: connected, may make changes\nCan be added: mail (Mail), own-app\n"
+        format!(
+            "docs (Docs), key: connected, may make changes\nCan be added: mail (Mail), own-app\n\
+             Your own app must list this redirect address, exactly as it is:\n{REDIRECT}\n"
+        )
     );
+    Ok(())
+}
+
+/// The address comes before the id and secret are asked for, so also without
+/// them. `docs` has none, as with a bridge that gives none.
+#[test]
+fn t3_an_own_apps_redirect_address_is_shown_before_its_secret() -> Result {
+    let saved = |name: &str| {
+        let mut state = state(Some(("own_app", "needs_signin")));
+        state["connections"][0]["name"] = json!(name);
+        state
+    };
+    let shown = "Your own app must list this redirect address, exactly as it is:\n";
+    for (name, args, code) in [
+        ("docs", &["add", "mail"][..], 1),
+        ("docs", &["app", "docs", "--client-id", "SYNTHETIC_ID"], 0),
+        ("mail", &["app", "mail", "--client-id", "SYNTHETIC_ID"], 0),
+        ("mail", &["list"], 0),
+    ] {
+        let fixture = Fixture::new(move |_| (200, saved(name)))?;
+        let output = fixture.run(args, SECRET)?;
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        let text = String::from_utf8(output.stdout)?;
+        let count = text.matches(&format!("{shown}{REDIRECT}\n")).count();
+        assert_eq!(
+            count,
+            usize::from(args[1..] != ["docs", "--client-id", "SYNTHETIC_ID"]),
+            "{text}"
+        );
+        assert_eq!(text.matches(shown).count(), count);
+    }
     Ok(())
 }
 

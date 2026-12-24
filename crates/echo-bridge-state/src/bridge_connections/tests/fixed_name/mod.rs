@@ -146,6 +146,17 @@ async fn an_own_app_shows_and_uses_its_exact_redirect_or_is_refused() {
     // `lukW65nqn7xj` starts the SHA-256 of Slack's server address.
     let callback = format!("https://portos-echo.local:{}/callback/lukW65nqn7xj", world.phone_port); // lint-rules: allow-literal the fixed sign-in name, never contacted
     assert!(page.contains(&format!("<code>{callback}</code>")), "{page}");
+    // Settings and `echo-setup` read the same address, for the two such apps.
+    let catalog = world.desk().snapshot().catalog;
+    let given: Vec<_> = catalog
+        .iter()
+        .filter(|service| service.redirect_url.is_some())
+        .collect();
+    assert_eq!(
+        given.iter().map(|service| service.name.as_str()).collect::<Vec<_>>(),
+        ["slack", "asana"]
+    );
+    assert_eq!(given[0].redirect_url.as_ref(), Some(&callback));
     assert!(released(&mut world), "the page itself needs no name");
 
     let app = Stored::app("synthetic-client", SECRET).unwrap();

@@ -59,6 +59,10 @@
           "description": "A picture in the screen bundle, `connections/<picture>.svg`. Absent\ndraws a lettered tile.",
           "type": "string"
         },
+        "redirect_url": {
+          "description": "The redirect address the user's own app must list, exactly as it is.",
+          "type": "string"
+        },
         "setup_url": {
           "description": "Where the user makes a key or registers their own app, shown as a QR.",
           "type": "string"

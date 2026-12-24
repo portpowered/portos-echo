@@ -141,6 +141,7 @@ impl Session<'_> {
             }
             Command::App { name, client_id } => {
                 uses(&state, &name, ConnectionAuthV2::OwnApp)?;
+                self.redirect(&state, &name);
                 let app = self.credential(Some(client_id)).await?;
                 self.store(&name, &app).await
             }
@@ -192,8 +193,14 @@ impl Session<'_> {
         if auth == ConnectionAuthV2::Oauth {
             return self.sign_in(&name, add.connect(auth)).await;
         }
-        if auth == ConnectionAuthV2::OwnApp && client_id.is_none() {
-            return Err(Failure("connection_client_id_required").into());
+        if auth == ConnectionAuthV2::OwnApp {
+            // Also without an id: the user makes the app with this address.
+            if add.url.is_none() {
+                self.redirect(state, &name);
+            }
+            if client_id.is_none() {
+                return Err(Failure("connection_client_id_required").into());
+            }
         }
         let credential = self.credential(client_id).await?;
         if add.url.is_none() {
@@ -207,6 +214,14 @@ impl Session<'_> {
             self.take_back().await;
         }
         stored
+    }
+
+    /// Show the address the user's own app must list, when the bridge gives one.
+    fn redirect(&self, state: &ConnectionsV2, name: &str) {
+        let service = state.catalog.iter().find(|service| service.name == name);
+        if let Some(service) = service {
+            self.screen.redirect(service);
+        }
     }
 
     /// Ask for the app's secret when there is a client id, else for a key.
