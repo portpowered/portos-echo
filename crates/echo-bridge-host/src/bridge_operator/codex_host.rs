@@ -78,8 +78,9 @@ pub fn process_error(error: ProcessError) -> Error {
 }
 
 /// Prepare Codex's process environment (configured trust, `CODEX_HOME` and the
-/// connections' secrets, whose files are read here and nowhere later) before starting the operator or voice runtime. A process whose environment
-/// differs re-executes its own image once with the values set.
+/// connections' secrets, whose files are read here and nowhere later) before
+/// starting the operator or voice runtime. A process whose environment differs
+/// re-executes its own image once with the values set.
 ///
 /// # Errors
 /// Returns a fixed diagnostic if the CA cannot be admitted or exec fails.
@@ -194,6 +195,7 @@ pub fn routed_supervisor(
         embedded_restrictions(&mut local, config.web_search);
         super::codex_routes::apps(&mut local, mode);
     }
+    withhold_connection_keys(&mut local);
     if let Some(exec) = &config.exec {
         exec_environment(&mut local, exec)?;
     }
@@ -217,6 +219,15 @@ fn disable_embedded_hosts(config: &mut SupervisorConfig) {
     for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
         config.config_overrides.push((feature.into(), "false".into()));
     }
+}
+
+/// Keep the connections' secrets (`ECHO_MCP_<NAME>_KEY`) in this process: Codex
+/// drops them from every command's environment, here and in the exec role.
+fn withhold_connection_keys(config: &mut SupervisorConfig) {
+    config.config_overrides.push((
+        "shell_environment_policy.filters".into(),
+        r#"{"ECHO_MCP_*"="exclude"}"#.into(),
+    ));
 }
 
 /// Hand the shell and file tools to the exec role: the core registers its

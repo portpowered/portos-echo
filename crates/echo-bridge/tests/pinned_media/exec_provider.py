@@ -27,6 +27,8 @@ class ExecSandbox(tools_provider.Delegation):
         self.calls = {
             'exec-secret': ('exec_command', {'cmd': 'cat ' + probe['secret_path'], 'yield_time_ms': 5000}),
             'exec-limits': ('exec_command', {'cmd': 'cat /proc/self/limits; pwd', 'yield_time_ms': 5000}),
+            'exec-environment': ('exec_command', {'cmd': "env | grep -e '^ECHO_' -e SYNTHETIC",
+                                                  'yield_time_ms': 5000}),
             'patch-outside': ('apply_patch', self.patch.format(probe['outside'], 'written outside')),
             'patch-inside': ('apply_patch', self.patch.format('inside.txt', 'written inside')),
             'image-inside': ('view_image', {'path': probe['image']}),
