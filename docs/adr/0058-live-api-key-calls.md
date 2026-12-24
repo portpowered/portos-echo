@@ -14,9 +14,9 @@ far used fakes. The owner accepted the design on 2026-12-24
 ([GPT-Live 1.2 on an API key](../design/2026-12-23-gpt-live-12-api-key-video.md)); a probe with a real key comes
 before it reaches main.
 
-This record covers what is merged on the side branch `claude/gpt-live-12`. The bridge does not start such a call
-yet: that part follows in [pull request 803](https://github.com/portpowered/portos-echo/pull/803). Text marked
-"follows in PR 803" is not merged.
+This record covers what is merged on the side branch `claude/gpt-live-12`. There the bridge runs such a call by
+voice. Sending the camera's video in it follows in
+[pull request 808](https://github.com/portpowered/portos-echo/pull/808), which is not merged.
 
 ## Context
 
@@ -44,12 +44,12 @@ client document to a server, and takes an OAuth client secret only as text in it
 `live.live_voice` (default `marin`) and `live.speech_eagerness` (default `medium`). It needs
 `live.mode = "api_key"`; with a ChatGPT sign-in the config is refused when it loads.
 
-Today an absent `live.protocol` still means `live` in both modes. Making `live_api` the default under an API key
-follows in PR 803. A written or saved value will always win.
+An absent `live.protocol` means `live_api` under an API key and `live` with a ChatGPT sign-in. A written or saved
+value always wins, so an Echo that used an API key without naming a protocol changes route with this release.
 
 `echo_codex::codex_protocol::live_api_start` builds the start: a v3 WebRTC `thread/realtime/start` whose `liveApi`
 object holds session fields in the API's own names. It sets `wake_policy` to speech and `idle_timeout_s` to 30, so
-a quiet session drops to the standby price. Calling it from the bridge follows in PR 803.
+a quiet session drops to the standby price.
 
 ### Codex patch 0006
 
@@ -102,8 +102,7 @@ With `PeerConfig::video`, `echo-media` puts one `sendonly` H.264 section (Constr
 the offer through unread, so patch 0006 has nothing for video. The camera link can carry the Echo's H.264 to the
 bridge.
 
-These parts are merged but not joined: no call sets `PeerConfig::video` yet. PR 803 leaves video out, and a later
-bridge change connects it.
+These parts are merged but not joined: no call sets `PeerConfig::video` yet. PR 808 connects them.
 
 ### MCP sign-in
 
@@ -120,9 +119,9 @@ bridge change connects it.
 ## Consequences
 
 - The runner keeps every tool it has, and the runner path is the same on all three protocols.
-- The voice cannot word a hand-off. The runner works from what the user said, so prompts must not teach the voice to
-  write one. The prompt change follows in PR 803.
-- The end of a reply cannot be read from the transcript. The bridge has to watch the audio; that follows in PR 803.
+- The voice cannot word a hand-off. The runner works from what the user said, so its prompt does not teach the voice to
+  write one.
+- The end of a reply cannot be read from the transcript. The bridge watches the audio instead.
 - A second delegation for the same words is marked as already handed off, even if the voice meant something new.
 - Codex closes the socket right after `session.close`, so it does not read the session's final usage.
 - 0006 is 867 lines and must be checked on every Codex bump, with 0005 below it. A release that moves its context
