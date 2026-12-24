@@ -17,10 +17,19 @@ type Perform = (
     message?: string,
 ) => Promise<boolean>;
 
+type Flow = {
+    name: string;
+    before: string | undefined;
+    seen: boolean;
+    until: number;
+};
+
 const POLL_MS = 1000;
 // How long a sign-in may go without a code or a result before it is over: the
 // bridge finds the service's sign-in page first, and checks it after.
 const SETTLE_MS = 30_000;
+// How long a service may still read as signed out once its code has gone.
+const LAG_MS = 10_000;
 const UNREACHED = "The Echo did not answer. Open this tab again to retry.";
 const UNCONFIRMED = "The request could not be confirmed. Try again.";
 
@@ -77,15 +86,8 @@ export function mountConnections(
     let current: AbortController | undefined;
     let stopped = false;
     // The sign-in this page follows: what its service's status was before,
-    // while no code has come, and when to give up without one.
-    let flow:
-        | {
-              name: string;
-              before: string | undefined;
-              seen: boolean;
-              until: number;
-          }
-        | undefined;
+    // whether its code has shown, and when to give up without a result.
+    let flow: Flow | undefined;
     // A code the user cancelled, until the bridge stops reporting it.
     let cancelled: string | undefined;
 
@@ -96,6 +98,11 @@ export function mountConnections(
         data?.catalog.find((item) => item.name === name) ?? {
             display_name: host,
         };
+
+    // The bridge starts a phone sign-in between conversations; until then its
+    // service is pending and there is no code.
+    const queued = ({ auth, status }: SavedConnectionV2) =>
+        auth === "oauth" && status === "pending";
 
     function halt() {
         clearTimeout(timer);
@@ -108,7 +115,7 @@ export function mountConnections(
                 Date.now() <
                 Number(data.signin.expires_at_unix) * 1000 + SETTLE_MS
             );
-        return !!flow;
+        return !!flow || !!data?.connections.some(queued);
     }
     async function refresh() {
         halt();
@@ -155,14 +162,8 @@ export function mountConnections(
             popup.show(about(signin.name), signin);
         }
         if (signin || !flow) return;
-        const status = entry(flow.name)?.status;
-        const changed = flow.seen || status !== flow.before;
-        if (
-            !data?.message &&
-            (status === "checking" || !changed) &&
-            Date.now() < flow.until
-        )
-            return;
+        const { auth, status } = entry(flow.name) ?? {};
+        if (!data?.message && unsettled(flow, auth, status)) return;
         const { display_name: name } = about(flow.name);
         flow = undefined;
         popup.settle(
@@ -170,9 +171,34 @@ export function mountConnections(
                 (status === "connected"
                     ? `${name} is connected`
                     : status === "pending"
-                      ? `${name} is ready after the conversation ends`
+                      ? auth === "own_app"
+                          ? `${name}'s app is saved. Sign in after the conversation ends.`
+                          : `${name} is ready after the conversation ends`
                       : `${name} did not connect. Try again.`),
         );
+    }
+
+    // Whether a sign-in with no code on show can still get one, or a result.
+    function unsettled(
+        flow: Flow,
+        auth?: ConnectionAuthV2,
+        status?: SavedConnectionV2["status"],
+    ) {
+        const left = flow.until - Date.now();
+        if (flow.seen)
+            return (
+                status !== "connected" &&
+                status !== "pending" &&
+                left > (status === "checking" ? 0 : SETTLE_MS - LAG_MS)
+            );
+        if (status === "pending") {
+            // An app saved earlier waits for the same moment; nothing is queued.
+            if (auth !== "oauth" && flow.before === "pending") return false;
+            flow.until = Date.now() + SETTLE_MS;
+            popup.queued();
+            return true;
+        }
+        return !(status === "connected" && flow.before !== status) && left > 0;
     }
 
     // One request in Settings' one slot; resolves to why it failed, if it did.

@@ -63,6 +63,44 @@ test("connections: a phone sign-in shows its code and countdown, polls while it 
     assert.deepEqual(await writes(page), [connect("linear", "oauth")]);
 });
 
+test("connections: a sign-in that waits for a conversation to end still gets its code", async (t) => {
+    const page = await connectionsPage(t, body());
+    const dialog = card(page, "Connect Notion");
+    const waits = dialog.getByText(
+        "The code comes when the conversation ends.",
+    );
+    const queued = body([saved("notion", "pending")]);
+    await button(page, "Notion Phone").tap();
+    // The bridge saves the service at once, and signs it in later.
+    await answer(page, queued);
+    await waits.waitFor();
+    await page.clock.runFor(120_000);
+    assert.equal(await waits.isVisible(), true);
+    const signedOut = [saved("notion", "needs_signin")];
+    await answer(page, body(signedOut, { signin: signin("notion", "signin") }));
+    await dialog.getByRole("img", { name: "Sign-in code" }).waitFor();
+    // The phone is done a moment before the service says so.
+    await answer(page, body(signedOut));
+    assert.equal(await dialog.getByText("did not connect").count(), 0);
+    await answer(page, body([saved("notion", "connected")]));
+    await dialog.getByText("Notion is connected", { exact: true }).waitFor();
+});
+
+test("connections: a sign-in already waiting for its code shows it when it comes", async (t) => {
+    const page = await connectionsPage(t, body([saved("notion", "pending")]));
+    await page.getByText("Ready after the conversation ends").waitFor();
+    await page.clock.runFor(60_000);
+    await answer(
+        page,
+        body([saved("notion", "needs_signin")], {
+            signin: signin("notion", "signin"),
+        }),
+    );
+    await card(page, "Connect Notion")
+        .getByRole("img", { name: "Sign-in code" })
+        .waitFor();
+});
+
 test("connections: a sign-in can be cancelled, expires, and gives the bridge's reason when it fails", async (t) => {
     const waiting = body([], { signin: signin("notion", "signin") });
     // One started by voice shows as the tab opens.

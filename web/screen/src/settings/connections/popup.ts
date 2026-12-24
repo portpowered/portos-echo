@@ -26,6 +26,7 @@ const scanFor: Record<ConnectionSigninV2["input"], string> = {
 };
 const PHONE =
     "The phone must be on the Echo's Wi-Fi. Its browser may warn once about the Echo's certificate.";
+const QUEUED = "The code comes when the conversation ends.";
 const FORM = "connection-secret";
 
 /** The service a card is about, in the page's words. */
@@ -234,6 +235,12 @@ export function connectionPopup(on: PopupActions) {
             about(service);
             shown = undefined;
             wait("Getting the code…");
+        },
+        /** The bridge starts it later; said once, with Cancel still there. */
+        queued() {
+            const [line] = details.children;
+            if (popup.element.hidden || line?.textContent === QUEUED) return;
+            wait(QUEUED);
         },
         /** Shows the waiting code; the one on show stays as it is. */
         show(service: Service, signin: ConnectionSigninV2) {
