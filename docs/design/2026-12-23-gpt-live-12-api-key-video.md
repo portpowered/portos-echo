@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 23
-status: proposed; design only, nothing built. The owner answered section 10 on 2026-12-23. Needs a coordinator probe (section 9, step 0) before PR 6
+status: accepted by the owner 2026-12-24; built on the side branch claude/gpt-live-12. Needs a coordinator probe (section 9, step 0) before it reaches main
 ---
 
 # GPT-Live 1.2 on an API key, with camera video and the operator's own MCP servers
@@ -36,7 +36,8 @@ work as pull requests. No code changes here.
 - **Video stays on the bridge.** The bridge already builds the SDP offer and passes it through Codex opaque
   (`transport.sdp`). An H.264 track is a change to `echo-media` and the screen app only. The encoder is **Android's
   hardware MediaCodec AVC encoder in the screen app**, fed from the Camera2 session that already streams 640x480 YUV.
-  It needs no new dependency. The target is 640x480 at 5 fps, about 300 kbps, with a keyframe every 2 s.
+  It needs no new dependency. The target is 640x480 at 30 fps, about 1 Mbps, with a keyframe every 2 s,
+  stepping down only if the Echo cannot hold it.
   Mute (which cuts the camera in the kernel on `cronos`) and the shutter stop the track.
 - **MCP servers without ChatGPT get a Connections tab in Settings** (owner, 2026-12-23). It shows a carousel of
   default remote servers with their pictures, OAuth sign-in on the phone, key-based auth and add-by-address. It is
@@ -296,13 +297,16 @@ forbid outside `ffi` crates.
 
 ### 5.2 Rate, size and shape
 
-- **640x480 at 5 fps, about 300 kbps CBR, keyframe every 2 s, Constrained Baseline, `packetization-mode=1`.** The
-  model samples and resizes frames, and the price is flat per minute, so a higher rate buys freshness only. 5 fps
-  is 5x today's measured JPEG rate. The hardware encoder carries it without the per-tick JPEG cost. The probe raises
-  or lowers it. `vision.video_fps` (1–15) and `vision.video_kbps` make it a setting.
+- **640x480 at 30 fps, about 1 Mbps CBR, keyframe every 2 s, Constrained Baseline, `packetization-mode=1`.** The
+  owner asked for 30 fps where possible (2026-12-24). The price is flat per minute, so a higher rate costs nothing
+  extra at OpenAI, and the model samples the frames it wants. The limit is the Echo: the camera slows down in dim
+  light, the hardware encoder's rate on MT8163 is unmeasured, and 1 Mbps of upload shares the Wi-Fi with the audio.
+- **It steps down rather than hurting the voice:** 30, then 15, then 5 fps, when frames queue up, the CPU or
+  temperature is high, or the network drops packets. The step in use goes to the trace. The probe measures what the
+  Echo Show 5 holds. `vision.video_fps` (1–30, default 30) is the ceiling and `vision.video_kbps` the bitrate.
 - The Camera2 session gets a third output: the encoder's input `Surface` (PRIV), beside the YUV `ImageReader`. LEGACY
-  guarantees PRIV with YUV at preview size. The YUV reader stays at 1 fps and only writes `latest.jpg` for hand-offs,
-  since client delegation gets no frames from the server.
+  guarantees PRIV with YUV at preview size. The YUV reader keeps one frame a second, dropping the rest unconverted,
+  and only writes `latest.jpg` for hand-offs, since client delegation gets no frames from the server.
 - The screen app sends Annex-B access units with timestamps over the existing camera link, in a new `h264` stream
   mode. The bridge writes them to a `sendonly` H.264 track in the call's peer (`TrackLocalStaticSample`, payloader
   from webrtc-rs). A PLI or FIR from the server asks the app for a keyframe
@@ -568,7 +572,9 @@ remains:
 
 ## 9. Implementation, in order
 
-One open pull request at a time (owner, 2026-12-03). Sizes: S < 300 lines, M 300–800, L > 800, tests included.
+Built in parallel on the side branch `claude/gpt-live-12` (owner, 2026-12-24), which replaces the one-open-PR rule for
+this work. The table keeps the order in which the pieces depend on each other. Sizes: S < 300 lines, M 300–800,
+L > 800, tests included.
 
 | # | Pull request | Scope | Risk | Size |
 | --- | --- | --- | --- | --- |
@@ -586,8 +592,8 @@ One open pull request at a time (owner, 2026-12-03). Sizes: S < 300 lines, M 300
 | 11 | **Settings, docs, ADR 0058, decisions row** | The rows of 4.6: voice model by account, 48 voices, eagerness, live video; a language example for the voice prompt; configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
 | 12 | *(no PR)* T5 on the Echo by the coordinator | Close the loop through the Ring: a spoken question, a hand-off to a bearer-token MCP tool, "what am I holding up", a question and a hand-off in Indonesian, mute stops video; trace and snapshot | — | — |
 
-PRs 1–5 do not depend on GPT-Live 1.2 and can land first: they help the gift Echo on Realtime + vision. PRs 9
-and 10 can be built against a fake peer while 7 and 8 are in review, but the one-open-PR rule keeps them in order.
+PRs 1–5 do not depend on GPT-Live 1.2 and can reach main first: they help the gift Echo on Realtime + vision. PRs 7
+to 10 are built against fakes at the same time. The probe then checks what the fakes assume.
 
 ## 10. The owner's answers
 
@@ -596,6 +602,8 @@ All on 2026-12-23.
 | Question | Answer |
 | --- | --- |
 | Encoder | Hardware MediaCodec, no new dependency. openh264 may be added if the probe finds no usable encoder |
+| Frame rate (2026-12-24) | 30 fps where the Echo can hold it (5.2) |
+| Building it (2026-12-24) | Architecture accepted. Built on the side branch `claude/gpt-live-12`, in parallel, before the probe |
 | Minute budgets | None for now: the key has its own limit |
 | Whose key | A key already issued for the gift |
 | Default protocol in API-key mode | `live_api` |
