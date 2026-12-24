@@ -23,10 +23,10 @@ use webrtc::{
 
 type BoxFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
-pub(super) struct Built {
-    pub(super) connection: Arc<dyn PeerConnection>,
+pub(crate) struct Built {
+    pub(crate) connection: Arc<dyn PeerConnection>,
     gathered: Arc<Notify>,
-    pub(super) tracks: mpsc::UnboundedReceiver<Arc<dyn TrackRemote>>,
+    pub(crate) tracks: mpsc::UnboundedReceiver<Arc<dyn TrackRemote>>,
     pub(super) connected: watch::Receiver<bool>,
     /// Set for good once the connection fails, disconnects or closes.
     pub(super) ended: watch::Receiver<bool>,
@@ -79,7 +79,7 @@ impl PeerConnectionEventHandler for Handler {
     }
 }
 
-pub(super) async fn build(config: &PeerConfig) -> Result<Built, Error> {
+pub(crate) async fn build(config: &PeerConfig) -> Result<Built, Error> {
     media_signal::validate(config)?;
     let inventory = rtc::shared::ifaces::ifaces().map_err(|_| Error::Transport)?;
     let addresses = media_signal::addresses(config, inventory.into_iter().filter_map(|i| i.addr.map(|a| a.ip())));
@@ -132,7 +132,7 @@ pub(super) async fn build(config: &PeerConfig) -> Result<Built, Error> {
 }
 
 /// Make the local offer or answer and wait for every candidate (no trickle).
-pub(super) async fn local(built: &Built, answer: bool, config: &PeerConfig) -> Result<String, Error> {
+pub(crate) async fn local(built: &Built, answer: bool, config: &PeerConfig) -> Result<String, Error> {
     let connection = &built.connection;
     let description = if answer {
         connection.create_answer(None).await
