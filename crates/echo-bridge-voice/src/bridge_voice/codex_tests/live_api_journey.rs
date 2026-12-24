@@ -18,6 +18,9 @@ use echo_link::{
 };
 use std::{cell::RefCell, time::Duration};
 
+/// The level of a frame of the reply's audio, and of one after it.
+const SPEECH: i16 = 1200;
+const SILENCE: i16 = 0;
 const EXAMPLE: &str = include_str!("../../../../../examples/bridge.example.toml");
 
 fn session() -> SessionOptions {
@@ -140,8 +143,9 @@ async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
     }
     hand_off(&mut server, &peer, &observer, work.as_mut()).await;
     talk_over(&peer, &observer, work.as_mut()).await;
-    let heard = ["started", "speaking", "reply", "speaking", "speaking", "reply"];
-    assert_eq!(*notices.borrow(), heard);
+    // Each reply starts once and ends once, the cut one too.
+    let told = ["started", "speaking", "reply", "speaking", "reply", "speaking", "reply"];
+    assert_eq!(*notices.borrow(), told);
     // The session's own end ends the call as a failure does.
     peer.event(&json!({"type": "session.closed", "reason": "expired", "usage": {}}));
     assert_eq!(work.await, Err(Error::Unavailable));
@@ -176,12 +180,11 @@ async fn hand_off<F: Future<Output: std::fmt::Debug>>(
     assert_eq!(heard(observer), 0);
 
     // Codex relays the words the channel brought, which are not doubled.
-    speak(peer, "The lamp is on.", 4).await;
+    speak(peer, "The lamp is on.", work.as_mut()).await;
     let relayed = json!({"threadId": "thread-1", "role": "assistant", "delta": "The lamp is on."});
     notification(server, "thread/realtime/transcript/delta", relayed).await;
     pump(work.as_mut()).await;
-    settle(observer, work.as_mut()).await;
-    // The device's own framing may close the reply with a part-filled frame.
+    settle(peer, observer, work.as_mut()).await;
     assert!(heard(observer) >= 4 && cuts(observer) == 0);
 }
 
@@ -196,43 +199,46 @@ async fn talk_over<F: Future<Output: std::fmt::Debug>>(
     pump(work.as_mut()).await;
     // Words over a reply cut it only once it sounds from the device.
     peer.said("output", "The one in the");
-    ticks(25, Some(peer), work.as_mut()).await;
+    ticks(25, peer, SPEECH, work.as_mut()).await;
     for word in ["No,", " the", " kitchen."] {
         pump(work.as_mut()).await;
         peer.said("input", word);
     }
-    ticks(BARGE_QUIET.as_millis() / 20, None, work.as_mut()).await;
+    ticks(BARGE_QUIET.as_millis() / 20, peer, SILENCE, work.as_mut()).await;
     assert_eq!(cuts(observer), 1);
     observer.finish(Ok(()));
     pump(work.as_mut()).await;
-    speak(peer, "The kitchen one is on.", 4).await;
-    pump(work.as_mut()).await;
-    settle(observer, work.as_mut()).await;
+    speak(peer, "The kitchen one is on.", work.as_mut()).await;
+    settle(peer, observer, work.as_mut()).await;
     assert_eq!(cuts(observer), 1);
 }
 
 /// Her words, then their audio.
-async fn speak(peer: &Peer, words: &str, frames: usize) {
+async fn speak<F: Future<Output: std::fmt::Debug>>(peer: &Peer, words: &str, mut work: std::pin::Pin<&mut F>) {
     peer.said("output", words);
-    for _ in 0..frames {
-        peer.audio.send([1200; 320]).await.unwrap();
-    }
+    // The first words after a cut drop the audio queued before them.
+    pump(work.as_mut()).await;
+    ticks(4, peer, SPEECH, work).await;
 }
 
-/// Frame times pass, each with a frame of the reply from `peer` or none.
-async fn ticks<F: Future<Output: std::fmt::Debug>>(count: u128, peer: Option<&Peer>, mut work: std::pin::Pin<&mut F>) {
+/// Frame times pass, each with one frame from `peer`. GPT-Live never pauses its
+/// RTP: silent frames follow the speech, as measured on the Echo.
+async fn ticks<F: Future<Output: std::fmt::Debug>>(
+    count: u128,
+    peer: &Peer,
+    level: i16,
+    mut work: std::pin::Pin<&mut F>,
+) {
     for _ in 0..count {
-        if let Some(peer) = peer {
-            peer.audio.send([1200; 320]).await.unwrap();
-        }
+        peer.audio.try_send([level; 320]).unwrap();
         after(20, work.as_mut()).await;
         pump(work.as_mut()).await;
     }
 }
 
 /// The reply's words and sound stay quiet until its end, and the device plays it out.
-async fn settle<F: Future<Output: std::fmt::Debug>>(observer: &Observer, mut work: std::pin::Pin<&mut F>) {
-    ticks(50, None, work.as_mut()).await;
+async fn settle<F: Future<Output: std::fmt::Debug>>(peer: &Peer, observer: &Observer, mut work: std::pin::Pin<&mut F>) {
+    ticks(50, peer, SILENCE, work.as_mut()).await;
     observer.finish(Ok(()));
     pump(work.as_mut()).await;
 }

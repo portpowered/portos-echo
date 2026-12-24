@@ -249,6 +249,10 @@ impl MediaPeer for Voice {
     async fn recv(&mut self) -> Result<Option<PcmFrame>, echo_media::Error> {
         Ok(self.audio.recv().await)
     }
+    fn reset_receive(&mut self) -> impl Future<Output = Result<(), echo_media::Error>> {
+        while self.audio.try_recv().is_ok() {}
+        std::future::ready(Ok(()))
+    }
     fn dropped_frames(&self) -> DropCounts {
         DropCounts::default()
     }
