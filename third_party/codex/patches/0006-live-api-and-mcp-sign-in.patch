@@ -1,0 +1,854 @@
+Why: owner decision 2026-12-23 (docs/design/2026-12-23-gpt-live-12-api-key-video.md,
+sections 2, 4 and 6.3). Applied after 0005 and builds on it. Three additions.
+
+1. The published Live API (gpt-live-1.2) for a realtime v3 start. The start
+names it with `liveApi`, an object of the API's own session fields (`audio`,
+`speech_eagerness`, `wake_policy`, `idle_timeout_s`); it is never guessed from
+the account. Such a start needs v3, WebRTC and an API key. The call is created
+with `POST {sideband base}/live/sessions` as JSON, and the sideband joins it at
+`/live/sessions/{id}/attach`. Core still sees a v3 conversation: only the edge
+in codex-api/.../methods/live_api.rs speaks the published names. A start
+without `liveApi`, v2 or v3, runs the code it ran before.
+
+`session.delegation.created` carries no task text, so that file keeps both
+speakers' transcripts and hands off the user's latest turn with the turns since
+the last hand-off. It waits at most 300 ms for the transcript to reach the
+event's offset, or 1.5 s when the user has no words yet. Progress goes back as
+`session.thinking.append` and results as `session.commentary.append`, with the
+delegation's id, in parts of at most 500 bytes (the API's limit is 500 tokens).
+
+The API has no event for the end of a transcript. The Done events Core gets
+are made here: when the other speaker starts, or at a hand-off. A client that
+needs the end of a reply must watch the audio.
+
+For the probe (the documents read on 2026-12-23 do not settle these, and
+nothing here has run against the API):
+- which clock `offset_ms` uses against a transcript's `end_ms`, and whether the
+  user's words come before or after the delegation;
+- whether attach answers 404 until the peer connects (it is retried, as for a
+  call that exists), and whether it needs more than the key as a header;
+- whether commentary with a null `delegation_id` is spoken, and whether typed
+  text sent as thinking gets a reply;
+- whether an error about one append always names its `client_event_id`; one
+  that does not ends the conversation, as every error event did;
+- whether two delegations can come from one utterance; both would carry the
+  same words;
+- whether `session.closed` always arrives: Codex closes the socket right after
+  `session.close`, so it does not read the final usage.
+
+2. `mcp_oauth_client_metadata_url` in the config. An MCP server that takes
+Client ID Metadata Documents gets this URL as the client id when the callback is
+not a loopback one; Codex's own document lists only loopback. A server without
+that support keeps dynamic registration, and an explicit `clientRegistration`
+is obeyed. Only the app server's `mcpServer/oauth/login` uses the key.
+
+3. `oauth.client_secret_env_var` on an MCP server, read like
+`bearer_token_env_var`, so the secret of the user's own app is not written to
+config.toml. Naming both it and `client_secret` is refused, and so is a variable
+that is not set; the error names the variable and never its value.
+
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
+index 1617255..1105705 100644
+--- a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
+@@ -366,6 +366,10 @@ pub struct ThreadRealtimeStartParams {
+     /// `noise_reduction`, each set over Codex's own.
+     #[ts(optional = nullable)]
+     pub audio_input: Option<JsonValue>,
++    /// Runs realtime v3 on the published Live API with the account's API key. Holds session
++    /// fields in that API's names, such as `audio`, `speech_eagerness` and `wake_policy`.
++    #[ts(optional = nullable)]
++    pub live_api: Option<JsonValue>,
+     /// Selects text or audio output for the realtime session.
+     pub output_modality: RealtimeOutputModality,
+     /// Set to false to start without Codex's startup context. Omitted or null includes it.
+diff --git a/codex-rs/app-server/src/request_processors/mcp_processor.rs b/codex-rs/app-server/src/request_processors/mcp_processor.rs
+index d0445a1..d5b2570 100644
+--- a/codex-rs/app-server/src/request_processors/mcp_processor.rs
++++ b/codex-rs/app-server/src/request_processors/mcp_processor.rs
+@@ -309,7 +309,12 @@ impl McpRequestProcessor {
+                 resolve_oauth_scopes(scopes, server.scopes.clone(), discovered_scopes);
+             let oauth_credential_name = server.oauth_credential_name(&name);
+             let client_registration = match client_registration.unwrap_or_default() {
+-                McpServerOauthClientRegistration::Auto => McpOAuthClientRegistration::Auto,
++                McpServerOauthClientRegistration::Auto => mcp_config
++                    .mcp_oauth_client_metadata_url
++                    .clone()
++                    .map_or(McpOAuthClientRegistration::Auto, |url| {
++                        McpOAuthClientRegistration::ClientMetadataUrl(url)
++                    }),
+                 McpServerOauthClientRegistration::Cimd => McpOAuthClientRegistration::Cimd,
+                 McpServerOauthClientRegistration::Dcr => McpOAuthClientRegistration::Dcr,
+             };
+diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
+index ea827e2..066b4fb 100644
+--- a/codex-rs/app-server/src/request_processors/turn_processor.rs
++++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
+@@ -1426,6 +1426,7 @@ impl TurnRequestProcessor {
+                 client_tools: params.client_tools.unwrap_or_default(),
+                 handoff_image_path: params.handoff_image_path,
+                 audio_input: params.audio_input,
++                live_api: params.live_api,
+                 output_modality: params.output_modality,
+                 include_startup_context: params
+                     .include_startup_context
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_call.rs b/codex-rs/codex-api/src/endpoint/realtime_call.rs
+index d3b2f47..ac3e9a3 100644
+--- a/codex-rs/codex-api/src/endpoint/realtime_call.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_call.rs
+@@ -1,6 +1,7 @@
+ use crate::auth::SharedAuthProvider;
+ use crate::endpoint::realtime_websocket::RealtimeEventParser;
+ use crate::endpoint::realtime_websocket::RealtimeSessionConfig;
++use crate::endpoint::realtime_websocket::methods::live_api;
+ use crate::endpoint::realtime_websocket::session_update_session_json;
+ use crate::endpoint::session::EndpointSession;
+ use crate::error::ApiError;
+@@ -139,6 +140,15 @@ impl<T: HttpTransport> RealtimeCallClient<T> {
+         session_config: RealtimeSessionConfig,
+         extra_headers: HeaderMap,
+     ) -> Result<RealtimeCallResponse, ApiError> {
++        if let Some(settings) = session_config.live_api.clone() {
++            let session = realtime_session_json(session_config)?;
++            let body = live_api::create_body(&sdp, session, settings);
++            let resp = self
++                .session
++                .execute(Method::POST, "live/sessions", extra_headers, Some(body))
++                .await?;
++            return decode_live_session(resp.body.as_ref());
++        }
+         // WebRTC can begin inference as soon as the peer connection comes up, so the initial
+         // session payload is sent with call creation. Legacy sidebands still send session.update
+         // after joining; Frameless sidebands attach to the session that is already running.
+@@ -256,6 +266,22 @@ fn realtime_session_json(session_config: RealtimeSessionConfig) -> Result<Value,
+         .map_err(|err| ApiError::Stream(format!("failed to encode realtime call session: {err}")))
+ }
+ 
++fn decode_live_session(body: &[u8]) -> Result<RealtimeCallResponse, ApiError> {
++    let body: Value = serde_json::from_slice(body).unwrap_or_default();
++    match (
++        body["session"]["id"].as_str(),
++        body["transport"]["sdp"].as_str(),
++    ) {
++        (Some(id), Some(sdp)) if !matches!(id, "" | "." | "..") => Ok(RealtimeCallResponse {
++            sdp: sdp.to_string(),
++            call_id: id.to_string(),
++        }),
++        _ => Err(ApiError::Stream(
++            "live session response has no usable session id and SDP".to_string(),
++        )),
++    }
++}
++
+ fn decode_sdp_response(body: &[u8]) -> Result<String, ApiError> {
+     String::from_utf8(body.to_vec()).map_err(|err| {
+         ApiError::Stream(format!(
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
+index fda1b8b..0f8fc8a 100644
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
+@@ -62,6 +62,7 @@ use tungstenite::protocol::WebSocketConfig;
+ use tungstenite::protocol::frame::coding::CloseCode;
+ use url::Url;
+ 
++pub(crate) mod live_api;
+ mod sideband;
+ const OPENAI_REALTIME_API_BASE_URL: &str = "https://api.openai.com/v1";
+ 
+@@ -256,6 +257,7 @@ pub struct RealtimeWebsocketWriter {
+     is_closed: Arc<AtomicBool>,
+     event_parser: RealtimeEventParser,
+     context_append_channel: Option<RealtimeContextAppendChannel>,
++    live_api: bool,
+ }
+ 
+ #[derive(Clone)]
+@@ -265,11 +267,13 @@ pub struct RealtimeWebsocketEvents {
+     transcript_state: RealtimeTranscriptState,
+     event_parser: RealtimeEventParser,
+     is_closed: Arc<AtomicBool>,
++    live_api: bool,
+ }
+ 
+ #[derive(Clone, Default)]
+ pub struct RealtimeTranscriptState {
+     active: Arc<Mutex<ActiveTranscriptState>>,
++    live: Arc<Mutex<live_api::LiveState>>,
+ }
+ 
+ #[derive(Default)]
+@@ -341,6 +345,7 @@ impl RealtimeWebsocketConnection {
+                 is_closed: Arc::clone(&is_closed),
+                 event_parser,
+                 context_append_channel: None,
++                live_api: false,
+             },
+             events: RealtimeWebsocketEvents {
+                 rx_message,
+@@ -348,6 +353,7 @@ impl RealtimeWebsocketConnection {
+                 transcript_state,
+                 event_parser,
+                 is_closed,
++                live_api: false,
+             },
+         }
+     }
+@@ -494,6 +500,9 @@ impl RealtimeWebsocketWriter {
+     }
+ 
+     async fn send_json(&self, message: &RealtimeOutboundMessage) -> Result<(), ApiError> {
++        if self.live_api {
++            return self.send_live(message).await;
++        }
+         match message {
+             RealtimeOutboundMessage::DelegationContextAppend {
+                 delegation_item_id,
+@@ -568,7 +577,13 @@ impl RealtimeWebsocketEvents {
+         }
+ 
+         loop {
+-            let msg = match self.rx_message.recv().await {
++            if let Some(event) = self.next_live_event().await {
++                return Ok(Some(event));
++            }
++            let Some(frame) = self.next_frame().await else {
++                continue;
++            };
++            let msg = match frame {
+                 Ok(Ok(msg)) => msg,
+                 Ok(Err(err)) => {
+                     self.is_closed.store(true, Ordering::SeqCst);
+@@ -589,6 +604,13 @@ impl RealtimeWebsocketEvents {
+             };
+ 
+             match msg {
++                Message::Text(text) if self.live_api => {
++                    let mut live = self.transcript_state.live.lock().await;
++                    if live.receive(&text, tokio::time::Instant::now()) {
++                        self.is_closed.store(true, Ordering::SeqCst);
++                        return Ok(None);
++                    }
++                }
+                 Message::Text(text) => {
+                     if let Some(mut event) = parse_realtime_event(&text, self.event_parser) {
+                         self.update_active_transcript(&mut event).await;
+@@ -944,6 +966,18 @@ impl RealtimeWebsocketClient {
+         default_headers: HeaderMap,
+         transcript_state: RealtimeTranscriptState,
+     ) -> Result<RealtimeWebsocketConnection, ApiError> {
++        if config.live_api.is_some() {
++            // The published API may also answer 404 until the peer connects.
++            return self
++                .connect_existing_call_sideband(
++                    config,
++                    call_id,
++                    extra_headers,
++                    default_headers,
++                    transcript_state,
++                )
++                .await;
++        }
+         self.connect_sideband(
+             config,
+             call_id,
+@@ -1046,7 +1080,11 @@ impl RealtimeWebsocketClient {
+     ) -> Result<RealtimeWebsocketConnection, ApiError> {
+         // Keep the parser/session query shaping from standalone realtime while replacing the model
+         // query with a call_id join onto an existing WebRTC session.
+-        let ws_url = self.webrtc_sideband_url(config.event_parser, config.session_mode, call_id)?;
++        let ws_url = if config.live_api.is_some() {
++            live_api::attach_url(&self.webrtc_sideband_base_url, call_id)?
++        } else {
++            self.webrtc_sideband_url(config.event_parser, config.session_mode, call_id)?
++        };
+         self.connect_realtime_websocket_url(
+             ws_url,
+             config,
+@@ -1137,6 +1175,9 @@ impl RealtimeWebsocketClient {
+             config.event_parser,
+             transcript_state,
+         );
++        if config.live_api.is_some() {
++            return Ok(connection.with_live_api(&config.initial_items).await);
++        }
+         let initialize_session = match session_initialization {
+             RealtimeSessionInitialization::NewSession => true,
+             // A v2 call carries its whole session from creation; an update would reset the voice.
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs
+new file mode 100644
+index 0000000..4fedbbe
+--- /dev/null
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs
+@@ -0,0 +1,312 @@
++//! The published Live API (`/v1/live/sessions`), spoken at the edge of realtime v3.
++//!
++//! Core sees an ordinary v3 conversation. This module writes the published request and event
++//! names, and reads the published events back into Core's. The API's hand-off event carries no
++//! task text and no event ends a transcript, so `LiveState` keeps both speakers' turns.
++
++use super::*;
++use crate::endpoint::realtime_websocket::protocol_common::parse_error_event;
++use crate::endpoint::realtime_websocket::protocol_common::parse_session_updated_event;
++use codex_protocol::protocol::RealtimeHandoffRequested;
++use codex_protocol::protocol::RealtimeTranscriptDone;
++use serde_json::Value;
++use serde_json::json;
++use std::sync::atomic::AtomicU64;
++use tokio::time::Instant;
++
++/// How long a hand-off waits for the rest of the user's words.
++const SETTLE: Duration = Duration::from_millis(300);
++/// How long a hand-off waits when no word of the user's request has arrived yet.
++const FIRST_WORDS: Duration = Duration::from_millis(1500);
++/// Joining a sideband replays the last 3 s, far fewer events than this.
++const SEEN_EVENTS: usize = 256;
++const NO_WORDS: &str = "(The user's words did not arrive. Ask them to say it again.)";
++const USER: usize = 0;
++const ASSISTANT: usize = 1;
++
++static NEXT_CLIENT_EVENT: AtomicU64 = AtomicU64::new(0);
++
++/// The create body: Codex's v3 session in the published names, then the client's `settings`.
++pub(crate) fn create_body(sdp: &str, mut session: Value, settings: Value) -> Value {
++    if let (Some(session), Value::Object(settings)) = (session.as_object_mut(), settings) {
++        if let Some(items) = session.remove("initial_items") {
++            session.insert("input".to_string(), items);
++        }
++        session.extend(settings);
++    }
++    json!({"session": session, "transport": {"type": "webrtc", "sdp": sdp}})
++}
++
++pub(super) fn attach_url(api_url: &str, session_id: &str) -> Result<Url, ApiError> {
++    let mut url = websocket_url_from_api_url(
++        api_url,
++        /*query_params*/ None,
++        /*model*/ None,
++        RealtimeEventParser::FramelessBidi,
++        RealtimeSessionMode::Conversational,
++    )?;
++    url.path_segments_mut()
++        .map_err(|()| ApiError::Stream("live sideband URL cannot take a path".to_string()))?
++        .pop_if_empty()
++        .extend(["sessions", session_id, "attach"]);
++    Ok(url)
++}
++
++/// The published events for one of Codex's v3 messages. Only speakable text is spoken: the rest
++/// is `thinking`, whose empty form also ends a delegation's pending acknowledgement.
++fn client_events(message: &RealtimeOutboundMessage) -> Vec<Value> {
++    let (delegation, channel, content) = match message {
++        RealtimeOutboundMessage::DelegationContextAppend {
++            delegation_item_id,
++            channel,
++            content,
++        } => (Some(delegation_item_id), channel, content),
++        RealtimeOutboundMessage::SessionContextAppend { channel, content } => {
++            (None, channel, content)
++        }
++        _ => return Vec::new(),
++    };
++    let text = content.first().map_or("", |content| content.text.as_str());
++    let blank = text.trim().is_empty();
++    let kind = match channel {
++        _ if blank && delegation.is_none() => return Vec::new(),
++        Some(RealtimeContextAppendChannel::Speakable) if !blank => "session.commentary.append",
++        _ => "session.thinking.append",
++    };
++    context_append_chunks(text)
++        .into_iter()
++        .map(|content| {
++            let id = NEXT_CLIENT_EVENT.fetch_add(1, Ordering::Relaxed);
++            json!({
++                "type": kind,
++                "event_id": format!("codex_{id}"),
++                "delegation_id": delegation,
++                "content": content,
++            })
++        })
++        .collect()
++}
++
++impl RealtimeWebsocketConnection {
++    /// Speaks the published Live API on this connection. The latest user item stands for the
++    /// user's words until the session transcribes some.
++    pub async fn with_live_api(mut self, initial_items: &[ConversationTextParams]) -> Self {
++        self.writer.live_api = true;
++        self.events.live_api = true;
++        let mut state = self.events.transcript_state.live.lock().await;
++        if !std::mem::replace(&mut state.started, true)
++            && let Some(item) = initial_items
++                .iter()
++                .rfind(|item| item.role == ConversationTextRole::User)
++        {
++            state.fresh = true;
++            state.turns[USER].text = item.text.clone();
++            state.turns[USER].done = true;
++        }
++        drop(state);
++        self
++    }
++}
++
++impl RealtimeWebsocketWriter {
++    pub fn is_live_api(&self) -> bool {
++        self.live_api
++    }
++
++    pub(super) async fn send_live(
++        &self,
++        message: &RealtimeOutboundMessage,
++    ) -> Result<(), ApiError> {
++        for event in client_events(message) {
++            self.send_payload(event.to_string()).await?;
++        }
++        Ok(())
++    }
++}
++
++impl RealtimeWebsocketEvents {
++    /// The next event the live state holds, if one is ready.
++    pub(super) async fn next_live_event(&self) -> Option<RealtimeEvent> {
++        let mut event = self
++            .transcript_state
++            .live
++            .lock()
++            .await
++            .next(Instant::now())?;
++        self.update_active_transcript(&mut event).await;
++        Some(event)
++    }
++
++    /// The next frame, or `None` when a waiting hand-off is due first.
++    pub(super) async fn next_frame(
++        &self,
++    ) -> Option<Result<Result<Message, WsError>, async_channel::RecvError>> {
++        let waiting = self.transcript_state.live.lock().await.deadline();
++        match waiting {
++            Some(deadline) => tokio::time::timeout_at(deadline, self.rx_message.recv())
++                .await
++                .ok(),
++            None => Some(self.rx_message.recv().await),
++        }
++    }
++}
++
++/// One speaker's current or latest turn.
++#[derive(Default)]
++struct Turn {
++    text: String,
++    end_ms: u64,
++    done: bool,
++}
++
++struct WaitingHandoff {
++    id: String,
++    offset_ms: u64,
++    deadline: Instant,
++}
++
++/// What one live session has said, kept across sideband reconnects.
++#[derive(Default)]
++pub(super) struct LiveState {
++    started: bool,
++    seen: VecDeque<String>,
++    turns: [Turn; 2],
++    /// The user has said something since the last hand-off.
++    fresh: bool,
++    waiting: VecDeque<WaitingHandoff>,
++    ready: VecDeque<RealtimeEvent>,
++}
++
++impl LiveState {
++    /// Takes one server event. True means the session closed because it was asked to.
++    pub(super) fn receive(&mut self, payload: &str, now: Instant) -> bool {
++        let Ok(event) = serde_json::from_str::<Value>(payload) else {
++            return false;
++        };
++        if let Some(id) = event["event_id"].as_str() {
++            if self.seen.iter().any(|seen| seen == id) {
++                return false;
++            }
++            self.seen.push_back(id.to_string());
++            if self.seen.len() > SEEN_EVENTS {
++                self.seen.pop_front();
++            }
++        }
++        match event["type"].as_str().unwrap_or_default() {
++            "session.started" | "session.updated" => {
++                self.ready.extend(parse_session_updated_event(&event));
++            }
++            "session.input_transcript.delta" => self.transcript(USER, &event, now),
++            "session.output_transcript.delta" => self.transcript(ASSISTANT, &event, now),
++            "session.delegation.created" => self.delegation(&event, now),
++            "session.closed" => match event["reason"].as_str().unwrap_or("unknown") {
++                "close_requested" => return true,
++                reason => self.ready.push_back(RealtimeEvent::Error(format!(
++                    "live session closed: {reason}"
++                ))),
++            },
++            // A refused append is not the end of the call.
++            "error"
++                if event["client_event_id"].is_string()
++                    || event["error"]["client_event_id"].is_string() =>
++            {
++                let code = event["error"]["code"].as_str().unwrap_or("unknown");
++                warn!(code, "live session refused an event");
++            }
++            "error" => self.ready.extend(parse_error_event(&event)),
++            _ => debug!("ignored a live session event"),
++        }
++        false
++    }
++
++    fn transcript(&mut self, speaker: usize, event: &Value, now: Instant) {
++        let Some(delta) = event["delta"].as_str().filter(|delta| !delta.is_empty()) else {
++            return;
++        };
++        let start_ms = event["start_ms"].as_u64().unwrap_or_default();
++        // Speech may overlap; a turn is over once the other speaker starts after it.
++        if start_ms >= self.turns[1 - speaker].end_ms {
++            self.end_turn(1 - speaker);
++        }
++        let turn = &mut self.turns[speaker];
++        if turn.done {
++            *turn = Turn::default();
++        }
++        turn.text.push_str(delta);
++        turn.end_ms = turn
++            .end_ms
++            .max(event["end_ms"].as_u64().unwrap_or(start_ms));
++        let delta = RealtimeTranscriptDelta {
++            delta: delta.to_string(),
++        };
++        self.ready.push_back(if speaker == USER {
++            self.fresh = true;
++            if let Some(waiting) = self.waiting.front_mut() {
++                waiting.deadline = waiting.deadline.min(now + SETTLE);
++            }
++            RealtimeEvent::InputTranscriptDelta(delta)
++        } else {
++            RealtimeEvent::OutputTranscriptDelta(delta)
++        });
++    }
++
++    fn end_turn(&mut self, speaker: usize) {
++        let turn = &mut self.turns[speaker];
++        if turn.done || turn.text.is_empty() {
++            return;
++        }
++        turn.done = true;
++        let done = RealtimeTranscriptDone {
++            text: turn.text.clone(),
++        };
++        self.ready.push_back(if speaker == USER {
++            RealtimeEvent::InputTranscriptDone(done)
++        } else {
++            RealtimeEvent::OutputTranscriptDone(done)
++        });
++    }
++
++    fn delegation(&mut self, event: &Value, now: Instant) {
++        let delegation = &event["delegation"];
++        if let (Some(id), Some("client")) =
++            (delegation["id"].as_str(), delegation["target"].as_str())
++        {
++            self.waiting.push_back(WaitingHandoff {
++                id: id.to_string(),
++                offset_ms: event["offset_ms"].as_u64().unwrap_or_default(),
++                deadline: now + if self.fresh { SETTLE } else { FIRST_WORDS },
++            });
++        }
++    }
++
++    fn deadline(&self) -> Option<Instant> {
++        self.waiting.front().map(|waiting| waiting.deadline)
++    }
++
++    /// The next event for Core. A hand-off is ready once the user's transcript reaches it, or
++    /// when its short wait is over.
++    fn next(&mut self, now: Instant) -> Option<RealtimeEvent> {
++        if self.ready.is_empty() {
++            let waiting = self.waiting.front()?;
++            let heard = self.fresh && self.turns[USER].end_ms >= waiting.offset_ms;
++            if !heard && now < waiting.deadline {
++                return None;
++            }
++            let id = self.waiting.pop_front()?.id;
++            // Both turns go with the hand-off, so later words start new ones.
++            self.end_turn(USER);
++            self.end_turn(ASSISTANT);
++            self.fresh = false;
++            let words = self.turns[USER].text.trim();
++            let input_transcript = if words.is_empty() { NO_WORDS } else { words }.to_string();
++            self.ready
++                .push_back(RealtimeEvent::HandoffRequested(RealtimeHandoffRequested {
++                    handoff_id: id.clone(),
++                    item_id: id,
++                    input_transcript,
++                    active_transcript: Vec::new(),
++                }));
++        }
++        self.ready.pop_front()
++    }
++}
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
+index 1cf878e..a66d409 100644
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
+@@ -46,6 +46,8 @@ pub struct RealtimeSessionConfig {
+     pub client_tools: Vec<serde_json::Value>,
+     /// v2 input audio settings, such as `turn_detection`, each set over Codex's own.
+     pub audio_input: Option<serde_json::Value>,
++    /// Selects the published Live API for v3 and holds its session fields.
++    pub live_api: Option<serde_json::Value>,
+     pub session_id: Option<String>,
+     pub event_parser: RealtimeEventParser,
+     pub session_mode: RealtimeSessionMode,
+diff --git a/codex-rs/codex-mcp/src/mcp/mod.rs b/codex-rs/codex-mcp/src/mcp/mod.rs
+index 5ed7880..3160d33 100644
+--- a/codex-rs/codex-mcp/src/mcp/mod.rs
++++ b/codex-rs/codex-mcp/src/mcp/mod.rs
+@@ -178,6 +178,9 @@ pub struct McpConfig {
+     pub mcp_oauth_callback_port: Option<u16>,
+     /// Optional OAuth redirect URI override for MCP login.
+     pub mcp_oauth_callback_url: Option<String>,
++    /// Client ID Metadata Document that names this client to MCP servers for a callback
++    /// other than loopback. Servers without that support keep dynamic registration.
++    pub mcp_oauth_client_metadata_url: Option<String>,
+     /// How long a tool catalog capture waits for optional MCP servers to initialize.
+     ///
+     /// A zero duration disables the shared grace and waits for each server's
+diff --git a/codex-rs/codex-mcp/src/server.rs b/codex-rs/codex-mcp/src/server.rs
+index 7e0b852..07d6033 100644
+--- a/codex-rs/codex-mcp/src/server.rs
++++ b/codex-rs/codex-mcp/src/server.rs
+@@ -508,6 +508,9 @@ fn referenced_environment_variables(config: &McpServerConfig) -> Vec<(String, Op
+             .iter()
+             .filter(|name| config.is_local_environment() || std::env::var_os(name).is_some())
+             .chain(env_http_headers.iter().flat_map(|headers| headers.values()))
++            .chain(
++                (config.oauth.iter()).filter_map(|oauth| oauth.client_secret_env_var.as_ref()),
++            )
+             .cloned()
+             .collect(),
+     };
+diff --git a/codex-rs/config/src/config_toml.rs b/codex-rs/config/src/config_toml.rs
+index ba3b3c5..c0ad83f 100644
+--- a/codex-rs/config/src/config_toml.rs
++++ b/codex-rs/config/src/config_toml.rs
+@@ -331,6 +331,10 @@ pub struct ConfigToml {
+     /// to 127.0.0.1 (using `mcp_oauth_callback_port` when provided).
+     pub mcp_oauth_callback_url: Option<String>,
+ 
++    /// Client ID Metadata Document that names this client to MCP servers for a callback
++    /// other than loopback. Servers without that support keep dynamic registration.
++    pub mcp_oauth_client_metadata_url: Option<String>,
++
+     /// Milliseconds to wait for optional MCP servers while building the initial tool catalog.
+     ///
+     /// Defaults to 1000. Set to 0 to disable the shared grace and wait for each
+diff --git a/codex-rs/config/src/mcp_types.rs b/codex-rs/config/src/mcp_types.rs
+index 03ffd20..03c06d5 100644
+--- a/codex-rs/config/src/mcp_types.rs
++++ b/codex-rs/config/src/mcp_types.rs
+@@ -168,6 +168,10 @@ pub struct McpServerOAuthConfig {
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub client_secret: Option<RedactedString>,
+ 
++    /// Environment variable that holds the OAuth client secret, in place of `client_secret`.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub client_secret_env_var: Option<String>,
++
+     /// Registered EMA client authentication method. Defaults to client_secret_basic
+     /// when a secret is configured; requires a client secret.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+diff --git a/codex-rs/core/src/config/edit/document_helpers.rs b/codex-rs/core/src/config/edit/document_helpers.rs
+index a919d06..56aa0c7 100644
+--- a/codex-rs/core/src/config/edit/document_helpers.rs
++++ b/codex-rs/core/src/config/edit/document_helpers.rs
+@@ -173,6 +173,9 @@ pub(super) fn serialize_mcp_server_table(config: &McpServerConfig) -> anyhow::Re
+         if let Some(client_secret) = &oauth.client_secret {
+             oauth_table["client_secret"] = value(client_secret.as_str());
+         }
++        if let Some(name) = &oauth.client_secret_env_var {
++            oauth_table["client_secret_env_var"] = value(name.clone());
++        }
+         if let Some(method) = oauth.token_endpoint_auth_method {
+             oauth_table["token_endpoint_auth_method"] = value(method.as_str());
+         }
+diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
+index e4b41e7..d241124 100644
+--- a/codex-rs/core/src/config/mod.rs
++++ b/codex-rs/core/src/config/mod.rs
+@@ -1005,6 +1005,10 @@ pub struct Config {
+     /// to 127.0.0.1 (using `mcp_oauth_callback_port` when provided).
+     pub mcp_oauth_callback_url: Option<String>,
+ 
++    /// Client ID Metadata Document that names this client to MCP servers for a callback
++    /// other than loopback. Servers without that support keep dynamic registration.
++    pub mcp_oauth_client_metadata_url: Option<String>,
++
+     /// How long to wait for optional MCP servers while building the initial tool catalog.
+     pub mcp_optional_startup_grace: Duration,
+ 
+@@ -2173,6 +2177,7 @@ impl Config {
+             auth_keyring_backend_kind: self.auth_keyring_backend_kind(),
+             mcp_oauth_callback_port: self.mcp_oauth_callback_port,
+             mcp_oauth_callback_url: self.mcp_oauth_callback_url.clone(),
++            mcp_oauth_client_metadata_url: self.mcp_oauth_client_metadata_url.clone(),
+             optional_mcp_startup_grace: self.mcp_optional_startup_grace,
+             skill_mcp_dependency_install_enabled: self
+                 .features
+@@ -4884,6 +4889,7 @@ impl Config {
+             ),
+             mcp_oauth_callback_port: cfg.mcp_oauth_callback_port,
+             mcp_oauth_callback_url: cfg.mcp_oauth_callback_url.clone(),
++            mcp_oauth_client_metadata_url: cfg.mcp_oauth_client_metadata_url.clone(),
+             mcp_optional_startup_grace: cfg
+                 .mcp_optional_startup_grace_ms
+                 .map(Duration::from_millis)
+diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/realtime_conversation.rs
+index f5acc47..2d22a2f 100644
+--- a/codex-rs/core/src/realtime_conversation.rs
++++ b/codex-rs/core/src/realtime_conversation.rs
+@@ -1833,8 +1833,20 @@ async fn prepare_realtime_start(
+         ConversationStartTransport::Webrtc { .. }
+         | ConversationStartTransport::ExistingCall { .. } => RealtimeWsVersion::V1,
+     });
+-    // A v2 WebRTC call is created on the Platform route at the sideband's API base.
+-    let realtime_call_api_provider = if version == RealtimeWsVersion::V2
++    if let Some(settings) = &params.live_api
++        && (version != RealtimeWsVersion::V3
++            || !settings.is_object()
++            || !matches!(transport, ConversationStartTransport::Webrtc { .. })
++            || auth.as_ref().and_then(CodexAuth::api_key).is_none())
++    {
++        return Err(CodexErr::InvalidRequest(
++            "a Live API start requires realtime v3, WebRTC, an object of session fields and an API key account"
++                .to_string(),
++        ));
++    }
++    // A v2 or Live API call is created on the Platform route at the sideband's API base.
++    let realtime_call_api_provider = if (version == RealtimeWsVersion::V2
++        || params.live_api.is_some())
+         && matches!(transport, ConversationStartTransport::Webrtc { .. })
+     {
+         let mut api_provider = provider.to_api_provider(Some(AuthMode::ApiKey))?;
+@@ -1934,6 +1946,9 @@ async fn prepare_realtime_start(
+         }
+     }
+     .unwrap_or_default();
++    if params.live_api.is_some() {
++        extra_headers.remove("openai-alpha");
++    }
+     extra_headers.extend(build_realtime_thread_headers(
+         sess.session_id().to_string(),
+         sess.thread_id().to_string(),
+@@ -2084,6 +2099,7 @@ pub(crate) async fn build_realtime_session_config(
+         reasoning_effort: params.reasoning_effort.clone(),
+         client_tools: params.client_tools.clone(),
+         audio_input: params.audio_input.clone(),
++        live_api: params.live_api.clone(),
+         session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
+             match &params.transport {
+                 Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
+@@ -3319,6 +3335,11 @@ fn v3_output_writer(
+     handoff_mode: CodexResponseHandoffMode,
+ ) -> RealtimeWebsocketWriter {
+     let channel = match handoff_mode {
++        // The Live API has one event for progress and another for speech.
++        _ if writer.is_live_api() => match phase {
++            Some(MessagePhase::Commentary) => Some(RealtimeContextAppendChannel::Commentary),
++            _ => Some(RealtimeContextAppendChannel::Speakable),
++        },
+         CodexResponseHandoffMode::Thinking => None,
+         CodexResponseHandoffMode::Commentary => Some(RealtimeContextAppendChannel::Commentary),
+         CodexResponseHandoffMode::BemTags => match phase {
+diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
+index 868e1bb..6d72df7 100644
+--- a/codex-rs/protocol/src/protocol.rs
++++ b/codex-rs/protocol/src/protocol.rs
+@@ -218,6 +218,8 @@ pub struct ConversationStartParams {
+     pub handoff_image_path: Option<std::path::PathBuf>,
+     /// Realtime v2 input audio settings, each set over Codex's own.
+     pub audio_input: Option<serde_json::Value>,
++    /// Selects the published Live API for realtime v3 and holds its session fields.
++    pub live_api: Option<serde_json::Value>,
+     /// Selects whether the realtime session should produce text or audio output.
+     pub output_modality: RealtimeOutputModality,
+     /// Whether to append Codex's startup context to the realtime backend prompt.
+diff --git a/codex-rs/rmcp-client/src/oauth_client_credentials.rs b/codex-rs/rmcp-client/src/oauth_client_credentials.rs
+index 8b11ba8..31219cc 100644
+--- a/codex-rs/rmcp-client/src/oauth_client_credentials.rs
++++ b/codex-rs/rmcp-client/src/oauth_client_credentials.rs
+@@ -21,9 +21,17 @@ impl OAuthClientCredentials {
+         let client_id = config
+             .and_then(|config| config.client_id.clone())
+             .filter(|id| !id.trim().is_empty());
+-        let client_secret = config
+-            .and_then(|config| config.client_secret.as_ref())
+-            .map(|secret| ClientSecret::new(secret.to_string()));
++        let inline = config.and_then(|config| config.client_secret.as_ref());
++        let client_secret = match config.and_then(|config| config.client_secret_env_var.as_deref())
++        {
++            Some(_) if inline.is_some() => {
++                bail!("MCP OAuth takes client_secret or client_secret_env_var, not both")
++            }
++            Some(name) => Some(ClientSecret::new(std::env::var(name).with_context(
++                || format!("MCP OAuth client secret environment variable {name}"),
++            )?)),
++            None => inline.map(|secret| ClientSecret::new(secret.to_string())),
++        };
+         if client_secret.is_some() && client_id.is_none() {
+             bail!("MCP OAuth client_secret requires a nonempty client_id");
+         }
+diff --git a/codex-rs/rmcp-client/src/oauth_client_registration.rs b/codex-rs/rmcp-client/src/oauth_client_registration.rs
+index d9de5e2..dc6903e 100644
+--- a/codex-rs/rmcp-client/src/oauth_client_registration.rs
++++ b/codex-rs/rmcp-client/src/oauth_client_registration.rs
+@@ -16,7 +16,7 @@ use crate::oauth_callback::callback_mode;
+ use crate::oauth_callback::validate_callback_redirect;
+ 
+ /// OAuth client-registration strategy for one interactive HTTP MCP login.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++#[derive(Debug, Clone, PartialEq, Eq, Default)]
+ pub enum McpOAuthClientRegistration {
+     /// Prefer a supported native CIMD and otherwise use advertised DCR.
+     #[default]
+@@ -25,6 +25,9 @@ pub enum McpOAuthClientRegistration {
+     Cimd,
+     /// Require the authorization server's Dynamic Client Registration endpoint.
+     Dcr,
++    /// Like `Auto`, and names this Client ID Metadata Document, which lists the client's own
++    /// callbacks, where Codex's document covers only a loopback one.
++    ClientMetadataUrl(String),
+ }
+ 
+ /// OAuth state prepared from one authorization-server metadata resolution.
+@@ -88,7 +91,10 @@ pub(crate) async fn start_authorization(
+     // MCP 2026-07-28 priority: pre-registered clients never reach this path; offer
+     // advertised CIMD here and otherwise let rmcp fall back to DCR.
+     // https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration
+-    let offer_cimd = match client_registration {
++    let offer_cimd = match &client_registration {
++        McpOAuthClientRegistration::ClientMetadataUrl(_) => {
++            cimd_advertised && public_client_auth_supported
++        }
+         McpOAuthClientRegistration::Auto => {
+             cimd_advertised && native_redirect_supported && public_client_auth_supported
+         }
+@@ -116,7 +122,12 @@ pub(crate) async fn start_authorization(
+         // CIMD is an active IETF Internet-Draft: this HTTPS client identifier resolves
+         // to its self-referential JSON metadata document.
+         // https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/
+-        let client_metadata_url = if uses_shared_callback {
++        let client_metadata_url = if let McpOAuthClientRegistration::ClientMetadataUrl(url) =
++            client_registration
++            && !native_redirect_supported
++        {
++            url
++        } else if uses_shared_callback {
+             "https://chatgpt.com/oauth/codex/client.json".to_string()
+         } else {
+             format!("https://chatgpt.com/oauth/codex/{callback_id}/client.json")
