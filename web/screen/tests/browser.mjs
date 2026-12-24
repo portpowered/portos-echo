@@ -30,6 +30,10 @@ const tokens = await readFile(
 );
 const FONT = "/fonts/manrope-latin-wght-normal.woff2";
 const font = await readFile(new URL(`../dist${FONT}`, import.meta.url));
+// A service's picture, as the screen server answers one; "missing" has none.
+const PICTURES = "/connections/";
+const picture =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#5e6ad2"/></svg>';
 const js = await readFile(
     new URL("../dist/screen.js", import.meta.url),
     "utf8",
@@ -82,6 +86,14 @@ export async function pageFor(
                 contentType: "font/woff2",
                 headers: { "access-control-allow-origin": "*" },
             });
+        const { pathname } = new URL(route.request().url());
+        if (pathname.startsWith(PICTURES))
+            return pathname.endsWith("/missing.svg")
+                ? route.fulfill({ status: 404 })
+                : route.fulfill({
+                      body: picture,
+                      contentType: "image/svg+xml",
+                  });
         requests.push(route.request().url());
         return route.abort();
     });
@@ -174,6 +186,16 @@ export async function pageFor(
                 return Promise.resolve({
                     status: window.openAIAccount ? 200 : 404,
                     json: async () => window.openAIAccount,
+                });
+            if (
+                new URL(url).pathname === "/settings/v2/connections" &&
+                options.method === "GET"
+            )
+                return Promise.resolve({
+                    status:
+                        window.connectionsStatus ??
+                        (window.connectionsBody ? 200 : 404),
+                    json: async () => window.connectionsBody,
                 });
             if (
                 new URL(url).pathname === "/settings/v2" &&
