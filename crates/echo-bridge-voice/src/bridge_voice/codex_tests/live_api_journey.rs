@@ -1,0 +1,201 @@
+//! T3: one Live API conversation over a fake app server and a fake Live peer,
+//! on a paused clock. The peer's data channel sends only what the API
+//! documents: transcript deltas, a bare hand-off and the session's end. The
+//! device hears the agent's result, one barge cuts one reply, and the session's
+//! end ends the call.
+use super::*;
+use crate::{
+    bridge_codex::{
+        Options,
+        fixture::{channel, voice},
+    },
+    bridge_voice::{Notice, SessionNotice, SessionOptions, conversation, quiescence::pending as pump},
+};
+use echo_link::{
+    EchoLink, LinkConnector, LinkEvent, LinkEvents, MicFrame,
+    fake::{Command, FakeConnector, Observer},
+};
+use std::{cell::RefCell, time::Duration};
+
+const EXAMPLE: &str = include_str!("../../../../../examples/bridge.example.toml");
+
+fn session() -> SessionOptions {
+    SessionOptions {
+        listen_timeout: Some(Duration::from_secs(60)),
+        session_max: Duration::from_secs(600),
+        idle: Duration::from_secs(5),
+        response_timeout: Duration::from_secs(30),
+        played_timeout: Duration::from_secs(1),
+        standalone_world: crate::bridge_world::Controller::for_voice_fixture,
+        reply_lead_ms: 200,
+        muted: false,
+    }
+}
+
+/// The peer's side of the data channel and its reply audio.
+struct Peer {
+    events: mpsc::UnboundedSender<String>,
+    audio: mpsc::Sender<PcmFrame>,
+}
+
+impl Peer {
+    fn event(&self, event: &Value) {
+        self.events.send(event.to_string()).unwrap();
+    }
+
+    fn said(&self, side: &str, delta: &str) {
+        self.event(&json!({"type": format!("session.{side}_transcript.delta"), "event_id": "event-1",
+            "delta": delta, "start_ms": 0, "end_ms": 20}));
+    }
+}
+
+/// Accept the call's start: the thread, then the public Live API route.
+async fn accept(server: &mut Server) {
+    let mut request = read(server).await;
+    while request["method"] != "thread/realtime/start" {
+        let result = if request["method"] == "thread/start" {
+            json!({"thread": {"id": "thread-1"}})
+        } else {
+            json!({})
+        };
+        write(server, json!({"id": request["id"], "result": result})).await;
+        request = read(server).await;
+    }
+    assert_eq!(request["params"]["model"], "gpt-live-1.2");
+    assert_eq!(request["params"]["liveApi"]["audio"]["output"]["voice"], "marin");
+    let answer = json!({"threadId": "thread-1", "sdp": "fixture-answer"});
+    notification(server, "thread/realtime/sdp", answer).await;
+    write(server, json!({"id": request["id"], "result": {}})).await;
+}
+
+fn cuts(observer: &Observer) -> usize {
+    let commands = observer.commands();
+    commands.iter().filter(|c| matches!(c, Command::Cut(_))).count()
+}
+
+fn heard(observer: &Observer) -> usize {
+    let commands = observer.commands();
+    commands.iter().filter(|c| matches!(c, Command::Frame(_))).count()
+}
+
+/// What the run told the bridge that this journey follows.
+fn told(notice: &SessionNotice, notices: &RefCell<Vec<&'static str>>) {
+    let name = match notice {
+        SessionNotice::Started => "started",
+        SessionNotice::ReplyCompleted(_) => "reply",
+        SessionNotice::Run(Notice::ReplyStarted) => "speaking",
+        _ => return,
+    };
+    notices.borrow_mut().push(name);
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
+    let mode = "mode = \"api_key\"";
+    let config = echo_config::BridgeConfig::from_toml_str(&EXAMPLE.replace("mode = \"chatgpt\"", mode)).unwrap();
+    assert_eq!(config.live.protocol, echo_config::LiveProtocol::LiveApi, "the default on a key");
+    let (mut io, mut server) = fixture();
+    let (mut media, audio) = voice(None);
+    let (events, sender) = channel();
+    media.events = Some(events);
+    let peer = Peer { events: sender, audio };
+    let observer = Observer::default();
+    let mut link = FakeConnector::new(observer.clone()).connect().await.unwrap();
+    let mut device = link.events().unwrap();
+    let wake = MicFrame {
+        format: crate::bridge_audio::format(16_000),
+        payload: vec![0; 640].into(),
+    };
+    observer.wake("Computer", vec![wake]);
+    let Some(LinkEvent::Wake(run)) = device.recv().await.unwrap() else {
+        unreachable!("the device wakes first")
+    };
+    let notices = RefCell::new(Vec::new());
+    let mut work = Box::pin(async {
+        let mut call = MediaCall::new(&mut io, media);
+        let options = Options {
+            connections: Some(&config),
+            ..options()
+        };
+        call.start(&options, vec![], deadline()).await.unwrap();
+        let ended = std::future::pending();
+        conversation((&link, &mut device, run), &mut call, session(), ended, |notice| {
+            told(&notice, &notices);
+            Ok(())
+        })
+        .await
+    });
+    tokio::select! {
+        result = &mut work => unreachable!("the call is open: {result:?}"),
+        () = accept(&mut server) => {}
+    }
+
+    // The user asks; the hand-off carries no words, and the agent works.
+    peer.event(&json!({"type": "session.started"}));
+    peer.said("input", "Turn on");
+    peer.said("input", " the lamp.");
+    pump(work.as_mut()).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let delegation = json!({"id": "handoff-1", "type": "client", "target": null});
+    peer.event(&json!({"type": "session.delegation.created", "offset_ms": 900, "delegation": delegation}));
+    let item = json!({"type": "handoff_request", "handoff_id": "handoff-1"});
+    notification(&mut server, "thread/realtime/itemAdded", json!({"threadId": "thread-1", "item": item})).await;
+    turn(&mut server, "turn/started", "turn-1").await;
+    pump(work.as_mut()).await;
+    tokio::time::advance(Duration::from_secs(3)).await;
+    turn(&mut server, "turn/completed", "turn-1").await;
+    pump(work.as_mut()).await;
+    assert_eq!(heard(&observer), 0);
+
+    // The result is spoken; Codex relays the same words, which are not doubled.
+    speak(&peer, "The lamp is on.", 4).await;
+    let relayed = json!({"threadId": "thread-1", "role": "assistant", "delta": "The lamp is on."});
+    notification(&mut server, "thread/realtime/transcript/delta", relayed).await;
+    pump(work.as_mut()).await;
+    settle(&observer, work.as_mut()).await;
+    assert_eq!((heard(&observer), cuts(&observer)), (4, 0));
+
+    // A later turn talks over its answer: one cut, however many words it has.
+    peer.said("input", "Which lamp?");
+    pump(work.as_mut()).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    pump(work.as_mut()).await;
+    speak(&peer, "The one in the", 4).await;
+    pump(work.as_mut()).await;
+    for word in ["No,", " the", " kitchen."] {
+        peer.said("input", word);
+        pump(work.as_mut()).await;
+    }
+    tokio::time::advance(crate::bridge_world::bridge_pacing::BARGE_QUIET).await;
+    pump(work.as_mut()).await;
+    assert_eq!(cuts(&observer), 1);
+    observer.finish(Ok(()));
+    pump(work.as_mut()).await;
+    speak(&peer, "The kitchen one is on.", 4).await;
+    pump(work.as_mut()).await;
+    settle(&observer, work.as_mut()).await;
+    assert_eq!(cuts(&observer), 1);
+    assert_eq!(*notices.borrow(), ["started", "speaking", "reply", "speaking", "speaking", "reply"]);
+
+    // The session's own end ends the call as a failure does.
+    peer.event(&json!({"type": "session.closed", "reason": "expired", "usage": {}}));
+    assert_eq!(work.await, Err(Error::Unavailable));
+}
+
+/// Her words, then their audio.
+async fn speak(peer: &Peer, words: &str, frames: usize) {
+    peer.said("output", words);
+    for _ in 0..frames {
+        peer.audio.send([1200; 320]).await.unwrap();
+    }
+}
+
+/// The reply's words and sound stay quiet until its end, and the device plays it out.
+async fn settle<F: Future<Output: std::fmt::Debug>>(observer: &Observer, mut work: std::pin::Pin<&mut F>) {
+    for _ in 0..50 {
+        tokio::time::advance(Duration::from_millis(20)).await;
+        pump(work.as_mut()).await;
+    }
+    observer.finish(Ok(()));
+    pump(work.as_mut()).await;
+}

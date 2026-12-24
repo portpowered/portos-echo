@@ -5,27 +5,24 @@ use super::Tools;
 #[cfg(test)]
 pub(crate) use echo_bridge_world::faces::Art;
 pub(crate) use echo_bridge_world::faces::{Faces, TOOLS};
+use echo_config::LiveProtocol;
 
 impl Tools {
     /// The faces' guidance joins whatever prompts were admitted, so an owner
     /// prompt file that predates the tool cannot leave it unused.
     pub(super) fn append_faces(&self, runner: &mut String, voice: &mut String) {
-        if let Some(faces) = &self.faces {
+        if self.faces.is_some() {
             runner.push_str("\n\n");
             runner.push_str(echo_config::RUNNER_EMOTION_GUIDANCE);
             voice.push_str("\n\n");
-            voice.push_str(if faces.shows_itself() {
-                echo_config::REALTIME_EMOTION_GUIDANCE
-            } else {
-                echo_config::LIVE_EMOTION_GUIDANCE
-            });
+            voice.push_str(super::live_api_prompt::emotion_guidance(self.protocol));
         }
     }
 
     /// The voice's own tools on a realtime (v2) call.
     pub(in crate::bridge_voice) fn client_tools(&self) -> Vec<crate::bridge_codex::ClientTool> {
         let mut tools = Vec::new();
-        if self.realtime
+        if self.protocol == LiveProtocol::Realtime
             && let Some(timers) = &self.timers
         {
             tools.extend(timers.client_tools());
