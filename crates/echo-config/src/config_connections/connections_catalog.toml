@@ -3,7 +3,8 @@
 # listed here. `auth` lists the ways in, the preferred one first; absent is the
 # phone, with a server that registers the Echo itself (DCR). `setup_url` is where
 # the user makes a key or their own app. `picture` names a file in
-# web/screen/assets/connections; absent, the card shows a letter.
+# web/screen/assets/connections; absent, the card shows a letter. `fixed_name`
+# brings the phone back to portos-echo.local instead of the Echo's IP address.
 
 [[entry]]
 name = "notion"
@@ -18,6 +19,7 @@ display_name = "Linear"
 url = "https://mcp.linear.app/mcp"
 approval = "approve"
 auth = ["oauth", "key"]
+fixed_name = true
 setup_url = "https://linear.app/settings/account/security"
 
 [[entry]]
@@ -26,6 +28,7 @@ display_name = "Zapier"
 url = "https://mcp.zapier.com/api/v1/connect"
 approval = "approve"
 auth = ["oauth", "key"]
+fixed_name = true
 setup_url = "https://mcp.zapier.com"
 
 # Stripe moves money, so its tools that change something start switched off.
@@ -35,6 +38,7 @@ display_name = "Stripe"
 url = "https://mcp.stripe.com"
 approval = "read_only"
 auth = ["oauth", "key"]
+fixed_name = true
 setup_url = "https://dashboard.stripe.com/apikeys"
 notice = "To use a key, make one for an AI agent; Stripe refuses other kinds."
 
@@ -44,6 +48,7 @@ display_name = "monday.com"
 aliases = ["monday com", "monday dot com"]
 url = "https://mcp.monday.com/mcp"
 approval = "approve"
+fixed_name = true
 notice = "An admin of your monday.com account must approve the Echo first."
 
 [[entry]]
@@ -129,6 +134,7 @@ display_name = "Slack"
 url = "https://mcp.slack.com/mcp"
 approval = "approve"
 auth = ["own_app"]
+fixed_name = true
 scopes = [
     "search:read.public",
     "search:read.private",
@@ -151,5 +157,6 @@ display_name = "Asana"
 url = "https://mcp.asana.com/v2/mcp"
 approval = "approve"
 auth = ["own_app"]
+fixed_name = true
 setup_url = "https://app.asana.com/0/my-apps"
 notice = "You need your own Asana app of the type MCP app."

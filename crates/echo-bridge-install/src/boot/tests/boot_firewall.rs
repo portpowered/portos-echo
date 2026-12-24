@@ -174,7 +174,7 @@ fn assert_t3(listing: &str) {
     assert!(lines.contains(&ADB_GUARD), "{listing}");
     let new_inbound: Vec<_> = lines
         .iter()
-        .filter(|l| l.starts_with("-A INPUT -i wlan0 ") && l.ends_with("-j ACCEPT"))
+        .filter(|l| l.starts_with("-A INPUT ") && l.contains("-i wlan0 ") && l.ends_with("-j ACCEPT"))
         .filter(|l| {
             !l.contains("--state RELATED,ESTABLISHED") && !l.contains("--dport 68 ") && !l.contains("--dport 546 ")
         })
@@ -351,6 +351,8 @@ fn canonical(listing: &str) -> Vec<&str> {
     lines.sort_by_key(|line| line.split_whitespace().take(2).collect::<Vec<_>>());
     lines
 }
+
+mod sign_in_name;
 
 /// The writers and checkers of the two earlier releases, kept as frozen fixtures.
 #[path = "releases/da44354a.rs"]

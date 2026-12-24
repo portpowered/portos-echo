@@ -147,7 +147,9 @@ async fn call_start_writes_saved_connections_before_thread_start() {
                     "notion":{"url":NOTION_URL,"default_tools_approval_mode":"approve"}}},
                 {"keyPath":"mcp_oauth_credentials_store","mergeStrategy":"replace","value":"file"},
                 {"keyPath":"mcp_oauth_callback_port","mergeStrategy":"replace","value":8766},
-                {"keyPath":"apps","mergeStrategy":"replace","value":{}}
+                {"keyPath":"apps","mergeStrategy":"replace","value":{}},
+                {"keyPath":"mcp_oauth_callback_url","mergeStrategy":"replace","value":null},
+                {"keyPath":"mcp_oauth_client_metadata_url","mergeStrategy":"replace","value":null}
             ]})
         );
         installed(&mut server, json!([])).await;

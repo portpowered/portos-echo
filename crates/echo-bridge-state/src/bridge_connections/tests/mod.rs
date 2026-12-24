@@ -7,6 +7,7 @@ mod chatgpt;
 mod connect;
 mod desk;
 mod fake;
+mod fixed_name;
 mod front;
 mod manage;
 mod portos;

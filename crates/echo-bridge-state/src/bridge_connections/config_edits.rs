@@ -2,10 +2,13 @@
 //! app server's config edits. Each call writes them at its start
 //! (`bridge_codex`), and the owner writes them again around a device-side
 //! sign-in with the phone's callback URL.
-use super::signin::keys::{Keys, render};
+use super::{
+    fixed_name::Callback,
+    signin::keys::{Keys, render},
+};
 use echo_codex::codex_connections::{AppEntry, McpServerEntry, batch_write_params};
 use echo_config::{BridgeConfig, Connection, LiveMode};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// `ChatGPT` connectors whose namespaces a call declares even before they are
 /// linked, so linking one during the call needs only a refresh.
@@ -17,11 +20,15 @@ pub const CURATED_APPS: [&str; 4] = ["Gmail", "Google Calendar", "Google Drive",
 #[must_use]
 pub fn config_edits(config: &BridgeConfig, callback_url: Option<&str>, port: u16) -> Value {
     let keys = crate::bridge_state::private_dir().map(|private| Keys::new(&private));
-    edits(config, callback_url, port, keys.as_ref())
+    let callback = callback_url.map(|url| Callback {
+        url: url.to_owned(),
+        document: None,
+    });
+    edits(config, callback.as_ref(), port, keys.as_ref())
 }
 
 /// The same params with the client ids of the user's own apps read from `keys`.
-pub(super) fn edits(config: &BridgeConfig, callback_url: Option<&str>, port: u16, keys: Option<&Keys>) -> Value {
+pub(super) fn edits(config: &BridgeConfig, callback: Option<&Callback>, port: u16, keys: Option<&Keys>) -> Value {
     let saved = config.saved_connections().unwrap_or_default();
     let servers: Vec<McpServerEntry> = saved.iter().map(server_entry).collect();
     let apps: Option<Vec<AppEntry>> = (config.live.mode == LiveMode::Chatgpt).then(|| {
@@ -36,9 +43,20 @@ pub(super) fn edits(config: &BridgeConfig, callback_url: Option<&str>, port: u16
             })
             .collect()
     });
-    let mut params = batch_write_params(&servers, apps.as_deref(), callback_url, port);
-    let edits = params["edits"].as_array_mut().into_iter().flatten();
+    let url = callback.map(|callback| callback.url.as_str());
+    let mut params = batch_write_params(&servers, apps.as_deref(), url, port);
+    let Some(edits) = params["edits"].as_array_mut() else {
+        return params;
+    };
+    // The app server keeps a value until it is told to drop it, and a sign-in
+    // must not find what the one before it left: null clears.
+    if url.is_none() {
+        edits.push(replace("mcp_oauth_callback_url", None));
+    }
+    let document = callback.and_then(|callback| callback.document.as_deref());
+    edits.push(replace("mcp_oauth_client_metadata_url", document));
     if let Some(servers) = edits
+        .iter_mut()
         .filter(|edit| edit["keyPath"] == "mcp_servers")
         .find_map(|edit| edit["value"].as_object_mut())
     {
@@ -49,6 +67,10 @@ pub(super) fn edits(config: &BridgeConfig, callback_url: Option<&str>, port: u16
         }
     }
     params
+}
+
+fn replace(key: &str, value: Option<&str>) -> Value {
+    json!({"keyPath": key, "mergeStrategy": "replace", "value": value})
 }
 
 fn server_entry(connection: &Connection) -> McpServerEntry {

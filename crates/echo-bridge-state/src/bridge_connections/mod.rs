@@ -27,6 +27,7 @@ mod chatgpt;
 mod config_edits;
 mod connect_tls;
 mod driver;
+mod fixed_name;
 mod login;
 mod owner;
 #[cfg_attr(

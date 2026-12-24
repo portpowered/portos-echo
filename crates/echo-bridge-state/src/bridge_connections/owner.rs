@@ -6,6 +6,7 @@
 use super::{
     callback_front::FrontWatch,
     credentials,
+    fixed_name::{Callback, NameOptions},
     signin::{
         ConnectionBoard,
         attempt::{Attempt, Event},
@@ -42,6 +43,8 @@ pub struct ConnectionsOptions {
     /// How often a `ChatGPT` link is checked while it waits.
     pub poll: Duration,
     pub address: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
+    /// The fixed sign-in name's group and client document.
+    pub(crate) name: NameOptions,
     /// Each callback front the owner opens is reported here. The bridge
     /// leaves it unset; T3 tests and the witness watch whether a front listens.
     pub(crate) fronts: Option<mpsc::UnboundedSender<FrontWatch>>,
@@ -57,6 +60,7 @@ impl ConnectionsOptions {
             timeout: Duration::from_secs(config.login_timeout_secs),
             poll: Duration::from_secs(5),
             address: Arc::new(|| crate::device_wifi::wifi_ipv4().map(|address| address.to_string())),
+            name: NameOptions::default(),
             fronts: None,
         }
     }
@@ -269,7 +273,7 @@ impl Connections {
     }
 
     /// Write the saved list into the app server's config, then reload.
-    pub(super) async fn render(&self, app: &mut impl AppServer, callback: Option<&str>) -> Result<(), Error> {
+    pub(super) async fn render(&self, app: &mut impl AppServer, callback: Option<&Callback>) -> Result<(), Error> {
         let params = self.edits(callback);
         app.request("config/batchWrite", params).await?;
         app.request("config/mcpServer/reload", Value::Null).await?;

@@ -231,7 +231,7 @@ async fn google_signs_in_with_the_address_pasted_on_the_page() {
     assert!(!result.is_error, "{}", World::text(&result));
     // Codex keeps its own loopback redirect.
     let callback = edit(&world.app.last("config/batchWrite").params, "mcp_oauth_callback_url");
-    assert!(callback.is_none_or(serde_json::Value::is_null));
+    assert_eq!(callback, Some(&json!(null)));
     let path = page_path(&mut world);
     let (client, url) = phone(&world, &path);
     let form = client.get(url).send().await.unwrap().text().await.unwrap();

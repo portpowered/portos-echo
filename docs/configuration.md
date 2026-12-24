@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: active; accepted bridge configuration reference
 ---
 
@@ -554,8 +554,8 @@ sources sit behind the same six runner tools:
 - `chatgpt`: the connectors linked to the Echo's ChatGPT account. They need ChatGPT sign-in: `features.apps` is
   on only with `live.mode = "chatgpt"`, so in API-key mode this source lists nothing. The phone that scans the QR
   must use the same ChatGPT account as the Echo. Linking happens in ChatGPT; the Echo keeps only its own settings.
-- `device`: the shipped catalog (`notion` today) and MCP URLs the user names, signed in on the phone through the
-  Echo's HTTPS callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
+- `device`: the shipped catalog and MCP URLs the user names, signed in on the phone through the Echo's HTTPS
+  callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
 - `portos`: the existing Port OS device-code link. Nothing about it is written to Codex's config.
 
 From a PC, `echo-setup connection` lists, adds, signs in and removes `device` connections over USB
@@ -594,8 +594,29 @@ that changes the list, it sends one `config/batchWrite` and then `config/mcpServ
 | `mcp_servers.<name>` | Each saved device entry: `url`, `default_tools_approval_mode` (`approve`, or `writes` for `read_only`), and `scopes`, `enabled_tools` and `oauth.client_id` when the catalog has them. Replaced whole; empty when none is saved |
 | `mcp_oauth_credentials_store` | `"file"`: tokens in `<codex.home>/.credentials.json` ([Codex home](#codex-home-and-codex_home)) |
 | `mcp_oauth_callback_port` | `connections.codex_callback_port` (default `8766`), Codex's own loopback listener |
-| `mcp_oauth_callback_url` | `https://<echo-wifi-ipv4>:8765/callback`, only while a device sign-in waits |
+| `mcp_oauth_callback_url` | Where the phone comes back, only while a device sign-in waits: see below. Cleared after it |
+| `mcp_oauth_client_metadata_url` | The Echo's client document, only while a sign-in that uses the fixed name waits, and never for the user's own app. Cleared after it |
 | `apps.<id>` | ChatGPT mode only: each saved ChatGPT entry's `enabled` and `default_tools_approval_mode`. Replaced whole |
+
+The phone comes back to one of these addresses:
+
+| Service | Callback | Client |
+| --- | --- | --- |
+| Linear, Zapier, Stripe, monday.com | `https://portos-echo.local:8765/callback` | The document at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`, for a server that takes one; else the server registers the Echo |
+| Slack, Asana | `https://portos-echo.local:8765/callback/<id>` | The user's own app. The page that asks for its id and secret shows this address; the app must list it exactly |
+| Notion, and servers added by address | `https://<echo-wifi-ipv4>:8765/callback` | The server registers the Echo |
+| Google | Codex's own `http://127.0.0.1` address | The user's own app |
+
+`<id>` is Codex's id for the server, made from the server's address, so it never changes. Codex also adds it to the
+callbacks without one, unless the server names itself in its reply.
+
+The Echo answers `portos-echo.local` with its Wi-Fi address over multicast DNS (UDP 5353), only while such a
+sign-in waits. The boot firewall opens that port within 5 s of the wait's start and closes it within 5 s of its end
+([ADR 0039](adr/0039-a2-boot-supervision.md#sign-in-name-port-amendment-2026-12-24)). When the document does not
+answer within 3 s, or the port cannot be used, the sign-in of Linear, Zapier, Stripe or monday.com uses the IP
+address and registers the Echo instead. Slack or Asana is then refused, since the user's app lists only the name.
+The `connection.connect` trace row says which way was used: `redirect` is `name`, `address` or `loopback`, and
+`fallback` is `document` or `name`, whichever was missing.
 
 The embedded launch adds, in ChatGPT mode only, `features.apps = true` and
 `apps._default.default_tools_approval_mode = "approve"`, so every linked connector's tools run without asking.
