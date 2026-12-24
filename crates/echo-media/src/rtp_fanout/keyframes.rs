@@ -16,7 +16,7 @@ use std::{collections::VecDeque, time::Instant};
 /// After every interceptor that reads RTCP.
 pub(super) const SLOT: usize = 14_000;
 
-pub(super) fn asks_keyframe(packets: &[Box<dyn rtcp::Packet>]) -> bool {
+pub(crate) fn asks_keyframe(packets: &[Box<dyn rtcp::Packet>]) -> bool {
     packets.iter().any(|packet| {
         let packet = packet.as_any();
         packet.is::<PictureLossIndication>() || packet.is::<FullIntraRequest>()
