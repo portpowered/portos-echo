@@ -13,7 +13,10 @@ without `liveApi`, v2 or v3, runs the code it ran before.
 `session.delegation.created` carries no task text, so that file keeps both
 speakers' transcripts and hands off the user's latest turn with the turns since
 the last hand-off. It waits at most 300 ms for the transcript to reach the
-event's offset, or 1.5 s when the user has no words yet. Progress goes back as
+event's offset, or 1.5 s when the user has no new words yet. When that wait ends
+without new words, the hand-off says so: it quotes the last request as already
+handed off and asks for only what is still undone, so no finished action runs
+twice. Words that arrive later go with the next hand-off. Progress goes back as
 `session.thinking.append` and results as `session.commentary.append`, with the
 delegation's id, in parts of at most 500 bytes (the API's limit is 500 tokens).
 
@@ -31,8 +34,8 @@ nothing here has run against the API):
   text sent as thinking gets a reply;
 - whether an error about one append always names its `client_event_id`; one
   that does not ends the conversation, as every error event did;
-- whether two delegations can come from one utterance; both would carry the
-  same words;
+- whether two delegations can come from one utterance; the second would be
+  marked as already handed off, as above;
 - whether `session.closed` always arrives: Codex closes the socket right after
   `session.close`, so it does not read the final usage.
 
@@ -276,10 +279,10 @@ index fda1b8b..0f8fc8a 100644
              // A v2 call carries its whole session from creation; an update would reset the voice.
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs
 new file mode 100644
-index 0000000..4fedbbe
+index 0000000..32cf10c
 --- /dev/null
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,322 @@
 +//! The published Live API (`/v1/live/sessions`), spoken at the edge of realtime v3.
 +//!
 +//! Core sees an ordinary v3 conversation. This module writes the published request and event
@@ -314,6 +317,8 @@ index 0000000..4fedbbe
 +        if let Some(items) = session.remove("initial_items") {
 +            session.insert("input".to_string(), items);
 +        }
++        // Codex's v3 form may also carry `ack_filler`, which the published API does not have.
++        session.insert("delegation".to_string(), json!({"type": "client"}));
 +        session.extend(settings);
 +    }
 +    json!({"session": session, "transport": {"type": "webrtc", "sdp": sdp}})
@@ -578,9 +583,17 @@ index 0000000..4fedbbe
 +            // Both turns go with the hand-off, so later words start new ones.
 +            self.end_turn(USER);
 +            self.end_turn(ASSISTANT);
-+            self.fresh = false;
-+            let words = self.turns[USER].text.trim();
-+            let input_transcript = if words.is_empty() { NO_WORDS } else { words }.to_string();
++            let fresh = std::mem::take(&mut self.fresh);
++            let input_transcript = match self.turns[USER].text.trim() {
++                "" => NO_WORDS.to_string(),
++                words if fresh => words.to_string(),
++                // Handed off before: sent as it was, it would read as a new request.
++                words => format!(
++                    "(No new words from the user have arrived. This last request was already \
++                     handed off: \"{words}\". Do only what is still undone, and never repeat a \
++                     finished action.)"
++                ),
++            };
 +            self.ready
 +                .push_back(RealtimeEvent::HandoffRequested(RealtimeHandoffRequested {
 +                    handoff_id: id.clone(),
