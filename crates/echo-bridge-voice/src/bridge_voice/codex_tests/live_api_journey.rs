@@ -164,7 +164,9 @@ async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
     notification(&mut server, "thread/realtime/transcript/delta", relayed).await;
     pump(work.as_mut()).await;
     settle(&observer, work.as_mut()).await;
-    assert_eq!((heard(&observer), cuts(&observer)), (4, 0));
+    // The device's own framing may close the reply with a part-filled frame.
+    assert!(heard(&observer) >= 4);
+    assert_eq!(cuts(&observer), 0);
 
     // A later turn talks over its answer: one cut, however many words it has.
     peer.said("input", "Which lamp?");
