@@ -54,6 +54,9 @@ function controls(page) {
         voice: form.getByRole("combobox", { name: "Voice", exact: true }),
         model: form.getByRole("textbox", { name: "Realtime model" }),
         effort: form.getByRole("combobox", { name: "Thinking effort" }),
+        eagerness: form.getByRole("combobox", {
+            name: "How quickly it answers",
+        }),
         vision: form.getByRole("checkbox", { name: "Camera vision" }),
         hint: form.locator(".settings-hint").first(),
         save: form.getByRole("button", { name: "Save voice" }),
@@ -85,7 +88,7 @@ test("settings V2 voice: choices follow the voice model and each pick saves to i
         await c.hint.textContent(),
         "GPT-Live speaks in your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.",
     );
-    for (const control of [c.model, c.effort, c.vision])
+    for (const control of [c.model, c.effort, c.eagerness, c.vision])
         assert.equal(await control.isVisible(), false);
     await c.save.tap();
     assert.equal(await c.status.textContent(), "No settings changed");
@@ -112,7 +115,7 @@ test("settings V2 voice: choices follow the voice model and each pick saves to i
     assert.equal(await c.effort.inputValue(), "minimal");
     assert.equal(
         await c.hint.textContent(),
-        "Realtime speaks in the voice picked here and is needed for camera vision.",
+        "Realtime speaks in the voice picked here and can look at camera pictures.",
     );
     await c.voice.selectOption("cedar");
     await c.effort.selectOption("low");
@@ -178,6 +181,106 @@ test("settings V2 voice: an unreadable ChatGPT voice is shown, not offered; Real
     ]);
 });
 
+// GPT-Live 1.2 runs on an OpenAI API key, so the account decides the models.
+const onKey = {
+    openAI: {
+        version: 2,
+        link_status: "linked",
+        operation_state: "idle",
+        api_key: { configured: true },
+    },
+};
+
+test("settings V2 voice: on an API key, GPT-Live 1.2 has its own voice, pace and live video", async (t) => {
+    const page = await open(t, withLive({ ...gptLive }), 200, onKey);
+    await openSection(page, "Voice");
+    const c = controls(page);
+    // The saved model stays shown beside the ones a key can start.
+    await c.protocol.locator("option[value=live_api]").waitFor({
+        state: "attached",
+    });
+    assert.deepEqual(await labels(c.protocol), [
+        "GPT-Live",
+        "Realtime",
+        "GPT-Live 1.2",
+    ]);
+    await c.protocol.selectOption("live_api");
+    for (const control of [c.model, c.effort])
+        assert.equal(await control.isVisible(), false);
+    const groups = await c.voice
+        .locator("optgroup")
+        .evaluateAll((nodes) =>
+            nodes.map((node) => [
+                node.label,
+                [...node.children].map((option) => option.textContent),
+            ]),
+        );
+    assert.equal(groups[0][1][0], "Marin");
+    assert.deepEqual(
+        groups.find(([label]) => label === "Spanish (Mexican)"),
+        ["Spanish (Mexican)", ["Destello", "Luciérnaga"]],
+    );
+    const names = groups.flatMap(([, voices]) => voices);
+    assert.equal(names.length, 48);
+    assert.equal(new Set(names).size, 48);
+    assert.equal(await c.voice.inputValue(), "marin");
+    assert.deepEqual(await labels(c.eagerness), [
+        "Low: gives you more time",
+        "Medium",
+        "High: may cut into a pause",
+    ]);
+    assert.equal(await c.eagerness.inputValue(), "medium");
+    assert.equal(
+        await c.form.getByText(/^Live video from the camera/).textContent(),
+        "Live video from the camera while you talk. OpenAI charges about $0.07 a minute with video, $0.05 without.",
+    );
+    await response(page, { version: 2, restart_pending: true });
+    await c.save.tap();
+    assert.equal(await c.status.textContent(), restarting);
+    await c.voice.selectOption("vesper");
+    await c.eagerness.selectOption("high");
+    await c.vision.check();
+    await c.save.tap();
+    // Realtime keeps its own voice, and shares the camera switch.
+    await c.protocol.selectOption("realtime");
+    assert.equal(await c.voice.inputValue(), "marin");
+    assert.equal(await c.vision.isChecked(), true);
+    assert.equal(await c.eagerness.isVisible(), false);
+    assert.equal(
+        await c.form.getByText(/^Live video from the camera/).isVisible(),
+        false,
+    );
+    assert.deepEqual(await patches(page), [
+        { live: { protocol: "live_api" } },
+        {
+            live: {
+                live_voice: "vesper",
+                speech_eagerness: "high",
+                vision_stream: true,
+            },
+        },
+    ]);
+});
+
+test("settings V2 voice: a saved GPT-Live 1.2 and its voice stay shown without a key", async (t) => {
+    const page = await open(
+        t,
+        withLive({ ...gptLive, protocol: "live_api", live_voice: "juniper" }),
+    );
+    const summary = await openSection(page, "Voice");
+    assert.equal(
+        await summary.locator(".settings-summary-value").textContent(),
+        "GPT-Live 1.2 · Juniper",
+    );
+    const c = controls(page);
+    assert.deepEqual(await labels(c.protocol), [
+        "GPT-Live",
+        "Realtime",
+        "GPT-Live 1.2",
+    ]);
+    assert.equal(await c.voice.inputValue(), "juniper");
+});
+
 test("settings V2 omits the voice form without a live value and refuses invalid ones", async (t) => {
     const page = await open(t, v2Snapshot());
     assert.equal(await section(page, "Voice").count(), 0);
@@ -192,6 +295,7 @@ test("settings V2 omits the voice form without a live value and refuses invalid 
         { ...gptLive, vision_stream: "true" },
         { ...gptLive, realtime_voice: 7 },
         { ...gptLive, realtime_effort: "none" },
+        { ...gptLive, speech_eagerness: "auto" },
         { protocol: "live", realtime_model: "gpt-realtime-2.1" },
         { ...gptLive, mode: "api_key" },
     ]) {
