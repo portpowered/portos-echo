@@ -86,6 +86,7 @@ status: active; documentation index
 - [Wakes, loops and a shared media bus](design/2026-12-09-wakes-loops-media-bus.md)
 - [Implicit state machines and where a model checker pays](design/2026-12-09-state-machines-tla.md)
 - [Settings structured like a game's options menu](design/2026-12-13-settings-structure.md)
+- [GPT-Live 1.2 on an API key, with camera video and custom MCP servers](design/2026-12-23-gpt-live-12-api-key-video.md)
 - [The look rubric for new screens](design/look-rubric.md)
 - [The A2UI render checklist](design/a2ui-render-checklist.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
