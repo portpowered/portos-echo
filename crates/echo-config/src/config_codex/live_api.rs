@@ -40,7 +40,7 @@ impl LiveConfig {
     }
 }
 
-/// Shapes only: OpenAI refuses a model or voice it lacks at the call.
+/// Shapes only: the service refuses a model or voice it lacks at the call.
 pub(super) fn validate(live: &LiveConfig) -> Result<(), ConfigError> {
     if live.protocol == LiveProtocol::LiveApi && live.mode != LiveMode::ApiKey {
         return Err(ConfigError::new(
