@@ -400,8 +400,10 @@ def embedded_patches(root, check):
     texts = [(PATCHES / name).read_bytes() for name in EMBEDDED_PATCHES]
     for index, name in enumerate(EMBEDDED_PATCHES):
         patch = b"".join(texts[: index + 1]) if check else texts[index]
-        if subprocess.run(command, input=patch, capture_output=True, check=False).returncode != 0:
-            raise PrepareError(f"embedded patch {name} does not apply")
+        result = subprocess.run(command, input=patch, capture_output=True, check=False)
+        if result.returncode != 0:
+            reason = result.stderr.decode("utf-8", "replace").strip()
+            raise PrepareError(f"embedded patch {name} does not apply: {reason[:600]}")
 
 
 def gate_mxc(sdk):
