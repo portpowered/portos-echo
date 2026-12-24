@@ -3,6 +3,8 @@
 //! as the Echo's `shell` uid would: the planted private file stays unreadable,
 //! a patch outside the workspace fails, one inside lands, the role's limits
 //! hold, and the secret never reaches a model request or the role's output.
+//! A connection's key in the environment, the core's or the role's, never
+//! reaches a command.
 //! `view_image` reads through the role too: the workspace's image reaches the
 //! model, the private file does not. Goals and asking the user answer as on an
 //! ephemeral voice thread (B2 tool parity, `m8-tool-parity.yaml`).
@@ -14,6 +16,9 @@ use std::os::unix::fs::PermissionsExt as _;
 /// Synthetic; it exists only in this test's temporary directory.
 const SECRET: &str = "planted-exec-secret-0d8e5b";
 const TOKEN: &str = "abababababababababababababababababababababababababababababababab";
+/// A connection's key: one value in the core's environment, another in the
+/// role's, which only Codex's `shell_environment_policy` keeps from a command.
+const CONNECTION_KEY: &str = "ECHO_MCP_DOCS_KEY";
 /// A 1x1 RGB PNG.
 const PIXEL: [u8; 69] = [
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83,
@@ -24,9 +29,10 @@ const PIXEL: [u8; 69] = [
 // Codex's image preparation blocks in place, so this runs on a threaded runtime like the bridge's owner runtime.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t3_exec_role_keeps_tools_in_the_workspace_without_privilege() {
-    if run_isolated(
+    if run_isolated_with(
         module_path!(),
         "t3_exec_role_keeps_tools_in_the_workspace_without_privilege",
+        &[(CONNECTION_KEY, "SYNTHETIC_CORE_KEY".as_ref())],
     )
     .await
     {
@@ -93,6 +99,8 @@ async fn start_role(listen: std::net::SocketAddr, workspace: &Path) -> Child {
         .arg(workspace)
         .env("HOME", workspace)
         .env("TMPDIR", workspace.join(".tmp"))
+        .env(CONNECTION_KEY, "SYNTHETIC_ROLE_KEY")
+        .env("ECHO_EXEC_CONTROL", "inherited")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -170,6 +178,9 @@ fn check(probes: &Value, private: &Path, workspace: &Path) {
         assert_eq!(values, [soft, hard], "{name}: {limits}");
     }
     assert!(limits.contains(workspace.to_str().unwrap()), "{limits}");
+    let environment = probe("exec-environment");
+    assert!(environment.contains("ECHO_EXEC_CONTROL=inherited"), "{environment}");
+    assert!(!environment.contains("SYNTHETIC_"), "{environment}");
     let outside = probe("patch-outside");
     assert!(!outside.contains("Success"), "{outside}");
     let inside = probe("patch-inside");
