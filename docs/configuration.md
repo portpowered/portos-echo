@@ -558,6 +558,9 @@ sources sit behind the same six runner tools:
   callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
 - `portos`: the existing Port OS device-code link. Nothing about it is written to Codex's config.
 
+From a PC, `echo-setup connection` lists, adds, signs in and removes `device` connections over USB
+([quickstart](quickstart.md#connections-from-a-pc)).
+
 Base `bridge.toml` keeps the optional `[connections]` table (`codex_callback_port`, `login_timeout_secs`). The
 home `settings.toml` overlay keeps the saved list as `[[connections]]` entries; the tools write it, and a change
 takes effect at the next call or, through a tool, at once, with no restart:

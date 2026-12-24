@@ -416,11 +416,11 @@ client's fixed redirect URIs. Three pieces solve this together, and the document
    A config key, `mcp_oauth_client_metadata_url`, makes it name ours for our callback. Servers without CIMD keep DCR.
 3. **A fixed name**, `https://portos-echo.local:8765/callback`, because the document's redirects must match exactly.
    The Echo answers that name over mDNS only while a sign-in waits, so two Echos in one home do not clash. The boot
-   firewall admits UDP 5353 from Wi-Fi only while the bridge itself holds that port (owner, 2026-12-24), so Android's
-   own mDNS service stays closed off. Linear, Zapier, Stripe, monday.com, Slack and Asana use the name. Notion, and
-   servers added by address, keep the IP address, which works for them today. When the name cannot be served, or the
-   document does not answer, a phone sign-in falls back to the IP address and DCR; an own app cannot, because the user
-   registered the name in it. Codex
+   firewall admits UDP 5353 from Wi-Fi only while the bridge itself holds that port (owner, 2026-12-24). Android's own
+   mDNS service never opens it, but hears the same packets while a sign-in holds it open. Linear, Zapier, Stripe,
+   monday.com, Slack and Asana use the name. Notion, and servers added by address, keep the IP address, which works for
+   them today. When the name cannot be served, or the document does not answer, a phone sign-in falls back to the IP
+   address and DCR; an own app cannot, because the user registered the name in it. Codex
    adds a per-server id to the path for servers that do not name themselves in the reply, so the document lists one
    redirect per catalog server. A server added by address that needs such an id stays on DCR.
 
