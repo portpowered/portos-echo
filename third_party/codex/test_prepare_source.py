@@ -3,6 +3,7 @@
 No network and no compilation. The real release tree is prepared by the build.
 """
 
+from collections import Counter
 import contextlib
 import io
 import json
@@ -107,13 +108,25 @@ def hunk_images(patch):
 
 WEB_SEARCH, WEB_SEARCH_PATCHED = hunk_images((SCRIPT.parent / "patches" / WEB_SEARCH_PATCH).read_text())
 REALTIME_V2_PATCH = "0005-realtime-v2-webrtc-chatgpt.patch"
-# Every file 0005 touches, as its hunk images before and after.
-REALTIME_V2 = {
-    section.split(" ", 1)[0]: hunk_images(section)
-    for section in (SCRIPT.parent / "patches" / REALTIME_V2_PATCH).read_text().split("\ndiff --git a/")[1:]
+LIVE_API_PATCH = "0006-live-api-and-mcp-sign-in.patch"
+LIVE_API_PATH = "codex-rs/codex-api/src/endpoint/realtime_websocket/methods/live_api.rs"
+
+
+def file_images(patch):
+    """Every file a patch touches, as its hunk images before and after."""
+    sections = (SCRIPT.parent / "patches" / patch).read_text().split("\ndiff --git a/")[1:]
+    return {section.split(" ", 1)[0]: hunk_images(section) for section in sections}
+
+
+REALTIME_V2 = file_images(REALTIME_V2_PATCH)
+LIVE_API = file_images(LIVE_API_PATCH)
+# The release's files: 0006's hunks, one of which must stay at the top, then 0005's. 0006 creates its own module.
+PATCHED = {
+    path: tuple(LIVE_API.get(path, ("", ""))[side] + REALTIME_V2.get(path, ("", ""))[side] for side in (0, 1))
+    for path in {**REALTIME_V2, **LIVE_API} if path != LIVE_API_PATH
 }
-# The shutdown anchors come first; 0005's hunks follow them in the same file.
-REALTIME = REALTIME_ANCHORS + REALTIME_V2[REALTIME_PATH][0]
+# The shutdown anchors come first; the patches' hunks follow them in the same file.
+REALTIME = REALTIME_ANCHORS + PATCHED[REALTIME_PATH][0]
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -129,7 +142,7 @@ class PrepareSourceTests(unittest.TestCase):
             TOOL_PLAN_PATH: TOOL_PLAN,
             LINUX_PROBE_PATH: LINUX_PROBE,
             WEB_SEARCH_PATH: WEB_SEARCH,
-            **{path: before for path, (before, _) in REALTIME_V2.items()},
+            **{path: before for path, (before, _) in PATCHED.items()},
             **DECLARATION_SOURCES,
             REALTIME_PATH: REALTIME,
         }
@@ -204,17 +217,19 @@ class PrepareSourceTests(unittest.TestCase):
         self.assertEqual(self.read(WEB_SEARCH_PATH), changed)
         self.assertEqual(self.read(REALTIME_PATH), REALTIME)
 
-    def test_realtime_v2_patch_is_embedded_only(self):
+    def test_the_realtime_patches_are_embedded_only(self):
         self.assertEqual(self.prepare().returncode, 0)
-        for path, (before, _) in REALTIME_V2.items():
+        for path, (before, _) in PATCHED.items():
             self.assertEqual(self.read(path), REALTIME if path == REALTIME_PATH else before)
+        self.assertFalse((self.root / LIVE_API_PATH).exists())
         prepared = self.prepare("--embed")
         self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.assertEqual(len(REALTIME_V2), 12)
-        for path, (_, after) in REALTIME_V2.items():
-            if path == REALTIME_PATH:
-                # The shutdown edits change the anchors; the patched hunks follow them intact.
-                self.assertTrue(self.read(path).endswith(after), path)
+        self.assertEqual((len(REALTIME_V2), len(LIVE_API)), (12, 17))
+        self.assertEqual(self.read(LIVE_API_PATH), LIVE_API[LIVE_API_PATH][1])
+        for path, (_, after) in PATCHED.items():
+            if path in REALTIME_V2 and path in LIVE_API:
+                # 0006 lands on lines that 0005 added, so only the order may differ here.
+                self.assertEqual(Counter(after.splitlines()) - Counter(self.read(path).splitlines()), Counter(), path)
             else:
                 self.assertEqual(self.read(path), after)
         self.assertIn("if version == RealtimeWsVersion::V2\n        && matches!(transport, ConversationStartTransport::Webrtc",
@@ -246,13 +261,23 @@ class PrepareSourceTests(unittest.TestCase):
 
     def test_a_moved_realtime_v2_context_stops_preparation_before_writing(self):
         path = "codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs"
-        changed = REALTIME_V2[path][0].replace('"conversation.item.done"', '"conversation.item.finished"')
-        self.assertNotEqual(changed, REALTIME_V2[path][0])
+        changed = PATCHED[path][0].replace('"conversation.item.done"', '"conversation.item.finished"')
+        self.assertNotEqual(changed, PATCHED[path][0])
         result = self.prepare("--embed", **{path: changed})
         self.assert_refused(result, f"embedded patch {REALTIME_V2_PATCH} does not apply")
         self.assertEqual(self.read(path), changed)
         self.assertEqual(self.read(REALTIME_PATH), REALTIME)
         self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH)
+
+    def test_a_moved_live_api_context_stops_preparation_before_writing(self):
+        path = "codex-rs/rmcp-client/src/oauth_client_registration.rs"
+        changed = PATCHED[path][0].replace("let offer_cimd = match", "let offers_cimd = match")
+        self.assertNotEqual(changed, PATCHED[path][0])
+        result = self.prepare("--embed", **{path: changed})
+        self.assert_refused(result, f"embedded patch {LIVE_API_PATCH} does not apply")
+        self.assertEqual(self.read(path), changed)
+        self.assertEqual(self.read(REALTIME_PATH), REALTIME)
+        self.assertFalse((self.root / LIVE_API_PATH).exists())
 
     def test_any_release_is_prepared_by_content(self):
         result = self.prepare()
