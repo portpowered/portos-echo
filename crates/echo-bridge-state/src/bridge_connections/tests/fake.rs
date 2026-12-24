@@ -5,6 +5,7 @@ use super::super::{
     credentials,
     driver::{ConnectionDriver, Outgoing},
     owner::{AppServer, Connections, ConnectionsOptions},
+    signin::{ConnectionDesk, keys::Keys},
     tools::ConnectionTool,
     witness::{Fronts, PhonePort},
 };
@@ -232,6 +233,36 @@ impl World {
     pub(super) async fn call(&mut self, tool: ConnectionTool, args: Value) -> ToolResult {
         let owner = self.owner.as_mut().unwrap();
         owner.call(&mut self.app, tool, &args).await
+    }
+
+    /// Pretend Codex already runs with this value as every connection secret.
+    pub(super) fn applied(&mut self, secret: &'static str) {
+        let environment = Arc::new(move |_: &str| Some(secret.into()));
+        self.owner().keys = Keys::with_environment(self.root.path(), environment);
+    }
+
+    /// The Settings page's owner on the same files and board.
+    pub(super) fn desk(&mut self) -> ConnectionDesk {
+        let private = self.root.path().to_path_buf();
+        let owner = self.owner();
+        ConnectionDesk::new(
+            owner.base.clone(),
+            owner.options.clone(),
+            private,
+            Arc::new(|_: Option<&mut Trace>| ()),
+            owner.board.clone(),
+        )
+    }
+
+    /// Run the owner until its waiting sign-in reports something, and act on it.
+    pub(super) async fn react(&mut self) {
+        let owner = self.owner.as_mut().unwrap();
+        let event = owner.event().await;
+        owner.act(&mut self.app, event).await;
+    }
+
+    pub(super) fn key_file(&self, name: &str) -> PathBuf {
+        self.root.path().join("connections").join(name)
     }
 
     /// Whether a callback front the owner opened still listens for the phone.
