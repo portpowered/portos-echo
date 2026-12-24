@@ -65,11 +65,19 @@ impl CameraSource for NativeCamera {
 
     fn stream(&self, request: super::stream::FrameRequest) -> Result<super::stream::RawStream, super::CaptureError> {
         let stream = self.exchange.stream(&self.id, request)?;
-        Ok(super::stream::RawStream {
-            frames: stream.counted_frames(),
-            ended: stream.ended.clone(),
-            guard: Box::new(stream),
-        })
+        Ok(super::stream::RawStream::native(stream))
+    }
+
+    fn takes_video(&self) -> bool {
+        self.exchange.takes_video()
+    }
+
+    fn stream_video(
+        &self,
+        frames: super::stream::FrameRequest,
+        video: super::video::VideoRequest,
+    ) -> Result<(super::stream::RawStream, super::video::RawVideo), super::CaptureError> {
+        super::video::native(&self.exchange, &self.id, frames, video)
     }
 
     fn capture(&self, deadline: Instant) -> CaptureFuture<'_> {

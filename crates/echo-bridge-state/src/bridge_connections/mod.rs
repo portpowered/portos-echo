@@ -10,6 +10,10 @@
 //! it around each login. `bridge_state::credentials` removes a server's stored
 //! tokens. `config_edits` renders the saved list into the app server's config.
 //!
+//! A service can also take a static key or the user's own app instead of its
+//! own registration, and the Settings page can sign in with no call open
+//! (`signin`).
+//!
 //! `witness` hands the owner to the T3 sign-in journey (Task 9).
 //!
 //! With `ChatGPT` sign-in a service can come from the account's `ChatGPT`
@@ -30,6 +34,7 @@ mod owner;
     expect(dead_code, reason = "the runner renders connector results with it in a later task")
 )]
 mod plain_text;
+mod signin;
 #[cfg(test)]
 mod tests;
 pub mod tools;
@@ -40,4 +45,5 @@ use crate::bridge_state::credentials;
 pub use config_edits::{CURATED_APPS, config_edits};
 pub use driver::{ConnectionDriver, ConnectionWiring, Outgoing};
 pub use owner::{Connections, ConnectionsOptions};
+pub use signin::{ConnectionBoard, ConnectionDesk, Due, Refusal, connection_env, sign_in};
 pub use tools::{ConnectionRequest, ConnectionTool};

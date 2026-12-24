@@ -10,3 +10,8 @@ cbfa4b268462dace055b44d9ba6279fa9d31c5ebeb1567a23e4ac37c7eb86727	bridge	event	st
 d0948a1bddc97b50cdb0f770ab594fdcaac416de109824f4d12f2434f8b865fd	app	frame	0123456789abcdef0123456789abcdef	7	image/jpeg	640	480	125	32461d5bd1773012acef0ba15636752949bd7c2ce50f9172159d9f56cf0dd9af
 8c2098ff26c82fc091657130f65b2a5b3dc35d9aeb394148435675309d0db3b6	app	frame	0123456789abcdef0123456789abcdef	8	application/json				e9ff3943ab79edde9cf87b388d3d3fbb1e4221609f79c19ea0fa2a9fffec0f6c
 8b7feff307dcf58bf7863f153264bd99ff1fc314f3de53afdf36760ff8481d51	bridge	event	stream	{"cameraId":"0","frames":false,"intervalMs":1000,"look":true,"lookHz":2,"maxBytes":49152,"maxMs":1800000,"streamId":"0123456789abcdef0123456789abcdef"}
+72d1f919a83a602aca9430a092d6a2a923aa0e2c68aef5bd449ceb48481552b7	bridge	event	stream	{"cameraId":"0","fps":30,"intervalMs":1000,"kbps":1000,"maxBytes":49152,"maxMs":1800000,"streamId":"0123456789abcdef0123456789abcdef","video":"h264"}
+afd438dc090ea9fb34360630ac51f1ec38564afc3241b7b6e5e7fdd4d9f64416	bridge	event	stream_video	{"fps":15,"streamId":"0123456789abcdef0123456789abcdef"}
+4bce352a6f47de625f4f8d7f89f5320c88a202135695bb3c09a5074cb2de9922	bridge	event	stream_video	{"keyframe":true,"streamId":"0123456789abcdef0123456789abcdef"}
+5cc423ed904852dce803d502479064c93210d34f8e7cc6972b79c3c69f16bfd6	app	video	0123456789abcdef0123456789abcdef	9	application/x-echo-h264	46aae12182b0201db5a73ec3d8ac61a1d369ea688858198dbaa6bbf87da6b012
+82bdd20ee1e9e3c5dd527e6879ee599b91cc2efb1674197bcaa550e7eca27fdc	app	frame	0123456789abcdef0123456789abcdef	10	application/json				399f690ad85e0fdb7b1edf93315c7e48a6120c7553f0c4b676ae4848bf0f8fa9

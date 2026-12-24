@@ -126,6 +126,7 @@ fn layout_keys_follow_the_private_directory_and_the_mode() {
             ("settings", "home/settings.toml"),
             ("prompts", "home/prompts"),
             ("connect_tls", "connect-tls"),
+            ("connection_keys", "connections"),
         ]
     );
     let chatgpt = Install::new("chatgpt");
@@ -370,6 +371,21 @@ fn snapshot_and_restore_round_trip_connection_state() {
     assert_eq!(mode(&tls), 0o700);
     assert_eq!(mode(&tls.join("cert.pem")), 0o600);
     assert_eq!(mode(&tls.join("key.pem")), 0o600);
+}
+
+#[test]
+fn snapshot_and_restore_round_trip_connection_keys() {
+    let install = Install::new("chatgpt");
+    let keys = install.private.join("connections");
+    fs::create_dir_all(&keys).unwrap();
+    fs::write(keys.join("docs.key"), "SYNTHETIC_VALUE\n").unwrap();
+    let snapshot = install.run(&["snapshot", "--tag", "keyed"]).unwrap();
+    assert!(snapshot.ends_with(",connection_keys\n"), "{snapshot}");
+    fs::remove_dir_all(&keys).unwrap();
+    let restored = install.run(&["restore", "--tag", "keyed"]).unwrap();
+    assert!(!snapshot.contains("SYNTHETIC") && !restored.contains("SYNTHETIC"));
+    assert_eq!(fs::read(keys.join("docs.key")).unwrap(), b"SYNTHETIC_VALUE\n");
+    assert_eq!((mode(&keys), mode(&keys.join("docs.key"))), (0o700, 0o600));
 }
 
 /// Last-good backs connection tokens up from where Codex writes them, in both
