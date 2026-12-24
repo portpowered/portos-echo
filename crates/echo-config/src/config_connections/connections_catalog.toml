@@ -1,6 +1,9 @@
-# Connections the user can add by name alone (plan Task 2). Each entry is a
-# public MCP server the app server reaches; Port OS is never listed here.
-# client_id is absent for servers that register clients dynamically (DCR).
+# Connections the user can add by name alone (GPT-Live 1.2 design, section 6.7).
+# Each entry is a public MCP server the app server reaches; Port OS is never
+# listed here. `auth` lists the ways in, the preferred one first; absent is the
+# phone, with a server that registers the Echo itself (DCR). `setup_url` is where
+# the user makes a key or their own app. `picture` names a file in
+# web/screen/assets/connections; absent, the card shows a letter.
 
 [[entry]]
 name = "notion"
@@ -8,3 +11,145 @@ display_name = "Notion"
 aliases = []
 url = "https://mcp.notion.com/mcp"
 approval = "approve"
+
+[[entry]]
+name = "linear"
+display_name = "Linear"
+url = "https://mcp.linear.app/mcp"
+approval = "approve"
+auth = ["oauth", "key"]
+setup_url = "https://linear.app/settings/account/security"
+
+[[entry]]
+name = "zapier"
+display_name = "Zapier"
+url = "https://mcp.zapier.com/api/v1/connect"
+approval = "approve"
+auth = ["oauth", "key"]
+setup_url = "https://mcp.zapier.com"
+
+# Stripe moves money, so its tools that change something start switched off.
+[[entry]]
+name = "stripe"
+display_name = "Stripe"
+url = "https://mcp.stripe.com"
+approval = "read_only"
+auth = ["oauth", "key"]
+setup_url = "https://dashboard.stripe.com/apikeys"
+notice = "To use a key, make one for an AI agent; Stripe refuses other kinds."
+
+[[entry]]
+name = "monday"
+display_name = "monday.com"
+aliases = ["monday com", "monday dot com"]
+url = "https://mcp.monday.com/mcp"
+approval = "approve"
+notice = "An admin of your monday.com account must approve the Echo first."
+
+[[entry]]
+name = "github"
+display_name = "GitHub"
+aliases = ["git hub"]
+url = "https://api.githubcopilot.com/mcp/"
+approval = "approve"
+auth = ["key"]
+setup_url = "https://github.com/settings/personal-access-tokens/new"
+picture = "github"
+
+[[entry]]
+name = "airtable"
+display_name = "Airtable"
+aliases = ["air table"]
+url = "https://mcp.airtable.com/mcp"
+approval = "approve"
+auth = ["key"]
+setup_url = "https://airtable.com/create/tokens"
+notice = "Give the token access to the bases you want to use."
+
+[[entry]]
+name = "cloudflare"
+display_name = "Cloudflare"
+aliases = ["cloud flare"]
+url = "https://mcp.cloudflare.com/mcp"
+approval = "approve"
+auth = ["key"]
+setup_url = "https://dash.cloudflare.com/profile/api-tokens"
+
+# Google: `/mcp/v1` asks the user to approve some actions in a form, which the
+# bridge cannot answer. `/mcp/v1self` is Google's address for such clients; it
+# leaves out the tools that always need approval, such as sending mail. The setup
+# page makes a desktop app that signs in only the account that made it.
+[[entry]]
+name = "gmail"
+display_name = "Gmail"
+aliases = ["google mail"]
+url = "https://gmailmcp.googleapis.com/mcp/v1self"
+approval = "approve"
+auth = ["own_app"]
+scopes = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.modify",
+]
+setup_url = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"
+notice = "You need your own Google app; one app works for Gmail, Calendar and Drive."
+
+[[entry]]
+name = "google_calendar"
+display_name = "Google Calendar"
+url = "https://calendarmcp.googleapis.com/mcp/v1self"
+approval = "approve"
+auth = ["own_app"]
+scopes = [
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.freebusy",
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
+]
+setup_url = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"
+notice = "You need your own Google app; one app works for Gmail, Calendar and Drive."
+
+[[entry]]
+name = "google_drive"
+display_name = "Google Drive"
+url = "https://drivemcp.googleapis.com/mcp/v1self"
+approval = "approve"
+auth = ["own_app"]
+scopes = [
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file",
+]
+setup_url = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"
+notice = "You need your own Google app; one app works for Gmail, Calendar and Drive."
+
+# Slack: read, search and post. The user's app must hold these user scopes.
+[[entry]]
+name = "slack"
+display_name = "Slack"
+url = "https://mcp.slack.com/mcp"
+approval = "approve"
+auth = ["own_app"]
+scopes = [
+    "search:read.public",
+    "search:read.private",
+    "search:read.im",
+    "search:read.mpim",
+    "search:read.users",
+    "channels:history",
+    "groups:history",
+    "im:history",
+    "mpim:history",
+    "users:read",
+    "chat:write",
+]
+setup_url = "https://api.slack.com/apps"
+notice = "You need your own Slack app, and an admin may have to approve it."
+
+[[entry]]
+name = "asana"
+display_name = "Asana"
+url = "https://mcp.asana.com/v2/mcp"
+approval = "approve"
+auth = ["own_app"]
+setup_url = "https://app.asana.com/0/my-apps"
+notice = "You need your own Asana app of the type MCP app."
