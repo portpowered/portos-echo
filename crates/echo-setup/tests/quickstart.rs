@@ -279,7 +279,7 @@ fn assert_resumed_calls(fixture: &Fixture, config: &str) -> Result {
     assert_eq!(operations[4..], ["wifi join", status, "install --from-dir", status]);
     assert_eq!(calls[4], ["wifi", "join", "--ssid", SSID, "--adb", &adb]);
     assert_eq!(calls[2], calls[6], "the resume repeats the same options");
-    assert_eq!(calls[2][3..], ["--config", config, "--adb", &adb]);
+    assert_eq!(calls[2][3..], ["--config", config, "--force", "--adb", &adb]);
     assert!(Path::new(&calls[2][2]).starts_with(fixture.0.join("temp")));
     Ok(())
 }
@@ -344,7 +344,7 @@ fn t3_quickstart_version_download_with_wifi_connected_asks_nothing() -> Result {
             let calls = fixture.calls("setup")?;
             let config = fixture.path(CONFIG);
             let tail = if pipe {
-                vec!["--config", &config, "--adb", &adb]
+                vec!["--config", &config, "--force", "--adb", &adb]
             } else {
                 vec!["--adb", &adb, "--serial", "SYNTHETIC-B"]
             };

@@ -107,6 +107,7 @@ function Write-EchoUsage {
             'Installs Echo on a rooted Echo Show 8 or 5 (2nd gen) from Windows x86_64: finds adb, waits for the Echo,',
             'verifies echo-setup, joins Wi-Fi when needed, runs install and offers to resume a timed-out setup.',
             '-ReleaseDir takes a downloaded release or an echo-release-<sha> Actions artifact, unpacked.',
+            '-Config replaces the config on the Echo, also on an update; without it the installed config is kept.',
             'With irm|iex, set ECHO_SETUP_CONFIG and ECHO_SETUP_OPENAI_API_KEY_FILE to file paths first.',
             'The Wi-Fi password is only asked at its prompt; there is no password option.')) {
         Write-EchoLine $line
@@ -440,32 +441,59 @@ function Invoke-EchoInstall {
     return @{ Code = $LASTEXITCODE; Failure = $failure }
 }
 
-function Get-EchoInstalledVersion {
+# The installed release and its [live] mode label from status; each is $null when status cannot tell.
+function Get-EchoInstalled {
     param([hashtable]$Setup, [string[]]$Common)
+    $installed = @{ Version = $null; Mode = $null }
     $result = Invoke-EchoCapture $Setup.Exe (@('status', '--json') + $Common)
     foreach ($line in $result.Lines) {
         try { $reply = $line | ConvertFrom-Json } catch { continue }
         if ($reply.command -cne 'status') { continue }
-        if ($reply.versions.current -is [string]) { return [Regex]::Replace($reply.versions.current, '\p{C}', '?') }
-        return $null
+        if ($reply.versions.current -is [string]) {
+            $installed.Version = [Regex]::Replace($reply.versions.current, '\p{C}', '?')
+        }
+        if ($reply.auth_mode -is [string]) { $installed.Mode = $reply.auth_mode }
+        break
     }
-    return $null
+    return $installed
 }
 
 # install resumes only the release it installed and refuses another one; update replaces an installed release.
-# Update keeps the Echo's installed config, so -Config is not passed to it.
+# Both keep the Echo's installed config and refuse a different one unless forced, so a given -Config goes with
+# --force and replaces it; without -Config the installed config is kept.
 function Get-EchoSetupArguments {
     param([hashtable]$Setup, [hashtable]$Options, [string[]]$Common, [string]$Installed)
     $update = $Installed -and $Installed -cne $Setup.Version
     $arguments = @($(if ($update) { 'update' } else { 'install' })) + $Setup.Source
-    if ($Options.Config -and -not $update) { $arguments += @('--config', $Options.Config) }
+    if ($Options.Config) { $arguments += @('--config', $Options.Config, '--force') }
     # Only the path crosses argv; echo-setup reads the key itself.
     if ($Options.ApiKeyFile) { $arguments += @('--openai-api-key-file', $Options.ApiKeyFile) }
-    if ($update) {
-        Write-EchoLine "Updating the Echo from $Installed to $($Setup.Version)."
-        if ($Options.Config) { Write-EchoLine 'The update keeps the config already on the Echo; -Config is not used.' }
-    }
+    if ($update) { Write-EchoLine "Updating the Echo from $Installed to $($Setup.Version)." }
+    if ($Options.Config -and $Installed) { Write-EchoLine 'The -Config file replaces the config installed on the Echo.' }
     return $arguments + $Common
+}
+
+# A config file's [live] mode, read line by line as the example configs write it: mode = "api_key".
+function Test-EchoApiKeyConfig {
+    param([string]$Path)
+    $section = ''
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        $text = $line.Trim()
+        if ($text -match '^\[\s*([^\]]*?)\s*\]') { $section = $Matches[1]; continue }
+        if ($section -ceq 'live' -and $text -cmatch '^mode\s*=\s*["'']api_key["'']') { return $true }
+    }
+    return $false
+}
+
+# API-key mode has no ChatGPT sign-in. The applied config decides: the -Config file, else the installed one;
+# a key file needs API-key mode, which echo-setup checks.
+function Write-EchoInstallSteps {
+    param([hashtable]$Options, [string]$InstalledMode)
+    $apiKey = if ($Options.ApiKeyFile) { $true } elseif ($Options.Config) {
+        Test-EchoApiKeyConfig $Options.Config
+    } else { $InstalledMode -ceq 'api_key' }
+    $signIn = if ($apiKey) { '' } else { 'sign in to ChatGPT on the Echo screen, ' }
+    Write-EchoLine "Installing. When asked, $($signIn)approve any Port OS code in a browser, then say `"Computer`"."
 }
 
 function Write-EchoStatus {
@@ -511,9 +539,9 @@ function Invoke-EchoQuickstart {
         $rechecked = $false
         while ($true) {
             # Read the installed release each time: a resumed update finds its release installed and resumes it.
-            $arguments = Get-EchoSetupArguments $setup $options $common (Get-EchoInstalledVersion $setup $common)
-            Write-EchoLine ('Installing. When asked, sign in to ChatGPT on the Echo screen, approve any Port OS code ' +
-                'in a browser, then say "Computer".')
+            $installed = Get-EchoInstalled $setup $common
+            $arguments = Get-EchoSetupArguments $setup $options $common $installed.Version
+            Write-EchoInstallSteps $options $installed.Mode
             $result = Invoke-EchoInstall $setup $arguments
             if ($result.Code -eq 0) { break }
             if ($null -eq $result.Code) { return 1 }
@@ -521,8 +549,8 @@ function Invoke-EchoQuickstart {
             # The installed release could not be read before; read it again and update once.
             if ($result.Failure -ceq 'a2_version_mismatch' -and $arguments[0] -ceq 'install' -and -not $rechecked) {
                 $rechecked = $true
-                $installed = Get-EchoInstalledVersion $setup $common
-                if ($installed -and $installed -cne $setup.Version) { continue }
+                $current = (Get-EchoInstalled $setup $common).Version
+                if ($current -and $current -cne $setup.Version) { continue }
             }
             # Install stops with setup_wifi_required while the Echo is offline. It leaves the Echo software
             # running, so the Wi-Fi command works; it may also have joined on the Echo screen meanwhile.

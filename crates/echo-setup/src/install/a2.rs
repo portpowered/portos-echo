@@ -1,9 +1,9 @@
 //! Host-side orchestration for the Android install transaction.
-use super::{Scratch, clean_stage, guide_installed};
+use super::{Scratch, clean_stage, installed_connection};
 use crate::{
     Cancellation, Failure, Result,
     adb::Adb,
-    cli::{InstallPath, Options, ReclaimCaches, SignIn, UntestedBoard},
+    cli::{InstallPath, Options, ReclaimCaches, UntestedBoard},
     integrity::OfflineBundle,
     setup::Prompt,
 };
@@ -68,13 +68,10 @@ pub(super) async fn install(
             prepare_screen(&adb, deadline, cancelled).await?;
         }
         network::require_egress(&adb, deadline, cancelled).await?;
-        instruct(if options.sign_in == SignIn::Host {
-            "3. Complete ChatGPT sign-in, then Port OS linking when required."
-        } else {
-            "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked."
-        })?;
+        let (connection, now) = installed_connection(&adb, ("", None), (None, &version), options, cancelled).await?;
+        instruct(connection.sign_in_step(false))?;
         let wake = || instruct("4. Say Computer, pause, then ask a question. Wait for a played reply before doctor.");
-        guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await
+        connection.guide_cancellable(now, present, wake, cancelled).await
     }
     .await;
     resumed(&adb, setup).await?;

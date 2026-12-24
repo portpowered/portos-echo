@@ -79,6 +79,12 @@ impl InstalledConnection {
         self.live.0
     }
 
+    /// The operator's sign-in step for this installed config, numbered for install.
+    #[must_use]
+    pub(crate) fn sign_in_step(&self, update: bool) -> &'static str {
+        sign_in_step(self.live.0, update, self.host_signin)
+    }
+
     /// Deliver a key to the installed `live.credential_file` while stopped.
     /// # Errors
     /// `api_key_mode_required`, `api_key_path_unsupported` or `api_key_install_failed`.
@@ -202,6 +208,22 @@ impl InstalledConnection {
             Ok(Secret::new(value.to_owned()))
         })
         .await
+    }
+}
+
+/// `api_key` mode has no `ChatGPT` sign-in, so only Port OS linking remains.
+/// Install numbers its steps; update guides one step without a number.
+pub(super) fn sign_in_step(mode: AuthMode, update: bool, host_signin: bool) -> &'static str {
+    match (mode, update, host_signin) {
+        (AuthMode::ApiKey, false, _) => "3. Complete Port OS linking when required.",
+        (AuthMode::ApiKey, true, _) => "Complete Port OS linking when required.",
+        (AuthMode::Chatgpt, true, _) => {
+            "Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required."
+        }
+        (AuthMode::Chatgpt, false, true) => "3. Complete ChatGPT sign-in, then Port OS linking when required.",
+        (AuthMode::Chatgpt, false, false) => {
+            "3. Finish setup on the Echo screen: tap Sign in for ChatGPT and use its code, then link Port OS when asked."
+        }
     }
 }
 

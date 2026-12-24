@@ -2,7 +2,7 @@
 use super::super::{
     Scratch, clean_stage,
     disk_preflight::{MARGIN, free, staged_bytes},
-    guide_installed,
+    installed_connection,
 };
 use super::{
     PROTECTED_LOCAL, configure_private, create_stage, deadline, installer_failure, require_root, resume_supervisor,
@@ -61,9 +61,10 @@ pub(in crate::install) async fn update(
         let running = crate::lifecycle::ProcessCheck::Running;
         super::local_time(adb, &bundle.version, deadline, running, &mut instruct).await?;
         super::super::packs::seed(adb, Some(bundle), deadline, cancelled).await?;
-        instruct("Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required.")?;
-        let setup = (present, ask_wake);
-        guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await
+        let installed = installed_connection(adb, ("", None), (None, &bundle.version), options, cancelled);
+        let (connection, now) = installed.await?;
+        instruct(connection.sign_in_step(true))?;
+        connection.guide_cancellable(now, present, ask_wake, cancelled).await
     }
     .await;
     resumed(adb, setup).await?;

@@ -61,16 +61,24 @@ fn t3_quickstart_retries_wifi_status_and_resumes_after_setup_wifi_required() -> 
 
 fn status(current: &str) -> Value {
     json!({"out": json!({"type":"result", "command":"status", "versions":{"current":current},
-        "process":"running", "process_user":"nobody", "hassmic_link":"connected"}).to_string()})
+        "process":"running", "process_user":"nobody", "hassmic_link":"connected", "auth_mode":"api_key"}).to_string()})
 }
 
 /// An Echo that already runs another release is updated, not installed: from the status read before setup, or,
-/// when that read failed, after install refuses the other version. The update keeps the Echo's config.
+/// when that read failed, after install refuses the other version. Without -Config the update keeps the Echo's
+/// config; a -Config file replaces it with --force. Either way an API-key config asks for no ChatGPT sign-in:
+/// the installed one from status, or the -Config file.
 #[test]
 fn t3_quickstart_updates_an_echo_that_runs_another_release() -> Result {
     for shell in SHELLS {
         for status_read in [true, false] {
             let fixture = Fixture::new()?;
+            let config = fixture.path(CONFIG);
+            let mut args = vec!["-ReleaseDir".to_owned(), fixture.path("release")];
+            if !status_read {
+                fs::write(&config, "[live]\r\nmode = \"api_key\"\r\n")?;
+                args.extend(["-Config".to_owned(), config.clone()]);
+            }
             // A status read that fails sends setup to install first; its refusal makes it read status again.
             let (statuses, install) = if status_read {
                 (json!([status("0.1.0"), status("0.2.0")]), json!([]))
@@ -88,8 +96,7 @@ fn t3_quickstart_updates_an_echo_that_runs_another_release() -> Result {
                 "update": [{"out": "Echo 0.2.0 updated."}],
                 "status": statuses,
             }))?;
-            let config = fixture.path(CONFIG);
-            let args = ["-ReleaseDir", &fixture.path("release"), "-Config", &config];
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let output = fixture.run(shell, false, true, &args, &[])?;
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert_eq!(
@@ -99,7 +106,9 @@ fn t3_quickstart_updates_an_echo_that_runs_another_release() -> Result {
                 String::from_utf8_lossy(&output.stderr)
             );
             assert!(stdout.contains("Updating the Echo from 0.1.0 to 0.2.0."), "{stdout}");
-            assert!(stdout.contains("-Config is not used"), "{stdout}");
+            assert_eq!(stdout.contains("The -Config file replaces"), !status_read, "{stdout}");
+            assert!(stdout.contains("When asked, approve any Port OS code"), "{stdout}");
+            assert!(!stdout.contains("ChatGPT"), "{stdout}");
             assert!(stdout.contains("Echo 0.2.0 is running as nobody"), "{stdout}");
             let calls = fixture.calls("setup")?;
             let operations: Vec<_> = calls.iter().map(|call| call[..2].join(" ")).collect();
@@ -110,11 +119,13 @@ fn t3_quickstart_updates_an_echo_that_runs_another_release() -> Result {
             expected.extend(["update --from-dir", "status --json"]);
             assert_eq!(operations, expected);
             let update = calls.iter().find(|call| call[0] == "update").ok_or("no update")?;
-            assert_eq!(
-                update[3..],
-                ["--adb", &fixture.path("bin\\adb.exe")],
-                "the installed config is kept"
-            );
+            let adb = fixture.path("bin\\adb.exe");
+            let tail = if status_read {
+                vec!["--adb", &adb]
+            } else {
+                vec!["--config", &config, "--force", "--adb", &adb]
+            };
+            assert_eq!(update[3..], tail, "only a -Config file replaces the installed config");
             assert_eq!(fixture.lines("prompts"), Vec::<String>::new());
         }
     }
