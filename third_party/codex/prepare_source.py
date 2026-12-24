@@ -243,17 +243,17 @@ def version_locked_openssl(text, lock_text):
 
 
 def update_etherparse(text):
-    """Select the compatible registry patch that fixes RUSTSEC-2026-0596."""
+    """Select the compatible registry patch that fixes RUSTSEC-2026-0596, 0720 and 0721."""
     original = tomllib.loads(text)
     linux = original.get("target", {}).get('cfg(target_os = "linux")', {})
     dependency = linux.get("dependencies", {}).get("etherparse", {})
-    if dependency.get("version") != "=0.21.0":
+    if dependency.get("version") != "=0.21.1":
         return text
-    anchor = 'etherparse = { version = "=0.21.0",'
+    anchor = 'etherparse = { version = "=0.21.1",'
     if text.count(anchor) != 1:
         raise PrepareError("embedded etherparse version anchor changed")
-    dependency["version"] = "=0.21.1"
-    prepared = text.replace(anchor, 'etherparse = { version = "=0.21.1",')
+    dependency["version"] = "=0.21.2"
+    prepared = text.replace(anchor, 'etherparse = { version = "=0.21.2",')
     if tomllib.loads(prepared) != original:
         raise PrepareError("embedded etherparse preparation changed unrelated fields")
     return prepared

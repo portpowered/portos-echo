@@ -294,6 +294,14 @@ class PrepareSourceTests(unittest.TestCase):
         self.assertEqual(core["target"]["armv7-linux-androideabi"]["dependencies"]["openssl-sys"],
                          {"workspace": True, "features": ["vendored"]})
 
+    def test_the_released_etherparse_pin_moves_to_the_fixed_version(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import prepare_source
+        manifest = ("[target.'cfg(target_os = \"linux\")'.dependencies]\n"
+                    'etherparse = { version = "=0.21.1", default-features = false }\n')
+        self.assertEqual(prepare_source.update_etherparse(manifest), manifest.replace("0.21.1", "0.21.2"))
+
     def test_embed_rejects_paths_outside_the_prepared_workspace(self):
         manifest = self.files["codex-rs/Cargo.toml"] + '\n[workspace.dependencies]\nother = { path = "../other" }\n'
         result = self.prepare("--embed", **{"codex-rs/Cargo.toml": manifest})
