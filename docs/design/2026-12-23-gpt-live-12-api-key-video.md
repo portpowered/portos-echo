@@ -397,9 +397,11 @@ changes with the network. Notion accepts it. Others may not, and the MCP spec (2
 of **client metadata documents** (CIMD): the client id is the HTTPS address of a public JSON file that lists the
 client's fixed redirect URIs. Three pieces solve this together, and the document alone does not:
 
-1. **The document, on Port OS** (owner, 2026-12-23: "can't we use the portos endpoint"). A static JSON file on a
-   Port OS domain, with no secret in it. The owner had it requested from the portos-monolith project the same day.
-   Port OS never sees a token or a sign-in, so the 2026-12-02 rule against a cloud relay holds.
+1. **The document, on Port OS** (owner, 2026-12-23: "can't we use the portos endpoint"). A static JSON file with no
+   secret in it, at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`. That address is the client
+   id. It is written (portos-monolith pull request 3229) but not merged or deployed yet. It lists the callbacks of
+   the five OAuth servers in 6.7 that need no setup. Port OS never sees a token or a sign-in, so the 2026-12-02 rule
+   against a cloud relay holds. Google's loopback sign-in does not use it: that is the user's own app.
 2. **A small Codex change.** The pinned Codex already speaks CIMD, but it always names OpenAI's own document
    (`chatgpt.com/oauth/codex/…/client.json`) and only for a loopback callback
    (`rmcp-client/src/oauth_client_registration.rs`). With the Echo's LAN callback it falls back to DCR every time.
