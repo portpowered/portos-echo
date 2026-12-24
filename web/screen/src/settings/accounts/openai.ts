@@ -49,6 +49,7 @@ export function mountOpenAI(
         challenge.popup,
     );
     let status: OpenAiAccountV2 | undefined;
+    let accountRead: ((apiKey: boolean) => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current: AbortController | undefined;
     // The last operation drawn: a sign-in that ends shows its outcome.
@@ -103,6 +104,7 @@ export function mountOpenAI(
             const account = await readOpenAI(actions, controller.signal);
             if (current !== controller) return;
             status = account;
+            accountRead?.(!!account?.api_key);
             render();
             if (active() || status?.link_status === "checking")
                 timer = setTimeout(() => void refresh(), 500);
@@ -142,5 +144,9 @@ export function mountOpenAI(
             challenge.stop();
         },
         refresh,
+        /** Calls `read` after each read, with whether an API key pays. */
+        accountRead(read: (apiKey: boolean) => void) {
+            accountRead = read;
+        },
     };
 }
