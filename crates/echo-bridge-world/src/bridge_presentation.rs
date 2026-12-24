@@ -447,6 +447,23 @@ pub fn failure_state(relink: bool) -> UiState {
     }
 }
 
+/// OpenAI refused a call because the API key's project has no quota or billing left.
+pub const QUOTA: Error =
+    Error::State("OpenAI refused the call: this API key is out of quota. Check its billing with OpenAI.");
+
+/// The failure the screen shows when a conversation ends with `error`: a
+/// refusal only the user can settle says so, any other asks for a new wake.
+#[must_use]
+pub fn call_failure(error: &Error) -> UiState {
+    if *error != QUOTA {
+        return failure_state(false);
+    }
+    UiState::Error {
+        message: QUOTA.to_string(),
+        relink: false,
+    }
+}
+
 mod faces;
 pub use faces::Auto;
 

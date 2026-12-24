@@ -1,4 +1,4 @@
-//! T3: faces from a GPT-Live voice's words show when the cue's words are
+//! T3: faces from a GPT-Live or Live API voice's words show when the cue's words are
 //! heard on the playout clock, hold and rest their time, give way to a face
 //! asked for, never come on a realtime voice, and leave her words out of the
 //! trace. The cue table itself is tested in `cues.rs`.
@@ -132,6 +132,7 @@ async fn t3_a_realtime_voice_or_the_setting_off_shows_no_auto_face() {
     assert!(for_voice(faces(), LiveProtocol::Realtime, true).is_none());
     assert!(for_voice(faces(), LiveProtocol::Live, false).is_none());
     assert!(for_voice(None, LiveProtocol::Live, true).is_none());
+    assert!(for_voice(faces(), LiveProtocol::LiveApi, false).is_none());
     let task = for_voice(faces(), LiveProtocol::Realtime, true);
     scope(task, async {
         say("Wow! That's great.", 500).await;

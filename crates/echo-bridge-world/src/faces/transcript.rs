@@ -63,11 +63,15 @@ tokio::task_local! {
     static CURRENT: Feed;
 }
 
-/// Faces from her words for a voice on `protocol`: only a GPT-Live one, only
-/// with `enabled` (`[screen] faces_from_transcript`) and a served screen.
+/// Faces from her words for a voice on `protocol`: a GPT-Live or Live API one,
+/// which cannot show a face itself, only with `enabled` (`[screen] faces_from_transcript`) and a served screen.
 #[must_use]
 pub fn for_voice(faces: Option<Faces>, protocol: LiveProtocol, enabled: bool) -> Option<TranscriptTask> {
-    let faces = faces.filter(|_| enabled && protocol == LiveProtocol::Live)?;
+    let speaks_faces = match protocol {
+        LiveProtocol::Live | LiveProtocol::LiveApi => true,
+        LiveProtocol::Realtime => false,
+    };
+    let faces = faces.filter(|_| enabled && speaks_faces)?;
     Some(spawn(faces))
 }
 

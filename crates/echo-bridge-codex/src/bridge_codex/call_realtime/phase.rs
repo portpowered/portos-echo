@@ -9,6 +9,7 @@
 //! wait's `rtp_packets`.
 use super::Realtime;
 use crate::bridge_codex::{Error, MediaCall};
+use echo_config::LiveProtocol;
 use echo_link::PcmFormat;
 use echo_media::{MediaPeer, PcmFrame, UplinkReport};
 use serde_json::{Value, json};
@@ -206,8 +207,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     /// # Errors
     /// The trace write failed.
     pub(crate) async fn mark_run(&mut self, open: bool) -> Result<(), Error> {
-        if self.call.protocol == echo_config::LiveProtocol::Realtime {
-            self.peer.keep_alive(!open);
+        match self.call.protocol {
+            LiveProtocol::Realtime => self.peer.keep_alive(!open),
+            // A Live API session without speech drops to its standby price by itself.
+            LiveProtocol::Live | LiveProtocol::LiveApi => {}
         }
         let name = if open { "wait" } else { "run" };
         let counts = (self.peer.sent_packets(), self.peer.uplink_report().await);
