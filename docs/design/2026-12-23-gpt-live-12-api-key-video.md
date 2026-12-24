@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 23
-status: proposed; design only, nothing built. The owner answered section 10 on 2026-12-23, one redirect question is open. Needs a coordinator probe (section 9, step 0) before PR 6
+status: proposed; design only, nothing built. The owner answered section 10 on 2026-12-23. Needs a coordinator probe (section 9, step 0) before PR 6
 ---
 
 # GPT-Live 1.2 on an API key, with camera video and the operator's own MCP servers
@@ -47,7 +47,8 @@ work as pull requests. No code changes here.
   carries its own spending limit. The bridge only has to say so clearly when the limit is reached.
 - **The agent stays.** Files, shell, MCP servers, timers and faces belong to the runner, not to the voice model, so
   they work the same on GPT-Live 1.2. Sections 4.1 to 4.6 walk through how the code decides.
-- **Indonesian has to be proven by ear.** The Live API has no language setting and lists no Indonesian voice (4.5).
+- **Language is prompt text** (owner, 2026-12-23), such as "Speak Bahasa Indonesia". The Live API has no language
+  setting and lists no Indonesian voice, so how well it speaks is heard only by trying (4.5).
 
 ## 2. What OpenAI documents for GPT-Live 1.2
 
@@ -242,21 +243,20 @@ cannot read the bridge's secrets. It is not the user's PC: files there need an M
 instructions and the voice. The voice table names a language for each voice, and **none is Indonesian**. So we cannot
 switch Indonesian on. We can ask for it, and must then listen to it.
 
-- **Setting.** `live.language`, default `auto` ("Match the speaker"), or one language. It adds one line to the voice
-  prompt, for example "Speak Bahasa Indonesia unless the user asks to switch." It works for all three protocols,
-  because it is only prompt text, and applies from the next call.
-- **The list per model** is a table in `echo-config` next to `takes_video`: each protocol names the languages we have
-  checked. Settings shows that list and nothing else. Indonesian enters it when the check passes.
-- **The check** (probe, step 0): an Indonesian speaker judges the default voice `marin` and two others on
-  pronunciation, on whether Indonesian speech is transcribed correctly, on mixed Indonesian and English, and on a
-  hand-off spoken in Indonesian. If no voice is good enough, OpenAI's custom voices are the next thing to look at.
+- **It is a line in the voice prompt** (owner, 2026-12-23: "fine as a prompt configuration"), for example "Speak
+  Bahasa Indonesia unless the user asks to switch." The operator writes it in **Settings > Instructions**
+  (`voice.md`). It works on all three protocols, and today. There is no language setting, no list per model and no
+  gate.
+- **Try it before the gift ships.** The probe (step 0) includes a short Indonesian conversation, with a hand-off, on
+  `marin` and two other voices, to pick the voice. If none is good enough, OpenAI's custom voices are the next thing
+  to look at.
 - **Our own English-only parts:**
 
 | Part | Today | For Indonesian |
 | --- | --- | --- |
-| Voice prompt examples (wait, end, delegate) | English | add "tunggu sebentar" and "sudah, terima kasih" examples; the docs advise examples in the spoken language |
+| Voice prompt examples (wait, end, delegate) | English | add "tunggu sebentar" and "sudah, terima kasih" to the same `voice.md`; the docs advise examples in the spoken language |
 | Captions (`echo-ruby`) | the language comes from the script; Latin letters are `und` | shown correctly as plain text; nothing to do |
-| Faces from her words (`faces/cues.rs`) | a few English words | add a small Indonesian list, or no unprompted faces |
+| Faces from her words (`faces/cues.rs`) | a few English words | no unprompted faces; the ones the user asks for still work |
 | Wake word | "Computer" | unchanged: it runs on the Echo and does not depend on the model |
 | Settings and screen texts | English | unchanged; translating the screen is separate work |
 
@@ -269,13 +269,13 @@ GPT-Live and Realtime with ChatGPT; GPT-Live 1.2 and Realtime with a key. A save
 | Row | GPT-Live (ChatGPT) | Realtime | GPT-Live 1.2 (key) |
 | --- | --- | --- | --- |
 | Voice | the ChatGPT account's voice; a pick changes it in ChatGPT everywhere | `live.realtime_voice`, 10 names | **new** `live.live_voice`, 48 names grouped by language, `marin` first; this Echo only |
-| Language | **new**, shared | shared | shared |
+| Language | a line in the Instructions tab | same | same |
 | Thinking effort | hidden | `minimal` to `xhigh` | hidden: 1.2 has none |
 | How quickly it answers | hidden | hidden | **new** `speech_eagerness`: low, medium, high |
 | Camera vision | hidden | JPEG frames | the same switch, now live video; the hint gives the higher price per minute |
 | Model name | hidden | text field | hidden; `live.live_model` in the config, default `gpt-live-1.2` |
 
-The voice, language, eagerness and camera are all fixed when a call starts, so the existing hint stays true: a
+The voice, eagerness and camera are all fixed when a call starts, so the existing hint stays true: a
 change applies after the current conversation. The hint that Realtime "is needed for camera vision" goes. The
 instructions stay editable in the Instructions tab, and the task model and web search stay under "Tasks and search".
 
@@ -409,13 +409,32 @@ client's fixed redirect URIs. Three pieces solve this together, and the document
    adds a per-server id to the path for servers that do not name themselves in the reply, so the document lists one
    redirect per catalog server. A server added by address that needs such an id stays on DCR.
 
-To probe: whether phones open a `.local` name in the browser (iPhones do; Android varies), and whether each server
-accepts one. Google's rules, as read on 2026-12-23, refuse raw IP addresses and names outside the public suffix
-list, so its sign-in is expected to need the fallback: sign in on a PC with `echo-setup connection signin <name>`,
-using a loopback redirect, then send the tokens to the Echo over adb. Slack documents only that the redirect must be
-HTTPS. A **redirect page on Port OS** would cover Google too and needs no `.local` name: a fixed public address that
-only forwards the phone's browser to the Echo. The one-time code would pass through that address, useless without
-the PKCE secret the Echo keeps. It is still something of ours in the cloud, so it needs the owner's yes (section 10).
+To probe: whether phones open a `.local` name in the browser, and whether each server accepts one. Slack documents
+only that a redirect must be HTTPS.
+
+**Google signs in over loopback.** Its web clients refuse raw IP addresses and names outside the public suffix list,
+so neither the LAN address nor `.local` works. Its **Desktop app** clients accept `http://127.0.0.1:<port>`, with
+PKCE. Loopback means the device the browser runs on, never the Echo, so something has to carry the answer across.
+Two ways do that with nothing in the cloud, in this order:
+
+1. **On a PC:** `echo-setup connection signin <name>` runs `adb forward` from the PC's `127.0.0.1:8766` to Codex's own
+   listener on the Echo's `127.0.0.1:8766`, and opens the sign-in page in the PC's browser. Google returns to the PC's
+   loopback, which is now the Echo's. Codex on the Echo exchanges the code, so no token is ever on the PC.
+2. **On a phone, with one paste:** after sign-in the phone goes to its own `127.0.0.1`, where nothing listens, and
+   shows an error page. The user copies that page's address into a one-time page on the Echo (the same HTTPS front as
+   the key page, 6.4). The front checks that the address is the expected redirect and passes only its query to Codex,
+   which checks the `state`. It is clumsy, and Google does not document it, so it has to be tried.
+
+Google's device code sign-in, the kind a TV uses, does not help: it allows no Gmail or Calendar scopes.
+
+The checklist for the user's own Google app therefore says: client type **Desktop app**, and publishing status **In
+production**. In "Testing", Google expires the sign-in after 7 days. An app that Google has not verified is expected
+to show a warning at sign-in; the probe records it. Google's Gmail server guide uses a Web application client and
+names Desktop only as an alternative, so the probe must also show that the server accepts a Desktop client's token.
+
+**A redirect page on Port OS is the last resort** (owner, 2026-12-23: "if the only thing possible is via the small
+portos page its fine"). It is built only if both loopback ways fail. It would be a fixed public address that forwards
+the phone's browser to the Echo and stores nothing.
 
 Signing in on the Echo's own screen stays out: the screen app cannot reach the internet (the boot firewall lets
 only gid 3990 out), and Google refuses sign-in inside an embedded WebView.
@@ -485,7 +504,7 @@ live server in the catalog PR, and an entry that fails is dropped.
 | GitHub | `https://api.githubcopilot.com/mcp/` | Key | a personal access token as `Bearer` (no DCR) | mark, unaltered, smaller than ours | |
 | Airtable | `https://mcp.airtable.com/mcp` | Key | a personal access token | per its trademark guide | OAuth registration unconfirmed |
 | Cloudflare | `https://mcp.cloudflare.com/mcp` | Key | an API token | not checked: lettered | |
-| Gmail, Google Calendar, Google Drive | `https://gmailmcp.googleapis.com/mcp/v1` (and `calendarmcp`, `drivemcp`) | Set up once | the user's own Google Cloud OAuth client (id and secret); no DCR | "for Gmail" naming with attribution | GA; redirect rules decide phone or PC sign-in (6.3) |
+| Gmail, Google Calendar, Google Drive | `https://gmailmcp.googleapis.com/mcp/v1` (and `calendarmcp`, `drivemcp`) | Set up once | the user's own Google Cloud OAuth client, type Desktop app; no DCR | "for Gmail" naming with attribution | GA; sign-in over loopback, on a PC or with one paste (6.3) |
 | Slack | `https://mcp.slack.com/mcp` | Set up once | the user's own Slack app, internal to their workspace (id and secret); no DCR | lettered: Slack needs a written licence | an app must be internal or listed on the Marketplace; admins may have to approve |
 | Asana | `https://mcp.asana.com/v2/mcp` | Set up once | own MCP app (id and secret) | mark, unaltered | |
 
@@ -551,18 +570,18 @@ One open pull request at a time (owner, 2026-12-03). Sizes: S < 300 lines, M 300
 
 | # | Pull request | Scope | Risk | Size |
 | --- | --- | --- | --- | --- |
-| 0 | *(no PR)* Coordinator probe at T5 with the operator's key, outside the repository | A throwaway client, built from `echo-live`'s direct client and `echo-media`, sends the published create body with Opus and an H.264 `sendonly` section from webrtc-rs (DTLS 1.2) to `/v1/live/sessions` with `gpt-live-1.2`. It records the answer's video m-line (codecs, profile, `a=fmtp`), whether PLI arrives, the event names and payload of `session.delegation.created`, and `session.usage.updated`, including whether an offered but idle video track is billed as video. It runs the Indonesian check of 4.5. It also tries the pinned Codex's API-key `/v1/live` multipart route once. On the Echo it reads `media_codecs.xml` for an AVC encoder. No frame or key is kept | Medium: decides A vs B and MediaCodec vs openh264 | — |
+| 0 | *(no PR)* Coordinator probe at T5 with the operator's key, outside the repository | A throwaway client, built from `echo-live`'s direct client and `echo-media`, sends the published create body with Opus and an H.264 `sendonly` section from webrtc-rs (DTLS 1.2) to `/v1/live/sessions` with `gpt-live-1.2`. It records the answer's video m-line (codecs, profile, `a=fmtp`), whether PLI arrives, the event names and payload of `session.delegation.created`, and `session.usage.updated`, including whether an offered but idle video track is billed as video. It tries Indonesian (4.5). Separately, the owner signs in to a test Google app over loopback, on a PC and with the paste (6.3). It also tries the pinned Codex's API-key `/v1/live` multipart route once. On the Echo it reads `media_codecs.xml` for an AVC encoder. No frame or key is kept | Medium: decides A vs B and MediaCodec vs openh264 | — |
 | 1 | **Connections contract** (coordinator's own PR, rules: contracts first) | Settings V2 `connections` snapshot and operations (6.6); no `live_api` yet | Low | S |
-| 2 | **Key-based and own-app connections** | catalog `auth = "key"`, `header`, `key_shape`, `oauth = "own_app"`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
+| 2 | **Key-based and own-app connections** | catalog `auth = "key"`, `header`, `key_shape`, `oauth = "own_app"`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; loopback sign-in for own apps: `echo-setup connection signin` over `adb forward`, and the one-paste page; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
 | 3 | **Connections tab in Settings** | Connected cards, the catalog carousel (reusing `mountCarousel`), add by address, sign-in popup for OAuth, key entry (QR to the phone page, keyboard fallback), Remove confirms; page tests with fake clocks and rendered frames; the look rubric | Medium | M–L |
 | 4 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
 | 5 | **Fixed name and client document** | `mcp_oauth_client_metadata_url` in the embedded patch; the callback on `portos-echo.local`, answered over mDNS while a sign-in waits, with its boot firewall rule; T3 with a fake server that advertises CIMD. Needs the document live on Port OS first | Medium: phones and vendors differ on `.local` | M |
-| 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_voice`, `speech_eagerness` and `language`; the camera link gains the `h264` stream mode | Low | S |
+| 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_voice` and `speech_eagerness`; the camera link gains the `h264` stream mode | Low | S |
 | 7 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` and `response.event`; hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Unit tests inside the patch (Codex's capturing transport) and `test_prepare_source.py` | High: undocumented corners, upstream drift | L |
-| 8 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge); `echo-config` keys, the per-model table of 4.1 and 4.5, `live_api` as the API-key default and its refusal with ChatGPT; prompts for hand-offs without text; the quota message; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
+| 8 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge); `echo-config` keys, the per-model table of 4.1, `live_api` as the API-key default and its refusal with ChatGPT; prompts for hand-offs without text; the quota message; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
 | 9 | **Screen app H.264 encoder** | MediaCodec AVC from the Camera2 session (input `Surface`), keyframe on request, `h264` mode on the camera link, stop on shutter or mute; Java unit tests with a fake encoder; `vision.video_fps`/`video_kbps` | High: LEGACY three-output session and encoder quirks on MT8163, memory at 1 GB | M–L |
 | 10 | **Video uplink in `echo-media`** | Register H.264 (`42e01f`, mode 1), `sendonly` transceiver before the offer on `live_api` with vision on, sample track, PLI to keyframe, stop and `thinking.append` on camera off; T3 loopback where a webrtc-rs answerer receives the access units | Medium | M |
-| 11 | **Settings, docs, ADR 0058, decisions row** | The rows of 4.6: voice model by account, 48 voices, Language, eagerness, live video; Indonesian prompt examples and cues; configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
+| 11 | **Settings, docs, ADR 0058, decisions row** | The rows of 4.6: voice model by account, 48 voices, eagerness, live video; a language example for the voice prompt; configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
 | 12 | *(no PR)* T5 on the Echo by the coordinator | Close the loop through the Ring: a spoken question, a hand-off to a bearer-token MCP tool, "what am I holding up", a question and a hand-off in Indonesian, mute stops video; trace and snapshot | — | — |
 
 PRs 1–5 do not depend on GPT-Live 1.2 and can land first: they help the gift Echo on Realtime + vision. PRs 9
@@ -582,8 +601,7 @@ All on 2026-12-23.
 | Pictures | Vendor marks only where the vendor's terms allow it, unaltered. Lettered tiles otherwise |
 | Fixed name and client document | Host the document on Port OS; a portos-monolith agent creates it |
 | Option C (OpenAI runs the tools) | Dropped: agents are supported in general |
+| Languages, such as Indonesian | A line in the voice prompt. No setting of its own |
+| Redirect page on Port OS | Only if nothing else works. Loopback sign-in comes first (6.3) |
 
-**Still open: a redirect page on Port OS?** It would let Google sign-in finish on the phone and avoid the `.local`
-name, but the browser would pass through a Port OS address on its way back to the Echo (6.3). On 2026-12-02 the
-owner ruled out a cloud relay. This page would store nothing and hold no token, but it is close enough to ask.
-Without it, Google sign-in runs on a PC. Nothing before PR 5 waits for the answer.
+No question is open.
