@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: accepted by the owner 2026-12-24; built on the side branch claude/gpt-live-12. Needs a coordinator probe (section 9, step 0) before it reaches main
 ---
 
@@ -302,8 +302,9 @@ forbid outside `ffi` crates.
   extra at OpenAI, and the model samples the frames it wants. The limit is the Echo: the camera slows down in dim
   light, the hardware encoder's rate on MT8163 is unmeasured, and 1 Mbps of upload shares the Wi-Fi with the audio.
 - **It steps down rather than hurting the voice:** 30, then 15, then 5 fps, when frames queue up, the CPU or
-  temperature is high, or the network drops packets. The step in use goes to the trace. The probe measures what the
-  Echo Show 5 holds. `vision.video_fps` (1–30, default 30) is the ceiling and `vision.video_kbps` the bitrate.
+  temperature is high, or the network drops packets. The first version steps on queued frames only; stepping on packet
+  loss is a known gap. The step in use goes to the trace. The probe measures what the Echo Show 5 holds.
+  `vision.video_fps` (1–30, default 30) is the ceiling and `vision.video_kbps` the bitrate.
 - The Camera2 session gets a third output: the encoder's input `Surface` (PRIV), beside the YUV `ImageReader`. LEGACY
   guarantees PRIV with YUV at preview size. The YUV reader keeps one frame a second, dropping the rest unconverted,
   and only writes `latest.jpg` for hand-offs, since client delegation gets no frames from the server.
@@ -364,8 +365,9 @@ Settings                                                          ✕
 ```
 
 - **Connected.** One card per saved connection: picture, name, and a status dot (connected, needs sign-in,
-  error). A tap opens the card with **Sign in again**, **Ask before acting** / **Always allow** (the existing
-  `approval`) and **Remove** (confirms; it deletes the tokens as `disconnect_service` does).
+  error). A tap opens the card with **Sign in again**, the existing `approval` as a choice between all tools and
+  **Only read**, and **Remove** (confirms; it deletes the tokens as `disconnect_service` does). `read_only` refuses a
+  tool that changes something; it does not ask first, so no label may say "ask".
 - **Add a service.** The catalog as a carousel: the screen-pack carousel's paging and swipe, four cards a page,
   each card a picture, a name and a short auth hint ("Phone", "Key" or "Set up once"). A tap starts that card's sign-in
   (6.3, 6.4). A card already connected is not shown here.
@@ -381,16 +383,15 @@ service's picture and the countdown. The phone signs in and returns to the Echo'
 reports the outcome and closes. Rules already in force carry over: the phone must be on the Echo's Wi-Fi, one
 certificate warning, one login at a time, and cancel through Codex's own listener.
 
-The catalog decides how each service registers its client:
+The catalog's `auth` lists the ways into each service, the preferred one first: `oauth`, `own_app` or `key` (6.4).
 
-- `oauth = "dcr"`: the server registers clients dynamically. Nothing to ship, nothing to set up. Card hint:
-  "Phone".
-- `oauth = "own_app"`: the vendor accepts only a registered app with a **client secret** (Slack, Google, Asana,
+- `oauth`: the server registers clients dynamically. Nothing to ship, nothing to set up. Card hint: "Phone".
+- `own_app`: the vendor accepts only a registered app with a **client secret** (Slack, Google, Asana,
   HubSpot, Box). A secret cannot ship in a public repository or on a device someone else holds, so the Echo cannot
   carry one shared app, and no Port OS broker holds one (owner, 2026-12-23: "own app"). Instead the card walks the
   user through **their own app**, once: a QR to the vendor's
   console and a short checklist, then the app's client id and secret go in through the key page (6.4), and the
-  sign-in runs on the phone as for `dcr`. Their own app on their own Echo is theirs to protect. Card hint:
+  sign-in runs on the phone as for `oauth`. Their own app on their own Echo is theirs to protect. Card hint:
   "Set up once". Codex takes `oauth.client_secret` only inline in its config, so a small addition to the embedded
   patch adds `oauth.client_secret_env_var`, filled like a connection key; no secret is written to Codex's config.
 - A vendor that requires workspace-admin approval or a paid plan says so on its card ("Needs your admin's
@@ -403,7 +404,7 @@ client's fixed redirect URIs. Three pieces solve this together, and the document
 
 1. **The document, on Port OS** (owner, 2026-12-23: "can't we use the portos endpoint"). A static JSON file with no
    secret in it, at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`. That address is the client
-   id. It is written (portos-monolith pull request 3229) but not merged or deployed yet. It lists the callbacks of
+   id. It is merged (portos-monolith pull request 3229, 2026-12-24) but not deployed yet. It lists the callbacks of
    the five OAuth servers in 6.7 that need no setup. Port OS never sees a token or a sign-in, so the 2026-12-02 rule
    against a cloud relay holds. Google's loopback sign-in does not use it: that is the user's own app.
 2. **A small Codex change.** The pinned Codex already speaks CIMD, but it always names OpenAI's own document
@@ -449,9 +450,9 @@ only gid 3990 out), and Google refuses sign-in inside an embedded WebView.
 
 For servers that take a static key (a personal access token, an API key, or a self-hosted server's bearer token).
 
-- **Catalog entry.** `auth = "key"` with `header` (default `Authorization`, value `Bearer <key>`; some servers
-  name their own header), `key_hint` (where to make one, as a short URL shown as a QR) and `key_shape` (a length
-  and character check, so a typo is caught before the first call).
+- **Catalog entry.** `key` in `auth`, with `header` (default `Authorization`, value `Bearer <key>`; some servers
+  name their own header) and `setup_url` (where to make a key, shown as a QR). The catalog holds no key shape: vendors
+  change theirs, and a wrong check would refuse a good key.
 - **Typing the key.** Keys are long, so the default is the phone: the card shows a QR to a one-time page the bridge
   serves on the same HTTPS front (`https://<echo-wifi-ip>:8765/key/<one-time id>`), open only while the card
   waits, at most 5 minutes and one submit. The phone pastes the key and the page answers "Saved". The on-screen
@@ -486,11 +487,11 @@ For servers that take a static key (a personal access token, an API key, or a se
 - **Screen contract** (coordinator's own PR): Settings V2 gains `connections`. A snapshot lists catalog entries
   (name, display name, picture id, auth kind, hint) and saved connections (name, status, approval, key set or
   not). Operations: `POST /settings/v2/connections` with `connect`, `disconnect`, `set_approval`; and
-  `PUT /settings/v2/connections/<name>/key`. The key is never echoed back.
+  `PUT /settings/v2/connections/<name>/key` or `/app`. No secret is ever echoed back.
 - **Bridge:** the same `bridge_connections` owner the voice tools use, so a page change and a voice change can
   never disagree. Status comes from Codex's `mcpServerStatus/list`.
-- **Catalog:** `connections_catalog.toml` gains `auth` (`oauth` or `key`), `oauth` (`dcr` or `own_app`),
-  `setup_hint`, `header`, `key_hint`, `key_shape`, `picture` and `notice`. Each new entry is checked by hand once
+- **Catalog:** `connections_catalog.toml` gains `auth` (a list of `oauth`, `own_app` and `key`), `header`, `setup_url`,
+  `picture` and `notice` (said before the user starts). Each new entry is checked by hand once
   against the live server: registration, redirect accepted, tools listed. No sign-in is kept.
 - **Voice parity:** "what can you connect to?" reads the same catalog, so a carousel card and a spoken name are the
   same service.
@@ -505,12 +506,12 @@ live server in the catalog PR, and an entry that fails is dropped.
 | Notion | `https://mcp.notion.com/mcp` | Phone | OAuth, DCR (shipped today) | lettered until Notion grants use (its guide allows only Notion-supplied assets) | |
 | Linear | `https://mcp.linear.app/mcp` | Phone, or Key | OAuth, DCR; or an API key as `Bearer` | mark, unaltered | read-only variant `/mcp/readonly` |
 | Zapier | `https://mcp.zapier.com/api/v1/connect` | Phone, or Key | OAuth, DCR; or a connection token | mark, no endorsement implied | reaches thousands of apps through one connection, including Gmail and Slack actions |
-| Stripe | `https://mcp.stripe.com` | Phone, or Key | OAuth (Codex's client is documented); or a restricted key | per Stripe's marks page | full secret keys refused from 2027-01-11 |
+| Stripe | `https://mcp.stripe.com` | Phone, or Key | OAuth (Codex's client is documented); or a key made for an AI agent | per Stripe's marks page | starts as `read_only`, since it moves money; other kinds of key are refused |
 | monday.com | `https://mcp.monday.com/mcp` | Phone | OAuth, DCR | not checked: lettered | the account admin must approve the client |
 | GitHub | `https://api.githubcopilot.com/mcp/` | Key | a personal access token as `Bearer` (no DCR) | mark, unaltered, smaller than ours | |
 | Airtable | `https://mcp.airtable.com/mcp` | Key | a personal access token | per its trademark guide | OAuth registration unconfirmed |
 | Cloudflare | `https://mcp.cloudflare.com/mcp` | Key | an API token | not checked: lettered | |
-| Gmail, Google Calendar, Google Drive | `https://gmailmcp.googleapis.com/mcp/v1` (and `calendarmcp`, `drivemcp`) | Set up once | the user's own Google Cloud OAuth client, type Desktop app; no DCR | "for Gmail" naming with attribution | GA; sign-in over loopback, on a PC or with one paste (6.3) |
+| Gmail, Google Calendar, Google Drive | `https://gmailmcp.googleapis.com/mcp/v1self` (and `calendarmcp`, `drivemcp`) | Set up once | the user's own Google Cloud OAuth client, type Desktop app; no DCR | "for Gmail" naming with attribution | GA; sign-in over loopback, on a PC or with one paste (6.3). `/mcp/v1self` is Google's address for clients that cannot answer an approval form; it leaves out the tools that always need approval, so Gmail writes drafts but does not send |
 | Slack | `https://mcp.slack.com/mcp` | Set up once | the user's own Slack app, internal to their workspace (id and secret); no DCR | lettered: Slack needs a written licence | an app must be internal or listed on the Marketplace; admins may have to approve |
 | Asana | `https://mcp.asana.com/v2/mcp` | Set up once | own MCP app (id and secret) | mark, unaltered | |
 
@@ -580,7 +581,7 @@ L > 800, tests included.
 | --- | --- | --- | --- | --- |
 | 0 | *(no PR)* Coordinator probe at T5 with the operator's key, outside the repository | A throwaway client, built from `echo-live`'s direct client and `echo-media`, sends the published create body with Opus and an H.264 `sendonly` section from webrtc-rs (DTLS 1.2) to `/v1/live/sessions` with `gpt-live-1.2`. It records the answer's video m-line (codecs, profile, `a=fmtp`), whether PLI arrives, the event names and payload of `session.delegation.created`, and `session.usage.updated`, including whether an offered but idle video track is billed as video. It tries Indonesian (4.5). Separately, the owner signs in to a test Google app over loopback, on a PC and with the paste (6.3). It also tries the pinned Codex's API-key `/v1/live` multipart route once. On the Echo it reads `media_codecs.xml` for an AVC encoder. No frame or key is kept | Medium: decides A vs B and MediaCodec vs openh264 | — |
 | 1 | **Connections contract** (coordinator's own PR, rules: contracts first) | Settings V2 `connections` snapshot and operations (6.6); no `live_api` yet | Low | S |
-| 2 | **Key-based and own-app connections** | catalog `auth = "key"`, `header`, `key_shape`, `oauth = "own_app"`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; loopback sign-in for own apps: `echo-setup connection signin` over `adb forward`, and the one-paste page; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
+| 2 | **Key-based and own-app connections** | catalog `auth = "key"`, `own_app`, `header`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; loopback sign-in for own apps: `echo-setup connection signin` over `adb forward`, and the one-paste page; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
 | 3 | **Connections tab in Settings** | Connected cards, the catalog carousel (reusing `mountCarousel`), add by address, sign-in popup for OAuth, key entry (QR to the phone page, keyboard fallback), Remove confirms; page tests with fake clocks and rendered frames; the look rubric | Medium | M–L |
 | 4 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
 | 5 | **Fixed name and client document** | `mcp_oauth_client_metadata_url` in the embedded patch; the callback on `portos-echo.local`, answered over mDNS while a sign-in waits, with its boot firewall rule; T3 with a fake server that advertises CIMD. Needs the document live on Port OS first | Medium: phones and vendors differ on `.local` | M |
