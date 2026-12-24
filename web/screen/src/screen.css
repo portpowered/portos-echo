@@ -999,12 +999,13 @@ main.settings-open {
     justify-content: space-between;
     min-height: 72px;
 }
-.settings-fields :is(.connection-heading > h3, .connection-title) {
+.settings-fields .connection-heading > h3 {
     margin: 0;
     font-size: 24px;
 }
-.settings-fields > [role="tabpanel"] > .connection-title {
-    margin-bottom: var(--space-3);
+.settings-fields .connection-title {
+    margin: 0 0 var(--space-3);
+    font-size: 24px;
 }
 .settings-fields .connection-heading > .pack-navigation {
     align-items: center;
