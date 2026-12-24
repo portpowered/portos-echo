@@ -221,42 +221,48 @@ pub fn resolve_connections(
                     "the catalog service does not take this sign-in",
                 ));
             }
-            (Some(item), None) => Connection {
-                name: item.name.clone(),
-                display_name: item.display_name.clone(),
-                url: item.url.clone(),
-                client_id: item.client_id.clone(),
-                scopes: item.scopes.clone(),
-                enabled_tools: item.enabled_tools.clone(),
-                approval: entry.approval.unwrap_or(item.approval),
-                source: ConnectionSource::Catalog,
-                auth: entry
-                    .auth
-                    .or_else(|| item.auth.first().copied())
-                    .unwrap_or(ConnectionAuth::Oauth),
-                header: item.header.clone(),
-            },
+            (Some(item), None) => catalog_connection(item, entry),
             (None, None) => return Err(ConfigError::new("connections.url", "missing required field")),
-            (None, Some(url)) => {
-                validate_connection_url(url)?;
-                let auth = entry.auth.unwrap_or(ConnectionAuth::Oauth);
-                validate_header(entry.header.as_deref(), auth)?;
-                Connection {
-                    name: entry.name.clone(),
-                    display_name: entry.name.clone(),
-                    url: url.clone(),
-                    client_id: None,
-                    scopes: Vec::new(),
-                    enabled_tools: None,
-                    approval: entry.approval.unwrap_or(ApprovalMode::Approve),
-                    source: ConnectionSource::User,
-                    auth,
-                    header: entry.header.clone(),
-                }
-            }
+            (None, Some(url)) => user_connection(url, entry)?,
         });
     }
     Ok(result)
+}
+
+fn catalog_connection(item: &CatalogEntry, entry: &SettingsConnection) -> Connection {
+    Connection {
+        name: item.name.clone(),
+        display_name: item.display_name.clone(),
+        url: item.url.clone(),
+        client_id: item.client_id.clone(),
+        scopes: item.scopes.clone(),
+        enabled_tools: item.enabled_tools.clone(),
+        approval: entry.approval.unwrap_or(item.approval),
+        source: ConnectionSource::Catalog,
+        auth: entry
+            .auth
+            .or_else(|| item.auth.first().copied())
+            .unwrap_or(ConnectionAuth::Oauth),
+        header: item.header.clone(),
+    }
+}
+
+fn user_connection(url: &str, entry: &SettingsConnection) -> Result<Connection, ConfigError> {
+    validate_connection_url(url)?;
+    let auth = entry.auth.unwrap_or(ConnectionAuth::Oauth);
+    validate_header(entry.header.as_deref(), auth)?;
+    Ok(Connection {
+        name: entry.name.clone(),
+        display_name: entry.name.clone(),
+        url: url.to_owned(),
+        client_id: None,
+        scopes: Vec::new(),
+        enabled_tools: None,
+        approval: entry.approval.unwrap_or(ApprovalMode::Approve),
+        source: ConnectionSource::User,
+        auth,
+        header: entry.header.clone(),
+    })
 }
 
 fn accepts(item: &CatalogEntry, auth: Option<ConnectionAuth>) -> bool {
