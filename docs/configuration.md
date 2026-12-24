@@ -73,13 +73,14 @@ Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link ei
 verification URL on a phone or PC and enter the code before it expires. Confirm Unlink to remove the selected
 account's stored sign-in. OpenAI account changes wait for the current conversation to settle, then update the
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
-The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** or **Realtime** (needed for
-camera vision), and **Voice** lists the voices that model speaks in. For GPT-Live they are your ChatGPT account's
-voices (see [call voice](#call-voice)); for Realtime they are the Realtime API's voices (alloy, ash, ballad, cedar, coral,
-echo, marin, sage, shimmer, verse, plus a saved voice the list lacks). Switching the model swaps the list and
-keeps each model's pick. **Realtime model** and **Camera vision** show only for Realtime. Saving a new voice model
-or Realtime value waits for the current conversation to settle, restarts the voice and reports when the saved
-values are active. Both choices work in either `live.mode`.
+The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** (ChatGPT sign-in),
+**GPT-Live 1.2** (OpenAI API key) or **Realtime** (either), and **Voice** lists the voices that model speaks in. For
+GPT-Live they are your ChatGPT account's voices (see [call voice](#call-voice)); for Realtime they are the Realtime
+API's voices (alloy, ash, ballad, cedar, coral, echo, marin, sage, shimmer, verse, plus a saved voice the list lacks);
+for GPT-Live 1.2 they are the Live API's voices. Switching the model swaps the list and keeps each model's pick.
+**Realtime model** shows only for Realtime, and **Camera vision** for Realtime and GPT-Live 1.2. Saving a new voice
+model or one of its values waits for the current conversation to settle, restarts the bridge and reports when the
+saved values are active. Until then calls keep the settings the bridge started with.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
 and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
@@ -1047,7 +1048,8 @@ the last one sent is skipped. If the stream ends during a run (the app's camera 
 camera error), the bridge starts it again after 250 ms, doubling up to 2 s, until the run ends. Only the newest
 `keep_frames` stay in the conversation; the bridge deletes older items, because the model bills every image still
 in the conversation again on each reply. Settings (ChatGPT > Voice) turns
-`stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
+`stream` on or off with **Camera vision**, which **Realtime** and **GPT-Live 1.2** have; the rates and limits stay in
+the base file.
 
 ```toml
 [vision]
