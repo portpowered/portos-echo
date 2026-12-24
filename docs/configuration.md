@@ -410,12 +410,16 @@ To install in this mode, set `[live] mode = "api_key"` and keep `live.credential
 `/data/local/echo-bridge/private/` (the example's `live.json` works). Then pass the key's local file to the installer:
 `echo-setup install --config bridge.toml --openai-api-key-file openai-key.txt`. To switch an installed Echo from ChatGPT
 sign-in, add `--force` so the new config replaces the installed one; `update --config bridge.toml --force
---openai-api-key-file openai-key.txt` does the same with a new release. Without a config, the key goes to the installed
+--openai-api-key-file openai-key.txt` does the same with a new release. On Windows, the
+[quickstart](quickstart.md#install-a-release-with-echo-setup) does this for you:
+`quickstart.ps1 -Config bridge.toml -OpenAIApiKeyFile openai-key.txt` passes `--config bridge.toml --force` to
+`install` or `update`, whichever the Echo needs. Without a config, the key goes to the installed
 config, which must already use `api_key` (`api_key_mode_required` otherwise). The installer refuses the option with a
 config whose mode is `chatgpt`. It drops one trailing newline and refuses a blank key, a key with leading or trailing
 spaces, and any character outside visible ASCII. It streams the key to the Echo over adb stdin, never on a command line,
 and writes it as `live.credential_file` owned by the bridge user with mode 0600. It then skips ChatGPT sign-in, checks
-that `echo-bridge status` reports `mode: api-key` and continues with Port OS. `echo-setup status --json` and `doctor`
+that `echo-bridge status` reports `mode: api-key` and continues with Port OS: its sign-in step reads only
+"Complete Port OS linking when required." `echo-setup status --json` and `doctor`
 report `auth_mode` (`api_key`, `chatgpt` or `unavailable`), never the key.
 
 With `echo-setup install --install-path a2`, the retained config and credentials live under `/data/local/echo/private/`.

@@ -220,3 +220,18 @@ async fn a_bridge_that_never_admits_voice_times_out_before_the_wake_prompt() -> 
     }
     Ok(())
 }
+
+/// An `api_key` install or update names only Port OS linking. The `chatgpt` wording stays covered by the A2
+/// install (`t3_a2_*`) and update (`t3_a2_update_*`) tests.
+#[test]
+fn api_key_sign_in_step_names_no_chatgpt_sign_in() {
+    use super::connection::sign_in_step;
+    use crate::install::api_key::AuthMode;
+    for (update, host, expected) in [
+        (false, false, "3. Complete Port OS linking when required."),
+        (false, true, "3. Complete Port OS linking when required."),
+        (true, false, "Complete Port OS linking when required."),
+    ] {
+        assert_eq!(sign_in_step(AuthMode::ApiKey, update, host), expected);
+    }
+}

@@ -85,7 +85,9 @@ it against the release's `SHA256SUMS`. You only answer its prompts:
    goes to `echo-setup wifi join` on stdin only: never on the command line, in a file or on the screen. Pass
    `-Ssid NAME` to skip the name prompt; there is no password option.
 2. ChatGPT sign-in on the Echo screen, the Port OS code approved in a browser, and **Computer**, said near the
-   Echo.
+   Echo. With an API key there is no ChatGPT sign-in, and the script asks only for the Port OS code and
+   **Computer**; it knows API-key mode from `-OpenAIApiKeyFile`, a `-Config` file with `[live] mode = "api_key"`,
+   or else the `auth_mode` that `status --json` reports.
 3. `Run install again with the same options to resume?` after a timeout or an expired code (`echo-setup` exit 3),
    or once the Echo is on Wi-Fi. Other failures stop with `echo-setup`'s message and its fix. When no **Computer**
    was heard before the deadline (`setup_wake_unheard`), it first says that the install itself is done; say
@@ -93,9 +95,19 @@ it against the release's `SHA256SUMS`. You only answer its prompts:
 
 Before each run it reads `status --json`. On an Echo that already runs another release, it prints
 `Updating the Echo from X to Y.` and runs `update` with the same release and device options instead of
-`install`, which resumes only the release it installed. The update keeps the config already on the Echo, so
-`-Config` is not passed to it. When the status read fails and `install` stops with `a2_version_mismatch`, it
-reads the status once more and updates. The same release resumes with `install`, as before.
+`install`, which resumes only the release it installed. When the status read fails and `install` stops with
+`a2_version_mismatch`, it reads the status once more and updates. The same release resumes with `install`, as
+before. Without `-Config`, `install` and `update` keep the config already on the Echo. With `-Config FILE`, the
+script passes `--config FILE --force` to either one, so FILE replaces the installed config, and prints
+`The -Config file replaces the config installed on the Echo.` when the Echo already has a release.
+
+To switch an installed Echo from ChatGPT sign-in to an OpenAI API key, run the quickstart with a config whose
+`[live] mode` is `api_key` and the key's file
+([API-key mode](configuration.md#voice-agent-access-and-what-it-may-do)):
+
+```powershell
+.\quickstart.ps1 -ReleaseDir . -Config .\bridge.toml -OpenAIApiKeyFile .\openai-key.txt
+```
 
 It ends with the installed version and whether the bridge runs. For an unpacked release or an `echo-release-<sha>`
 GitHub Actions artifact, run the copy inside it. It checks `echo-setup-VERSION-windows-x86_64.exe` and

@@ -303,15 +303,9 @@ async fn legacy(
     let result = async {
         let version = stage_install(adb, scratch, &stage, &adapter, input, options).await?;
         let start = format!("sh '{stage}/bundle/scripts/echo-install.sh' --device start");
-        guide_installed(
-            adb,
-            (&stage, key),
-            (Some(start), &version),
-            options,
-            (present, ask_wake),
-            cancelled,
-        )
-        .await?;
+        let (connection, now) =
+            installed_connection(adb, (&stage, key), (Some(start), &version), options, cancelled).await?;
+        connection.guide_cancellable(now, present, ask_wake, cancelled).await?;
         Ok(version)
     }
     .await;
@@ -329,18 +323,16 @@ async fn clean_stage(adb: &Adb, stage: &str) -> Result<()> {
     .map_err(|_| Failure("stage_cleanup_failed"))
 }
 
+/// Select the installed connection for guided setup, delivering a given key
+/// while stopped. The host's Unix time comes with it for the guide.
 #[allow(clippy::disallowed_methods, reason = "Existing host time")]
-async fn guide_installed(
+async fn installed_connection(
     adb: &Adb,
     (stage, key): (&str, Option<&Secret<String>>),
     (start, version): (Option<String>, &str),
     options: &Options,
-    (present, ask_wake): (
-        impl FnMut(&crate::setup::Prompt) -> Result<()>,
-        impl FnMut() -> Result<()>,
-    ),
     cancelled: &crate::Cancellation,
-) -> Result<()> {
+) -> Result<(crate::setup::InstalledConnection, u64)> {
     cancelled.until(async { Ok(()) }).await?;
     let deadline = tokio::time::Instant::now()
         .checked_add(std::time::Duration::from_secs(options.timeout_seconds))
@@ -359,7 +351,7 @@ async fn guide_installed(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| Failure("setup_clock_invalid"))?
         .as_secs();
-    connection.guide_cancellable(now, present, ask_wake, cancelled).await
+    Ok((connection, now))
 }
 
 /// Check local inputs before any download or device effect: an update keeps
