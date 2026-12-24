@@ -44,6 +44,7 @@ PATCHES = Path(__file__).resolve().parent / "patches"
 EMBEDDED_PATCHES = (
     "0004-direct-web-run-literature-search.patch",
     "0005-realtime-v2-webrtc-chatgpt.patch",
+    "0006-live-api-and-mcp-sign-in.patch",
 )
 
 
@@ -394,12 +395,12 @@ def embedded_realtime_shutdown(workspace, sources):
 
 
 def embedded_patches(root, check):
-    """Check, or apply, the embedded patch files at the checkout root."""
-    for name in EMBEDDED_PATCHES:
-        command = ["git", "-c", "core.autocrlf=false", "-C", str(root), "apply", "-p1"]
-        result = subprocess.run([*command, *(["--check"] if check else []), str(PATCHES / name)],
-                                capture_output=True, text=True, check=False)
-        if result.returncode != 0:
+    """Check, or apply, the embedded patch files at the checkout root. Each may build on those before it."""
+    command = ["git", "-c", "core.autocrlf=false", "-C", str(root), "apply", "-p1", *(["--check"] if check else []), "-"]
+    texts = [(PATCHES / name).read_bytes() for name in EMBEDDED_PATCHES]
+    for index, name in enumerate(EMBEDDED_PATCHES):
+        patch = b"".join(texts[: index + 1]) if check else texts[index]
+        if subprocess.run(command, input=patch, capture_output=True, check=False).returncode != 0:
             raise PrepareError(f"embedded patch {name} does not apply")
 
 
