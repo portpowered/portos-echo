@@ -44,7 +44,8 @@ fn opened(event: Option<Event>) -> Option<(String, String, u64, usize, u64)> {
 async fn stream_events_and_frames_match_the_shared_vectors() {
     let key: [u8; 32] = Sha256::digest(b"synthetic-screen-pair").into();
     assert_signed_stream(&key, &vectors("stream"), false).await;
-    let look_only = VECTOR_DATA.lines().last().unwrap().split('\t').collect::<Vec<_>>();
+    let look_only = VECTOR_DATA.lines().find(|line| line.contains("lookHz")).unwrap();
+    let look_only = look_only.split('\t').collect::<Vec<_>>();
     assert_signed_stream(&key, &look_only, true).await;
     let stop = wire::named(Some(Event::StreamStop(ID.into()))).unwrap();
     assert_eq!(stop, ("stream_stop", vectors("stream_stop")[4].to_owned()));
@@ -85,6 +86,7 @@ async fn assert_signed_stream(key: &[u8; 32], vector: &[&str], look_only: bool) 
         look: look_only,
         look_hz: look_only.then_some(2),
         frames: !look_only,
+        video: None,
     };
     let frame = wire::frame(key, ID, Some(event)).unwrap();
     let response = Sse::new(futures_util::stream::iter([Ok::<_, Infallible>(frame)])).into_response();
