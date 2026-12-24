@@ -407,8 +407,8 @@ client's fixed redirect URIs. Three pieces solve this together, and the document
 
 1. **The document, on Port OS** (owner, 2026-12-23: "can't we use the portos endpoint"). A static JSON file with no
    secret in it, at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`. That address is the client
-   id. It is merged (portos-monolith pull request 3229, 2026-12-24) but not deployed yet. It lists the callbacks of
-   the five OAuth servers in 6.7 that need no setup. Port OS never sees a token or a sign-in, so the 2026-12-02 rule
+   id. It is live since 2026-12-24 (portos-monolith pull request 3229). It lists six callbacks: the plain one, and one
+   for each of the five OAuth servers in 6.7 that need no setup; all six match what the Echo computes. Port OS never sees a token or a sign-in, so the 2026-12-02 rule
    against a cloud relay holds. Google's loopback sign-in does not use it: that is the user's own app.
 2. **A small Codex change.** The pinned Codex already speaks CIMD, but it always names OpenAI's own document
    (`chatgpt.com/oauth/codex/…/client.json`) and only for a loopback callback
@@ -594,7 +594,7 @@ L > 800, tests included.
 | 2 | **Key-based and own-app connections** | catalog `auth = "key"`, `own_app`, `header`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; loopback sign-in for own apps: `echo-setup connection signin` over `adb forward`, and the one-paste page; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
 | 3 | **Connections tab in Settings** | Connected cards, the catalog carousel (reusing `mountCarousel`), add by address, sign-in popup for OAuth, key entry (QR to the phone page, keyboard fallback), Remove confirms; page tests with fake clocks and rendered frames; the look rubric | Medium | M–L |
 | 4 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
-| 5 | **Fixed name and client document** | `mcp_oauth_client_metadata_url` in the embedded patch; the callback on `portos-echo.local`, answered over mDNS while a sign-in waits, with its boot firewall rule; T3 with a fake server that advertises CIMD. Needs the document live on Port OS first | Medium: phones and vendors differ on `.local` | M |
+| 5 | **Fixed name and client document** | `mcp_oauth_client_metadata_url` in the embedded patch; the callback on `portos-echo.local`, answered over mDNS while a sign-in waits, with its boot firewall rule; T3 with a fake server that advertises CIMD. The document is live on Port OS | Medium: phones and vendors differ on `.local` | M |
 | 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_voice` and `speech_eagerness`; the camera link gains the `h264` stream mode | Low | S |
 | 7 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` (`response.event` is ignored: only `client` delegation is used); hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Codex's own tests stay outside the patch, as for 0005; `test_prepare_source.py` checks it | High: undocumented corners, upstream drift | L |
 | 8 | **Bridge `live_api` protocol** | `echo-codex` `live_api_start`; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge); `echo-config` keys, the per-model table of 4.1, `live_api` as the API-key default and its refusal with ChatGPT; prompts for hand-offs without text; the quota message; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
@@ -620,7 +620,7 @@ All on 2026-12-23.
 | Default protocol in API-key mode | `live_api` |
 | Gmail and Slack | The recipient's own app. Zapier stays the no-setup way. No Port OS broker holds a shared app |
 | Pictures | Vendor marks only where the vendor's terms allow it, unaltered. Lettered tiles otherwise |
-| Fixed name and client document | Host the document on Port OS; a portos-monolith agent creates it |
+| Fixed name and client document | Hosted on Port OS, live since 2026-12-24 |
 | Option C (OpenAI runs the tools) | Dropped: agents are supported in general |
 | Languages, such as Indonesian | A line in the voice prompt. No setting of its own |
 | Redirect page on Port OS | Only if nothing else works. Loopback sign-in comes first (6.3) |
