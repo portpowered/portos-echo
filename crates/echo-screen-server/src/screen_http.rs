@@ -46,6 +46,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/tokens.css", get(screen_assets::tokens))
         .route("/screen.css", get(screen_assets::css))
         .route("/fonts/manrope-latin-wght-normal.woff2", get(screen_assets::font))
+        .route("/connections/{name}", get(screen_assets::connection_picture))
         .route("/screen.js", get(screen_assets::js))
         .route("/vrm.js", get(screen_assets::vrm))
         .route("/events", get(events))
