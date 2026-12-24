@@ -476,16 +476,20 @@ and needs nothing else. IPv6 gains nothing.
 The root writer decides by itself, on each 5 s tick, from the kernel's socket list: `/proc/net/udp` must show a
 socket on local port 5353 owned by the core role's uid (9999). There is no signal file and no message from the
 bridge. A bridge that dies loses its socket, so the rule goes at the next tick. Android's own `mdnsd` uses the same
-port under another uid and never opens the rule; while the rule is there, `mdnsd` can hear the group too. When the
-list cannot be read, the port stays closed and the firewall still counts as healthy.
+port under another uid and never opens the rule. While the bridge holds the port, though, the kernel hands the same
+packets to `mdnsd` too: it is in the same group, and INPUT cannot match a socket's owner. So for that time Android's
+responder also hears the Wi-Fi. When the list cannot be read, the port stays closed and the firewall still counts as
+healthy.
 
 Consequences:
 
-- The rule follows the socket by up to 5 s, in both directions.
+- The rule follows the socket by up to 5 s, in both directions. The bridge therefore binds when the sign-in starts,
+  before the QR code is on the screen, and announces the name unasked at 0, 1, 3 and 7 s. Those packets leave
+  through OUTPUT, so they need no rule.
 - The supervisor's check accepts the table with and without the rule, so a tick that has not come yet never stops
   the roles. The earlier checks accept it too, as an extra accept.
 - A writer of an earlier release does not know the rule. After a rollback while a sign-in waits, the rule stays
-  until the Echo restarts, and only `mdnsd` could then hear the port.
+  until the Echo restarts, and `mdnsd` hears the port for that long.
 
 ## Deferred
 

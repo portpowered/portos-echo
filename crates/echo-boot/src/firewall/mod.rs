@@ -81,13 +81,7 @@ fn inspect_family(host: &mut impl HostOps, family: Family, enforce: bool) -> Res
     };
     let wanted = Rules::new(family);
     let installed = Table::new(&listing);
-    if !enforce {
-        // The writer opens and closes the sign-in name on its own tick, so the
-        // check says nothing about that rule.
-        if wanted.matches(&installed) || wanted.matches_previous(&installed) || wanted.matches_legacy(&installed) {
-            return Ok(());
-        }
-    } else {
+    if enforce {
         let name_waits = family == Family::V4 && sign_in_name_waits(host);
         if wanted.settled(&installed, name_waits) {
             return Ok(());
@@ -99,6 +93,10 @@ fn inspect_family(host: &mut impl HostOps, family: Family, enforce: bool) -> Res
         {
             return Ok(());
         }
+    // The writer opens and closes the sign-in name on its own tick, so the
+    // check says nothing about that rule.
+    } else if wanted.matches(&installed) || wanted.matches_previous(&installed) || wanted.matches_legacy(&installed) {
+        return Ok(());
     }
     Err(match family {
         Family::V4 => "IPv4 firewall unconfirmed",

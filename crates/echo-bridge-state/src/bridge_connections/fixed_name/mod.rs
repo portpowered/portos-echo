@@ -25,6 +25,9 @@ pub(crate) type Address = Arc<dyn Fn() -> Result<String, Error> + Send + Sync>;
 
 /// One more than the largest packet read: a full buffer is an oversized packet.
 const PACKET_BYTES: usize = 1501;
+/// Seconds from the start to each announcement. The firewall may take one 5 s
+/// tick to let questions in; what the Echo sends by itself goes out at once.
+const ANNOUNCEMENTS: [u64; 4] = [0, 1, 3, 7];
 /// The group hears one answer at most this often (RFC 6762, section 6).
 const PACE: Duration = Duration::from_secs(1);
 /// Answers to single askers in the same time.
@@ -48,6 +51,8 @@ impl Responder {
             group,
             address,
             last: interface,
+            opened: Instant::now(),
+            announced: 0,
             pace: Pace::default(),
         };
         Ok(Self {
@@ -89,6 +94,8 @@ struct Voice {
     address: Address,
     /// The address last answered, which the goodbye takes back.
     last: Ipv4Addr,
+    opened: Instant,
+    announced: usize,
     pace: Pace,
 }
 
@@ -96,9 +103,14 @@ impl Voice {
     async fn serve(mut self, mut stopped: oneshot::Receiver<()>) {
         let mut packet = [0; PACKET_BYTES];
         loop {
+            let due = ANNOUNCEMENTS.get(self.announced).copied();
+            let due = due.map(|seconds| self.opened + Duration::from_secs(seconds));
             tokio::select! {
                 biased;
                 _ = &mut stopped => break,
+                () = tokio::time::sleep_until(due.unwrap_or(self.opened)), if due.is_some() => {
+                    self.announce().await;
+                }
                 got = self.socket.recv_from(&mut packet) => {
                     let Ok((length, SocketAddr::V4(asker))) = got else { break };
                     if length < PACKET_BYTES {
@@ -109,6 +121,16 @@ impl Voice {
         }
         let goodbye = packet::answer(self.last, 0);
         let _ = self.socket.send_to(&goodbye, self.group).await;
+    }
+
+    /// Tell the group where the name is before anybody asks.
+    async fn announce(&mut self) {
+        self.announced += 1;
+        if let Some(address) = ipv4(&self.address) {
+            self.last = address;
+            let answer = packet::answer(address, packet::TTL);
+            let _ = self.socket.send_to(&answer, self.group).await;
+        }
     }
 
     async fn hear(&mut self, packet: &[u8], asker: SocketAddrV4) {

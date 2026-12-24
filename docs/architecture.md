@@ -882,7 +882,7 @@ delegation. Measured values are in [baselines](program/baselines.md); this page 
   server is loopback HTTP with pairing-token admission. Port OS MCP uses Bearer access without resource-server DPoP
   proofs. The firewall admits inbound Wi-Fi connections only on port 8765, where the connection callback front
   listens while a device sign-in waits. It also admits multicast DNS on UDP 5353 while a sign-in that uses the name
-  `portos-echo.local` waits.
+  `portos-echo.local` waits. For that time Android's own `mdnsd`, which is in the same group, hears those packets too.
 - **Copies.** Last-known-good copies and operator snapshots hold the same credentials as the live files, inside
   `private/` with the same owner and modes. The bridge never prints, traces or sends them.
 

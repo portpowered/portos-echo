@@ -43,6 +43,19 @@ enum Failure {
     Start,
 }
 
+impl Failure {
+    fn sentence(&self, display: &str) -> String {
+        match self {
+            Self::Save => format!("{display} could not be saved."),
+            Self::Name => format!(
+                "Your {display} app sends the phone back to {HOST}, and the Echo cannot use that name right now. \
+                 Try again in a minute."
+            ),
+            Self::Start => format!("Signing in to {display} could not start."),
+        }
+    }
+}
+
 impl Connections {
     pub(super) async fn connect(&mut self, app: &mut impl AppServer, spoken: &str, url: Option<&str>) -> ToolResult {
         match self.source(spoken, url) {
@@ -136,14 +149,7 @@ impl Connections {
             if replaced {
                 self.show(None, None);
             }
-            return refused(match failure {
-                Failure::Save => format!("{display} could not be saved."),
-                Failure::Name => format!(
-                    "Your {display} app sends the phone back to {HOST}, and the Echo cannot use that name right now. \
-                     Try again in a minute."
-                ),
-                Failure::Start => format!("Signing in to {display} could not start."),
-            });
+            return refused(failure.sentence(&display));
         }
         let task = match way {
             Way::Page(Ask::Key) => format!("paste your {display} key"),

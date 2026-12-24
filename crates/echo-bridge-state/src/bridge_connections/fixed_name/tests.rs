@@ -1,6 +1,6 @@
 //! T1 and T3: the name's packets, and the responder on loopback with a real
 //! multicast group and a port of each test's own.
-use super::{Address, PACE, Pace, Responder, join, packet, way_back::callback_id};
+use super::{ANNOUNCEMENTS, Address, PACE, Pace, Responder, join, packet, way_back::callback_id};
 use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::Arc,
@@ -131,23 +131,36 @@ fn group() -> (SocketAddrV4, UdpSocket) {
 }
 
 /// The next answer this socket hears; its own questions are skipped.
-async fn heard(socket: &UdpSocket) -> Vec<u8> {
+async fn next_answer(socket: &UdpSocket) -> Vec<u8> {
     let mut packet = [0; 1500];
-    let next = async {
-        loop {
-            let length = socket.recv(&mut packet).await.unwrap();
-            if packet[2] & 0x80 != 0 {
-                return packet[..length].to_vec();
-            }
+    loop {
+        let length = socket.recv(&mut packet).await.unwrap();
+        if packet[2] & 0x80 != 0 {
+            return packet[..length].to_vec();
         }
-    };
+    }
+}
+
+async fn heard(socket: &UdpSocket) -> Vec<u8> {
+    let next = next_answer(socket);
     tokio::time::timeout(Duration::from_secs(10), next).await.unwrap()
 }
 
-#[tokio::test]
-async fn the_group_is_answered_and_told_when_the_name_goes() {
-    let (group, phone) = group();
+/// A responder that has told the group its name, unasked, as often as it does.
+async fn announced(group: SocketAddrV4, phone: &UdpSocket) -> Responder {
+    tokio::time::pause();
     let responder = Responder::open(group, here()).unwrap();
+    for _ in ANNOUNCEMENTS {
+        assert_eq!(next_answer(phone).await, group_answer(10));
+    }
+    tokio::time::resume();
+    responder
+}
+
+#[tokio::test]
+async fn the_group_is_told_the_name_answered_and_told_when_it_goes() {
+    let (group, phone) = group();
+    let responder = announced(group, &phone).await;
     phone
         .send_to(&query(7, "portos-echo.local", A, IN), group)
         .await
@@ -156,7 +169,7 @@ async fn the_group_is_answered_and_told_when_the_name_goes() {
     responder.close().await;
     assert_eq!(heard(&phone).await, group_answer(0));
     // Dropping it is a way out too.
-    drop(Responder::open(group, here()).unwrap());
+    drop(announced(group, &phone).await);
     assert_eq!(heard(&phone).await, group_answer(0));
 }
 
@@ -165,7 +178,7 @@ async fn the_group_is_answered_and_told_when_the_name_goes() {
 #[tokio::test]
 async fn a_plain_resolver_is_answered_alone() {
     let (group, phone) = group();
-    let responder = Responder::open(group, here()).unwrap();
+    let responder = announced(group, &phone).await;
     let plain = UdpSocket::bind(SocketAddr::from((HERE, 0))).await.unwrap();
     for packet in [
         query(1, "other.local", A, IN),

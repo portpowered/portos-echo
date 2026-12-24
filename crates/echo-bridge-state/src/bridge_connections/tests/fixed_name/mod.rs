@@ -58,13 +58,13 @@ enum Out {
     Done,
     Cancelled,
     Replaced,
-    TimedOut,
+    Expired,
     Ended,
 }
 
 #[tokio::test]
 async fn a_named_sign_in_uses_the_name_and_document_until_it_ends_any_way() {
-    for out in [Out::Done, Out::Cancelled, Out::Replaced, Out::TimedOut, Out::Ended] {
+    for out in [Out::Done, Out::Cancelled, Out::Replaced, Out::Expired, Out::Ended] {
         let mut world = world(Some(HERE), LOGIN).await;
         let document = serve_document(&mut world, StatusCode::OK, None).await;
         assert!(connect(&mut world, "Linear").await.0);
@@ -82,7 +82,7 @@ async fn a_named_sign_in_uses_the_name_and_document_until_it_ends_any_way() {
                 world.call(ConnectionTool::Cancel, json!({})).await;
             }
             Out::Replaced => assert!(connect(&mut world, "Notion").await.0),
-            Out::TimedOut => {
+            Out::Expired => {
                 tokio::time::pause();
                 tokio::time::advance(LOGIN).await;
                 tokio::time::resume();
@@ -90,7 +90,7 @@ async fn a_named_sign_in_uses_the_name_and_document_until_it_ends_any_way() {
             }
         }
         assert!(released(&mut world), "{out:?}");
-        let next = format!("https://{HERE}:{}/callback", world.phone_port);
+        let next = format!("https://{HERE}:{}/callback", world.phone_port); // lint-rules: allow-literal synthetic callback address, never contacted
         let next = if matches!(out, Out::Replaced) {
             json!(next)
         } else {
@@ -113,7 +113,7 @@ async fn a_named_sign_in_falls_back_to_the_ip_address() {
         serve_document(&mut world, status, client_id).await;
         let holder = held.then(|| UdpSocket::bind(world.owner().options.name.group).unwrap());
         assert!(connect(&mut world, "Linear").await.0);
-        let callback = format!("https://{HERE}:{}/callback", world.phone_port);
+        let callback = format!("https://{HERE}:{}/callback", world.phone_port); // lint-rules: allow-literal synthetic callback address, never contacted
         assert_eq!(way_back(&world), (&json!(callback), &Value::Null));
         assert_eq!(traced(&world), (json!("address"), json!(missing)));
         drop(holder);
@@ -168,7 +168,7 @@ async fn a_server_added_by_address_keeps_the_ip_address() {
     let mut world = world(Some(HERE), LOGIN).await;
     world.save_list(vec![entry("linear", DOCS, ConnectionAuth::Oauth)]);
     assert!(connect(&mut world, "linear").await.0);
-    let callback = format!("https://{HERE}:{}/callback", world.phone_port);
+    let callback = format!("https://{HERE}:{}/callback", world.phone_port); // lint-rules: allow-literal synthetic callback address, never contacted
     assert_eq!(way_back(&world), (&json!(callback), &Value::Null));
     assert_eq!(traced(&world), (json!("address"), Value::Null));
 }
