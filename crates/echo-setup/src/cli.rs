@@ -15,6 +15,14 @@ echo-setup status|rollback|doctor [OPTIONS]
 echo-setup uninstall [--purge] [OPTIONS]
 echo-setup wifi status [WIFI OPTIONS]
 echo-setup wifi join --ssid NAME [--password-file FILE] [WIFI OPTIONS]
+echo-setup connection list [WIFI OPTIONS]
+echo-setup connection add SERVICE [--auth oauth|own-app|key] [--client-id ID] [--no-browser] [WIFI OPTIONS]
+echo-setup connection add HTTPS-ADDRESS --name NAME [--auth oauth|own-app|key] [--client-id ID] [--header HEADER] [--no-browser] [WIFI OPTIONS]
+echo-setup connection key NAME [WIFI OPTIONS]
+echo-setup connection app NAME --client-id ID [WIFI OPTIONS]
+echo-setup connection signin NAME [--no-browser] [WIFI OPTIONS]
+echo-setup connection approval NAME approve|read-only [WIFI OPTIONS]
+echo-setup connection remove NAME [WIFI OPTIONS]
 OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N --release-base URL
 WIFI OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N
 Default release matches this executable; never latest. Versions omit leading v.
@@ -32,7 +40,9 @@ Exit 0: completed; 1: prerequisite/integrity/device failure; 2: usage; 3: setup 
 Expired provider codes also exit 3. Run install again to resume with a fresh code.
 Ctrl+C cancels setup with exit 1 after bounded cleanup; run install again to resume. A2 leaves the Echo running,
 except during sign-in, linking or the API-key check (setup_account_cancelled): it stays stopped until install.
-Only wifi join without --password-file reads one line from stdin; other commands support closed stdin.
+Connection asks for a key or an app's secret without showing it, or reads one line from piped stdin.
+There is no argument, variable or file for it. Connection signin opens a page on this PC; --no-browser only prints it.
+Only connection and wifi join without --password-file read stdin; other commands support closed stdin.
 Device identifiers, credentials and dependency logs are never printed.
 Install/update confirm the running nobody identity and requested version after start.
 Install/update prepare the screen app before account linking; existing app installs are retained.
@@ -111,6 +121,7 @@ impl Options {
             "uninstall",
             "doctor",
             "wifi",
+            "connection",
             "--help",
             "--version",
         ]

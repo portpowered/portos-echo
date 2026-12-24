@@ -237,11 +237,21 @@ fn forward(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
     } else {
         assert_eq!(args.len(), 3);
         assert_eq!(args[0], "--no-rebind");
-        assert_eq!(args[1].to_str().and_then(|value| value.strip_prefix("tcp:")), Some("0"));
-        let replies_path = root.join("forward-replies.json");
-        let mut replies: Vec<String> = serde_json::from_slice(&fs::read(&replies_path)?)?;
-        let reply = replies.remove(0);
-        fs::write(replies_path, serde_json::to_vec(&replies)?)?;
+        let local = args[1].to_str().and_then(|value| value.strip_prefix("tcp:"));
+        let reply = if local == Some("0") {
+            let replies_path = root.join("forward-replies.json");
+            let mut replies: Vec<String> = serde_json::from_slice(&fs::read(&replies_path)?)?;
+            let reply = replies.remove(0);
+            fs::write(replies_path, serde_json::to_vec(&replies)?)?;
+            reply
+        } else {
+            // A chosen port is printed back, and `--no-rebind` refuses a taken one.
+            let port = local.ok_or_else(|| io::Error::other("missing local port"))?;
+            if active.contains(&format!("tcp:{port}")) {
+                std::process::exit(1);
+            }
+            format!("{port}\n")
+        };
         if reply == "FAIL" {
             std::process::exit(1);
         }
