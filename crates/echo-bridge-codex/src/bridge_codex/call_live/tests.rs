@@ -6,7 +6,9 @@ use crate::bridge_codex::{
     call_tests::{deadline, fixture, notification, options, read, write},
     fixture::{channel, voice},
 };
-use echo_config::BridgeConfig;
+use echo_config::{BridgeConfig, LiveProtocol, VisionConfig};
+use echo_media::{AccessUnit, KeyframeWait, VideoChannel, VideoSent, VideoState};
+use std::sync::Arc;
 
 const EXAMPLE: &str = include_str!("../../../../../examples/bridge.example.toml");
 const MS: Duration = Duration::from_millis(1);
@@ -224,4 +226,52 @@ async fn a_quota_refusal_is_the_calls_own_error() {
     );
     let event = json!({"type": "error", "error": {"type": "billing_not_active", "code": null}});
     assert_eq!(ended("live_api", None, event).await, QUOTA);
+}
+
+/// A video track in one state, which takes nothing.
+struct Track(VideoState);
+
+impl VideoChannel for Track {
+    fn state(&self) -> VideoState {
+        self.0
+    }
+    fn send_unit(&self, _: AccessUnit) -> Result<VideoSent, echo_media::Error> {
+        Err(echo_media::Error::NotConnected)
+    }
+    fn stop(&self) {}
+    fn keyframe_wanted(&self) -> KeyframeWait {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// A held text start's stale peer is replaced before it connects: the camera
+/// starts on the new peer's track, once that one is accepted.
+#[tokio::test(start_paused = true)]
+async fn the_camera_view_follows_the_call_to_a_renewed_peer() {
+    let (own, camera) = crate::bridge_camera::own_tests::own_camera(None);
+    camera.offer_video();
+    let vision = VisionConfig {
+        stream: true,
+        ..VisionConfig::default()
+    };
+    let own = own.with_vision(&vision, true);
+    let streams = || camera.video_requests.lock().unwrap().len();
+    let (mut io, _server) = fixture();
+    let (mut peer, _frames) = voice(None);
+    peer.video = Some(Arc::new(Track(VideoState::Offered)));
+    crate::bridge_vision::speech_scope(async {
+        let mut call = MediaCall::new(&mut io, peer);
+        call.call.protocol = LiveProtocol::LiveApi;
+        call.realtime.live = Some(Live::default());
+        crate::bridge_vision::run(true);
+        let view = call.start_vision(Some(&own), None).await.unwrap();
+        tokio::time::sleep(5_000 * MS).await;
+        assert_eq!(streams(), 0);
+        call.peer.video = Some(Arc::new(Track(VideoState::Accepted)));
+        call.realtime.rewire(call.camera_media());
+        tokio::time::sleep(5_000 * MS).await;
+        assert_eq!(streams(), 1);
+        view.finish().await;
+    })
+    .await;
 }

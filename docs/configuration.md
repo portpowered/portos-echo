@@ -73,13 +73,14 @@ Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link ei
 verification URL on a phone or PC and enter the code before it expires. Confirm Unlink to remove the selected
 account's stored sign-in. OpenAI account changes wait for the current conversation to settle, then update the
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
-The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** or **Realtime** (needed for
-camera vision), and **Voice** lists the voices that model speaks in. For GPT-Live they are your ChatGPT account's
-voices (see [call voice](#call-voice)); for Realtime they are the Realtime API's voices (alloy, ash, ballad, cedar, coral,
-echo, marin, sage, shimmer, verse, plus a saved voice the list lacks). Switching the model swaps the list and
-keeps each model's pick. **Realtime model** and **Camera vision** show only for Realtime. Saving a new voice model
-or Realtime value waits for the current conversation to settle, restarts the voice and reports when the saved
-values are active. Both choices work in either `live.mode`.
+The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** (ChatGPT sign-in),
+**GPT-Live 1.2** (OpenAI API key) or **Realtime** (either), and **Voice** lists the voices that model speaks in. For
+GPT-Live they are your ChatGPT account's voices (see [call voice](#call-voice)); for Realtime they are the Realtime
+API's voices (alloy, ash, ballad, cedar, coral, echo, marin, sage, shimmer, verse, plus a saved voice the list lacks);
+for GPT-Live 1.2 they are the Live API's voices. Switching the model swaps the list and keeps each model's pick.
+**Realtime model** shows only for Realtime, and **Camera vision** for Realtime and GPT-Live 1.2. Saving a new voice
+model or one of its values waits for the current conversation to settle, restarts the bridge and reports when the
+saved values are active. Until then calls keep the settings the bridge started with.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
 and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
@@ -729,7 +730,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `camera.enabled` | Boolean, default true on Android and false on Linux. Linux always reports the production camera as unavailable. | restart / no |
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
 | `vision` | Optional table for the realtime call's camera view; see [camera vision stream](#camera-vision-stream). | see individual keys |
-| `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call; a GPT-Live call ignores it. Settings **Camera vision** can set it. | restart / yes |
+| `vision.stream` | Boolean, default false. Sends the camera to the call: sampled frames to a `realtime` call, live video to a `live_api` one. A GPT-Live (`live`) call ignores it. Settings **Camera vision** can set it. | restart / yes |
 | `vision.fps` | Frames per second sent during a run, a float from 1/60 to 10, default 1.0. The retired `fps_speaking` and `fps_idle` load with a warning and are ignored. | restart / no |
 | `vision.keep_frames` | Frames kept in the conversation, integer 1–10, default 3; older frames are deleted. | restart / no |
 | `vision.video_fps` | The most frames a second a `live_api` call's camera video carries, integer 1–30, default 30. | restart / no |
@@ -876,7 +877,8 @@ bridge's own WebRTC peer, as on GPT-Live. Differences:
 - When the session ends on OpenAI's side the call ends as a failed call does. `call.live_closed` records the
   `reason`, and `call.live_error` the `code` and `type` of an error the API sent, never its text.
 - When OpenAI refuses the key for quota or billing, the screen says so in its own message.
-- Camera vision is not available on it yet.
+- With camera vision on, the camera's live video goes into the call itself; see
+  [camera vision stream](#camera-vision-stream).
 
 #### Realtime API
 
@@ -1067,7 +1069,8 @@ the last one sent is skipped. If the stream ends during a run (the app's camera 
 camera error), the bridge starts it again after 250 ms, doubling up to 2 s, until the run ends. Only the newest
 `keep_frames` stay in the conversation; the bridge deletes older items, because the model bills every image still
 in the conversation again on each reply. Settings (ChatGPT > Voice) turns
-`stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
+`stream` on or off with **Camera vision**, which **Realtime** and **GPT-Live 1.2** have; the rates and limits stay in
+the base file.
 
 ```toml
 [vision]
@@ -1084,6 +1087,25 @@ with no frame, and each frame carries the app's pairing proof. Traces hold seque
 dimensions only, never pixels. While a stream is running, an agent snapshot of this device is answered with the
 stream's newest frame when it is under 2 s old and the shutter is open (`endpoint.snapshot_streamed`); otherwise a
 still snapshot pauses the stream for the capture and resumes it.
+
+#### Live video on a Live API call
+
+A `live_api` call on a model that takes video (`gpt-live-1.2`) offers a video track in its first offer when `stream`
+is on. The camera starts only after OpenAI's answer accepts the track, and only while a run is open. The screen app
+encodes H.264 at up to `video_fps` frames a second and `video_kbps`; the bridge passes the units on unchanged. `fps`,
+`keep_frames` and the image items above are not used on these calls. One JPEG a second still becomes the newest
+picture that each hand-off carries.
+
+- A closed shutter, a mute that cuts the camera or the end of a run stops the video at once: units still queued are
+  dropped, and nothing is sent until the camera is back. It then starts with a whole picture (a keyframe). The voice
+  is told once when the camera goes off and once when it is on again.
+- When the track falls behind, the rate steps down from 30 to 15 to 5 frames a second. It goes up one step after
+  each 30 s without an overflow, never above `video_fps`.
+- If OpenAI rejects the track, or the screen app or the board cannot give video, the call goes on with voice only and
+  does not try again. `vision.video_unavailable` records the `reason`, and the voice is told to hand off when asked to
+  look.
+- The trace rows are `vision.video_started`, `vision.video_rate`, `vision.video_stopped`, `vision.camera_away` and
+  `vision.video_unavailable`. They hold counts, sizes, times and reasons, never a picture.
 
 ## Last-known-good state and snapshots
 

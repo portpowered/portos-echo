@@ -22,6 +22,7 @@
 //! held waits with it. A v3 call has no reader here, and a Live API call's
 //! events are read by `call_live`, which this one feeds.
 use super::{Event, call_live::Live};
+use crate::bridge_vision::uplink::CallMedia;
 use echo_bridge_world::bridge_pacing::QUIET;
 use echo_config::LiveProtocol;
 use echo_media::{EventChannel, EventRecv, PcmFrame};
@@ -53,6 +54,8 @@ pub(super) struct Realtime {
     held: Option<Held>,
     /// The Live API's reader, on a `live_api` call: every event is its own.
     pub(super) live: Option<Live>,
+    /// The peer's parts a Live API call's camera view sends on.
+    camera: tokio::sync::watch::Sender<CallMedia>,
     phase: phase::Phase,
     /// The uplink's evenness for the agent-first voice attempt (`take_pacing`).
     pacing: std::sync::Mutex<pacing::Pacing>,
@@ -97,10 +100,16 @@ impl Realtime {
     }
 
     /// A Live API call's peer was replaced before it connected: read the new one's events.
-    pub(super) fn rewire(&mut self, events: Option<Arc<dyn EventChannel>>) {
+    pub(super) fn rewire(&mut self, media: CallMedia) {
         if self.live.is_some() {
-            self.events = events;
+            self.events.clone_from(&media.events);
+            self.camera.send_replace(media);
         }
+    }
+
+    /// What the camera view of a Live API call sends on, also after its peer is replaced.
+    pub(super) fn camera(&self) -> tokio::sync::watch::Receiver<CallMedia> {
+        self.camera.subscribe()
     }
 
     /// The downlink held sound: a Live API reply is still being spoken.

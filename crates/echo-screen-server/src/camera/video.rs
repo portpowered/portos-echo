@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, watch};
 const VIDEO: &str = "x-echo-camera-video";
 const MODE: &str = "h264";
 pub(super) const CONTENT_TYPE: &str = "application/x-echo-h264";
-/// Bounds the app keeps too (`VideoQueue` in `apps/echo-screen`); keep them equal.
+/// Bounds the app keeps too (`VideoUplink` in `apps/echo-screen`); keep them equal.
 const MAX_UNIT_BYTES: usize = 256 * 1024;
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 const MAX_BATCH_UNITS: usize = 32;
