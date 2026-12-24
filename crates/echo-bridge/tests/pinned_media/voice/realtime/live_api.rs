@@ -23,7 +23,7 @@ async fn journey() {
     // An API key means the Live API when no protocol is written.
     let bridge = EXAMPLE.replace("mode = \"chatgpt\"", "mode = \"api_key\"");
     let bridge = BridgeConfig::from_toml_str(&bridge).unwrap();
-    let (mut provider, mut input, mut output, routes) = start_script("live_provider.py").await;
+    let (mut provider, mut input, mut output, routes) = start_script("voice/realtime/live_provider.py").await;
     let (commands, receive) = mpsc::channel(2);
     let stopped = AtomicBool::new(false);
     let remote = remote(&mut input, &mut output, receive, &stopped);

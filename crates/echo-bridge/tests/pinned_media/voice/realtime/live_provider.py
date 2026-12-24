@@ -15,6 +15,9 @@ import select
 import socket
 import sys
 import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import tools_provider
 
 REQUEST = 'Turn on the kitchen lamp.'
