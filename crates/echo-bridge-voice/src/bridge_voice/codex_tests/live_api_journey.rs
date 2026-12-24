@@ -194,13 +194,14 @@ async fn talk_over<F: Future<Output: std::fmt::Debug>>(
     peer.said("input", "Which lamp?");
     after(1_000, work.as_mut()).await;
     pump(work.as_mut()).await;
-    speak(peer, "The one in the", 4).await;
+    // Words over a reply cut it only once it sounds from the device.
+    peer.said("output", "The one in the");
+    ticks(25, Some(peer), work.as_mut()).await;
     for word in ["No,", " the", " kitchen."] {
         pump(work.as_mut()).await;
         peer.said("input", word);
     }
-    after(BARGE_QUIET.as_millis().try_into().unwrap(), work.as_mut()).await;
-    pump(work.as_mut()).await;
+    ticks(BARGE_QUIET.as_millis() / 20, None, work.as_mut()).await;
     assert_eq!(cuts(observer), 1);
     observer.finish(Ok(()));
     pump(work.as_mut()).await;
@@ -218,12 +219,20 @@ async fn speak(peer: &Peer, words: &str, frames: usize) {
     }
 }
 
-/// The reply's words and sound stay quiet until its end, and the device plays it out.
-async fn settle<F: Future<Output: std::fmt::Debug>>(observer: &Observer, mut work: std::pin::Pin<&mut F>) {
-    for _ in 0..50 {
-        tokio::time::advance(Duration::from_millis(20)).await;
+/// Frame times pass, each with a frame of the reply from `peer` or none.
+async fn ticks<F: Future<Output: std::fmt::Debug>>(count: u128, peer: Option<&Peer>, mut work: std::pin::Pin<&mut F>) {
+    for _ in 0..count {
+        if let Some(peer) = peer {
+            peer.audio.send([1200; 320]).await.unwrap();
+        }
+        after(20, work.as_mut()).await;
         pump(work.as_mut()).await;
     }
+}
+
+/// The reply's words and sound stay quiet until its end, and the device plays it out.
+async fn settle<F: Future<Output: std::fmt::Debug>>(observer: &Observer, mut work: std::pin::Pin<&mut F>) {
+    ticks(50, None, work.as_mut()).await;
     observer.finish(Ok(()));
     pump(work.as_mut()).await;
 }
