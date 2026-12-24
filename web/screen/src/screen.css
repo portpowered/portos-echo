@@ -999,11 +999,13 @@ main.settings-open {
     justify-content: space-between;
     min-height: 72px;
 }
-.connection-heading > h3 {
+.settings-fields :is(.connection-heading > h3, .connection-title) {
     margin: 0;
+    font-size: 24px;
 }
 .settings-fields .connection-heading > .pack-navigation {
     align-items: center;
+    font-size: 20px;
 }
 .settings-fields .connection-heading button {
     margin: 0;

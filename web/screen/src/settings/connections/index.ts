@@ -41,6 +41,7 @@ export function mountConnections(
     message.className = "connection-message";
     message.setAttribute("aria-live", "polite");
     const heading = element("h3", "Connected");
+    heading.className = "connection-title";
     const none = element("p", "Nothing is connected yet.");
     const popup = connectionPopup({ cancel, send });
     const saved = savedList({
