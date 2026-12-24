@@ -82,7 +82,8 @@ async fn client(
         assert_eq!(call.protocol(), LiveProtocol::LiveApi);
         audio_round_trip(&mut call).await;
         commands.send(Remote::Words).await.unwrap();
-        while !seen.iter().any(|event: &Value| event[0] == "reply") {
+        // The fake answers at once, so the reply may end before the user's turn does.
+        while seen.len() < 3 {
             match call.next().await.unwrap().into_parts().0 {
                 Some(Event::Transcript { role, text, done: true }) => seen.push(json!([role, text])),
                 Some(Event::TurnCompleted { .. }) => seen.push(json!("turn_completed")),
@@ -98,7 +99,6 @@ async fn client(
     })
     .await;
     assert_eq!(result, Ok(()));
-    // The user's turn ends a second after their last word, whenever the runner answers.
     seen.sort_by_key(|event| [event[0] == "reply", event == "turn_completed"]);
     seen
 }
