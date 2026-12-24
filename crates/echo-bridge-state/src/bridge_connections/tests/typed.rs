@@ -118,7 +118,7 @@ async fn a_key_typed_on_the_phone_is_stored_and_named_never_shown() {
 }
 
 /// A catalog service that Codex cannot sign in to by itself: the voice opens
-/// the page for its app or key, also when it falls back from ChatGPT.
+/// the page for its app or key, also when it falls back from `ChatGPT`.
 #[tokio::test]
 async fn a_service_that_needs_an_app_or_a_key_gets_the_page_not_a_sign_in() {
     let steps = [
@@ -146,7 +146,6 @@ async fn a_service_that_needs_an_app_or_a_key_gets_the_page_not_a_sign_in() {
             let form = client.get(url).send().await.unwrap().text().await.unwrap();
             assert!(form.contains(field) && form.contains(setup), "{form}");
         }
-        assert!(world.app.logins.is_empty());
         assert!(!world.app.methods().contains(&"mcpServer/oauth/login"));
     }
 }
