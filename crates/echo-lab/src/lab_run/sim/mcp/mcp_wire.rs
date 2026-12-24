@@ -81,7 +81,7 @@ pub fn configure(root: &Path, host: std::net::SocketAddr, resource: &str, journe
     let text = template
         .replace("echo.example.invalid", "127.0.0.1")
         .replace("wyoming_port = 16700", &format!("wyoming_port = {}", host.port()))
-        .replace("mode = \"chatgpt\"", "mode = 'api_key'")
+        .replace("mode = \"chatgpt\"", "mode = 'api_key'\nprotocol = 'live'")
         .replace("credentials/live.json", "credential")
         .replace("voice = \"default\"\n", "")
         .replace("[agent]", "[agent]\nmodel = 'gpt-5.4'")

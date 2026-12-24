@@ -28,6 +28,7 @@ host = "127.0.0.1"
 wyoming_port = {port}
 [live]
 mode = "api_key"
+protocol = "live"
 credential_file = "credential"
 voice = "alloy"
 session_idle_seconds = 120
