@@ -408,8 +408,9 @@ client's fixed redirect URIs. Three pieces solve this together, and the document
 1. **The document, on Port OS** (owner, 2026-12-23: "can't we use the portos endpoint"). A static JSON file with no
    secret in it, at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`. That address is the client
    id. It is live since 2026-12-24 (portos-monolith pull request 3229). It lists six callbacks: the plain one, and one
-   for each of the five OAuth servers in 6.7 that need no setup; all six match what the Echo computes. Port OS never sees a token or a sign-in, so the 2026-12-02 rule
-   against a cloud relay holds. Google's loopback sign-in does not use it: that is the user's own app.
+   for each of the five OAuth servers in 6.7 that need no setup; all six match what the Echo computes. Port OS never sees a
+   token or a sign-in, so the 2026-12-02 rule against a cloud relay holds. Google's loopback sign-in does not use it:
+   that is the user's own app.
 2. **A small Codex change.** The pinned Codex already speaks CIMD, but it always names OpenAI's own document
    (`chatgpt.com/oauth/codex/…/client.json`) and only for a loopback callback
    (`rmcp-client/src/oauth_client_registration.rs`). With the Echo's LAN callback it falls back to DCR every time.
@@ -620,7 +621,7 @@ All on 2026-12-23.
 | Default protocol in API-key mode | `live_api` |
 | Gmail and Slack | The recipient's own app. Zapier stays the no-setup way. No Port OS broker holds a shared app |
 | Pictures | Vendor marks only where the vendor's terms allow it, unaltered. Lettered tiles otherwise |
-| Fixed name and client document | Hosted on Port OS, live since 2026-12-24 |
+| Fixed name and client document | Host the document on Port OS; live since 2026-12-24 |
 | Option C (OpenAI runs the tools) | Dropped: agents are supported in general |
 | Languages, such as Indonesian | A line in the voice prompt. No setting of its own |
 | Redirect page on Port OS | Only if nothing else works. Loopback sign-in comes first (6.3) |
