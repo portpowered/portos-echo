@@ -447,7 +447,7 @@ pub fn failure_state(relink: bool) -> UiState {
     }
 }
 
-/// OpenAI refused a call because the API key's project has no quota or billing left.
+/// `OpenAI` refused a call because the API key's project has no quota or billing left.
 pub const QUOTA: Error =
     Error::State("OpenAI refused the call: this API key is out of quota. Check its billing with OpenAI.");
 

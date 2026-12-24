@@ -20,7 +20,7 @@
 //! twice, and the sideband takes over when the channel ends. Codex's "done"
 //! transcripts are always dropped: the reader ends the turns itself.
 //!
-//! The API's `error` events do not all end a session, and OpenAI does not say
+//! The API's `error` events do not all end a session, and `OpenAI` does not say
 //! how one ends for lack of quota. A quota code ends the call here, with
 //! [`QUOTA`] as its error.
 use super::{Event, MediaCall};
@@ -88,7 +88,7 @@ pub(super) struct Live {
     cut: bool,
     /// When the downlink last held sound.
     sound: Option<Instant>,
-    /// OpenAI refused the session for lack of quota.
+    /// `OpenAI` refused the session for lack of quota.
     quota: bool,
     /// Trace rows for the call to write, and how many it was given.
     notes: Vec<(&'static str, Value)>,
@@ -241,7 +241,7 @@ fn name(text: &str) -> &str {
     if plain { text } else { "other" }
 }
 
-/// Whether OpenAI's error says the key's project has no quota or billing left.
+/// Whether `OpenAI`'s error says the key's project has no quota or billing left.
 /// The Live API documents no code for it; these are the API's general ones.
 pub(super) fn quota_refusal(error: &str) -> bool {
     [
