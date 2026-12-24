@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 23
-status: proposed; design only, nothing built. Needs the owner's answers in section 10 and a coordinator probe (section 9, step 0) before PR 6
+status: proposed; design only, nothing built. Needs the owner's other answers in section 10 and a coordinator probe (section 9, step 0) before PR 6
 ---
 
 # GPT-Live 1.2 on an API key, with camera video and the operator's own MCP servers
@@ -244,7 +244,8 @@ The catalog decides how each service registers its client:
   "Phone".
 - `oauth = "own_app"`: the vendor accepts only a registered app with a **client secret** (Slack, Google, Asana,
   HubSpot, Box). A secret cannot ship in a public repository or on a device someone else holds, so the Echo cannot
-  carry one shared app. Instead the card walks the user through **their own app**, once: a QR to the vendor's
+  carry one shared app, and no Port OS broker holds one (owner, 2026-12-23: "own app"). Instead the card walks the
+  user through **their own app**, once: a QR to the vendor's
   console and a short checklist, then the app's client id and secret go in through the key page (6.4), and the
   sign-in runs on the phone as for `dcr`. Their own app on their own Echo is theirs to protect. Card hint:
   "Set up once". Codex takes `oauth.client_secret` only inline in its config, so a small addition to the embedded
@@ -427,11 +428,9 @@ and 10 can be built against a fake peer while 7 and 8 are in review, but the one
 3. **Whose key.** A rooted Echo exposes its key to whoever holds it. Ship the gift with the recipient's own key
    (recommended), or a capped project key of yours?
 4. **Default protocol in API-key mode** once this ships: `live_api` (GPT-Live 1.2 with video), or keep `realtime`?
-5. **Gmail and Slack.** Neither offers sign-in without a registered app holding a secret, and a secret cannot ship
-   on a gifted device. The proposal is that each recipient makes their own app once ("Set up once"), with Zapier
-   as the no-setup way to reach both. The alternative is a Port OS-hosted broker holding one shared app. That
-   reverses the 2026-12-02 rule that sign-in stays device side, with no cloud relay, and Google would review
-   the Gmail scopes. Own app, or broker?
+5. **Gmail and Slack. Answered (owner, 2026-12-23): own app.** Each recipient registers their own Google or Slack
+   app once ("Set up once"), and Zapier stays the no-setup way to reach both. No Port OS broker holds a shared app,
+   so sign-in stays device side, as the 2026-12-02 rule says.
 6. **Pictures.** Vendor marks only where the vendor's terms allow showing them to indicate an integration,
    unaltered (Linear, GitHub, Google "for Gmail", Asana, Stripe, Zapier, Airtable). Lettered tiles for Slack,
    Notion, Microsoft and any vendor not checked. Agree?
