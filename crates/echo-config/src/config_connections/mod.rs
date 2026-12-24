@@ -190,8 +190,7 @@ pub struct Connection {
 /// Merge the overlay's list with the catalog, in overlay order.
 ///
 /// # Errors
-/// A bad or duplicate name, a bad URL, a catalog name given a URL, or a user
-/// entry without one. Diagnostics never carry the submitted name or URL.
+/// A bad or duplicate name, a bad URL, or a user entry without one. Diagnostics never carry the submitted name or URL.
 pub fn resolve_connections(
     overlay: &SettingsOverlay,
     portos_name: Option<&str>,
@@ -212,9 +211,6 @@ pub fn resolve_connections(
         }
         let catalog = connection_catalog().iter().find(|item| item.name == entry.name);
         result.push(match (catalog, &entry.url) {
-            (Some(_), Some(_)) => {
-                return Err(ConfigError::new("connections.url", "catalog connection takes no url"));
-            }
             (Some(item), None) if entry.header.is_some() || !accepts(item, entry.auth) => {
                 return Err(ConfigError::new(
                     "connections.auth",
@@ -223,7 +219,8 @@ pub fn resolve_connections(
             }
             (Some(item), None) => catalog_connection(item, entry),
             (None, None) => return Err(ConfigError::new("connections.url", "missing required field")),
-            (None, Some(url)) => user_connection(url, entry)?,
+            // A name the catalog gained after the user saved their own server stays theirs.
+            (_, Some(url)) => user_connection(url, entry)?,
         });
     }
     Ok(result)

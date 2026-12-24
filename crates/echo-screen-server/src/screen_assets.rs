@@ -1,4 +1,5 @@
 use axum::{
+    extract::Path,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -89,6 +90,20 @@ pub(crate) async fn font() -> Response {
         include_bytes!("../../../web/screen/src/fonts/manrope-latin-wght-normal.woff2").as_slice(),
     )
         .into_response()
+}
+
+// The logos on the Connections cards, by the name the page asks for. Each file's source and terms are in
+// web/screen/assets/connections/NOTICE.md; a service without one is drawn as a letter.
+const PICTURES: &[(&str, &str)] = &[(
+    "github.svg",
+    include_str!("../../../web/screen/assets/connections/github.svg"),
+)];
+
+pub(crate) async fn connection_picture(Path(name): Path<String>) -> Response {
+    match PICTURES.iter().find(|(file, _)| *file == name) {
+        Some((_, svg)) => ([("content-type", "image/svg+xml")], *svg).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 pub(crate) fn bundle(bytes: Option<Vec<u8>>) -> Response {
@@ -223,5 +238,26 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
         assert_eq!(bytes.len(), 24836);
         assert_eq!(&bytes[..4], b"wOF2");
+    }
+
+    #[tokio::test]
+    async fn every_connection_picture_is_served_and_nothing_else() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/screen/assets/connections");
+        let mut files = 0;
+        for file in std::fs::read_dir(folder).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let response = connection_picture(Path(name.clone())).await;
+            if name == "NOTICE.md" {
+                assert_eq!(response.status(), StatusCode::NOT_FOUND);
+                continue;
+            }
+            files += 1;
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert_eq!(response.headers()["content-type"], "image/svg+xml");
+            let body = to_bytes(response.into_body(), 8 * 1024).await.unwrap();
+            assert_eq!(body, std::fs::read(file.path()).unwrap());
+        }
+        assert_eq!(files, PICTURES.len());
     }
 }

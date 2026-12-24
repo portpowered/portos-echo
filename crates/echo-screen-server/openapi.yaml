@@ -138,6 +138,20 @@ paths:
           description: The bundled Manrope variable font (SIL OFL 1.1), the only font file served
           content:
             font/woff2: { schema: { type: string, format: binary } }
+  /connections/{name}:
+    get:
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: A catalog entry's picture, as `<picture>.svg`
+          schema: { type: string }
+      responses:
+        '200':
+          description: The service's logo (web/screen/assets/connections/NOTICE.md)
+          content:
+            image/svg+xml: { schema: { type: string } }
+        '404': { description: No such picture; the page draws a letter }
   /screen.js:
     get:
       responses:
