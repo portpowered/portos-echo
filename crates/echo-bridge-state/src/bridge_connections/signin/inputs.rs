@@ -3,7 +3,7 @@
 //! loopback-only sign-in ended on.
 use super::{
     super::{
-        callback_front::CallbackFront,
+        callback_front::{CallbackFront, LAST_PAGE},
         config_edits, credentials,
         login::announce,
         owner::{AppServer, Connections},
@@ -160,19 +160,19 @@ impl Connections {
         }
         let _ = answer.send(Answer::Done("Saved. You can go back to your Echo."));
         let display = Self::display(&entry.name);
-        self.close_page().await;
+        self.close_page(LAST_PAGE).await;
         self.done(&display, true);
         let text = format!("What {display} needs is saved. It takes effect after this conversation ends.");
         announce(app, &text).await;
     }
 
-    /// End a waiting one-time page whose input has arrived.
-    pub(crate) async fn close_page(&mut self) {
+    /// End a waiting one-time page whose input has arrived, `grace` after it.
+    pub(crate) async fn close_page(&mut self, grace: Duration) {
         let page = |waiting: &Waiting| matches!(waiting, Waiting::Page { .. });
         if let Some(attempt) = self.pending.take_if(|attempt| page(&attempt.waiting))
             && let Waiting::Page { front, .. } = attempt.waiting
         {
-            front.finish().await;
+            front.stop(grace).await;
         }
     }
 

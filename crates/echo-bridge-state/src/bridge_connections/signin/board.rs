@@ -2,9 +2,15 @@
 //! and so does the Settings page; the board shows each the other's waiting
 //! sign-in, carries the page's sign-ins to the voice's hand-off, and keeps the
 //! last states Codex reported.
+use super::super::owner::Connections;
 use echo_config::SettingsConnection;
 use echo_screen_contract::settings_v2::{ConnectionSigninV2, ConnectionStatusV2};
-use std::{collections::BTreeMap, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{
     sync::{Notify, watch},
     time::Instant,
@@ -29,7 +35,11 @@ struct Shared {
     lists: watch::Sender<u64>,
     /// Counts the page's reads, for a running call to ask Codex again.
     looks: watch::Sender<u64>,
+    /// Makes the owner of a sign-in with no call open; the desk leaves it here.
+    maker: OnceLock<Maker>,
 }
+
+type Maker = Box<dyn Fn() -> Connections + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -76,6 +86,7 @@ impl Default for ConnectionBoard {
             secrets: watch::Sender::default(),
             lists: watch::Sender::default(),
             looks: watch::Sender::default(),
+            maker: OnceLock::new(),
         }))
     }
 }
@@ -150,6 +161,23 @@ impl ConnectionBoard {
             state.message = None;
             state.queued = Some(entry);
         });
+    }
+
+    pub(crate) fn offer(&self, maker: Maker) {
+        let _ = self.0.maker.set(maker);
+    }
+
+    pub(crate) fn owner(&self) -> Option<Connections> {
+        let mut owner = self.0.maker.get()?();
+        owner.board = self.clone();
+        Some(owner)
+    }
+
+    /// Drop a queued sign-in that never got its app server.
+    pub fn give_up(&self) {
+        if self.take_queued().is_some() {
+            self.say(Some("The sign-in could not start. Try again.".into()));
+        }
     }
 
     pub(crate) fn queued(&self) -> Option<String> {

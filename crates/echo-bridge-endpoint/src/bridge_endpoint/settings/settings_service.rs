@@ -1,4 +1,5 @@
 //! Runtime-owned dispatch: no detached transactions survive the voice owner.
+use super::settings_connections::PageConnections;
 use crate::bridge_settings::account_voice::{self, AccountVoice};
 use crate::bridge_settings::openai_account::Account;
 use crate::bridge_settings::{
@@ -12,7 +13,7 @@ use echo_screen_contract::{
     settings_v2::{PortosChallengeV2, PortosOperationStateV2, PortosOperationV2, SettingsErrorV2, SettingsVersionV2},
 };
 use echo_screen_server::{SettingsOperation, SettingsReply, SettingsRequest, settings_channel};
-use std::{future::Future, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::sync::mpsc;
 
 /// One serialized host and one restart request per service generation.
@@ -253,14 +254,26 @@ impl SettingsService {
             account,
             ..
         } = self;
+        let board = account
+            .as_ref()
+            .map(|account| account.connections().clone())
+            .unwrap_or_default();
+        let mut connections = PageConnections::open(host.effective(), board, trace.clone());
+        let able = host.restart_allowed().then_some(&restart);
         let result = restart
             .scope(async {
                 tokio::pin!(work);
                 loop {
-                    tokio::select! {
+                    // Work may itself hold the grant lock during refresh, so it also runs beside each step.
+                    let done = tokio::select! {
                         biased;
                         result = &mut work => return result,
-                        Some(request) = inbox.recv() => {
+                        step = connections.next() => {
+                            beside(work.as_mut(), connections.follow(step, able)).await
+                        }
+                        Some(request) = inbox.recv() => if request.is_connections() {
+                            beside(work.as_mut(), connections.answer(request)).await
+                        } else {
                             let handle = async {
                                 if request.is_muse_probe() {
                                     request.probe_muse(
@@ -282,13 +295,11 @@ impl SettingsService {
                                         (link_status(), view, current.as_deref()), endpoint)
                                 }).await;
                             };
-                            // Work may itself hold the grant lock during refresh.
-                            tokio::select! {
-                                biased;
-                                result = &mut work => return result,
-                                () = handle => {}
-                            }
+                            beside(work.as_mut(), handle).await
                         }
+                    };
+                    if let Some(result) = done {
+                        return result;
                     }
                 }
             })
@@ -302,6 +313,15 @@ impl SettingsService {
                 host,
             },
         )
+    }
+}
+
+/// Run one step of the settings owner; the work's end wins over it.
+async fn beside<T>(work: Pin<&mut impl Future<Output = T>>, step: impl Future<Output = ()>) -> Option<T> {
+    tokio::select! {
+        biased;
+        result = work => Some(result),
+        () = step => None,
     }
 }
 

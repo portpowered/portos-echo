@@ -48,7 +48,7 @@ const CONNECTIONS: usize = 16;
 const CONNECTION_DEADLINE: Duration = Duration::from_secs(30);
 const CODEX_DEADLINE: Duration = Duration::from_secs(10);
 /// How long a finished front waits for the phone to get its last page.
-const LAST_PAGE: Duration = Duration::from_secs(2);
+pub(crate) const LAST_PAGE: Duration = Duration::from_secs(2);
 const STATUS_LINE_BYTES: u64 = 256;
 
 const DONE: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" \
@@ -130,7 +130,7 @@ impl CallbackFront {
         self.stop(LAST_PAGE).await;
     }
 
-    async fn stop(self, grace: Duration) {
+    pub(crate) async fn stop(self, grace: Duration) {
         let _ = self.stop.send(grace);
         let _ = self.task.await;
     }

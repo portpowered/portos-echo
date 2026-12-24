@@ -367,6 +367,100 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsErrorV2' }
         '503': { description: 'Settings owner unavailable, stopping, saturated or unable to restart. Empty body.' }
+  /settings/v2/connections:
+    get:
+      security: [{ pairingToken: [] }]
+      description: Read the catalog, the saved connections with their states and the one waiting sign-in. The states are Codex's where an app server has reported them, else what the saved files say. Reading asks a running call to look again, at most every 10 seconds. Success is no-store. No key, secret or token is returned.
+      responses:
+        '200':
+          description: Connections
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
+    post:
+      security: [{ pairingToken: [] }]
+      description: Check pairing and Origin before decoding and pairing again before the change. Connect a service, cancel the waiting sign-in, disconnect with confirmation or set the approval mode, on the list the voice tools use. A sign-in waits for the current voice session to settle; read the state for its progress.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionOperationV2' }
+      responses:
+        '200':
+          description: The change is made, or the sign-in waits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '400': { description: 'Malformed JSON, wrong version or unknown key. Empty body.' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '413': { description: JSON body exceeds 1024 bytes. Empty body. }
+        '415': { description: Content-Type requires application/json. Empty body. }
+        '422':
+          description: The operation was refused. The message is for the page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsErrorV2' }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
+  /settings/v2/connections/{name}/key:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,31}$' } }
+    put:
+      security: [{ pairingToken: [] }]
+      description: Store the key of one connection or catalog service with mode 0600, keep the replaced one, and request the settled restart that gives it to Codex. The key is never returned, logged or traced.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionKeyRequestV2' }
+      responses:
+        '200':
+          description: Stored. The connection is pending until the bridge has restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '400': { description: 'Malformed JSON, wrong version or unknown key. Empty body.' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '413': { description: JSON body exceeds 32768 bytes. Empty body. }
+        '415': { description: Content-Type requires application/json. Empty body. }
+        '422':
+          description: The value is not one line of printable text, the service is unknown or signs in another way, or it could not be saved. Fixed message; never the value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsErrorV2' }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
+  /settings/v2/connections/{name}/app:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,31}$' } }
+    put:
+      security: [{ pairingToken: [] }]
+      description: Store the client id and secret of the user's own app for one connection, as the key route does. The sign-in follows once the bridge has restarted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionAppRequestV2' }
+      responses:
+        '200':
+          description: Stored. The connection is pending until the bridge has restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '400': { description: 'Malformed JSON, wrong version or unknown key. Empty body.' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '413': { description: JSON body exceeds 32768 bytes. Empty body. }
+        '415': { description: Content-Type requires application/json. Empty body. }
+        '422':
+          description: The value is not one line of printable text, the service is unknown or signs in another way, or it could not be saved. Fixed message; never the value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsErrorV2' }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
   /settings/v2/portos:
     post:
       security: [{ pairingToken: [] }]
@@ -608,6 +702,14 @@ components:
       $ref: ../../schemas/screen/openai_account_v2.json
     OpenAiApiKeyRequestV2:
       $ref: ../../schemas/screen/openai_api_key_request_v2.json
+    ConnectionsV2:
+      $ref: ../../schemas/screen/connections_v2.json
+    ConnectionOperationV2:
+      $ref: ../../schemas/screen/connection_operation_v2.json
+    ConnectionKeyRequestV2:
+      $ref: ../../schemas/screen/connection_key_request_v2.json
+    ConnectionAppRequestV2:
+      $ref: ../../schemas/screen/connection_app_request_v2.json
     MuseProbeRequestV2:
       $ref: ../../schemas/screen/muse_probe_request_v2.json
     MuseProbeResultV2:

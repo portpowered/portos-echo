@@ -9,7 +9,7 @@ use super::{
     inputs::Way,
     keys::Stored,
 };
-use crate::Error;
+use crate::{Error, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
 use echo_config::{ApprovalMode, BridgeConfig, Connection, ConnectionAuth, connection_catalog};
 use echo_screen_contract::settings_v2::{
@@ -17,7 +17,7 @@ use echo_screen_contract::settings_v2::{
     SavedConnectionV2, SettingsVersionV2,
 };
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// Why the page's request was refused, in words for the page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +46,18 @@ impl ConnectionDesk {
         save: SaveHook,
         board: ConnectionBoard,
     ) -> Self {
-        let mut owner = Connections::new(base, options, private, save);
+        let mut owner = Connections::new(base.clone(), options.clone(), private.clone(), Arc::clone(&save));
+        board.offer(Box::new(move || {
+            Connections::new(base.clone(), options.clone(), private.clone(), Arc::clone(&save))
+        }));
         owner.board = board;
         Self { owner }
+    }
+
+    #[must_use]
+    pub fn with_trace(mut self, trace: Option<Trace>) -> Self {
+        self.owner = self.owner.with_screen(None, trace);
+        self
     }
 
     /// The list with its states. Reading it makes a running call ask Codex again.
@@ -201,7 +210,7 @@ impl ConnectionDesk {
             .await
             .map_err(|_| Refusal::from("The Echo could not save it. Try again."))?;
         if self.owner.pending.as_ref().is_some_and(|attempt| attempt.name == name) {
-            self.owner.close_page().await;
+            self.owner.close_page(Duration::ZERO).await;
         }
         self.owner.board.cancel(Some(name));
         self.owner.board.list_changed();

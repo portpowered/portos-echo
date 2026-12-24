@@ -2,6 +2,9 @@
 //! requests the settled restart that logs the app server in with the new key.
 use super::*;
 
+#[path = "connections.rs"]
+mod connections;
+
 async fn open_api_key() -> (Fixture, SettingsService) {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");

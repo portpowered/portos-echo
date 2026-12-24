@@ -32,7 +32,9 @@ pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
 pub use screen_http::stage::{EmotePart, LAYERS_MAX, StageEvent, StageLayer, StageLook, StageReport};
 pub use screen_mouth::MouthSender;
-pub use screen_settings::{PromptKind, SettingsOperation, SettingsReply, SettingsRequest, settings_channel};
+pub use screen_settings::{
+    ConnectionsRequest, PromptKind, SettingsOperation, SettingsReply, SettingsRequest, settings_channel,
+};
 pub use screen_stream::a2ui::{A2uiEncodeError, A2uiSender};
 pub use screen_url::page_url;
 pub use screen_wifi::WifiRelay;

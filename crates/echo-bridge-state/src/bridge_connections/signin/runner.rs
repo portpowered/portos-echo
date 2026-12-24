@@ -4,15 +4,24 @@
 use super::{
     super::owner::{AppServer, Connections, until},
     attempt::Event,
+    board::ConnectionBoard,
 };
-use crate::Error;
+use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_codex::{codex_protocol::Message, codex_supervisor::LocalIo};
 use serde_json::Value;
 
 /// Run the queued sign-in to its end: Codex's completion, the deadline, or a
 /// cancel on the page. `stop` ends it early, when the voice must go on.
-pub async fn sign_in(owner: Connections, io: &mut LocalIo, stop: impl Future<Output = ()>) {
-    drive(owner, &mut Standalone(io), stop).await;
+pub async fn sign_in(
+    board: &ConnectionBoard,
+    (presentation, trace): (Presentation, Trace),
+    io: &mut LocalIo,
+    stop: impl Future<Output = ()>,
+) {
+    if let Some(owner) = board.owner() {
+        let owner = owner.with_screen(Some(presentation), Some(trace));
+        drive(owner, &mut Standalone(io), stop).await;
+    }
 }
 
 /// An app server whose finished logins the sign-in reads itself.
