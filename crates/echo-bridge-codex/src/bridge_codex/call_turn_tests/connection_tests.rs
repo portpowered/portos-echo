@@ -344,3 +344,29 @@ async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
         .collect();
     assert_eq!(sent, [json!(["config", "realtime"])]);
 }
+
+/// `live.protocol = "live_api"` starts the public Live API with its own model,
+/// voice and eagerness, and the prompt as its instructions alone; a typed start
+/// closes the history as the user's item.
+#[tokio::test(start_paused = true)]
+async fn live_api_protocol_starts_the_public_route_with_its_own_settings() {
+    let live = "mode = \"api_key\"\nprotocol = \"live_api\"\nlive_voice = \"cedar\"\nspeech_eagerness = \"high\"";
+    let text = EXAMPLE.replace("mode = \"chatgpt\"", live);
+    let config = echo_config::BridgeConfig::from_toml_str(&text).unwrap();
+    let options = Options {
+        connections: Some(&config),
+        ..options()
+    };
+    let (mut io, _server) = fixture();
+    let mut call = Call::new(&mut io);
+    call.thread = Some("thread-1".into());
+    let (start, fields) = call.realtime_params(&options, "fixture-offer").unwrap();
+    let mut expected =
+        echo_codex::codex_protocol::live_api_start("thread-1", "fixture-offer", "gpt-live-1.2", "cedar", "high", None);
+    expected["prompt"] = "Live prompt".into();
+    assert_eq!(start, expected);
+    assert_eq!(fields, json!({"voice_source": "config", "protocol": "live_api"}));
+    call.first_text = Some("typed".into());
+    let (start, _) = call.realtime_params(&options, "fixture-offer").unwrap();
+    assert_eq!(start["initialItems"], json!([{"role": "user", "text": "typed"}]));
+}

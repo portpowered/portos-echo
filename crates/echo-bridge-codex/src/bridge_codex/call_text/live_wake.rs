@@ -160,7 +160,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// voice's reply with it is now due. A text start's own agent turn is
     /// spoken by the voice it starts (`agent_first`), not here.
     pub(in crate::bridge_codex) fn handback_owed(&mut self, answer: &str) {
-        if self.protocol != LiveProtocol::Live || !self.agent_first.voice_owns_answers() {
+        if self.protocol == LiveProtocol::Realtime || !self.agent_first.voice_owns_answers() {
             return;
         }
         let speech = format!("{HANDED_BACK}{}", super::agent_first::bounded(answer));
@@ -194,8 +194,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Medi
     /// When a wake may enter a Live voice: once its output has been quiet
     /// for [`OUTPUT_QUIET`]. None when no wait remains or the call is not Live.
     pub(crate) fn wake_quiet(&self) -> Option<Instant> {
-        if self.protocol() != LiveProtocol::Live {
-            return None;
+        match self.protocol() {
+            LiveProtocol::Live | LiveProtocol::LiveApi => {}
+            LiveProtocol::Realtime => return None,
         }
         let quiet = self.call.agent_first.live_wake.last_audio? + OUTPUT_QUIET;
         (quiet > Instant::now()).then_some(quiet)

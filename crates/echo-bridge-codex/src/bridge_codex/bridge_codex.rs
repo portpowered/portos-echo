@@ -3,14 +3,13 @@
 mod call_audio;
 mod call_events;
 mod call_host;
+mod call_live;
 mod call_media;
 mod call_realtime;
 mod call_text;
 mod call_tools;
 pub use crate::bridge_operator::HostOptions;
 pub use call_audio::{CaptureAudio, ReplyAudio};
-#[cfg(test)]
-use call_events::live_history;
 pub use call_events::rpc_error;
 pub use call_host::{with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent, voice_port::VoicePort};
