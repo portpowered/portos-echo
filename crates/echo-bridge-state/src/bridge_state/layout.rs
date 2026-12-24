@@ -1,7 +1,7 @@
 //! The boot state a set holds, and where each item lives on disk. A set keeps
 //! each item at a fixed relative key: the files the private directory holds at
-//! their relative paths, plus `codex-home/`, `home/` and `connect-tls/` subfolders. Anything
-//! else in a set directory, such as an `echo-bridge.bin`, is never read.
+//! their relative paths, plus `codex-home/`, `home/`, `connect-tls/` and `connections/`
+//! subfolders. Anything else in a set directory, such as an `echo-bridge.bin`, is never read.
 use echo_config::{BridgeConfig, LiveMode};
 use std::path::{Component, Path, PathBuf};
 
@@ -21,6 +21,8 @@ pub enum Item {
     McpCredentials,
     /// The phone-facing TLS pair of the connection callback front.
     ConnectTls,
+    /// The connections' stored keys and own apps (`bridge_connections::signin`).
+    ConnectionKeys,
 }
 
 impl Item {
@@ -38,12 +40,16 @@ impl Item {
             Self::Prompts => "prompts",
             Self::McpCredentials => "mcp_credentials",
             Self::ConnectTls => "connect_tls",
+            Self::ConnectionKeys => "connection_keys",
         }
     }
 
     /// Directory items hold every regular file below their key.
     pub(crate) fn directory(self) -> bool {
-        matches!(self, Self::PortosGrant | Self::Prompts | Self::ConnectTls)
+        matches!(
+            self,
+            Self::PortosGrant | Self::Prompts | Self::ConnectTls | Self::ConnectionKeys
+        )
     }
 
     /// The mode a restored live copy gets. Everything is owner-only; the
@@ -71,7 +77,7 @@ pub(crate) struct Layout {
 /// Keys the bridge owns inside the private directory and inside a set. A live
 /// file elsewhere in the private directory never takes one of these keys, so
 /// `connect-tls` stays here now that it is an item of its own.
-const RESERVED: [&str; 8] = [
+const RESERVED: [&str; 9] = [
     "bridge.toml",
     "launch.sh",
     "codex-home",
@@ -80,6 +86,7 @@ const RESERVED: [&str; 8] = [
     "snapshots",
     "bridge.run.lock",
     "connect-tls",
+    "connections",
 ];
 
 impl Layout {
@@ -135,11 +142,9 @@ impl Layout {
             ));
             entries.push(entry(Item::Prompts, "home/prompts".into(), home.dir.join("prompts")));
         }
-        entries.push(entry(
-            Item::ConnectTls,
-            "connect-tls".into(),
-            private.join("connect-tls"),
-        ));
+        for (item, name) in [(Item::ConnectTls, "connect-tls"), (Item::ConnectionKeys, "connections")] {
+            entries.push(entry(item, name.into(), private.join(name)));
+        }
         Self {
             private,
             mode: config.live.mode,

@@ -10,6 +10,6 @@ pub mod bridge_vision;
 pub use echo_bridge_core::Error;
 use echo_bridge_core::{bridge_private, bridge_time, media};
 use echo_bridge_host::bridge_settings;
-use echo_bridge_state::{bridge_mcp, bridge_muse, bridge_state};
+use echo_bridge_state::{bridge_connections, bridge_mcp, bridge_muse, bridge_state};
 use echo_bridge_wake::{bridge_camera, bridge_wake};
 use echo_bridge_world::bridge_trace;

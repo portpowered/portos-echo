@@ -8,8 +8,9 @@
 //! rows carry ids, names and states.
 use super::{
     CURATED_APPS,
-    login::{announce, token},
-    owner::{AppServer, Attempt, Connections, Waiting, list_row, normal},
+    login::announce,
+    owner::{AppServer, Connections, list_row, normal},
+    signin::attempt::{Attempt, Waiting, token},
     tools::{refused, said},
 };
 use crate::Error;
@@ -130,6 +131,7 @@ impl Connections {
             waiting: Waiting::ChatGpt {
                 next_poll: now + self.options.poll,
             },
+            posted: None,
         });
         let minutes = self.options.timeout.as_secs().div_ceil(60).max(1);
         said(format!(
