@@ -158,6 +158,8 @@ pub struct Voice {
     pub held_answer: Option<Arc<Notify>>,
     /// The voice's data channel, when the test gives it one.
     pub events: Option<Arc<dyn echo_media::EventChannel>>,
+    /// The voice's video track, when the test gives it one.
+    pub video: Option<Arc<dyn echo_media::VideoChannel>>,
 }
 
 /// A data channel holding the events the server sent, taken in order.
@@ -213,6 +215,7 @@ pub fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
             spare,
             held_answer: None,
             events: None,
+            video: None,
         },
         frames,
     )
@@ -221,6 +224,9 @@ pub fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
 impl MediaPeer for Voice {
     fn events(&self) -> Option<Arc<dyn echo_media::EventChannel>> {
         self.events.clone()
+    }
+    fn video(&self) -> Option<Arc<dyn echo_media::VideoChannel>> {
+        self.video.clone()
     }
     fn create(_: PeerConfig) -> impl Future<Output = Result<Self, echo_media::Error>> {
         std::future::ready(Err(echo_media::Error::InvalidConfig))

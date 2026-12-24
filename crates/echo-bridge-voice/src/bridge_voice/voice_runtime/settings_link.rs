@@ -54,12 +54,13 @@ impl<'a> SettingsLink<'a> {
             if let Some(home) = &config.home {
                 let _ = crate::bridge_speaker::alarm::prepare(&home.dir);
             }
-            // Only the Realtime API (v2) takes image items; a GPT-Live call never
-            // streams the camera, and its prompt never mentions the camera view.
-            // The Live API takes a video track, which no call sends yet.
+            // The Realtime API (v2) takes image items, and the Live API's video
+            // models a video track; a GPT-Live call never streams the camera, and
+            // its prompt never mentions the camera view.
             let vision_allowed = match config.live.protocol {
                 LiveProtocol::Realtime => true,
-                LiveProtocol::Live | LiveProtocol::LiveApi => false,
+                LiveProtocol::Live => false,
+                LiveProtocol::LiveApi => config.live.video_uplink(config.vision.stream),
             };
             let own_camera = self
                 .own_camera

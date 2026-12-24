@@ -372,7 +372,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         Ok(())
     }
 
-    /// The protocol this call was started on: vision runs only under `Realtime`.
+    /// The protocol this call was started on.
     #[must_use]
     pub fn protocol(&self) -> echo_config::LiveProtocol {
         self.protocol
