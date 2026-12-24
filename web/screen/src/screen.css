@@ -1003,6 +1003,9 @@ main.settings-open {
     margin: 0;
     font-size: 24px;
 }
+.settings-fields > [role="tabpanel"] > .connection-title {
+    margin-bottom: var(--space-3);
+}
 .settings-fields .connection-heading > .pack-navigation {
     align-items: center;
     font-size: 20px;
