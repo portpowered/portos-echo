@@ -48,9 +48,7 @@ fn connections_section_defaults_and_bounds() {
 
 #[test]
 fn catalog_has_notion_with_dcr() {
-    let catalog = connection_catalog();
-    assert_eq!(catalog.len(), 1);
-    let notion = &catalog[0];
+    let notion = &connection_catalog()[0];
     assert_eq!(notion.name, "notion");
     assert_eq!(notion.display_name, "Notion");
     assert_eq!(notion.url, "https://mcp.notion.com/mcp"); // lint-rules: allow-literal shipped catalog assertion, never contacted
@@ -58,9 +56,86 @@ fn catalog_has_notion_with_dcr() {
     assert_eq!(notion.approval, ApprovalMode::Approve);
     assert_eq!(notion.scopes, Vec::<String>::new());
     assert_eq!(notion.enabled_tools, None);
-    for entry in catalog {
-        validate_connection_name(&entry.name, None).unwrap();
+    assert_eq!(notion.auth, [ConnectionAuth::Oauth]);
+}
+
+/// `connection_catalog` is empty when the file does not parse, so parse it here.
+#[test]
+fn every_catalog_entry_is_usable_by_name() {
+    let parsed = toml::from_str::<Catalog>(CATALOG).unwrap().entry;
+    assert_eq!(parsed, connection_catalog());
+    let mut spoken = BTreeSet::new();
+    let mut urls = BTreeSet::new();
+    for entry in &parsed {
+        let name = &entry.name;
+        validate_connection_name(name, None).unwrap();
         validate_connection_url(&entry.url).unwrap();
+        assert!(urls.insert(&entry.url), "{name}");
+        // A spoken name means one entry: its name, display name and aliases.
+        let own: BTreeSet<String> = [name, &entry.display_name]
+            .into_iter()
+            .chain(&entry.aliases)
+            .map(|text| text.to_lowercase())
+            .collect();
+        for text in own {
+            assert!(spoken.insert(text), "{name}");
+        }
+        assert!(!entry.auth.is_empty(), "{name}");
+        // The user must be told where to make a key or their own app.
+        let needs_setup = entry.auth.iter().any(|auth| *auth != ConnectionAuth::Oauth);
+        assert_eq!(entry.setup_url.is_some(), needs_setup, "{name}");
+        if let Some(url) = &entry.setup_url {
+            validate_connection_url(url).unwrap();
+        }
+        validate_header(entry.header.as_deref(), ConnectionAuth::Key).unwrap();
+        assert!(
+            entry.notice.as_ref().is_none_or(|text| text.chars().count() <= 80),
+            "{name}"
+        );
+    }
+}
+
+/// Every picture is a small, inert file with a row in `NOTICE.md`, and no file
+/// lies unused.
+#[test]
+fn catalog_pictures_match_their_files_and_notices() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/screen/assets/connections");
+    let page = std::fs::read_to_string(folder.join("NOTICE.md")).unwrap();
+    let noticed: BTreeSet<String> = page
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.split_once(".svg`"))
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    let files: BTreeSet<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "NOTICE.md")
+        .map(|name| name.strip_suffix(".svg").unwrap().to_owned())
+        .collect();
+    let named: BTreeSet<String> = connection_catalog()
+        .iter()
+        .filter_map(|entry| entry.picture.clone())
+        .collect();
+    assert_eq!(named, files);
+    assert_eq!(named, noticed);
+    for name in &named {
+        let svg = std::fs::read_to_string(folder.join(format!("{name}.svg"))).unwrap();
+        assert!(svg.len() <= 8 * 1024, "{name}");
+        assert!(svg.starts_with("<svg "), "{name}");
+        let inert = svg.to_lowercase();
+        for banned in [
+            "<script",
+            "<style",
+            "<text",
+            "<image",
+            "<foreignobject",
+            "href",
+            "font",
+            "url(",
+            " on",
+        ] {
+            assert!(!inert.contains(banned), "{name}: {banned}");
+        }
     }
 }
 
