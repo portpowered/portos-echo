@@ -33,9 +33,11 @@ struct Counts {
 }
 
 pub(super) struct Film {
+    /// Dropped before the camera: the last JPEG reader would have the bus start
+    /// the camera again for it alone, only to stop it.
+    stills: Option<FrameSub>,
     camera: VideoSub,
     video: Arc<dyn VideoChannel>,
-    stills: Option<FrameSub>,
     /// Only a keyframe may go next, asked for at this time.
     gap: bool,
     asked: Option<Instant>,
@@ -46,9 +48,9 @@ pub(super) struct Film {
 impl Film {
     pub(super) fn new(camera: VideoSub, video: Arc<dyn VideoChannel>, stills: Option<FrameSub>) -> Self {
         Self {
+            stills,
             camera,
             video,
-            stills,
             gap: true,
             asked: None,
             began: Instant::now(),

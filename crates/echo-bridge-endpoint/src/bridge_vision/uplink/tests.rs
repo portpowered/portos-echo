@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     bridge_camera::{Camera as Source, Mute, MuteCuts, video::RawVideo},
     bridge_endpoint::{
-        camera_stream::FrameFeed,
+        camera_stream::{Frame, FrameFeed},
         own_tests::{FakeCamera, JPEG, own_camera},
     },
     bridge_vision::{
@@ -305,6 +305,8 @@ fn a_configured_rate_between_the_steps_is_the_highest() {
 struct Expiring {
     camera: Arc<Source>,
     ended: Mutex<Vec<watch::Sender<Option<StreamEnd>>>>,
+    /// No JPEG comes, but the feed stays open.
+    frames: watch::Sender<Option<Arc<Frame>>>,
 }
 
 impl FrameSource for Expiring {
@@ -320,7 +322,7 @@ impl FrameSource for Expiring {
         let (_, raw) = self.camera.start_video(request, video)?;
         let (ended, observed) = watch::channel(None);
         self.ended.lock().unwrap().push(ended);
-        Ok((FrameFeed::new(watch::channel(None).1, observed, None), raw))
+        Ok((FrameFeed::new(self.frames.subscribe(), observed, None), raw))
     }
 }
 
@@ -330,6 +332,7 @@ async fn the_longest_stream_starts_again_at_once_and_keeps_its_rate() {
     let source = Arc::new(Expiring {
         camera: room.source.clone(),
         ended: Mutex::default(),
+        frames: watch::channel(None).0,
     });
     let view = room.view_of(source.clone()).await;
     room.track.next(true, 1);
