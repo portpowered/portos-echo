@@ -183,7 +183,7 @@ async fn a_plain_resolver_is_answered_alone() {
     for packet in [
         query(1, "other.local", A, IN),
         query(2, "portos-echo.local", AAAA, IN),
-        vec![0xFF; 40],
+        vec![0x7F; 40],
         vec![0; 1501],
         query(9, "portos-echo.local", A, IN),
     ] {
