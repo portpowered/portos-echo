@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectionOperationV2",
+  "oneOf": [
+    {
+      "description": "Add or sign in again. A catalog name takes no `url` or `header`.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "description": "Absent takes the service's preferred way.",
+          "$ref": "#/$defs/ConnectionAuthV2"
+        },
+        "header": {
+          "description": "The header a key goes in; absent is `Authorization: Bearer`.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,64}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "operation": {
+          "type": "string",
+          "const": "connect"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "version": {
+          "$ref": "#/$defs/SettingsVersionV2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "version",
+        "name"
+      ]
+    },
+    {
+      "description": "Give up the waiting sign-in.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "cancel"
+        },
+        "version": {
+          "$ref": "#/$defs/SettingsVersionV2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "version"
+      ]
+    },
+    {
+      "description": "Remove a connection with its tokens, key and app.",
+      "type": "object",
+      "properties": {
+        "confirm": {
+          "$ref": "#/$defs/ConfirmUnlink"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "operation": {
+          "type": "string",
+          "const": "disconnect"
+        },
+        "version": {
+          "$ref": "#/$defs/SettingsVersionV2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "version",
+        "name",
+        "confirm"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/ConnectionApprovalV2"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "operation": {
+          "type": "string",
+          "const": "set_approval"
+        },
+        "version": {
+          "$ref": "#/$defs/SettingsVersionV2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "version",
+        "name",
+        "approval"
+      ]
+    }
+  ],
+  "$defs": {
+    "ConfirmUnlink": {
+      "type": "boolean",
+      "const": true
+    },
+    "ConnectionApprovalV2": {
+      "description": "Whether the runner may use a connection's write tools.",
+      "type": "string",
+      "enum": [
+        "approve",
+        "read_only"
+      ]
+    },
+    "ConnectionAuthV2": {
+      "description": "How a service signs in: on the phone, on the phone with the user's own app,\nor with a static key.",
+      "type": "string",
+      "enum": [
+        "oauth",
+        "own_app",
+        "key"
+      ]
+    },
+    "SettingsVersionV2": {
+      "type": "integer",
+      "const": 2
+    }
+  }
+}

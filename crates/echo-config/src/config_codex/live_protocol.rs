@@ -10,6 +10,9 @@ pub enum LiveProtocol {
     #[default]
     Live,
     Realtime,
+    /// GPT-Live on the public Live API (`live.live_model`), which needs
+    /// `live.mode = "api_key"`.
+    LiveApi,
 }
 
 impl LiveProtocol {
@@ -19,6 +22,7 @@ impl LiveProtocol {
         match self {
             Self::Live => "live",
             Self::Realtime => "realtime",
+            Self::LiveApi => "live_api",
         }
     }
 }
@@ -60,7 +64,7 @@ pub(crate) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
             "expected minimal, low, medium, high or xhigh",
         ));
     }
-    Ok(())
+    super::live_api::validate(&config.live)
 }
 
 #[cfg(test)]

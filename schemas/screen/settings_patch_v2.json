@@ -115,6 +115,12 @@
       "description": "A sparse voice-model edit: only the leaves the operator changed. Every leaf\napplies when the bridge restarts at the next idle boundary.",
       "type": "object",
       "properties": {
+        "live_voice": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
         "protocol": {
           "$ref": "#/$defs/LiveProtocolV2"
         },
@@ -141,8 +147,11 @@
           "minLength": 1,
           "pattern": "^[a-z]+$"
         },
+        "speech_eagerness": {
+          "$ref": "#/$defs/SpeechEagernessV2"
+        },
         "vision_stream": {
-          "description": "`vision.stream`: send camera frames to a realtime call.",
+          "description": "`vision.stream`: show the camera to a `realtime` or `live_api` call.",
           "type": "boolean"
         }
       },
@@ -150,11 +159,12 @@
       "minProperties": 1
     },
     "LiveProtocolV2": {
-      "description": "`live` is GPT-Live in the `ChatGPT` account's voice; `realtime` is the\nRealtime API, which camera vision needs.",
+      "description": "`live` is GPT-Live in the `ChatGPT` account's voice; `realtime` is the\nRealtime API, which sees the camera as pictures; `live_api` is GPT-Live on an\n`OpenAI` API key, which sees it as live video.",
       "type": "string",
       "enum": [
         "live",
-        "realtime"
+        "realtime",
+        "live_api"
       ]
     },
     "MusePatchV2": {
@@ -293,6 +303,15 @@
     "SettingsVersionV2": {
       "type": "integer",
       "const": 2
+    },
+    "SpeechEagernessV2": {
+      "description": "How soon a `live_api` voice answers after the user stops.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
     },
     "VoicePatchV1": {
       "description": "Sparse editable leaves. Effective ranges/voices are validated by echo-config.",

@@ -54,8 +54,8 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
   A `codex.voice` an earlier release saved still loads and is ignored with one settings warning; the bridge
   then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
-- Voice model Settings stores `live.protocol`, `live.realtime_model`, `live.realtime_voice`,
-  `live.realtime_effort` and `vision.stream` ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
+- Voice model Settings stores `live.protocol`, `live.live_voice`, `live.speech_eagerness`,
+  `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` and `vision.stream` ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
 - Agent settings include `agent.daily_request_cap`
   and the `prompts` group in `home.agent_tools`. `notes` is still accepted but selects nothing since the notes
   tools retired (B6). An empty group list disables the prompt tools.
@@ -640,6 +640,9 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
 | `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model`, `realtime_voice` and `realtime_effort`, which streaming vision needs. Settings (ChatGPT > Voice) can set it. See [call protocol](#call-protocol). | restart / yes |
+| `live.live_model` | Default `gpt-live-1.2`; read only with `protocol = "live_api"`, GPT-Live on the public Live API, which needs `live.mode = "api_key"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. | restart / no |
+| `live.live_voice` | Default `marin`; the `live_api` voice, at most 32 of the same characters. Settings can set it. | restart / yes |
+| `live.speech_eagerness` | `low`, `medium` (default) or `high`: how soon the `live_api` voice answers. Settings can set it. | restart / yes |
 | `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. Settings can set it. | restart / yes |
 | `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). Settings can set it. | restart / yes |
 | `live.realtime_effort` | Default `minimal`; read only with `protocol = "realtime"`. The Realtime model's reasoning effort: `minimal`, `low`, `medium`, `high` or `xhigh`; lower answers sooner. Sent as `reasoningEffort` on the v2 start, which patch 0005 applies as `session.reasoning.effort`. Settings can set it. | restart / yes |
@@ -706,6 +709,8 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call; a GPT-Live call ignores it. Settings **Camera vision** can set it. | restart / yes |
 | `vision.fps` | Frames per second sent during a run, a float from 1/60 to 10, default 1.0. The retired `fps_speaking` and `fps_idle` load with a warning and are ignored. | restart / no |
 | `vision.keep_frames` | Frames kept in the conversation, integer 1–10, default 3; older frames are deleted. | restart / no |
+| `vision.video_fps` | The most frames a second a `live_api` call's camera video carries, integer 1–30, default 30. | restart / no |
+| `vision.video_kbps` | That video's constant bitrate in kilobits a second, integer 100–4000, default 1000. | restart / no |
 | `vision.max_frame_bytes` | Largest JPEG in bytes, integer 4096–262144, default 61440; the call's data-channel limit can lower it. | restart / no |
 | `connections` | Optional table for connection sign-ins (user MCP servers; see the [connections design](design/2026-12-02-mcp-connections.md)). Unknown keys are rejected. In `settings.toml` the same name is the `[[connections]]` list below, not this table. | restart / no |
 | `connections.codex_callback_port` | Integer 1024 to 65535, default `8766`: the loopback port of the app server's own OAuth listener. Never `8765`, the phone-facing callback port. | restart / no |

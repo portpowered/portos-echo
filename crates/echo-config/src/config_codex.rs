@@ -4,12 +4,14 @@ use toml::de::DeValue;
 
 mod delegate_speed;
 mod exec;
+mod live_api;
 mod live_protocol;
 mod prompts;
 mod realtime_turn;
 pub use delegate_speed::DelegateSpeed;
 pub use exec::CodexExec;
 pub(crate) use exec::validate as validate_exec;
+pub use live_api::{LIVE_MODEL, LIVE_VOICE, SpeechEagerness};
 pub(crate) use live_protocol::validate as validate_live_protocol;
 pub use live_protocol::{LiveProtocol, REALTIME_EFFORT, REALTIME_MODEL, REALTIME_VOICE};
 pub use prompts::{

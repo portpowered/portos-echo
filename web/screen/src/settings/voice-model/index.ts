@@ -11,11 +11,17 @@ import type { Save, Track } from "../forms";
 import type { PatchV2, SnapshotV2 } from "../api";
 
 type Protocol = (typeof protocols)[number];
-const protocolLabels = { live: "GPT-Live", realtime: "Realtime" } as const;
+const protocolLabels = {
+    live: "GPT-Live",
+    realtime: "Realtime",
+    live_api: "GPT-Live 1.2",
+} as const;
 const protocolHints = {
     live: "GPT-Live speaks in your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.",
     realtime:
         "Realtime speaks in the voice picked here and is needed for camera vision.",
+    live_api:
+        "GPT-Live 1.2 speaks in its own voice on this Echo, on the OpenAI key.",
 } as const;
 const UNREADABLE_HINT =
     "Your ChatGPT voice can't be read right now. Sign in to ChatGPT, then open Settings again.";
@@ -75,11 +81,13 @@ export function voiceForm(
     const picks: Record<Protocol, string> = {
         live: account.voice,
         realtime: saved.realtime_voice,
+        live_api: saved.live_voice,
     };
     const form = element("form");
     form.setAttribute("aria-label", "Voice");
     const protocol = element("select");
     for (const name of protocols) {
+        if (name === "live_api" && saved.protocol !== name) continue;
         const option = element("option", protocolLabels[name]);
         option.value = name;
         protocol.append(option);
@@ -131,6 +139,7 @@ export function voiceForm(
     }
     function choices(name: Protocol) {
         if (name === "live") return readable ? account.voices : [UNAVAILABLE];
+        if (name === "live_api") return [saved.live_voice];
         const names: string[] = [...realtimeVoices];
         if (!names.includes(saved.realtime_voice))
             names.push(saved.realtime_voice);
@@ -164,6 +173,7 @@ export function voiceForm(
                 patch.codex = { voice: voice.value };
             return patch;
         }
+        if (name === "live_api") return patch;
         if (model.value !== saved.realtime_model)
             (patch.live ??= {}).realtime_model = model.value;
         if (voice.value !== saved.realtime_voice)
@@ -205,7 +215,11 @@ export function assistantSections(
     const { live, codex, voice } = data.settings;
     const form = voiceForm(data, save, track);
     const voiceName = () =>
-        live?.protocol === "realtime" ? live.realtime_voice : codex.voice;
+        live?.protocol === "realtime"
+            ? live.realtime_voice
+            : live?.protocol === "live_api"
+              ? live.live_voice
+              : codex.voice;
     return [
         ...(form && live
             ? [

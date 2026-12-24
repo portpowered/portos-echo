@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
-    use echo_screen_contract::settings_v2::{LivePatchV2, LiveProtocolV2, LiveValuesV2, SettingsPatchV2};
+    use echo_screen_contract::settings_v2::{
+        LivePatchV2, LiveProtocolV2, LiveValuesV2, SettingsPatchV2, SpeechEagernessV2,
+    };
     use serde_json::{Value, from_value, json, to_value};
 
     let body = |live| json!({"version":2,"settings":{"live":live}});
@@ -23,6 +25,16 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
                 realtime_voice: Some("marin".into()),
                 realtime_effort: Some("low".into()),
                 vision_stream: Some(false),
+                ..LivePatchV2::default()
+            },
+        ),
+        (
+            json!({"protocol":"live_api","live_voice":"cedar","speech_eagerness":"high"}),
+            LivePatchV2 {
+                protocol: Some(LiveProtocolV2::LiveApi),
+                live_voice: Some("cedar".into()),
+                speech_eagerness: Some(SpeechEagernessV2::High),
+                ..LivePatchV2::default()
             },
         ),
     ] {
@@ -38,6 +50,7 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
         json!({"protocol":Value::Null}),
         json!({"protocol":"Realtime"}),
         json!({"protocol":"v2"}),
+        json!({"speech_eagerness":"auto"}),
         json!({"vision_stream":"true"}),
         json!({"realtime_model":7}),
         json!({"realtime_effort":Value::Null}),
@@ -48,13 +61,15 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     round_trip(
         &LiveValuesV2 {
             protocol: LiveProtocolV2::Realtime,
+            live_voice: "marin".into(),
+            speech_eagerness: SpeechEagernessV2::Medium,
             realtime_model: "gpt-realtime-2.1".into(),
             realtime_voice: "marin".into(),
             realtime_effort: "minimal".into(),
             vision_stream: true,
         },
         concat!(
-            r#"{"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","#,
+            r#"{"protocol":"realtime","live_voice":"marin","speech_eagerness":"medium","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","#,
             r#""realtime_effort":"minimal","vision_stream":true}"#
         ),
     )?;

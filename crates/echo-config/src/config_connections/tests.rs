@@ -160,6 +160,8 @@ fn resolve_merges_catalog_and_user() {
                 enabled_tools: None,
                 approval: ApprovalMode::ReadOnly,
                 source: ConnectionSource::Catalog,
+                auth: ConnectionAuth::Oauth,
+                header: None,
             },
             Connection {
                 name: "docs".into(),
@@ -170,6 +172,8 @@ fn resolve_merges_catalog_and_user() {
                 enabled_tools: None,
                 approval: ApprovalMode::Approve,
                 source: ConnectionSource::User,
+                auth: ConnectionAuth::Oauth,
+                header: None,
             },
         ]
     );
@@ -309,5 +313,36 @@ fn chatgpt_entries_refuse_bad_shapes_without_echoing_them() {
     assert_eq!(
         resolve_connections(&twice, None).unwrap_err().to_string(),
         "connections.name: duplicate connection name"
+    );
+}
+
+#[test]
+fn a_connection_signs_in_the_way_its_entry_says() {
+    let resolve = |lines: &str| {
+        let text = format!("[[connections]]\nname = \"docs\"\nurl = \"{USER_URL}\"\n{lines}\n");
+        SettingsOverlay::from_toml_str(&text)
+            .and_then(|overlay| resolve_connections(&overlay, None))
+            .map(|list| (list[0].auth, list[0].header.clone()))
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(resolve(""), Ok((ConnectionAuth::Oauth, None)));
+    assert_eq!(resolve("auth = \"key\""), Ok((ConnectionAuth::Key, None)));
+    assert_eq!(
+        resolve("auth = \"key\"\nheader = \"X-Api-Key\""),
+        Ok((ConnectionAuth::Key, Some("X-Api-Key".into())))
+    );
+    let refused = "connections.header: expected a header name, on a connection that uses a key";
+    assert_eq!(resolve("header = \"X-Api-Key\""), Err(refused.into()));
+    assert_eq!(
+        resolve("auth = \"key\"\nheader = \"SYNTHETIC VALUE\""),
+        Err(refused.into())
+    );
+    let notion = SettingsOverlay::from_toml_str("[[connections]]\nname = \"notion\"\nauth = \"key\"\n");
+    assert_eq!(
+        notion
+            .and_then(|overlay| resolve_connections(&overlay, None))
+            .unwrap_err()
+            .to_string(),
+        "connections.auth: the catalog service does not take this sign-in"
     );
 }

@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectionsV2",
+  "type": "object",
+  "properties": {
+    "catalog": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CatalogConnectionV2"
+      }
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SavedConnectionV2"
+      }
+    },
+    "message": {
+      "description": "Why the last attempt failed, in words for the page.",
+      "type": "string"
+    },
+    "signin": {
+      "$ref": "#/$defs/ConnectionSigninV2"
+    },
+    "version": {
+      "$ref": "#/$defs/SettingsVersionV2"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "catalog",
+    "connections"
+  ],
+  "$defs": {
+    "CatalogConnectionV2": {
+      "description": "One service the operator can add by name.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "description": "The accepted ways in, the preferred one first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectionAuthV2"
+          },
+          "minItems": 1
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notice": {
+          "description": "Said on the card before the user starts, such as an admin's approval.",
+          "type": "string"
+        },
+        "picture": {
+          "description": "A picture in the screen bundle, `connections/<picture>.svg`. Absent\ndraws a lettered tile.",
+          "type": "string"
+        },
+        "setup_url": {
+          "description": "Where the user makes a key or registers their own app, shown as a QR.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "display_name",
+        "auth"
+      ]
+    },
+    "ConnectionApprovalV2": {
+      "description": "Whether the runner may use a connection's write tools.",
+      "type": "string",
+      "enum": [
+        "approve",
+        "read_only"
+      ]
+    },
+    "ConnectionAuthV2": {
+      "description": "How a service signs in: on the phone, on the phone with the user's own app,\nor with a static key.",
+      "type": "string",
+      "enum": [
+        "oauth",
+        "own_app",
+        "key"
+      ]
+    },
+    "ConnectionInputV2": {
+      "description": "What the phone is asked for while a connection waits.",
+      "oneOf": [
+        {
+          "description": "The service's own sign-in page.",
+          "type": "string",
+          "const": "signin"
+        },
+        {
+          "description": "The Echo's one-time page for a key.",
+          "type": "string",
+          "const": "key"
+        },
+        {
+          "description": "The Echo's one-time page for an own app's id and secret.",
+          "type": "string",
+          "const": "app"
+        }
+      ]
+    },
+    "ConnectionSigninV2": {
+      "description": "The one connection waiting for the phone. The page draws `url` as a QR.",
+      "type": "object",
+      "properties": {
+        "expires_at_unix": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "input": {
+          "$ref": "#/$defs/ConnectionInputV2"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "input",
+        "url",
+        "expires_at_unix"
+      ]
+    },
+    "ConnectionStatusV2": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "checking",
+            "connected",
+            "needs_signin",
+            "needs_key",
+            "error"
+          ]
+        },
+        {
+          "description": "Saved; it applies when the conversation ends.",
+          "type": "string",
+          "const": "pending"
+        }
+      ]
+    },
+    "SavedConnectionV2": {
+      "type": "object",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/ConnectionApprovalV2"
+        },
+        "auth": {
+          "$ref": "#/$defs/ConnectionAuthV2"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "key_set": {
+          "description": "A key, or an own app's id and secret, is stored. Never any part of it.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "picture": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ConnectionStatusV2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "display_name",
+        "auth",
+        "status",
+        "approval",
+        "key_set"
+      ]
+    },
+    "SettingsVersionV2": {
+      "type": "integer",
+      "const": 2
+    }
+  }
+}

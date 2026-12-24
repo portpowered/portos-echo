@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*_v{1,2}.json by tools/screen-schema.mjs.
-// Schema SHA-256: beda5ced578c3f2e82b7b66c1f33257586ec9839e05b1df3dc48f0f4021236da
+// Schema SHA-256: 465285f34efca8b87c40413dc359518b24f18431b73f5329acd4e9aecd371ef4
 export type AgentValuesV1 = {
     daily_request_cap: DailyCapV1;
     max_tool_calls: number;
@@ -65,9 +65,11 @@ export type HomeSettingsV2 = { agent_tools: Array<HomeToolGroupV2> };
 export type HomeToolGroupV2 = "notes" | "prompts";
 export type LinkStatusV2 =
     "unconfigured" | "link_required" | "linked" | "relink_for_scope";
-export type LiveProtocolV2 = "live" | "realtime";
+export type LiveProtocolV2 = "live" | "realtime" | "live_api";
 export type LiveValuesV2 = {
     protocol: LiveProtocolV2;
+    live_voice: string;
+    speech_eagerness: SpeechEagernessV2;
     realtime_model: string;
     realtime_voice: string;
     realtime_effort: "minimal" | "low" | "medium" | "high" | "xhigh";
@@ -146,6 +148,7 @@ export type SettingsValuesV2 = {
     screen?: ScreenValuesV2;
 };
 export type SettingsVersionV2 = 2;
+export type SpeechEagernessV2 = "low" | "medium" | "high";
 export type WebSearchV2 = "live" | "cached" | "disabled";
 export type SettingsSnapshotV2 = {
     version: SettingsVersionV2;
@@ -172,10 +175,12 @@ export type CodexPatchV2 = {
     web_search?: WebSearchV2;
 };
 export type LivePatchV2 = {
+    live_voice?: string;
     protocol?: LiveProtocolV2;
     realtime_effort?: "minimal" | "low" | "medium" | "high" | "xhigh";
     realtime_model?: string;
     realtime_voice?: string;
+    speech_eagerness?: SpeechEagernessV2;
     vision_stream?: boolean;
 };
 export type MusePatchV2 = {
@@ -240,6 +245,77 @@ export type OpenAiAccountV2 = {
 export type OpenAiApiKeyRequestV2 = {
     version: SettingsVersionV2;
     api_key: string;
+};
+export type CatalogConnectionV2 = {
+    name: string;
+    display_name: string;
+    auth: Array<ConnectionAuthV2>;
+    notice?: string;
+    picture?: string;
+    setup_url?: string;
+};
+export type ConnectionApprovalV2 = "approve" | "read_only";
+export type ConnectionAuthV2 = "oauth" | "own_app" | "key";
+export type ConnectionInputV2 = "signin" | "key" | "app";
+export type ConnectionSigninV2 = {
+    name: string;
+    input: ConnectionInputV2;
+    url: string;
+    expires_at_unix: bigint;
+};
+export type ConnectionStatusV2 =
+    | "checking"
+    | "connected"
+    | "needs_signin"
+    | "needs_key"
+    | "error"
+    | "pending";
+export type SavedConnectionV2 = {
+    name: string;
+    display_name: string;
+    auth: ConnectionAuthV2;
+    status: ConnectionStatusV2;
+    approval: ConnectionApprovalV2;
+    key_set: boolean;
+    picture?: string;
+};
+export type ConnectionsV2 = {
+    version: SettingsVersionV2;
+    catalog: Array<CatalogConnectionV2>;
+    connections: Array<SavedConnectionV2>;
+    message?: string;
+    signin?: ConnectionSigninV2;
+};
+export type ConnectionOperationV2 =
+    | {
+          operation: "connect";
+          version: SettingsVersionV2;
+          name: string;
+          auth?: ConnectionAuthV2;
+          header?: string;
+          url?: string;
+      }
+    | { operation: "cancel"; version: SettingsVersionV2 }
+    | {
+          operation: "disconnect";
+          version: SettingsVersionV2;
+          name: string;
+          confirm: ConfirmUnlink;
+      }
+    | {
+          operation: "set_approval";
+          version: SettingsVersionV2;
+          name: string;
+          approval: ConnectionApprovalV2;
+      };
+export type ConnectionKeyRequestV2 = {
+    version: SettingsVersionV2;
+    key: string;
+};
+export type ConnectionAppRequestV2 = {
+    version: SettingsVersionV2;
+    client_id: string;
+    client_secret: string;
 };
 export type MuseProbeRequestV2 = {
     operation: "probe";

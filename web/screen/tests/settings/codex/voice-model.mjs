@@ -11,6 +11,8 @@ import {
 
 const gptLive = {
     protocol: "live",
+    live_voice: "marin",
+    speech_eagerness: "medium",
     realtime_model: "gpt-realtime-2.1",
     realtime_voice: "marin",
     realtime_effort: "minimal",

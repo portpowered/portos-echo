@@ -168,7 +168,8 @@ export const groups = ["notes", "prompts"] as const;
 // so Settings offers only the prompt tools.
 export const shownGroups = ["prompts"] as const;
 export const readingModes = ["auto", "off"] as const;
-export const protocols = ["live", "realtime"] as const;
+export const protocols = ["live", "realtime", "live_api"] as const;
+export const eagernesses = ["low", "medium", "high"] as const;
 export const efforts = ["minimal", "low", "medium", "high", "xhigh"] as const;
 
 function decodeV2(value: unknown): SnapshotV2 {
@@ -218,6 +219,8 @@ function decodeV2(value: unknown): SnapshotV2 {
         const live = record(settings.live);
         assertShape(live, [
             "protocol",
+            "live_voice",
+            "speech_eagerness",
             "realtime_model",
             "realtime_voice",
             "realtime_effort",
@@ -225,6 +228,8 @@ function decodeV2(value: unknown): SnapshotV2 {
         ]);
         if (
             !protocols.some((protocol) => protocol === live.protocol) ||
+            typeof live.live_voice !== "string" ||
+            !eagernesses.some((value) => value === live.speech_eagerness) ||
             typeof live.realtime_model !== "string" ||
             typeof live.realtime_voice !== "string" ||
             !efforts.some((effort) => effort === live.realtime_effort) ||

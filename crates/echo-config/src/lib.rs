@@ -18,15 +18,15 @@ mod config_wakes;
 pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
-    CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
-    LiveProtocol, NoiseReduction, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL, REALTIME_VAD_THRESHOLD,
-    REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, RealtimeTurn, RealtimeVad,
-    VadEagerness, WebSearch,
+    CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_MODEL, LIVE_SESSION_GUIDANCE,
+    LIVE_VOICE, LiveProtocol, NoiseReduction, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL,
+    REALTIME_VAD_THRESHOLD, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE,
+    RealtimeTurn, RealtimeVad, SpeechEagerness, VadEagerness, WebSearch,
 };
 pub use config_connections::{
-    ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionSource, ConnectionsConfig, EntrySource, PHONE_PORT,
-    SettingsConnection, chatgpt_apps, connection_catalog, resolve_connections, validate_connection_name,
-    validate_connection_url,
+    ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionAuth, ConnectionSource, ConnectionsConfig,
+    EntrySource, PHONE_PORT, SettingsConnection, chatgpt_apps, connection_catalog, resolve_connections,
+    validate_connection_name, validate_connection_url,
 };
 pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, SettingsEndpoint};
 pub use config_maps::{MapsConfig, MapsKey, ROUTES_URL};
@@ -216,10 +216,15 @@ pub struct LiveConfig {
     pub credential_file: PathBuf,
     pub voice: Option<String>,
     pub session_idle_seconds: u64,
-    /// GPT-Live (the default) or the standard Realtime API.
+    /// GPT-Live (the default), the standard Realtime API, or the public Live API.
     pub protocol: LiveProtocol,
+    /// The model, voice and answering speed a `live_api` call asks for; the
+    /// other protocols ignore all three.
+    pub live_model: String,
+    pub live_voice: String,
+    pub speech_eagerness: SpeechEagerness,
     /// The model, output voice and reasoning effort a `realtime` call asks
-    /// for; `live` ignores all three.
+    /// for; the other protocols ignore all three.
     pub realtime_model: String,
     pub realtime_voice: String,
     pub realtime_effort: String,
