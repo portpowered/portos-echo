@@ -187,7 +187,8 @@ The bridge picks the account. Codex attaches the header. The bridge never builds
 3. Codex derives the address from that account. A ChatGPT account uses `chatgpt.com/backend-api/…`, and a key uses
    `api.openai.com/v1/…`. (Patch 0005 sends `realtime` calls to `api.openai.com` in both modes.)
 4. Patch 0006 adds the third route: `live_api` posts to `https://api.openai.com/v1/live/sessions` and opens the
-   sideband with the same key.
+   sideband with the same key. The start's `liveApi` field selects it, never the account alone, and a start that
+   names it without an API key is refused.
 
 | | `live` | `realtime` | `live_api` |
 | --- | --- | --- | --- |
@@ -210,13 +211,15 @@ user speaks ──► GPT-Live 1.2 ──► session.delegation.created {id}    
                        runner turn: tools, MCP servers, Port OS, shell, files
                                         │
      progress ─► session.thinking.append (known, not spoken)
-     result   ─► session.commentary.append (spoken), same delegation_id, in parts of up to 500 tokens
+     result   ─► session.commentary.append (spoken), same delegation_id, in parts of up to 500 bytes
 ```
 
 - **The task has to be rebuilt.** Today's v3 hand-off carries the task in `item.content`. The 1.2 event carries
   only an id and a time. The patch keeps the input and output transcripts and gives the runner the latest user turn
   plus recent context, in the same `RealtimeHandoffRequested` that Codex already routes. Transcript deltas may
-  arrive after the event, so it waits until they cover the event's `offset_ms`, for a short bounded time.
+  arrive after the event, so it waits until they cover the event's `offset_ms`, for at most 300 ms, or 1.5 s when
+  no new word has come. If none comes, the last request goes along marked as already handed off, so that no
+  finished action runs twice ([ADR 0058](../adr/0058-live-api-key-calls.md)).
 - **The prompts change with it.** Our prompts teach `[delegate "exact words"]`. On 1.2 the voice cannot word a
   hand-off, so a request it invents itself ("Show a laughing face.") has nowhere to go. Faces she makes unprompted
   come only from her transcript (section 8). Faces the user asks for still work.
@@ -562,10 +565,12 @@ remains:
   audio is queued, drops the queue once. Backchannels in that turn pass. The pacer's queue stays short (jitter,
   plus 60 ms when the pitch effect is on), so a missed cut costs little. Risk: a cough mid-reply cuts. That is
   measured at T5.
-- **Reply end.** There is no `output_audio_buffer.stopped`. A reply ends at the voice's output transcript done plus
-  RTP silence on the downlink, bounded like `MAX_HOLD` in `call_realtime`.
+- **Reply end.** There is no `output_audio_buffer.stopped`, and no event for the end of a transcript. A reply ends once
+  its words and its audible sound on the downlink have both been quiet for 800 ms, bounded like `MAX_HOLD` in
+  `call_realtime`.
 - **End.** "End the call" is still delegated, and the runner's `end_session` applies. The patch sends `session.close`.
-  `session.closed` with `expired`, `connection_lost` or `remote_hangup` ends the run as a call failure does today.
+  `session.closed` with any reason but `close_requested` ends the run as a call failure does today. Codex closes the
+  socket right after `session.close`, so the session's final usage is not read.
 - **Faces.** As on GPT-Live: from her transcript (`faces_from_transcript`), plus `show_emotion` through the runner.
 - **Context.** A wake's refresh goes as `session.thinking.append`. The prompt is fixed at creation, as on v2.
   Retained calls longer than the context window lose their visual context when the server summarises. That is
@@ -586,8 +591,8 @@ L > 800, tests included.
 | 4 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
 | 5 | **Fixed name and client document** | `mcp_oauth_client_metadata_url` in the embedded patch; the callback on `portos-echo.local`, answered over mDNS while a sign-in waits, with its boot firewall rule; T3 with a fake server that advertises CIMD. Needs the document live on Port OS first | Medium: phones and vendors differ on `.local` | M |
 | 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_voice` and `speech_eagerness`; the camera link gains the `h264` stream mode | Low | S |
-| 7 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` and `response.event`; hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Unit tests inside the patch (Codex's capturing transport) and `test_prepare_source.py` | High: undocumented corners, upstream drift | L |
-| 8 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge); `echo-config` keys, the per-model table of 4.1, `live_api` as the API-key default and its refusal with ChatGPT; prompts for hand-offs without text; the quota message; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
+| 7 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` (`response.event` is ignored: only `client` delegation is used); hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Codex's own tests stay outside the patch, as for 0005; `test_prepare_source.py` checks it | High: undocumented corners, upstream drift | L |
+| 8 | **Bridge `live_api` protocol** | `echo-codex` `live_api_start`; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge); `echo-config` keys, the per-model table of 4.1, `live_api` as the API-key default and its refusal with ChatGPT; prompts for hand-offs without text; the quota message; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
 | 9 | **Screen app H.264 encoder** | MediaCodec AVC from the Camera2 session (input `Surface`), keyframe on request, `h264` mode on the camera link, stop on shutter or mute; Java unit tests with a fake encoder; `vision.video_fps`/`video_kbps` | High: LEGACY three-output session and encoder quirks on MT8163, memory at 1 GB | M–L |
 | 10 | **Video uplink in `echo-media`** | Register H.264 (`42e01f`, mode 1), `sendonly` transceiver before the offer on `live_api` with vision on, sample track, PLI to keyframe, stop and `thinking.append` on camera off; T3 loopback where a webrtc-rs answerer receives the access units | Medium | M |
 | 11 | **Settings, docs, ADR 0058, decisions row** | The rows of 4.6: voice model by account, 48 voices, eagerness, live video; a language example for the voice prompt; configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
