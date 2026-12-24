@@ -59,7 +59,11 @@ fn a_saved_protocol_wins_over_the_api_key_default() {
         ("[live]\nprotocol='live'", LiveProtocol::Live),
         ("[live]\nprotocol='realtime'", LiveProtocol::Realtime),
     ] {
-        assert_eq!(overlay(saved).apply_to(&base).unwrap().live.protocol, protocol, "{saved}");
+        assert_eq!(
+            overlay(saved).apply_to(&base).unwrap().live.protocol,
+            protocol,
+            "{saved}"
+        );
     }
 }
 
