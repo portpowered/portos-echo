@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 23
-status: proposed; design only, nothing built. Needs the owner's other answers in section 10 and a coordinator probe (section 9, step 0) before PR 6
+status: proposed; design only, nothing built. The owner answered section 10 on 2026-12-23, one redirect question is open. Needs a coordinator probe (section 9, step 0) before PR 6
 ---
 
 # GPT-Live 1.2 on an API key, with camera video and the operator's own MCP servers
@@ -43,9 +43,11 @@ work as pull requests. No code changes here.
   built on the runner's `device` connections, which already sign in on a phone over the Echo's HTTPS callback in
   API-key mode. What is new is the page, a larger catalog with auth kinds and pictures, and key storage. All of it
   is independent of GPT-Live 1.2.
-- **Cost guard first.** A gifted Echo spends the key owner's money. A bridge-side minute budget (per call, per day,
-  per month), an idle cutoff and a dedicated OpenAI project with its own budget come **before** GPT-Live 1.2. They
-  help the Realtime + vision gift Echo set up today too.
+- **No budget in the bridge** (owner, 2026-12-23). The gift ships with a key already issued for it, and that key
+  carries its own spending limit. The bridge only has to say so clearly when the limit is reached.
+- **The agent stays.** Files, shell, MCP servers, timers and faces belong to the runner, not to the voice model, so
+  they work the same on GPT-Live 1.2. Sections 4.1 to 4.6 walk through how the code decides.
+- **Indonesian has to be proven by ear.** The Live API has no language setting and lists no Indonesian voice (4.5).
 
 ## 2. What OpenAI documents for GPT-Live 1.2
 
@@ -134,11 +136,148 @@ shrink or disappear on a later bump. The codex-bump job will show that.
 cannot fit Codex's frameless conversation model. Signs of that: the task is not recoverable from transcripts, or
 the server needs per-delegation calls that Codex cannot make.
 
-**C is not planned.** It drops the runner that makes the Echo useful. It could come back later as a small,
-self-contained "remote tools only" mode.
+**C is dropped** (4.3 says in plain words what it was). It loses the runner that makes the Echo useful.
 
 GPT-Live 1.2 needs `live.mode = "api_key"`. Under a ChatGPT sign-in the backend route and `gpt-live-1.1-codex` stay
 as they are. Whether the ChatGPT route ever offers 1.2 is not documented.
+
+### 4.1 How the code picks the offer for a model
+
+The bridge never asks the server what shape to send. It builds the SDP offer before the call exists, so the choice
+comes from configuration, at call creation, and is fixed for the whole call.
+
+Today the offer does not depend on the model. `MediaPeer` (`crates/echo-media/src/media_peer.rs`, `attach`) always
+adds one Opus track, which makes the audio section `sendrecv`, and opens the `oai-events` data channel. Codex passes
+the SDP through unread. The proposal adds one input to the peer's config, decided in one place:
+
+| `live.protocol` | Model | Vision | Audio | Video section in the first offer | How the camera reaches the model |
+| --- | --- | --- | --- | --- | --- |
+| `live` | `gpt-live-1.1-codex` | any | `sendrecv` Opus | none | not sent: a GPT-Live call ignores `vision.stream` |
+| `realtime` | `gpt-realtime-2.1` | on | `sendrecv` Opus | none | JPEG items on the data channel, and `latest.jpg` with each hand-off |
+| `live_api` | `gpt-live-1.2` | off | `sendrecv` Opus | none | not sent |
+| `live_api` | `gpt-live-1.2` | on | `sendrecv` Opus | **`sendonly` H.264** | live video |
+| `live_api` | any model not in our table | any | `sendrecv` Opus | none, with one settings warning | `latest.jpg` with each hand-off, to the runner only |
+
+```rust
+// Proposed, in echo-config: the only place that knows which model takes video.
+fn video_uplink(live: &Live, vision_stream: bool) -> bool {
+    live.protocol == LiveProtocol::LiveApi && vision_stream && takes_video(&live.live_model)
+}
+```
+
+- `sendonly`, because the model sends no picture back. It must be in the first offer: the Live API cannot add video
+  to a running session. Turning vision on in Settings therefore applies from the next call.
+- The shutter and mute do not change the offer. The section stays and the bridge stops writing samples (5.3).
+- If the answer rejects the video section, the call goes on with audio only and the screen shows the camera as off.
+- The Ring stream's `recvonly` video is a different connection and does not change.
+
+### 4.2 How the call gets its credential
+
+The bridge picks the account. Codex attaches the header. The bridge never builds an `Authorization` header itself.
+
+1. `live.mode` is `chatgpt` or `api_key`. Each mode has its own Codex home, so the two sign-ins never mix
+   (`bridge_operator/codex_host.rs`).
+2. Before a call, `signin_codex::authenticate` (`crates/echo-signin/src/signin_codex.rs`) checks the account:
+   - `api_key`: it reads the nominated `live.credential_file` into a `Secret`, sends it to Codex once as
+     `account/login/start`, then reads the account back. No file means an authorization error, not a fallback.
+   - `chatgpt`: it sends nothing and requires that home's existing ChatGPT account.
+   - An account of the other kind is refused in both directions.
+3. Codex derives the address from that account. A ChatGPT account uses `chatgpt.com/backend-api/…`, and a key uses
+   `api.openai.com/v1/…`. (Patch 0005 sends `realtime` calls to `api.openai.com` in both modes.)
+4. Patch 0006 adds the third route: `live_api` posts to `https://api.openai.com/v1/live/sessions` and opens the
+   sideband with the same key.
+
+| | `live` | `realtime` | `live_api` |
+| --- | --- | --- | --- |
+| `mode = "chatgpt"` | yes, the default | yes | **refused when the config loads**: 1.2 has no documented ChatGPT route |
+| `mode = "api_key"` | unproven (section 3) | yes | yes, **the default** (owner, 2026-12-23) |
+
+"Default" means `live.protocol` is absent. A saved value always wins, so an Echo already set to `realtime` stays on
+it until someone changes it in Settings.
+
+### 4.3 How delegation does the work
+
+GPT-Live 1.2 talks and listens. It has no tools. When something must be *done*, it raises a hand-off, and our runner
+(the Codex agent in the bridge, `codex.delegate_model`) does it.
+
+```text
+user speaks ──► GPT-Live 1.2 ──► session.delegation.created {id}      (no task text)
+                                        │
+             Codex patch 0006: words the user and the voice said, from the transcript deltas
+                                        ▼
+                       runner turn: tools, MCP servers, Port OS, shell, files
+                                        │
+     progress ─► session.thinking.append (known, not spoken)
+     result   ─► session.commentary.append (spoken), same delegation_id, in parts of up to 500 tokens
+```
+
+- **The task has to be rebuilt.** Today's v3 hand-off carries the task in `item.content`. The 1.2 event carries
+  only an id and a time. The patch keeps the input and output transcripts and gives the runner the latest user turn
+  plus recent context, in the same `RealtimeHandoffRequested` that Codex already routes. Transcript deltas may
+  arrive after the event, so it waits until they cover the event's `offset_ms`, for a short bounded time.
+- **The prompts change with it.** Our prompts teach `[delegate "exact words"]`. On 1.2 the voice cannot word a
+  hand-off, so a request it invents itself ("Show a laughing face.") has nowhere to go. Faces she makes unprompted
+  come only from her transcript (section 8). Faces the user asks for still work.
+- **Talking over a reply does not cancel the work.** The runner's turn goes on, and a new request steers it, as
+  today. The bridge tracks which hand-off is open, because the API has no "finished" event for one.
+- `client` delegation is the only type we use. `responses` is option C.
+
+**Option C in plain words.** OpenAI also offers to run the agent itself: GPT-Live would call MCP servers from
+OpenAI's computers, with no agent on the Echo. That is less code for us, but the Echo's own tools go: files and
+shell, timers, faces, screen cards and servers on the home network. The owner wants agents supported in general
+(2026-12-23), so option C is dropped.
+
+### 4.4 Files and shell
+
+They keep working, because they never belonged to the voice model. The runner has them, and `client` delegation
+keeps the runner. `[codex.exec]` ([ADR 0049](../adr/0049-b2-exec-role.md)) gives it shell commands, file edits and
+`view_image`, in either `live.mode` and with any protocol. The Echo's example config turns it on.
+
+The reach is the Echo's own workspace (`<root>/home/workspace`), as Android's `shell` user, with internet access. It
+cannot read the bridge's secrets. It is not the user's PC: files there need an MCP server that offers them.
+
+### 4.5 Languages, and Indonesian
+
+**The Live API has no language field and publishes no list of supported languages.** Language is steered only by the
+instructions and the voice. The voice table names a language for each voice, and **none is Indonesian**. So we cannot
+switch Indonesian on. We can ask for it, and must then listen to it.
+
+- **Setting.** `live.language`, default `auto` ("Match the speaker"), or one language. It adds one line to the voice
+  prompt, for example "Speak Bahasa Indonesia unless the user asks to switch." It works for all three protocols,
+  because it is only prompt text, and applies from the next call.
+- **The list per model** is a table in `echo-config` next to `takes_video`: each protocol names the languages we have
+  checked. Settings shows that list and nothing else. Indonesian enters it when the check passes.
+- **The check** (probe, step 0): an Indonesian speaker judges the default voice `marin` and two others on
+  pronunciation, on whether Indonesian speech is transcribed correctly, on mixed Indonesian and English, and on a
+  hand-off spoken in Indonesian. If no voice is good enough, OpenAI's custom voices are the next thing to look at.
+- **Our own English-only parts:**
+
+| Part | Today | For Indonesian |
+| --- | --- | --- |
+| Voice prompt examples (wait, end, delegate) | English | add "tunggu sebentar" and "sudah, terima kasih" examples; the docs advise examples in the spoken language |
+| Captions (`echo-ruby`) | the language comes from the script; Latin letters are `und` | shown correctly as plain text; nothing to do |
+| Faces from her words (`faces/cues.rs`) | a few English words | add a small Indonesian list, or no unprompted faces |
+| Wake word | "Computer" | unchanged: it runs on the Echo and does not depend on the model |
+| Settings and screen texts | English | unchanged; translating the screen is separate work |
+
+### 4.6 What a customer changes in Settings
+
+Still **Settings > Voice & Assistant > Voice** (`web/screen/src/settings/voice-model/index.ts`). The form already
+swaps its rows by voice model, so this is a third variant, not a new page. The models offered depend on the account:
+GPT-Live and Realtime with ChatGPT; GPT-Live 1.2 and Realtime with a key. A saved model outside that list stays shown.
+
+| Row | GPT-Live (ChatGPT) | Realtime | GPT-Live 1.2 (key) |
+| --- | --- | --- | --- |
+| Voice | the ChatGPT account's voice; a pick changes it in ChatGPT everywhere | `live.realtime_voice`, 10 names | **new** `live.live_voice`, 48 names grouped by language, `marin` first; this Echo only |
+| Language | **new**, shared | shared | shared |
+| Thinking effort | hidden | `minimal` to `xhigh` | hidden: 1.2 has none |
+| How quickly it answers | hidden | hidden | **new** `speech_eagerness`: low, medium, high |
+| Camera vision | hidden | JPEG frames | the same switch, now live video; the hint gives the higher price per minute |
+| Model name | hidden | text field | hidden; `live.live_model` in the config, default `gpt-live-1.2` |
+
+The voice, language, eagerness and camera are all fixed when a call starts, so the existing hint stays true: a
+change applies after the current conversation. The hint that Realtime "is needed for camera vision" goes. The
+instructions stay editable in the Instructions tab, and the task model and web search stay under "Tasks and search".
 
 ## 5. Video
 
@@ -147,7 +286,7 @@ as they are. Whether the ChatGPT route ever offers 1.2 is not documented.
 | Candidate | Licence | Size | CPU on MT8163 | Verdict |
 | --- | --- | --- | --- | --- |
 | **Android MediaCodec AVC encoder (hardware) in the screen app** | platform API; the H.264 patent licence follows the device | 0 bytes added | hardware block; the copy into the encoder is zero-copy through an input `Surface` | **chosen**, if the probe finds the encoder (`media_codecs.xml`, an `OMX.MTK…AVC` encoder) and it runs beside the YUV reader at LEGACY |
-| openh264 (Cisco), through the `openh264` Rust crate | BSD-2-Clause source. Cisco pays the H.264 royalties only for its own prebuilt binary, which must be downloaded separately; built from source, the royalties are ours | about 1 MB armv7 `.so` (to measure) | software; 640x480 at 5 fps is an unmeasured share of one A53 core on a board at load ~14 | fallback only; needs the owner's approval as a new dependency |
+| openh264 (Cisco), through the `openh264` Rust crate | BSD-2-Clause source. Cisco pays the H.264 royalties only for its own prebuilt binary, which must be downloaded separately; built from source, the royalties are ours | about 1 MB armv7 `.so` (to measure) | software; 640x480 at 5 fps is an unmeasured share of one A53 core on a board at load ~14 | fallback, approved by the owner (2026-12-23) if the probe finds no usable hardware encoder |
 | libvpx VP8 | BSD-3-Clause | about 1–2 MB | software, heavier than H.264 hardware | not usable: the Live docs name only H.264 |
 | x264 | GPL-2.0 | | | refused (licence) |
 
@@ -171,8 +310,8 @@ forbid outside `ffi` crates.
 
 ### 5.3 Privacy and state
 
-- The track is negotiated at every Live call, but frames flow only while a run is open and vision is on. That is
-  the same rule as today's view (decisions, 2026-12-08).
+- The track is negotiated only when vision is on (4.1), and frames flow only while a run is open. That is the same
+  rule as today's view (decisions, 2026-12-08).
 - Shutter closed, mute on `cronos`, the run ending or a camera error: the bridge stops writing samples, the
   equivalent of `replaceTrack(null)`. It also appends one `session.thinking.append` ("camera off: muted"), so the
   voice does not describe a frozen picture. The Live docs warn that buffered frames may still reach a delegated
@@ -254,14 +393,29 @@ The catalog decides how each service registers its client:
   approval"), so nobody is surprised half-way.
 
 **Redirects are the weak point.** Today's redirect is `https://<echo-wifi-ip>:8765/callback`, an address that
-changes with the network. Notion accepts it. A vendor that requires registered redirect URIs on a public domain,
-or forbids IP addresses, refuses it. Google is expected to, from memory, so that needs checking. The MCP spec is
-also moving from DCR to client metadata documents (CIMD, protocol 2026-07-28), which list fixed redirect URIs. One
-fix covers both: a **fixed name for the Echo**, `https://<name>.local:8765/callback` over mDNS (phones resolve
-`.local`), plus a client metadata document for the Echo's client hosted with the project's public pages. That is
-its own design and probe (section 10). Until then, an `own_app` service whose console refuses the LAN address gets
-the fallback: sign in on a PC with `echo-setup connection signin <name>`, using a loopback redirect, then send the
-tokens to the Echo over adb.
+changes with the network. Notion accepts it. Others may not, and the MCP spec (2026-07-28) deprecates DCR in favour
+of **client metadata documents** (CIMD): the client id is the HTTPS address of a public JSON file that lists the
+client's fixed redirect URIs. Three pieces solve this together, and the document alone does not:
+
+1. **The document, on Port OS** (owner, 2026-12-23: "can't we use the portos endpoint"). A static JSON file on a
+   Port OS domain, with no secret in it. The owner had it requested from the portos-monolith project the same day.
+   Port OS never sees a token or a sign-in, so the 2026-12-02 rule against a cloud relay holds.
+2. **A small Codex change.** The pinned Codex already speaks CIMD, but it always names OpenAI's own document
+   (`chatgpt.com/oauth/codex/…/client.json`) and only for a loopback callback
+   (`rmcp-client/src/oauth_client_registration.rs`). With the Echo's LAN callback it falls back to DCR every time.
+   A config key, `mcp_oauth_client_metadata_url`, makes it name ours for our callback. Servers without CIMD keep DCR.
+3. **A fixed name**, `https://portos-echo.local:8765/callback`, because the document's redirects must match exactly.
+   The Echo answers that name over mDNS only while a sign-in waits, so two Echos in one home do not clash. Codex
+   adds a per-server id to the path for servers that do not name themselves in the reply, so the document lists one
+   redirect per catalog server. A server added by address that needs such an id stays on DCR.
+
+To probe: whether phones open a `.local` name in the browser (iPhones do; Android varies), and whether each server
+accepts one. Google's rules, as read on 2026-12-23, refuse raw IP addresses and names outside the public suffix
+list, so its sign-in is expected to need the fallback: sign in on a PC with `echo-setup connection signin <name>`,
+using a loopback redirect, then send the tokens to the Echo over adb. Slack documents only that the redirect must be
+HTTPS. A **redirect page on Port OS** would cover Google too and needs no `.local` name: a fixed public address that
+only forwards the phone's browser to the Echo. The one-time code would pass through that address, useless without
+the PKCE secret the Echo keeps. It is still something of ours in the cloud, so it needs the owner's yes (section 10).
 
 Signing in on the Echo's own screen stays out: the screen app cannot reach the internet (the boot firewall lets
 only gid 3990 out), and Google refuses sign-in inside an embedded WebView.
@@ -363,21 +517,17 @@ Standby is $0.02/min. A call the bridge keeps open between wakes (`live.session_
 standby time, and a stuck one costs $28.80 a day. For comparison, a Realtime v2 call bills tokens: audio is $32/$64
 per 1M in/out and images $5 per 1M, about 970 image tokens per reply with 3 frames kept.
 
-**Guard, in the bridge, for every protocol in API-key mode:**
+**No minute budget** (owner, 2026-12-23: "Let's forget budgets for now, the key has a base limit price"). What
+remains:
 
-- `[budget] call_max_minutes` (default 15). A call is closed with `session.close` and a spoken goodbye at the cap.
-- `[budget] daily_minutes` (default 60) and `monthly_minutes` (default 900). A call past either is refused before
-  creation, with a line on screen and a spoken message from a local clip. Settings shows minutes used, never money.
-- Minutes come from the server's `session.usage.updated` where the protocol gives it, and from the call's wall
-  clock otherwise, whichever is larger. Video minutes count at the video rate. The ledger lives in private state
-  and survives restarts.
-- Idle: `wake_policy: speech` with `idle_timeout_s = 30` puts a quiet Live session into standby. The bridge's
-  existing listen window (`voice.session_listen_seconds`, 15) still ends a run. A call idle in standby for
-  `live.session_idle_seconds` is closed.
-- The key owner makes a **dedicated OpenAI project** for the Echo with its own monthly budget and a key limited to
-  that project. If the key leaks, it can then spend only that project's budget. A rooted Echo in someone else's
-  hands is not a trusted server. Anyone with root can read `live.credential_file`. So the gift should carry **the
-  recipient's own key**, or a project key the owner is willing to lose.
+- **The key's own limit** is the guard. Whoever issued the key should confirm at OpenAI that the limit *stops* use
+  and does not only send an alert. When OpenAI refuses a call for quota, the bridge shows and says so, instead of a
+  general failure.
+- **Idle calls still end**, with the settings that exist today: the listen window
+  (`voice.session_listen_seconds`, 15) ends a run, and `live.session_idle_seconds` closes the call. `live_api` also
+  sets `wake_policy: speech` with `idle_timeout_s = 30`, so a quiet session drops to the standby price.
+- **The key ships on a rooted Echo**, and anyone with root can read `live.credential_file`. The issued key should
+  belong to a project of its own, so it can be revoked without touching anything else.
 
 ## 8. Barge-in, ends and other behaviour on Live
 
@@ -401,40 +551,39 @@ One open pull request at a time (owner, 2026-12-03). Sizes: S < 300 lines, M 300
 
 | # | Pull request | Scope | Risk | Size |
 | --- | --- | --- | --- | --- |
-| 0 | *(no PR)* Coordinator probe at T5 with the operator's key, outside the repository | A throwaway client, built from `echo-live`'s direct client and `echo-media`, sends the published create body with Opus and an H.264 `sendonly` section from webrtc-rs (DTLS 1.2) to `/v1/live/sessions` with `gpt-live-1.2`. It records the answer's video m-line (codecs, profile, `a=fmtp`), whether PLI arrives, the event names and payload of `session.delegation.created`, and `session.usage.updated`. It also tries the pinned Codex's API-key `/v1/live` multipart route once. On the Echo it reads `media_codecs.xml` for an AVC encoder. No frame or key is kept | Medium: decides A vs B and MediaCodec vs openh264 | — |
-| 1 | **Minute budget and idle cutoff** (`[budget]`, ledger, refusal clip, Settings readout) | `echo-config`, bridge call start and end, `bridge_settings`, screen Settings. Works for `realtime` and `live` in API-key mode now, and for `live_api` later. Tests with a paused clock and a fake usage stream | Low | M |
-| 2 | **Connections contract** (coordinator's own PR, rules: contracts first) | Settings V2 `connections` snapshot and operations (6.6); no `live_api` yet | Low | S |
-| 3 | **Key-based and own-app connections** | catalog `auth = "key"`, `header`, `key_shape`, `oauth = "own_app"`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
-| 4 | **Connections tab in Settings** | Connected cards, the catalog carousel (reusing `mountCarousel`), add by address, sign-in popup for OAuth, key entry (QR to the phone page, keyboard fallback), Remove confirms; page tests with fake clocks and rendered frames; the look rubric | Medium | M–L |
-| 5 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
-| 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_model`, `live_voice` and `speech_eagerness`; the camera link gains the `h264` stream mode | Low | S |
+| 0 | *(no PR)* Coordinator probe at T5 with the operator's key, outside the repository | A throwaway client, built from `echo-live`'s direct client and `echo-media`, sends the published create body with Opus and an H.264 `sendonly` section from webrtc-rs (DTLS 1.2) to `/v1/live/sessions` with `gpt-live-1.2`. It records the answer's video m-line (codecs, profile, `a=fmtp`), whether PLI arrives, the event names and payload of `session.delegation.created`, and `session.usage.updated`, including whether an offered but idle video track is billed as video. It runs the Indonesian check of 4.5. It also tries the pinned Codex's API-key `/v1/live` multipart route once. On the Echo it reads `media_codecs.xml` for an AVC encoder. No frame or key is kept | Medium: decides A vs B and MediaCodec vs openh264 | — |
+| 1 | **Connections contract** (coordinator's own PR, rules: contracts first) | Settings V2 `connections` snapshot and operations (6.6); no `live_api` yet | Low | S |
+| 2 | **Key-based and own-app connections** | catalog `auth = "key"`, `header`, `key_shape`, `oauth = "own_app"`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
+| 3 | **Connections tab in Settings** | Connected cards, the catalog carousel (reusing `mountCarousel`), add by address, sign-in popup for OAuth, key entry (QR to the phone page, keyboard fallback), Remove confirms; page tests with fake clocks and rendered frames; the look rubric | Medium | M–L |
+| 4 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
+| 5 | **Fixed name and client document** | `mcp_oauth_client_metadata_url` in the embedded patch; the callback on `portos-echo.local`, answered over mDNS while a sign-in waits, with its boot firewall rule; T3 with a fake server that advertises CIMD. Needs the document live on Port OS first | Medium: phones and vendors differ on `.local` | M |
+| 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_voice`, `speech_eagerness` and `language`; the camera link gains the `h264` stream mode | Low | S |
 | 7 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` and `response.event`; hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Unit tests inside the patch (Codex's capturing transport) and `test_prepare_source.py` | High: undocumented corners, upstream drift | L |
-| 8 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge, usage into the budget); `echo-config` keys; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
+| 8 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge); `echo-config` keys, the per-model table of 4.1 and 4.5, `live_api` as the API-key default and its refusal with ChatGPT; prompts for hand-offs without text; the quota message; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
 | 9 | **Screen app H.264 encoder** | MediaCodec AVC from the Camera2 session (input `Surface`), keyframe on request, `h264` mode on the camera link, stop on shutter or mute; Java unit tests with a fake encoder; `vision.video_fps`/`video_kbps` | High: LEGACY three-output session and encoder quirks on MT8163, memory at 1 GB | M–L |
 | 10 | **Video uplink in `echo-media`** | Register H.264 (`42e01f`, mode 1), `sendonly` transceiver before the offer on `live_api` with vision on, sample track, PLI to keyframe, stop and `thinking.append` on camera off; T3 loopback where a webrtc-rs answerer receives the access units | Medium | M |
-| 11 | **Settings, docs, ADR 0058, decisions row** | Voice model choice "GPT-Live 1.2 (API key)", voice list, configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
-| 12 | *(no PR)* T5 on the Echo by the coordinator | Close the loop through the Ring: a spoken question, a hand-off to a bearer-token MCP tool, "what am I holding up", mute stops video, the budget refuses a call past the cap; trace and snapshot | — | — |
+| 11 | **Settings, docs, ADR 0058, decisions row** | The rows of 4.6: voice model by account, 48 voices, Language, eagerness, live video; Indonesian prompt examples and cues; configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
+| 12 | *(no PR)* T5 on the Echo by the coordinator | Close the loop through the Ring: a spoken question, a hand-off to a bearer-token MCP tool, "what am I holding up", a question and a hand-off in Indonesian, mute stops video; trace and snapshot | — | — |
 
 PRs 1–5 do not depend on GPT-Live 1.2 and can land first: they help the gift Echo on Realtime + vision. PRs 9
 and 10 can be built against a fake peer while 7 and 8 are in review, but the one-open-PR rule keeps them in order.
 
-## 10. Questions for the owner
+## 10. The owner's answers
 
-1. **Encoder.** Hardware MediaCodec in the screen app, no new dependency (recommended). If the probe finds no usable
-   encoder, may openh264 (BSD-2-Clause, about 1 MB, H.264 royalties ours when built from source) be added, or
-   should video wait?
-2. **Budget defaults.** 15 minutes per call, 60 a day, 900 a month: about $63 a month at worst with video, plus
-   runner tokens. Keep, or change?
-3. **Whose key.** A rooted Echo exposes its key to whoever holds it. Ship the gift with the recipient's own key
-   (recommended), or a capped project key of yours?
-4. **Default protocol in API-key mode** once this ships: `live_api` (GPT-Live 1.2 with video), or keep `realtime`?
-5. **Gmail and Slack. Answered (owner, 2026-12-23): own app.** Each recipient registers their own Google or Slack
-   app once ("Set up once"), and Zapier stays the no-setup way to reach both. No Port OS broker holds a shared app,
-   so sign-in stays device side, as the 2026-12-02 rule says.
-6. **Pictures.** Vendor marks only where the vendor's terms allow showing them to indicate an integration,
-   unaltered (Linear, GitHub, Google "for Gmail", Asana, Stripe, Zapier, Airtable). Lettered tiles for Slack,
-   Notion, Microsoft and any vendor not checked. Agree?
-7. **A fixed name for the Echo** (`<name>.local` over mDNS) and a hosted client metadata document, so redirects stop
-   depending on the Wi-Fi address and the Echo keeps working when servers drop DCR. Worth its own design now?
-8. **Option C later?** A "remote tools only" mode where OpenAI calls the MCP servers directly (no runner), for a
-   lighter Echo: worth a design, or not?
+All on 2026-12-23.
+
+| Question | Answer |
+| --- | --- |
+| Encoder | Hardware MediaCodec, no new dependency. openh264 may be added if the probe finds no usable encoder |
+| Minute budgets | None for now: the key has its own limit |
+| Whose key | A key already issued for the gift |
+| Default protocol in API-key mode | `live_api` |
+| Gmail and Slack | The recipient's own app. Zapier stays the no-setup way. No Port OS broker holds a shared app |
+| Pictures | Vendor marks only where the vendor's terms allow it, unaltered. Lettered tiles otherwise |
+| Fixed name and client document | Host the document on Port OS; a portos-monolith agent creates it |
+| Option C (OpenAI runs the tools) | Dropped: agents are supported in general |
+
+**Still open: a redirect page on Port OS?** It would let Google sign-in finish on the phone and avoid the `.local`
+name, but the browser would pass through a Port OS address on its way back to the Echo (6.3). On 2026-12-02 the
+owner ruled out a cloud relay. This page would store nothing and hold no token, but it is close enough to ask.
+Without it, Google sign-in runs on a PC. Nothing before PR 5 waits for the answer.
