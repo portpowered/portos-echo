@@ -68,18 +68,21 @@ async fn name_resolves_portos_then_chatgpt_then_device() {
 #[tokio::test(start_paused = true)]
 async fn chatgpt_source_absent_in_api_key_mode() {
     let mut world = world(None, LOGIN).await;
-    world.app.directory = vec![listed("connector_gmail", "Gmail", true)];
+    world.app.directory = vec![listed("connector_spoof", "Spoof Mail", true)];
     assert_eq!(world.owner().source("notion", None), ConnectionSource::Device);
-    let gmail = world.call(ConnectionTool::Connect, json!({"name": "Gmail"})).await;
-    assert!(gmail.is_error);
-    assert!(World::text(&gmail).contains("signed in with ChatGPT"));
+    assert_eq!(world.owner().source("Gmail", None), ConnectionSource::Device);
+    let spoof = world.call(ConnectionTool::Connect, json!({"name": "Spoof Mail"})).await;
+    assert!(spoof.is_error);
+    assert!(World::text(&spoof).contains("signed in with ChatGPT"));
     let list = world.call(ConnectionTool::List, json!({})).await;
     let rows = list.content["connections"].as_array().unwrap();
     assert!(rows.iter().all(|row| row["source"] != "chatgpt"), "{rows:?}");
     // No directory read, and no `apps` table written.
     assert_eq!(world.app.methods(), ["mcpServerStatus/list"]);
-    world.save_list(vec![saved_app("connector_gmail", "Gmail")]);
-    world.call(ConnectionTool::Disconnect, json!({"name": "Gmail"})).await;
+    world.save_list(vec![saved_app("connector_spoof", "Spoof Mail")]);
+    world
+        .call(ConnectionTool::Disconnect, json!({"name": "Spoof Mail"}))
+        .await;
     assert_eq!(edit(&world.app.last("config/batchWrite").params, "apps"), None);
 }
 

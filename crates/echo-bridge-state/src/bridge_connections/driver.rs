@@ -6,7 +6,8 @@
 //! Only one piece of work runs at a time; tool calls, the sign-in deadline,
 //! the screen's cancel and Codex's completion wait their turn.
 use super::{
-    owner::{AppServer, Connections},
+    owner::{AppServer, Connections, until},
+    signin::{BoardWatch, attempt::Event},
     tools::ConnectionRequest,
 };
 use crate::Error;
@@ -49,6 +50,8 @@ pub struct ConnectionDriver {
     work: Option<Work>,
     requests: Option<mpsc::Receiver<ConnectionRequest>>,
     cancels: Option<watch::Receiver<Option<String>>>,
+    /// What the Settings page wants of this call.
+    board: BoardWatch,
     sent: mpsc::UnboundedSender<Sent>,
     outgoing: mpsc::UnboundedReceiver<Sent>,
     in_flight: Option<oneshot::Sender<Result<Value, Error>>>,
@@ -92,6 +95,7 @@ impl ConnectionDriver {
         let (sent, outgoing) = mpsc::unbounded_channel();
         Self {
             waiting: wiring.owner.waiting(),
+            board: wiring.owner.board.watch(),
             owner: Some(wiring.owner),
             work: None,
             requests: Some(wiring.requests),
@@ -193,6 +197,14 @@ impl ConnectionDriver {
                 }),
                 None => self.cancels = None,
             },
+            event = reported(&mut self.owner) => self.start(|mut owner, mut app| async move {
+                owner.act(&mut app, event).await;
+                owner
+            }),
+            render = self.board.wanted(), if idle => self.start(move |owner, mut app| async move {
+                owner.catch_up(&mut app, render).await;
+                owner
+            }),
         }
         None
     }
@@ -251,9 +263,10 @@ async fn received(requests: &mut Option<mpsc::Receiver<ConnectionRequest>>) -> O
     }
 }
 
-async fn until(deadline: Option<tokio::time::Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
+/// What the waiting sign-in reports; pending while the owner works.
+async fn reported(owner: &mut Option<Connections>) -> Event {
+    match owner {
+        Some(owner) => owner.event().await,
         None => std::future::pending().await,
     }
 }

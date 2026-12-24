@@ -17,6 +17,8 @@ function everything() {
     const data = v2Snapshot();
     data.settings.live = {
         protocol: "live",
+        live_voice: "marin",
+        speech_eagerness: "medium",
         realtime_model: "gpt-realtime-2.1",
         realtime_voice: "marin",
         realtime_effort: "minimal",
@@ -38,6 +40,7 @@ function everything() {
 const CATEGORIES = [
     "Accounts",
     "Voice & Assistant",
+    "Connections",
     "Display",
     "Port OS",
     "Device",

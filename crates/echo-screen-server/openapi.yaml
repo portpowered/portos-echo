@@ -138,6 +138,20 @@ paths:
           description: The bundled Manrope variable font (SIL OFL 1.1), the only font file served
           content:
             font/woff2: { schema: { type: string, format: binary } }
+  /connections/{name}:
+    get:
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: A catalog entry's picture, as `<picture>.svg`
+          schema: { type: string }
+      responses:
+        '200':
+          description: The service's logo (web/screen/assets/connections/NOTICE.md)
+          content:
+            image/svg+xml: { schema: { type: string } }
+        '404': { description: No such picture; the page draws a letter }
   /screen.js:
     get:
       responses:
@@ -231,7 +245,7 @@ paths:
           in: query
           required: false
           schema: { type: boolean, default: false }
-      description: Accepted non-secret settings plus a passive Port OS projection and pending restart state. With include_muse=true, includes a passive Muse status projection. settings.codex.delegate_speed is the accepted runner tier: standard, fast or ultrafast. settings.screen carries the accepted captions boolean, caption_readings (auto or off) and the clock boolean. settings.live carries the voice model: protocol (live or realtime), realtime_model, realtime_voice, realtime_effort (minimal, low, medium, high or xhigh) and vision_stream. Success is no-store.
+      description: Accepted non-secret settings plus a passive Port OS projection and pending restart state. With include_muse=true, includes a passive Muse status projection. settings.codex.delegate_speed is the accepted runner tier: standard, fast or ultrafast. settings.screen carries the accepted captions boolean, caption_readings (auto or off) and the clock boolean. settings.live carries the voice model: protocol (live, realtime or live_api), live_voice, speech_eagerness (low, medium or high), realtime_model, realtime_voice, realtime_effort (minimal, low, medium, high or xhigh) and vision_stream. Success is no-store.
       responses:
         '200':
           description: Version 2 settings snapshot without the retired delegated-task limits
@@ -243,7 +257,7 @@ paths:
         '503': { description: Settings host absent, stopping or saturated; empty body }
     patch:
       security: [{ pairingToken: [] }]
-      description: Sparse save with auth checked before decoding and again at commit. Successful permission withdrawals apply before the receipt. Uses the existing atomic 0600 settings.toml writer and idle restart gate for effective changes. Legacy agent.max_tool_calls and agent.task_deadline_seconds are accepted and ignored. A patch containing only those fields returns the normal save receipt without writing settings.toml. An optional settings.codex.delegate_speed (standard, fast or ultrafast) selects the runner tier at that boundary. The deprecated settings.codex.delegate_fast boolean is still accepted (true is fast, false is standard); naming a different tier in both is a 422. An optional settings.muse section may only clear, which unpairs Muse at once; url, ca or credential is a 422 (pair on the bridge host with echo-bridge import-muse). An optional settings.screen section saves captions and caption_readings (auto or off), which apply when the bridge restarts, and clock, which applies at once: open pages get the current ScreenFrame again under the next seq, with hide_clock true while the clock is off. An optional settings.live section saves protocol, realtime_model, realtime_voice, realtime_effort and vision_stream, which apply when the bridge restarts; a value the bridge config refuses is a 422.
+      description: Sparse save with auth checked before decoding and again at commit. Successful permission withdrawals apply before the receipt. Uses the existing atomic 0600 settings.toml writer and idle restart gate for effective changes. Legacy agent.max_tool_calls and agent.task_deadline_seconds are accepted and ignored. A patch containing only those fields returns the normal save receipt without writing settings.toml. An optional settings.codex.delegate_speed (standard, fast or ultrafast) selects the runner tier at that boundary. The deprecated settings.codex.delegate_fast boolean is still accepted (true is fast, false is standard); naming a different tier in both is a 422. An optional settings.muse section may only clear, which unpairs Muse at once; url, ca or credential is a 422 (pair on the bridge host with echo-bridge import-muse). An optional settings.screen section saves captions and caption_readings (auto or off), which apply when the bridge restarts, and clock, which applies at once: open pages get the current ScreenFrame again under the next seq, with hide_clock true while the clock is off. An optional settings.live section saves protocol, live_voice, speech_eagerness, realtime_model, realtime_voice, realtime_effort and vision_stream, which apply when the bridge restarts; a value the bridge config refuses is a 422.
       requestBody:
         required: true
         content:
@@ -367,6 +381,100 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsErrorV2' }
         '503': { description: 'Settings owner unavailable, stopping, saturated or unable to restart. Empty body.' }
+  /settings/v2/connections:
+    get:
+      security: [{ pairingToken: [] }]
+      description: Read the catalog, the saved connections with their states and the one waiting sign-in. The states are Codex's where an app server has reported them, else what the saved files say. Reading asks a running call to look again, at most every 10 seconds. Success is no-store. No key, secret or token is returned.
+      responses:
+        '200':
+          description: Connections
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
+    post:
+      security: [{ pairingToken: [] }]
+      description: Check pairing and Origin before decoding and pairing again before the change. Connect a service, cancel the waiting sign-in, disconnect with confirmation or set the approval mode, on the list the voice tools use. A sign-in waits for the current voice session to settle; read the state for its progress.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionOperationV2' }
+      responses:
+        '200':
+          description: The change is made, or the sign-in waits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '400': { description: 'Malformed JSON, wrong version or unknown key. Empty body.' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '413': { description: JSON body exceeds 1024 bytes. Empty body. }
+        '415': { description: Content-Type requires application/json. Empty body. }
+        '422':
+          description: The operation was refused. The message is for the page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsErrorV2' }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
+  /settings/v2/connections/{name}/key:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,31}$' } }
+    put:
+      security: [{ pairingToken: [] }]
+      description: Store the key of one connection or catalog service with mode 0600, keep the replaced one, and request the settled restart that gives it to Codex. The key is never returned, logged or traced.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionKeyRequestV2' }
+      responses:
+        '200':
+          description: Stored. The connection is pending until the bridge has restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '400': { description: 'Malformed JSON, wrong version or unknown key. Empty body.' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '413': { description: JSON body exceeds 32768 bytes. Empty body. }
+        '415': { description: Content-Type requires application/json. Empty body. }
+        '422':
+          description: The value is not one line of printable text, the service is unknown or signs in another way, or it could not be saved. Fixed message; never the value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsErrorV2' }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
+  /settings/v2/connections/{name}/app:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,31}$' } }
+    put:
+      security: [{ pairingToken: [] }]
+      description: Store the client id and secret of the user's own app for one connection, as the key route does. The sign-in follows once the bridge has restarted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionAppRequestV2' }
+      responses:
+        '200':
+          description: Stored. The connection is pending until the bridge has restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsV2' }
+        '400': { description: 'Malformed JSON, wrong version or unknown key. Empty body.' }
+        '401': { description: Invalid or revoked pairing token. Empty body. }
+        '403': { description: Supplied foreign Origin. Empty body. }
+        '413': { description: JSON body exceeds 32768 bytes. Empty body. }
+        '415': { description: Content-Type requires application/json. Empty body. }
+        '422':
+          description: The value is not one line of printable text, the service is unknown or signs in another way, or it could not be saved. Fixed message; never the value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsErrorV2' }
+        '503': { description: 'Settings owner unavailable, stopping or saturated. Empty body.' }
   /settings/v2/portos:
     post:
       security: [{ pairingToken: [] }]
@@ -608,6 +716,14 @@ components:
       $ref: ../../schemas/screen/openai_account_v2.json
     OpenAiApiKeyRequestV2:
       $ref: ../../schemas/screen/openai_api_key_request_v2.json
+    ConnectionsV2:
+      $ref: ../../schemas/screen/connections_v2.json
+    ConnectionOperationV2:
+      $ref: ../../schemas/screen/connection_operation_v2.json
+    ConnectionKeyRequestV2:
+      $ref: ../../schemas/screen/connection_key_request_v2.json
+    ConnectionAppRequestV2:
+      $ref: ../../schemas/screen/connection_app_request_v2.json
     MuseProbeRequestV2:
       $ref: ../../schemas/screen/muse_probe_request_v2.json
     MuseProbeResultV2:

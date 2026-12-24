@@ -5,8 +5,9 @@ use echo_screen_contract::settings_v1::{
     PromptSaveV1, SaveResultV1, SettingsErrorV1, SettingsPatchV1, SettingsSnapshotV1,
 };
 use echo_screen_contract::settings_v2::{
-    MuseProbeRequestV2, MuseProbeResultV2, OpenAiAccountV2, OpenAiApiKeyRequestV2, PortosOperationStartedV2,
-    PortosOperationV2, SaveResultV2, SettingsErrorV2, SettingsPatchV2, SettingsSnapshotV2,
+    ConnectionAppRequestV2, ConnectionKeyRequestV2, ConnectionOperationV2, ConnectionsV2, MuseProbeRequestV2,
+    MuseProbeResultV2, OpenAiAccountV2, OpenAiApiKeyRequestV2, PortosOperationStartedV2, PortosOperationV2,
+    SaveResultV2, SettingsErrorV2, SettingsPatchV2, SettingsSnapshotV2,
 };
 use echo_screen_contract::{ScreenFrame, UiAction, UiState};
 use schemars::{JsonSchema, schema_for};
@@ -61,6 +62,10 @@ fn settings_v2_schema_snapshots() -> Result<(), Box<dyn Error>> {
     snapshot::<PortosOperationStartedV2>("portos_operation_started_v2")?;
     snapshot::<OpenAiAccountV2>("openai_account_v2")?;
     snapshot::<OpenAiApiKeyRequestV2>("openai_api_key_request_v2")?;
+    snapshot::<ConnectionsV2>("connections_v2")?;
+    snapshot::<ConnectionOperationV2>("connection_operation_v2")?;
+    snapshot::<ConnectionKeyRequestV2>("connection_key_request_v2")?;
+    snapshot::<ConnectionAppRequestV2>("connection_app_request_v2")?;
     snapshot::<MuseProbeRequestV2>("muse_probe_request_v2")?;
     snapshot::<MuseProbeResultV2>("muse_probe_result_v2")
 }

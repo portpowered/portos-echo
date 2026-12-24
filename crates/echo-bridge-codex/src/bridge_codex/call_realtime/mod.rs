@@ -19,9 +19,12 @@
 //! The wait belongs to the response whose audio the server last started: a
 //! late report for a response it replaced, such as the reply a barge
 //! cancelled, ends nothing, and another reply end that comes while one is
-//! held waits with it. A v3 call has no reader here.
-use super::Event;
+//! held waits with it. A v3 call has no reader here, and a Live API call's
+//! events are read by `call_live`, which this one feeds.
+use super::{Event, call_live::Live};
+use crate::bridge_vision::uplink::CallMedia;
 use echo_bridge_world::bridge_pacing::QUIET;
+use echo_config::LiveProtocol;
 use echo_media::{EventChannel, EventRecv, PcmFrame};
 use std::{collections::VecDeque, sync::Arc, task::Poll, time::Duration};
 use tokio::time::Instant;
@@ -49,6 +52,10 @@ pub(super) struct Realtime {
     /// When the server last finished sending reply audio.
     stopped_at: Option<Instant>,
     held: Option<Held>,
+    /// The Live API's reader, on a `live_api` call: every event is its own.
+    pub(super) live: Option<Live>,
+    /// The peer's parts a Live API call's camera view sends on.
+    camera: tokio::sync::watch::Sender<CallMedia>,
     phase: phase::Phase,
     /// The uplink's evenness for the agent-first voice attempt (`take_pacing`).
     pacing: std::sync::Mutex<pacing::Pacing>,
@@ -79,6 +86,46 @@ struct Held {
 }
 
 impl Realtime {
+    /// The reader a call on `protocol` needs of its peer's `events`. GPT-Live
+    /// (v3) has none: Codex's sideband tells it everything.
+    pub(super) fn for_call(protocol: LiveProtocol, events: Option<Arc<dyn EventChannel>>) -> Self {
+        match protocol {
+            LiveProtocol::Live => Self::default(),
+            LiveProtocol::Realtime => Self::new(events),
+            LiveProtocol::LiveApi => Self {
+                live: Some(Live::default()),
+                ..Self::new(events)
+            },
+        }
+    }
+
+    /// A Live API call's peer was replaced before it connected: read the new one's events.
+    pub(super) fn rewire(&mut self, media: CallMedia) {
+        if self.live.is_some() {
+            self.events.clone_from(&media.events);
+            self.camera.send_replace(media);
+        }
+    }
+
+    /// What the camera view of a Live API call sends on, also after its peer is replaced.
+    pub(super) fn camera(&self) -> tokio::sync::watch::Receiver<CallMedia> {
+        self.camera.subscribe()
+    }
+
+    /// The downlink held sound: a Live API reply is still being spoken.
+    pub(super) fn sounded(&mut self, now: Instant) {
+        if let Some(live) = &mut self.live {
+            live.sounded(now);
+        }
+    }
+
+    /// The reply was cut: a Live API reply's next words are another reply's.
+    pub(super) fn cut(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.cut();
+        }
+    }
+
     pub(super) fn new(events: Option<Arc<dyn EventChannel>>) -> Self {
         Self {
             events,
@@ -96,11 +143,17 @@ impl Realtime {
 
     /// When a held reply's end is due.
     pub(super) fn due(&self) -> Option<Instant> {
+        if let Some(live) = &self.live {
+            return live.due();
+        }
         self.held.as_ref().map(|held| held.until)
     }
 
     /// The held end and the events behind it, once due.
     pub(super) fn release_due(&mut self, now: Instant) -> VecDeque<Event> {
+        if let Some(live) = &mut self.live {
+            return live.release_due(now);
+        }
         match &self.held {
             Some(held) if held.until <= now => self.release(),
             _ => VecDeque::new(),
@@ -112,10 +165,16 @@ impl Realtime {
         let Some(event) = event else {
             // The peer ended; its media and the call report that themselves.
             self.events = None;
+            if let Some(live) = &mut self.live {
+                live.channel_ended();
+            }
             return self.release();
         };
         let event = serde_json::from_str::<serde_json::Value>(&event).unwrap_or_default();
         self.phase.event(event["type"].as_str().unwrap_or("invalid"));
+        if let Some(live) = &mut self.live {
+            return live.server_event(&event, now);
+        }
         self.answer(&event);
         let response = event["response_id"].as_str();
         match event["type"].as_str() {
@@ -201,6 +260,9 @@ impl Realtime {
     /// One call event, in order: what to deliver now, oldest first. The
     /// sideband's speech start is the channel's, relayed later: dropped.
     pub(super) fn control(&mut self, event: Event, now: Instant) -> VecDeque<Event> {
+        if let Some(live) = &mut self.live {
+            return live.control(event, now);
+        }
         if matches!(event, Event::SpeechStarted) && self.events.is_some() {
             return VecDeque::new();
         }

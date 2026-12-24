@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -399,6 +399,41 @@ For a hosted pack, open Settings > **Load screen packs** on the paired screen, e
 its 64-digit hexadecimal SHA-256 digest under **Add from URL**, then choose **Download pack**. Use
 **Refresh packs** to check installation. Select the installed pack and choose **Use screen pack**
 in the same [paired controls](screen-packs.md#paired-controls).
+
+### Connections from a PC
+
+Settings on the Echo and the voice can add [connections](configuration.md#connections). `echo-setup connection`
+does the same from a PC over USB, while the bridge runs. `echo-setup` below stands for the installer you downloaded:
+
+```sh
+echo-setup connection list
+echo-setup connection add notion
+echo-setup connection add https://mcp.example.test/mcp --name docs --auth key
+echo-setup connection add gmail --client-id CLIENT_ID
+echo-setup connection signin gmail
+echo-setup connection key docs
+echo-setup connection app gmail --client-id CLIENT_ID
+echo-setup connection approval docs read-only
+echo-setup connection remove docs
+```
+
+- `add` takes a name that `list` shows, or an https address with `--name`. `--auth` picks the way in: `oauth` (a
+  sign-in), `own-app` (a sign-in with your own app) or `key`. `--header` sends the key in another header; it is only
+  for a key at an address.
+- A key, or the secret of your own app, is asked for and not shown as you type. A script can pipe it in as one line
+  of stdin. There is no argument, environment variable or file for it. The client id is not a secret.
+- `signin`, and `add` for an `oauth` service, open the sign-in page in this PC's browser and wait until it ends.
+  `--no-browser` only prints the address. The PC must be on the Echo's Wi-Fi, and the browser warns once about the
+  Echo's own certificate. The Echo starts a sign-in once no conversation is open.
+- Your own Slack or Asana app must list the Echo's redirect address exactly. `echo-setup connection add slack` (or
+  `asana`) prints it on a line of its own, also before you have a client id. `add` and `app` print it again before
+  they ask for the secret, and `list` shows it too. Google apps need no such address here.
+- After `add` or `app` stores your own app, wait until no conversation is open, then run `signin`.
+
+Some services, such as Google, send a finished sign-in to `127.0.0.1` on the PC. While a sign-in waits, `echo-setup`
+leads port 8766 of the PC to the same port on the Echo with `adb forward`, and removes that forward at the end, also
+after an error or Ctrl+C. For these services the page that opens is the Echo's own: choose **Sign in** there, and
+ignore its box for a copied address. If another program holds port 8766, the command stops before it asks the Echo.
 
 To unlink Port OS while the bridge is running:
 

@@ -12,6 +12,7 @@ use std::{collections::BTreeSet, net::IpAddr, sync::OnceLock};
 pub const PHONE_PORT: u16 = 8765;
 const NAME_MAX: usize = 32;
 const URL_MAX: usize = 512;
+const HEADER_MAX: usize = 64;
 const APP_ID_MAX: usize = 128;
 const APP_NAME_MAX: usize = 64;
 const CATALOG: &str = include_str!("connections_catalog.toml");
@@ -52,6 +53,18 @@ impl ApprovalMode {
     }
 }
 
+/// How a connection signs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionAuth {
+    /// On the phone; the server registers the Echo itself.
+    Oauth,
+    /// On the phone, with the client id and secret of an app the user made.
+    OwnApp,
+    /// A static key in a request header.
+    Key,
+}
+
 /// Where a resolved connection came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionSource {
@@ -73,6 +86,24 @@ pub struct CatalogEntry {
     pub scopes: Vec<String>,
     pub enabled_tools: Option<Vec<String>>,
     pub approval: ApprovalMode,
+    /// The accepted ways in, the preferred one first.
+    #[serde(default = "phone_only")]
+    pub auth: Vec<ConnectionAuth>,
+    /// The header a key goes in; absent is `Authorization: Bearer <key>`.
+    pub header: Option<String>,
+    /// Where the user makes a key or registers their own app.
+    pub setup_url: Option<String>,
+    /// Said on the card before the user starts.
+    pub notice: Option<String>,
+    /// `web/screen/assets/connections/<picture>.svg`; absent is a lettered tile.
+    pub picture: Option<String>,
+    /// The phone comes back to `portos-echo.local`, not to the Echo's IP address.
+    #[serde(default)]
+    pub fixed_name: bool,
+}
+
+fn phone_only() -> Vec<ConnectionAuth> {
+    vec![ConnectionAuth::Oauth]
 }
 
 #[derive(serde::Deserialize)]
@@ -117,6 +148,13 @@ pub struct SettingsConnection {
     /// `false` turns a `ChatGPT` connector off on the Echo only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// How a device entry signs in; absent is the catalog's preferred way, or
+    /// the phone for a server added by address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ConnectionAuth>,
+    /// The key's header for a server added by address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
 }
 
 impl SettingsConnection {
@@ -147,13 +185,15 @@ pub struct Connection {
     pub enabled_tools: Option<Vec<String>>,
     pub approval: ApprovalMode,
     pub source: ConnectionSource,
+    pub auth: ConnectionAuth,
+    /// The key's header; `None` is `Authorization: Bearer <key>`.
+    pub header: Option<String>,
 }
 
 /// Merge the overlay's list with the catalog, in overlay order.
 ///
 /// # Errors
-/// A bad or duplicate name, a bad URL, a catalog name given a URL, or a user
-/// entry without one. Diagnostics never carry the submitted name or URL.
+/// A bad or duplicate name, a bad URL, or a user entry without one. Diagnostics never carry the submitted name or URL.
 pub fn resolve_connections(
     overlay: &SettingsOverlay,
     portos_name: Option<&str>,
@@ -174,36 +214,73 @@ pub fn resolve_connections(
         }
         let catalog = connection_catalog().iter().find(|item| item.name == entry.name);
         result.push(match (catalog, &entry.url) {
-            (Some(_), Some(_)) => {
-                return Err(ConfigError::new("connections.url", "catalog connection takes no url"));
+            (Some(item), None) if entry.header.is_some() || !accepts(item, entry.auth) => {
+                return Err(ConfigError::new(
+                    "connections.auth",
+                    "the catalog service does not take this sign-in",
+                ));
             }
-            (Some(item), None) => Connection {
-                name: item.name.clone(),
-                display_name: item.display_name.clone(),
-                url: item.url.clone(),
-                client_id: item.client_id.clone(),
-                scopes: item.scopes.clone(),
-                enabled_tools: item.enabled_tools.clone(),
-                approval: entry.approval.unwrap_or(item.approval),
-                source: ConnectionSource::Catalog,
-            },
+            (Some(item), None) => catalog_connection(item, entry),
             (None, None) => return Err(ConfigError::new("connections.url", "missing required field")),
-            (None, Some(url)) => {
-                validate_connection_url(url)?;
-                Connection {
-                    name: entry.name.clone(),
-                    display_name: entry.name.clone(),
-                    url: url.clone(),
-                    client_id: None,
-                    scopes: Vec::new(),
-                    enabled_tools: None,
-                    approval: entry.approval.unwrap_or(ApprovalMode::Approve),
-                    source: ConnectionSource::User,
-                }
-            }
+            // A name the catalog gained after the user saved their own server stays theirs.
+            (_, Some(url)) => user_connection(url, entry)?,
         });
     }
     Ok(result)
+}
+
+fn catalog_connection(item: &CatalogEntry, entry: &SettingsConnection) -> Connection {
+    Connection {
+        name: item.name.clone(),
+        display_name: item.display_name.clone(),
+        url: item.url.clone(),
+        client_id: item.client_id.clone(),
+        scopes: item.scopes.clone(),
+        enabled_tools: item.enabled_tools.clone(),
+        approval: entry.approval.unwrap_or(item.approval),
+        source: ConnectionSource::Catalog,
+        auth: entry
+            .auth
+            .or_else(|| item.auth.first().copied())
+            .unwrap_or(ConnectionAuth::Oauth),
+        header: item.header.clone(),
+    }
+}
+
+fn user_connection(url: &str, entry: &SettingsConnection) -> Result<Connection, ConfigError> {
+    validate_connection_url(url)?;
+    let auth = entry.auth.unwrap_or(ConnectionAuth::Oauth);
+    validate_header(entry.header.as_deref(), auth)?;
+    Ok(Connection {
+        name: entry.name.clone(),
+        display_name: entry.name.clone(),
+        url: url.to_owned(),
+        client_id: None,
+        scopes: Vec::new(),
+        enabled_tools: None,
+        approval: entry.approval.unwrap_or(ApprovalMode::Approve),
+        source: ConnectionSource::User,
+        auth,
+        header: entry.header.clone(),
+    })
+}
+
+fn accepts(item: &CatalogEntry, auth: Option<ConnectionAuth>) -> bool {
+    auth.is_none_or(|auth| item.auth.contains(&auth))
+}
+
+fn validate_header(header: Option<&str>, auth: ConnectionAuth) -> Result<(), ConfigError> {
+    let Some(header) = header else { return Ok(()) };
+    let shaped = !header.is_empty()
+        && header.len() <= HEADER_MAX
+        && header.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    if shaped && auth == ConnectionAuth::Key {
+        return Ok(());
+    }
+    Err(ConfigError::new(
+        "connections.header",
+        "expected a header name, on a connection that uses a key",
+    ))
 }
 
 /// The overlay's `ChatGPT` connector entries, in order. The device list

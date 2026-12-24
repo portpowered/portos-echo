@@ -95,7 +95,7 @@ impl Fanout {
     }
 }
 
-pub(super) fn video(codec: &RTCRtpCodec, ssrc: u32) -> MediaStreamTrack {
+pub(crate) fn video(codec: &RTCRtpCodec, ssrc: u32) -> MediaStreamTrack {
     MediaStreamTrack::new(
         format!("camera-{ssrc}"),
         format!("video-{ssrc}"),

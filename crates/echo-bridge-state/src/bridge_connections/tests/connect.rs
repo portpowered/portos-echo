@@ -165,7 +165,7 @@ async fn connect_completion_closes_front_and_announces() {
     );
     assert_eq!(
         edit(&world.app.last("config/batchWrite").params, "mcp_oauth_callback_url"),
-        None
+        Some(&json!(null))
     );
     let announce = &world.app.last("thread/realtime/appendText").params;
     assert_eq!(announce["text"], "Notion is connected.");

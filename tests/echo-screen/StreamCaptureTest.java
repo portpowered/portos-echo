@@ -10,6 +10,10 @@ import java.util.function.Consumer;
 /** The camera stream: fit to budget, ticks, max duration, stall, failures, cancellation and release order. */
 public final class StreamCaptureTest {
     private static final List<String> RELEASED = Arrays.asList("session", "device", "preview");
+    private static final List<String> ALL = Arrays.asList("session", "device", "encoder", "preview");
+    private static final AvcStream.Settings VIDEO = new AvcStream.Settings(30, 1000);
+    private static final byte[] KEY = {0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 2};
+    private static final byte[] DELTA = {0, 0, 0, 1, 0x41, 3};
 
     private static void check(boolean condition) {
         if (!condition) throw new AssertionError("native camera stream policy differs");
@@ -23,9 +27,12 @@ public final class StreamCaptureTest {
         expiry();
         failures();
         cancellation();
+        video();
+        videoRefusals();
         System.out.println("stream capture JVM: 4:3 fit steps quality then size from the advertised preview size,"
                 + " newest frame per tick at a fixed rate, max duration,"
-                + " stall=" + StreamCapture.Repeating.STALL + "ms, typed failures, release session>device>preview");
+                + " stall=" + StreamCapture.Repeating.STALL + "ms, typed failures, release session>device>encoder>preview,"
+                + " H.264 beside the frames, refused video goes on as JPEG alone");
     }
 
     /** Quality steps down before size; the next frame starts one step above the last fit. */
@@ -204,6 +211,118 @@ public final class StreamCaptureTest {
                 && fake.ended.isEmpty() && fake.clock.delayed.isEmpty());
     }
 
+    /** Units go straight to the sink, rates and keyframes to the camera and encoder, and a stop ends both. */
+    private static void video() {
+        Fake fake = new Fake();
+        StreamCapture.Running running = fake.start(1000, 60000, VIDEO);
+        fake.configure();
+        check(fake.repeats == 1 && fake.rate == 30);
+        fake.output.buffer(DELTA, false, false, 0);
+        fake.output.buffer(KEY, false, true, 0);
+        fake.output.buffer(DELTA, false, false, 0);
+        check(fake.units.size() == 2 && fake.units.get(0).keyframe && !fake.units.get(1).keyframe);
+        fake.images.add(fake.frame(1));
+        fake.clock.advance(1000);
+        check(fake.frames.size() == 1);
+        running.rate(5);
+        running.rate(5);
+        fake.clock.run();
+        check(fake.repeats == 2 && fake.rate == 5);
+        running.rate(60);
+        fake.clock.run();
+        check(fake.repeats == 3 && fake.rate == 30);
+        running.keyframe();
+        running.keyframe();
+        fake.clock.run();
+        fake.clock.advance(StreamCapture.Repeating.KEYFRAME_SPACING);
+        check(fake.keyframes == 1);
+        running.keyframe();
+        fake.clock.run();
+        // A cancel stops units before the camera thread has released anything.
+        running.close();
+        fake.output.buffer(KEY, false, true, 0);
+        check(fake.units.size() == 2 && fake.closed.isEmpty());
+        fake.clock.run();
+        check(fake.closed.equals(ALL) && fake.ended.isEmpty() && fake.refused.isEmpty() && fake.keyframes == 2
+                && fake.clock.delayed.isEmpty());
+
+        fake = new Fake();
+        fake.start(1000, 60000, null);
+        fake.configure();
+        check(fake.output == null && fake.rate == 0);
+    }
+
+    /** Without video the same stream goes on as JPEG alone, within its first duration, and says why once. */
+    private static void videoRefusals() {
+        Fake fake = new Fake();
+        fake.encoderListed = false;
+        fake.start(1000, 60000, VIDEO);
+        check(fake.closed.equals(Arrays.asList("preview")) && fake.opens == 1);
+        alone(fake, AvcStream.Refusal.NO_ENCODER);
+
+        fake = new Fake();
+        fake.start(1000, 60000, VIDEO);
+        fake.deviceReady.accept(fake.device);
+        fake.sessionFailed.accept(fake.session);
+        check(fake.closed.equals(ALL) && fake.opens == 2);
+        alone(fake, AvcStream.Refusal.SESSION);
+
+        // A session that configures but gives neither frames nor units.
+        fake = new Fake();
+        fake.start(1000, 60000, VIDEO);
+        fake.configure();
+        fake.clock.advance(StreamCapture.Repeating.STALL);
+        alone(fake, AvcStream.Refusal.SESSION);
+
+        fake = new Fake();
+        fake.start(1000, 60000, VIDEO);
+        fake.configure();
+        fake.output.buffer(KEY, false, true, 0);
+        fake.output.failed();
+        fake.output.buffer(DELTA, false, false, 0);
+        fake.clock.run();
+        fake.output.failed();
+        check(fake.units.size() == 2 && fake.closed.equals(ALL));
+        alone(fake, AvcStream.Refusal.ENCODER);
+
+        // Frames arrive but the encoder went quiet.
+        fake = new Fake();
+        fake.start(1000, 60000, VIDEO);
+        fake.configure();
+        fake.output.buffer(KEY, false, true, 0);
+        for (int second = 0; second < 5; second++) {
+            check(fake.refused.isEmpty());
+            fake.images.add(fake.frame(second));
+            fake.clock.advance(1000);
+        }
+        fake.frames.clear();
+        alone(fake, AvcStream.Refusal.ENCODER);
+
+        // Once units came, a failed camera is the stream's end; so is one that never opened.
+        fake = new Fake();
+        fake.start(1000, 60000, VIDEO);
+        fake.configure();
+        fake.output.buffer(KEY, false, true, 0);
+        fake.deviceFailed.accept(fake.device, StillCapture.Failure.CAMERA);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.refused.isEmpty());
+        fake = new Fake();
+        fake.start(1000, 60000, VIDEO);
+        fake.deviceFailed.accept(fake.device, StillCapture.Failure.CAMERA);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.refused.isEmpty());
+    }
+
+    private static void alone(Fake fake, AvcStream.Refusal why) {
+        check(fake.refused.equals(Arrays.asList(why)) && fake.ended.isEmpty());
+        fake.closed.clear();
+        fake.configure();
+        check(fake.configured == null && fake.rate == 30);
+        fake.images.add(fake.frame(1));
+        fake.clock.advance(1000);
+        check(fake.frames.size() == 1);
+        fake.clock.advance(60000);
+        check(fake.closed.equals(RELEASED) && fake.ended.size() == 1 && fake.clock.delayed.isEmpty());
+    }
+
     private static final class Delayed {
         final Runnable task;
         final long at;
@@ -252,6 +371,13 @@ public final class StreamCaptureTest {
         final List<StreamCapture.Frame> images = new ArrayList<>();
         final List<StreamCapture.Frame> frames = new ArrayList<>();
         final List<StillCapture.Failure> ended = new ArrayList<>();
+        final List<AvcStream.Unit> units = new ArrayList<>();
+        final List<AvcStream.Refusal> refused = new ArrayList<>();
+        boolean encoderListed = true;
+        AvcStream.Output output;
+        AvcStream.Encoder configured;
+        int keyframes;
+        int rate;
         boolean permitted = true;
         boolean failRepeat;
         boolean failGrab;
@@ -276,17 +402,23 @@ public final class StreamCaptureTest {
             }
             @Override public void close() { closed.add("preview"); }
         };
+        final AvcStream.Encoder encoder = new AvcStream.Encoder() {
+            @Override public void keyframe() { keyframes++; }
+            @Override public void close() { closed.add("encoder"); }
+        };
         final StreamCapture.Device device = new StreamCapture.Device() {
-            @Override public void configure(StreamCapture.Preview output, Consumer<StreamCapture.Session> ready,
-                    Consumer<StreamCapture.Session> failed) {
-                check(output == preview);
+            @Override public void configure(StreamCapture.Preview shown, AvcStream.Encoder second,
+                    Consumer<StreamCapture.Session> ready, Consumer<StreamCapture.Session> failed) {
+                check(shown == preview);
+                configured = second;
                 sessionReady = ready;
                 sessionFailed = failed;
             }
             @Override public void close() { closed.add("device"); }
         };
         final StreamCapture.Session session = new StreamCapture.Session() {
-            @Override public void repeat() throws StillCapture.Fault {
+            @Override public void repeat(int fps) throws StillCapture.Fault {
+                rate = fps;
                 if (failRepeat) throw new StillCapture.Fault(StillCapture.Failure.CAMERA);
                 repeats++;
             }
@@ -299,6 +431,19 @@ public final class StreamCaptureTest {
             check("0".equals(id));
             return preview;
         }
+
+        @Override public AvcStream.Encoder encoder(StreamCapture.Preview shown, AvcStream.Settings settings,
+                AvcStream.Output units) {
+            check(shown == preview && settings == VIDEO);
+            output = units;
+            return encoderListed ? encoder : null;
+        }
+
+        @Override public AvcStream.Units units() { return new AvcStream.Units(0, () -> clock.now * 1000); }
+
+        @Override public void unit(AvcStream.Unit unit) { units.add(unit); }
+
+        @Override public void videoRefused(AvcStream.Refusal refusal) { refused.add(refusal); }
 
         @Override public void open(String id, Consumer<StreamCapture.Device> opened,
                 BiConsumer<StreamCapture.Device, StillCapture.Failure> failed) {
@@ -318,9 +463,14 @@ public final class StreamCaptureTest {
         }
 
         StillCapture.Cancel start(int interval, long maxMs) {
-            StillCapture.Cancel cancel = camera.start("0", new StreamCapture.Request(interval, 49152, maxMs), this);
+            return start(interval, maxMs, null);
+        }
+
+        StreamCapture.Running start(int interval, long maxMs, AvcStream.Settings video) {
+            StreamCapture.Running running = camera.start("0",
+                    new StreamCapture.Request(interval, 49152, maxMs, video), this);
             clock.run();
-            return cancel;
+            return running;
         }
 
         void configure() {

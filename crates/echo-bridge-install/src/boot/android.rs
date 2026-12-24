@@ -264,6 +264,10 @@ impl HostOps for Android {
         self.firewall.ipv6_disabled(enforce)
     }
 
+    fn holds_udp(&mut self, port: u16, uid: u32) -> Result<bool> {
+        self.firewall.holds_udp(port, uid)
+    }
+
     fn usb_adb_only(&mut self, enforce: bool) -> Result<bool> {
         self.firewall.usb_adb_only(&self.signals, enforce)
     }

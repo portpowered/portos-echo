@@ -22,6 +22,7 @@ from package_screen import BundleError
 
 # Everything `scripts/prepare-codex-embed-armv7.sh` reads besides the prepared Codex source.
 ARMV7_INPUTS = ("scripts/prepare-codex-embed-armv7.sh", "third_party/codex/prepare_source.py",
+                "third_party/codex/embedded_patches.py",
                 "third_party/codex/patches/0003-pagable-arm-layout.patch")
 ARMV7_LOCKED = ("pagable", "mxc-sdk")
 PERSONAL = re.compile(r"^(?:/home/[^/]+|/Users/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?:[\\/]|$)", re.I)

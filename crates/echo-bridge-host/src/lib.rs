@@ -14,5 +14,5 @@ pub mod runner_skills;
 
 pub use echo_bridge_core::Error;
 use echo_bridge_core::{bridge_private, bridge_time};
-use echo_bridge_state::{bridge_mcp, bridge_muse, bridge_state};
+use echo_bridge_state::{bridge_connections, bridge_mcp, bridge_muse, bridge_state};
 use echo_bridge_world::{bridge_presentation, bridge_trace};

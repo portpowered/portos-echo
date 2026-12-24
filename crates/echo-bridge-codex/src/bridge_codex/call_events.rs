@@ -1,7 +1,8 @@
-use super::{Call, Event, Options, Phase};
+use super::{Call, Event, Options, Phase, call_live};
 use crate::Error;
+use echo_bridge_world::bridge_presentation::QUOTA;
 use echo_codex::{
-    codex_protocol::{KnownNotification, Message, RealtimeStart},
+    codex_protocol::{KnownNotification, Message, RealtimeStart, live_api_start},
     codex_rpc::RpcError,
 };
 use echo_config::{LiveProtocol, RealtimeTurn, RealtimeVad};
@@ -32,7 +33,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// `live` starts GPT-Live (v3) in the account's voice; `realtime` starts
     /// the Realtime API (v2) with the configured model, voice and reasoning
     /// effort, which takes no initial items, so its instructions carry the
-    /// prompt alone.
+    /// prompt alone. `live_api` starts the public Live API with its own model,
+    /// voice and eagerness.
     pub(super) async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
         let (params, fields) = self.realtime_params(options, offer)?;
         let request = self
@@ -51,8 +53,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         Ok(answer)
     }
 
-    /// The realtime start and its trace fields; a v3 text start's text closes
-    /// the Live history (`live_history`).
+    /// The realtime start and its trace fields; a v3 or Live API text start's
+    /// text closes the Live history (`live_history`).
     pub(super) fn realtime_params(
         &mut self,
         options: &Options<'_>,
@@ -60,28 +62,50 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     ) -> Result<(serde_json::Value, serde_json::Value), Error> {
         self.protocol = options.protocol();
         let thread = self.thread.as_deref().ok_or(Error::Input)?;
-        let (start, fields) = match (self.protocol, options.connections) {
-            (LiveProtocol::Realtime, Some(config)) => (
-                RealtimeStart::realtime(
+        let live = options.connections.map(|config| &config.live);
+        // A call without a config runs GPT-Live (`Options::protocol`).
+        let (start, fields) = match (self.protocol, live) {
+            (LiveProtocol::Realtime, Some(live)) => (
+                serde_json::to_value(
+                    RealtimeStart::realtime(
+                        thread,
+                        offer,
+                        &live.realtime_model,
+                        &live.realtime_voice,
+                        &live.realtime_effort,
+                    )
+                    .with_client_tools(self.client.specs())
+                    .with_handoff_image(self.client.handoff_image())
+                    .with_audio_input(audio_input(live.realtime_turn)),
+                ),
+                json!({"voice_source":"config","protocol":"realtime", "turn": audio_input(live.realtime_turn)}),
+            ),
+            (LiveProtocol::LiveApi, Some(live)) => (
+                Ok(live_api_start(
                     thread,
                     offer,
-                    &config.live.realtime_model,
-                    &config.live.realtime_voice,
-                    &config.live.realtime_effort,
-                )
-                .with_client_tools(self.client.specs())
-                .with_handoff_image(self.client.handoff_image())
-                .with_audio_input(audio_input(config.live.realtime_turn)),
-                json!({"voice_source":"config","protocol":"realtime",
-                    "turn": audio_input(config.live.realtime_turn)}),
+                    &live.live_model,
+                    &live.live_voice,
+                    live.speech_eagerness.as_str(),
+                    self.client.handoff_image(),
+                )),
+                json!({"voice_source":"config","protocol":"live_api"}),
             ),
-            _ => (RealtimeStart::new(thread, offer), json!({"voice_source":"account"})),
+            (LiveProtocol::Live, _) | (_, None) => (
+                serde_json::to_value(RealtimeStart::new(thread, offer)),
+                json!({"voice_source":"account"}),
+            ),
         };
-        let mut params = serde_json::to_value(start).map_err(|_| Error::Decode)?;
+        let mut params = start.map_err(|_| Error::Decode)?;
         params["prompt"] = options.prompt.into();
-        if self.protocol == LiveProtocol::Live
-            && let Some(items) = live_history(options.prompt, self.first_text.as_deref())
-        {
+        let first_text = self.first_text.as_deref();
+        let items = match self.protocol {
+            LiveProtocol::Live => live_history(options.prompt, first_text),
+            // The public route honours the session's instructions.
+            LiveProtocol::LiveApi => live_history("", first_text),
+            LiveProtocol::Realtime => None,
+        };
+        if let Some(items) = items {
             params["initialItems"] = items;
         }
         Ok((params, fields))
@@ -292,9 +316,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 self.phase = Phase::Closed;
                 Ok(Event::Closed)
             }
-            KnownNotification::Error(_) => {
+            KnownNotification::Error(error) => {
                 self.realtime_error = true;
-                Err(Error::Unavailable)
+                let live_api = self.protocol == LiveProtocol::LiveApi;
+                Err(if live_api && call_live::quota_refusal(&error.message) {
+                    QUOTA
+                } else {
+                    Error::Unavailable
+                })
             }
             _ => Ok(Event::Other),
         }
@@ -331,5 +360,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
     #[must_use]
     pub fn protocol(&self) -> LiveProtocol {
         self.call.protocol()
+    }
+
+    /// The call's `oai-events` sender for camera frames and typed text: only a
+    /// Realtime API (v2) call takes conversation items on it.
+    pub(crate) fn events(&self) -> Option<std::sync::Arc<dyn echo_media::EventChannel>> {
+        match self.protocol() {
+            LiveProtocol::Realtime => self.peer.events(),
+            LiveProtocol::Live | LiveProtocol::LiveApi => None,
+        }
     }
 }

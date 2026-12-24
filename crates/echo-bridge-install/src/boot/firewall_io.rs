@@ -168,6 +168,13 @@ impl FirewallIo {
         Ok(self.property(runtime, ADB_PORT)? == "0" && !self.adb_listening()?)
     }
 
+    /// The kernel's own list names each socket's owner, so the answer needs no
+    /// word from the bridge and ends with the bridge's socket.
+    pub(super) fn holds_udp(&self, port: u16, uid: u32) -> Result<bool> {
+        let table = fs::read_to_string(self.proc.join("net/udp")).map_err(|_| "inspect UDP sockets")?;
+        Ok(table.lines().any(|line| udp_socket(line) == Some((port, uid))))
+    }
+
     fn adb_listening(&self) -> Result<bool> {
         for file in ["net/tcp", "net/tcp6"] {
             match fs::read_to_string(self.proc.join(file)) {
@@ -246,6 +253,14 @@ fn adb_listener(line: &str) -> bool {
     let mut fields = line.split_whitespace();
     let Some(local) = fields.nth(1) else { return false };
     local.ends_with(":15B3") && fields.nth(1) == Some("0A")
+}
+
+/// The local port and the owner's uid of one `/proc/net/udp` row.
+fn udp_socket(line: &str) -> Option<(u16, u32)> {
+    let mut fields = line.split_whitespace();
+    let (_, port) = fields.nth(1)?.rsplit_once(':')?;
+    let port = u16::from_str_radix(port, 16).ok()?;
+    Some((port, fields.nth(5)?.parse().ok()?))
 }
 
 fn disable_ipv6(path: &Path, enforce: bool) -> Result<bool> {

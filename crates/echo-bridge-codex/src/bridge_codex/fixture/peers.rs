@@ -157,7 +157,9 @@ pub struct Voice {
     /// Notified instead of connecting when the answer is applied.
     pub held_answer: Option<Arc<Notify>>,
     /// The voice's data channel, when the test gives it one.
-    pub events: Option<Arc<Received>>,
+    pub events: Option<Arc<dyn echo_media::EventChannel>>,
+    /// The voice's video track, when the test gives it one.
+    pub video: Option<Arc<dyn echo_media::VideoChannel>>,
 }
 
 /// A data channel holding the events the server sent, taken in order.
@@ -177,6 +179,29 @@ impl echo_media::EventChannel for Received {
     }
 }
 
+/// A data channel the test feeds while the call runs; it ends with its sender.
+struct Fed(Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<String>>>);
+
+impl echo_media::EventChannel for Fed {
+    fn max_message(&self) -> usize {
+        echo_media::DEFAULT_MAX_MESSAGE
+    }
+    fn send_event(&self, _: String) -> echo_media::EventFuture {
+        Box::pin(std::future::ready(Ok(true)))
+    }
+    fn recv_event(&self) -> echo_media::EventRecv {
+        let events = self.0.clone();
+        Box::pin(async move { events.lock().await.recv().await })
+    }
+}
+
+/// A live data channel and the sender of its server events.
+#[must_use]
+pub fn channel() -> (Arc<dyn echo_media::EventChannel>, mpsc::UnboundedSender<String>) {
+    let (sender, events) = mpsc::unbounded_channel();
+    (Arc::new(Fed(Arc::new(tokio::sync::Mutex::new(events)))), sender)
+}
+
 /// A [`Voice`] that renews into `spare`, and the sender of its frames.
 #[must_use]
 pub fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
@@ -190,6 +215,7 @@ pub fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
             spare,
             held_answer: None,
             events: None,
+            video: None,
         },
         frames,
     )
@@ -197,9 +223,10 @@ pub fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
 
 impl MediaPeer for Voice {
     fn events(&self) -> Option<Arc<dyn echo_media::EventChannel>> {
-        self.events
-            .clone()
-            .map(|events| events as Arc<dyn echo_media::EventChannel>)
+        self.events.clone()
+    }
+    fn video(&self) -> Option<Arc<dyn echo_media::VideoChannel>> {
+        self.video.clone()
     }
     fn create(_: PeerConfig) -> impl Future<Output = Result<Self, echo_media::Error>> {
         std::future::ready(Err(echo_media::Error::InvalidConfig))
@@ -227,6 +254,10 @@ impl MediaPeer for Voice {
     }
     async fn recv(&mut self) -> Result<Option<PcmFrame>, echo_media::Error> {
         Ok(self.audio.recv().await)
+    }
+    fn reset_receive(&mut self) -> impl Future<Output = Result<(), echo_media::Error>> {
+        while self.audio.try_recv().is_ok() {}
+        std::future::ready(Ok(()))
     }
     fn dropped_frames(&self) -> DropCounts {
         DropCounts::default()

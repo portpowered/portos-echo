@@ -181,12 +181,18 @@ fn echo(value: Value<'_>) -> Result<EchoConfig, ConfigError> {
 
 fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
     let mut f = Fields::new(value, "live")?;
+    let mode = f.optional("mode")?.unwrap_or(LiveMode::Chatgpt);
     let result = LiveConfig {
-        mode: f.optional("mode")?.unwrap_or(LiveMode::Chatgpt),
+        mode,
         credential_file: f.required("credential_file")?,
         voice: f.optional("voice")?,
         session_idle_seconds: f.optional("session_idle_seconds")?.unwrap_or(120),
-        protocol: f.optional("protocol")?.unwrap_or_default(),
+        protocol: f
+            .optional("protocol")?
+            .unwrap_or_else(|| crate::LiveProtocol::default_for(mode)),
+        live_model: f.optional("live_model")?.unwrap_or_else(|| crate::LIVE_MODEL.into()),
+        live_voice: f.optional("live_voice")?.unwrap_or_else(|| crate::LIVE_VOICE.into()),
+        speech_eagerness: f.optional("speech_eagerness")?.unwrap_or_default(),
         realtime_model: f
             .optional("realtime_model")?
             .unwrap_or_else(|| crate::REALTIME_MODEL.into()),

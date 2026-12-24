@@ -103,7 +103,7 @@ async fn t3_only_a_realtime_voice_gets_show_emotion_and_its_guidance() {
     let spec = Faces::spec();
     let tool =
         json!({"type":"function","name":spec.name,"description":spec.description,"parameters":spec.input_schema});
-    for protocol in [LiveProtocol::Live, LiveProtocol::Realtime] {
+    for protocol in [LiveProtocol::Live, LiveProtocol::Realtime, LiveProtocol::LiveApi] {
         config.live.protocol = protocol;
         let realtime = protocol == LiveProtocol::Realtime;
         let mut tools = Tools::new(&config, Arc::new(|| 0));
@@ -114,7 +114,8 @@ async fn t3_only_a_realtime_voice_gets_show_emotion_and_its_guidance() {
         tools.append_guidance(&mut runner, &mut voice);
         assert!(runner.contains(echo_config::RUNNER_EMOTION_GUIDANCE));
         assert_eq!(voice.contains(echo_config::REALTIME_EMOTION_GUIDANCE), realtime);
-        assert_eq!(voice.contains(echo_config::LIVE_EMOTION_GUIDANCE), !realtime);
+        let live = protocol == LiveProtocol::Live;
+        assert_eq!(voice.contains(echo_config::LIVE_EMOTION_GUIDANCE), live);
         tools.close().await;
     }
     screen.close().await.unwrap();

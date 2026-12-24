@@ -29,6 +29,7 @@ import { assistantSections } from "./voice-model";
 import { mountPortos, portosEndpointForm } from "./accounts/portos";
 import { mountOpenAI } from "./accounts/openai";
 import { accountRow } from "./accounts/account-buttons";
+import { mountConnections } from "./connections";
 import { museForm } from "./muse/form";
 import { settingsTabs } from "./layout/tabs";
 import { REPUBLISHED, relinkControl } from "./layout/relink";
@@ -81,7 +82,9 @@ export function mountSettings(
     notices.className = "settings-notices";
     const fields = element("div");
     fields.className = "settings-fields";
-    const tabs = settingsTabs(fields);
+    const tabs = settingsTabs(fields, (tab) => {
+        if (tab === "connections") void connections?.refresh();
+    });
     const body = element("div");
     body.className = "settings-body";
     body.append(tabs.rail, fields);
@@ -101,6 +104,7 @@ export function mountSettings(
     let portos: ReturnType<typeof mountPortos> | undefined;
     let openai: ReturnType<typeof mountOpenAI> | undefined;
     let muse: ReturnType<typeof museForm> | undefined;
+    let connections: ReturnType<typeof mountConnections> | undefined;
     let fading: ReturnType<typeof setTimeout> | undefined;
     // The sections of this load; each knows its unsaved edits and its save.
     const sections: Section[] = [];
@@ -130,6 +134,14 @@ export function mountSettings(
         if (fading !== undefined) show("");
     }
 
+    // Ends every request and watch of this load.
+    function stop() {
+        pending?.abort();
+        packView.abort();
+        for (const part of [wifi, portos, openai, connections]) part?.stop();
+        muse?.forget();
+        wifi = portos = openai = connections = muse = pending = undefined;
+    }
     function close() {
         panel.hidden = true;
         root.classList.remove("settings-open");
@@ -138,17 +150,7 @@ export function mountSettings(
         content.hidden = diagnostic.hidden = false;
         gear.hidden = false;
         gear.setAttribute("aria-expanded", "false");
-        pending?.abort();
-        packView.abort();
-        wifi?.stop();
-        wifi = undefined;
-        portos?.stop();
-        portos = undefined;
-        openai?.stop();
-        openai = undefined;
-        muse?.forget();
-        muse = undefined;
-        pending = undefined;
+        stop();
         clearTimeout(timeout);
         settle();
         gear.focus();
@@ -338,7 +340,11 @@ export function mountSettings(
         const endpoint = portosEndpointForm(data.portos, saveV2, track);
         if (endpoint) endpointRow.append(endpoint);
         else rows.portos.section.append(endpointRow);
-        pane.assistant.append(...assistantSections(data, saveV2, track));
+        pane.assistant.append(
+            ...assistantSections(data, saveV2, track, openai.accountRead),
+        );
+        connections = mountConnections(pane.connections, actions, perform);
+        if (!pane.connections.hidden) void connections.refresh();
         pane.display.append(
             ...displayRows(
                 presentation(),
@@ -472,12 +478,7 @@ export function mountSettings(
         dispose() {
             disposed = true;
             stopWatching?.();
-            pending?.abort();
-            packView.abort();
-            wifi?.stop();
-            portos?.stop();
-            openai?.stop();
-            muse?.forget();
+            stop();
             clearTimeout(timeout);
             clearTimeout(fading);
             gear.remove();

@@ -367,6 +367,11 @@ impl HostOps for Fake<'_> {
             .ipv6_disabled(enforce)
     }
 
+    fn holds_udp(&mut self, port: u16, uid: u32) -> Result<bool> {
+        let firewall = self.firewall.as_ref().ok_or("missing fake socket list")?;
+        firewall.io.holds_udp(port, uid)
+    }
+
     fn usb_adb_only(&mut self, enforce: bool) -> Result<bool> {
         match &self.firewall {
             Some(firewall) => firewall.io.usb_adb_only(&firewall.runtime, enforce),

@@ -1,4 +1,4 @@
-//! A GPT-Live (v3) text start runs its agent turn before the voice joins.
+//! A GPT-Live (v3) or Live API text start runs its agent turn before the voice joins.
 //!
 //! Measured on the Echo (#591): a typed request that needs a tool, opened as
 //! the user's item of the Live history, gets no voice turn and no delegation,
@@ -12,6 +12,7 @@
 use super::super::{Call, Options, Phase, rpc_error};
 use crate::Error;
 use echo_codex::{codex_protocol::RequestId, codex_rpc::RpcError};
+use echo_config::LiveProtocol;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{
@@ -126,7 +127,7 @@ impl AgentFirst {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
-    /// Hold a v3 text start's realtime start instead of sending it. True
+    /// Hold a v3 or Live API text start's realtime start instead of sending it. True
     /// when held: the call is active for the agent turn, without media.
     pub(in crate::bridge_codex) fn hold_live(
         &mut self,
@@ -134,7 +135,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         offer: &str,
         offered: Instant,
     ) -> Result<bool, Error> {
-        if options.protocol() != echo_config::LiveProtocol::Live || self.first_text.is_none() || self.quiet_first_text {
+        let holds = match options.protocol() {
+            LiveProtocol::Live | LiveProtocol::LiveApi => true,
+            LiveProtocol::Realtime => false,
+        };
+        if !holds || self.first_text.is_none() || self.quiet_first_text {
             return Ok(false);
         }
         if self.phase != Phase::Starting || self.thread.is_none() || offer.trim().is_empty() {
@@ -252,10 +257,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         }
         self.agent_first.stage = Stage::Starting;
         let shape = answer_shape::start_shape(&params);
+        let source = match self.protocol {
+            LiveProtocol::Live => "account",
+            LiveProtocol::Realtime | LiveProtocol::LiveApi => "config",
+        };
         self.agent_first.last = Some(params);
         self.note(
             "call.realtime_start_sent",
-            json!({"voice_source": "account", "after": after, "shape": shape}),
+            json!({"voice_source": source, "after": after, "shape": shape}),
         )
     }
 

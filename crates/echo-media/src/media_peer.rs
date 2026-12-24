@@ -7,11 +7,16 @@ use crate::{
     media_signal::{self, Events},
     media_state::Shared,
     media_track::AudioTrack,
+    media_video,
+};
+use rtc::{
+    interceptor::{Registry, Slot},
+    rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Notify, time::timeout};
 use webrtc::peer_connection::{
-    PeerConnection, PeerConnectionBuilder, RTCConfigurationBuilder, RTCIceServer, SettingEngineBuilder,
+    MediaEngine, PeerConnection, PeerConnectionBuilder, RTCConfigurationBuilder, RTCIceServer, SettingEngineBuilder,
 };
 
 type ReceiveAck = (tokio::time::Instant, tokio::sync::oneshot::Receiver<Result<(), Error>>);
@@ -34,9 +39,10 @@ impl Peer {
         if addresses.is_empty() {
             return Err(Error::InvalidConfig);
         }
-        let shared = Arc::new(Shared::new(config.queue_capacity.get()));
+        let shared = Arc::new(Shared::new(config.queue_capacity.get(), config.video));
         let gathered = Arc::new(Notify::new());
-        let (media, track) = AudioTrack::new()?;
+        let (mut media, track) = AudioTrack::new()?;
+        let registry = interceptors(&shared, &mut media)?;
         let settings = settings(&config);
         let servers = config
             .stun_servers
@@ -54,10 +60,7 @@ impl Peer {
                     .with_configuration(RTCConfigurationBuilder::new().with_ice_servers(servers).build())
                     .with_media_engine(media)
                     .with_setting_engine(settings)
-                    .with_interceptor_registry(rtc::interceptor::Registry::new().with(
-                        rtc::interceptor::Slot::Custom(14000),
-                        Ingress::new(shared.ingress.clone()),
-                    ))
+                    .with_interceptor_registry(registry)
                     .with_handler(Arc::new(Events {
                         shared: shared.clone(),
                         gathered: gathered.clone(),
@@ -92,6 +95,7 @@ impl Peer {
             .add_track(track.track.clone())
             .await
             .map_err(|_| Error::Transport)?;
+        self.attach_video().await?;
         if !answerer {
             let channel = self
                 .connection()?
@@ -140,14 +144,37 @@ impl Peer {
         Ok(())
     }
 
+    /// Offer the camera, `sendonly`, when the configuration asks for it.
+    async fn attach_video(&self) -> Result<(), Error> {
+        let Some(lane) = self.shared.video.clone() else {
+            return Ok(());
+        };
+        let track = media_video::track(&lane);
+        let direction = RTCRtpTransceiverInit {
+            direction: RTCRtpTransceiverDirection::Sendonly,
+            ..Default::default()
+        };
+        self.connection()?
+            .add_transceiver_from_track(track.clone(), Some(direction))
+            .await
+            .map_err(|_| Error::Transport)?;
+        self.shared.task(tokio::spawn(media_video::run(lane, track)));
+        Ok(())
+    }
+
     fn connection(&self) -> Result<&Arc<dyn PeerConnection>, Error> {
         self.connection.as_ref().ok_or(Error::Closed)
     }
 
     #[cfg(test)]
     pub(crate) fn controlled() -> Self {
+        Self::controlled_with(None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn controlled_with(video: Option<crate::VideoUplink>) -> Self {
         Self {
-            shared: Arc::new(Shared::new(3)),
+            shared: Arc::new(Shared::new(3, video)),
             connection: None,
             gathered: Arc::new(Notify::new()),
             config: PeerConfig::default(),
@@ -199,11 +226,16 @@ impl Peer {
 
     pub(crate) async fn remote(&self, sdp: &str, answer: bool) -> Result<(), Error> {
         self.shared.check()?;
-        let (description, candidates, max_message) = media_signal::remote(sdp, answer)?;
+        let (mut description, candidates, max_message) = media_signal::remote(sdp, answer)?;
         if answer {
             self.shared
                 .max_message
                 .store(max_message, std::sync::atomic::Ordering::Release);
+            if let Some(video) = &self.shared.video {
+                let (payload_type, applied) = media_video::read_answer(description)?;
+                video.answered(payload_type);
+                description = applied;
+            }
         }
         self.connection()?
             .set_remote_description(description)
@@ -222,6 +254,11 @@ impl Peer {
 impl MediaPeer for Peer {
     fn events(&self) -> Option<Arc<dyn crate::EventChannel>> {
         Some(Arc::new(crate::media_events::Events(self.shared.clone())))
+    }
+    fn video(&self) -> Option<Arc<dyn crate::VideoChannel>> {
+        let lane = self.shared.video.clone()?;
+        let shared = self.shared.clone();
+        Some(Arc::new(media_video::Channel { shared, lane }))
     }
     async fn create(config: PeerConfig) -> Result<Self, Error> {
         Self::build(config, false).await
@@ -366,6 +403,16 @@ impl Drop for Peer {
             });
         }
     }
+}
+
+/// What packets pass on their way; with a camera uplink also its codec.
+fn interceptors(shared: &Shared, media: &mut MediaEngine) -> Result<Registry, Error> {
+    let ingress = Ingress::new(shared.ingress.clone(), shared.video.clone());
+    let registry = Registry::new().with(Slot::Custom(14000), ingress);
+    if shared.video.is_none() {
+        return Ok(registry);
+    }
+    media_video::register(registry, media)
 }
 
 pub(crate) fn settings(config: &PeerConfig) -> webrtc::peer_connection::SettingEngine {

@@ -409,9 +409,10 @@ def publish_embedded_link(link, active, source):
 
 
 def preparation_digest(helper):
-    """The helper and the patch files beside it: a change to either prepares a new source."""
+    """The helper, its modules and the patch files beside it: a change to any prepares a new source."""
     inputs = hashlib.sha256()
-    for path in (helper, *sorted((helper.parent / 'patches').glob('*.patch'))):
+    modules = sorted(path for path in helper.parent.glob('*.py') if not path.name.startswith('test_'))
+    for path in (*modules, *sorted((helper.parent / 'patches').glob('*.patch'))):
         inputs.update(path.name.encode() + b'\0' + path.read_bytes() + b'\0')
     return inputs.hexdigest()
 
