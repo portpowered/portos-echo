@@ -10,6 +10,7 @@ import android.graphics.Rect;
 import android.graphics.YuvImage;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
@@ -17,17 +18,22 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.Range;
 import android.util.Size;
+import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
  * Adapts Camera2 to the repeating stream: a YUV preview of at most 640x480, the largest 4:3 size the
  * camera advertises (its full view), whose newest image is held, converted and encoded on the
- * stream's tick. Pixels stay in memory.
+ * stream's tick. With video the hardware encoder's surface is the session's second output. Pixels stay in memory.
  */
 final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend {
     private final Context context;
@@ -45,7 +51,7 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
         cameras = this.context.getSystemService(CameraManager.class);
     }
 
-    @Override public StillCapture.Cancel start(String id, Request request, Sink sink) {
+    @Override public Running start(String id, Request request, Sink sink) {
         return stream.start(id, request, sink);
     }
 
@@ -68,6 +74,18 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
         }
     }
 
+    @Override public AvcStream.Encoder encoder(Preview preview, AvcStream.Settings settings,
+            AvcStream.Output output) {
+        ImageReader images = ((PreviewOutput) preview).images;
+        return AndroidAvcEncoder.open(images.getWidth(), images.getHeight(), settings, output);
+    }
+
+    /** Camera timestamps are on the uptime clock or, with a REALTIME source, on the boot clock. */
+    @Override public AvcStream.Units units() {
+        return new AvcStream.Units(System.currentTimeMillis() * 1000, () -> System.nanoTime() / 1000,
+                () -> SystemClock.elapsedRealtimeNanos() / 1000);
+    }
+
     @Override public void open(String id, Consumer<Device> opened, BiConsumer<Device, StillCapture.Failure> failed)
             throws StillCapture.Fault {
         String lens = AndroidStillCapture.lens(cameras, id);
@@ -76,7 +94,7 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
                 private DeviceHandle device;
 
                 private DeviceHandle handle(CameraDevice received) {
-                    if (device == null) device = new DeviceHandle(received);
+                    if (device == null) device = new DeviceHandle(received, lens);
                     return device;
                 }
 
@@ -224,21 +242,25 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
 
     private final class DeviceHandle implements Device {
         private final CameraDevice device;
+        private final String lens;
 
-        DeviceHandle(CameraDevice device) {
+        DeviceHandle(CameraDevice device, String lens) {
             this.device = device;
+            this.lens = lens;
         }
 
-        @Override public void configure(Preview preview, Consumer<Session> ready, Consumer<Session> failed)
-                throws StillCapture.Fault {
-            PreviewOutput output = (PreviewOutput) preview;
+        @Override public void configure(Preview preview, AvcStream.Encoder encoder, Consumer<Session> ready,
+                Consumer<Session> failed) throws StillCapture.Fault {
+            Surface frames = ((PreviewOutput) preview).images.getSurface();
+            Surface video = encoder == null ? null : ((AndroidAvcEncoder) encoder).input;
             try {
-                device.createCaptureSession(Collections.singletonList(output.images.getSurface()),
+                device.createCaptureSession(video == null ? Collections.singletonList(frames)
+                                : Arrays.asList(frames, video),
                         new CameraCaptureSession.StateCallback() {
                     private SessionHandle session;
 
                     private SessionHandle handle(CameraCaptureSession received) {
-                        if (session == null) session = new SessionHandle(device, received, output);
+                        if (session == null) session = new SessionHandle(DeviceHandle.this, received, frames, video);
                         return session;
                     }
 
@@ -261,26 +283,48 @@ final class AndroidStreamCapture implements StreamCapture, StreamCapture.Backend
     }
 
     private final class SessionHandle implements Session {
-        private final CameraDevice device;
+        private final DeviceHandle owner;
         private final CameraCaptureSession session;
-        private final PreviewOutput output;
+        private final Surface frames;
+        private final Surface video;
 
-        SessionHandle(CameraDevice device, CameraCaptureSession session, PreviewOutput output) {
-            this.device = device;
+        SessionHandle(DeviceHandle owner, CameraCaptureSession session, Surface frames, Surface video) {
+            this.owner = owner;
             this.session = session;
-            this.output = output;
+            this.frames = frames;
+            this.video = video;
         }
 
-        @Override public void repeat() throws StillCapture.Fault {
+        @Override public void repeat(int fps) throws StillCapture.Fault {
             try {
-                CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                request.addTarget(output.images.getSurface());
+                CaptureRequest.Builder request = owner.device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                request.addTarget(frames);
                 request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
                 request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
-                session.setRepeatingRequest(request.build(), null, handler);
+                if (video == null) {
+                    session.setRepeatingRequest(request.build(), null, handler);
+                    return;
+                }
+                Range<Integer>[] ranges = AndroidStillCapture.characteristics(cameras, owner.lens)
+                        .get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+                AvcStream.Rate rate = rate(ranges, fps);
+                if (rate.range >= 0) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, ranges[rate.range]);
+                CaptureRequest skipped = request.build();
+                request.addTarget(video);
+                List<CaptureRequest> burst = new ArrayList<>(Collections.nCopies(rate.step, skipped));
+                burst.set(0, request.build());
+                session.setRepeatingBurst(burst, null, handler);
             } catch (CameraAccessException error) {
                 throw AndroidStillCapture.access(error.getReason());
             }
+        }
+
+        private AvcStream.Rate rate(Range<Integer>[] ranges, int fps) {
+            int[][] bounds = new int[ranges == null ? 0 : ranges.length][];
+            for (int index = 0; index < bounds.length; index++) {
+                bounds[index] = new int[] {ranges[index].getLower(), ranges[index].getUpper()};
+            }
+            return AvcStream.Rate.of(bounds, fps);
         }
 
         @Override public void close() {
