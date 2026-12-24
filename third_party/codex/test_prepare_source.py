@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -175,7 +176,8 @@ class PrepareSourceTests(unittest.TestCase):
     def assert_refused(self, result, diagnostic):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr, "build-codex-armv7: " + diagnostic + "\n")
+        # git's own reason ends in a line number, which moves with the patch.
+        self.assertEqual(re.sub(r":\d+$", ":", result.stderr.rstrip("\n")), "build-codex-armv7: " + diagnostic)
         # A refusal leaves every later file as the release shipped it.
         self.assertEqual(self.read("codex-rs/exec-server/src/no_follow/unix.rs"),
                          self.files["codex-rs/exec-server/src/no_follow/unix.rs"])
@@ -213,7 +215,7 @@ class PrepareSourceTests(unittest.TestCase):
     def test_a_moved_patch_context_stops_preparation_before_writing(self):
         changed = WEB_SEARCH.replace("provider_supports_search: bool,", "provider_supports_search: Option<bool>,")
         result = self.prepare("--embed", **{WEB_SEARCH_PATH: changed})
-        self.assert_refused(result, f"embedded patch {WEB_SEARCH_PATCH} does not apply")
+        self.assert_refused(result, f"embedded patch {WEB_SEARCH_PATCH} does not apply: error: patch failed: {WEB_SEARCH_PATH}:")
         self.assertEqual(self.read(WEB_SEARCH_PATH), changed)
         self.assertEqual(self.read(REALTIME_PATH), REALTIME)
 
@@ -264,7 +266,7 @@ class PrepareSourceTests(unittest.TestCase):
         changed = PATCHED[path][0].replace('"conversation.item.done"', '"conversation.item.finished"')
         self.assertNotEqual(changed, PATCHED[path][0])
         result = self.prepare("--embed", **{path: changed})
-        self.assert_refused(result, f"embedded patch {REALTIME_V2_PATCH} does not apply")
+        self.assert_refused(result, f"embedded patch {REALTIME_V2_PATCH} does not apply: error: patch failed: {path}:")
         self.assertEqual(self.read(path), changed)
         self.assertEqual(self.read(REALTIME_PATH), REALTIME)
         self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH)
@@ -274,7 +276,7 @@ class PrepareSourceTests(unittest.TestCase):
         changed = PATCHED[path][0].replace("let offer_cimd = match", "let offers_cimd = match")
         self.assertNotEqual(changed, PATCHED[path][0])
         result = self.prepare("--embed", **{path: changed})
-        self.assert_refused(result, f"embedded patch {LIVE_API_PATCH} does not apply")
+        self.assert_refused(result, f"embedded patch {LIVE_API_PATCH} does not apply: error: patch failed: {path}:")
         self.assertEqual(self.read(path), changed)
         self.assertEqual(self.read(REALTIME_PATH), REALTIME)
         self.assertFalse((self.root / LIVE_API_PATH).exists())

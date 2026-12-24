@@ -8,7 +8,7 @@ only widened losslessly, and no filesystem behaviour changes.
 
 Embedded preparation also versions private Cargo paths so the combined
 workspace can keep denying wildcard dependency requirements, and applies the
-patch files EMBEDDED_PATCHES names with `git apply`, which refuses a patch
+patch files `embedded_patches.py` names with `git apply`, which refuses a patch
 whose context moved.
 
     prepare_source.py <codex checkout>
@@ -20,9 +20,10 @@ import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
+
+from embedded_patches import PrepareError, embedded_patches
 
 PLACEHOLDER = "0.0.0"
 VENDORED = 'openssl-sys = { workspace = true, features = ["vendored"] }'
@@ -39,17 +40,6 @@ MXC_CALL = re.compile(r"^([ \t]*)crate::mxc_engine::run::\w+\(.*\);$")
 FUNCTION = re.compile(r"^(?:pub(?:\([a-z]+\))? )?(?:async )?fn ")
 PRIVATE_PATH = re.compile(r'(?P<key>\bpath\s*=\s*)"(?P<path>[^"\n]+)"')
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
-PATCHES = Path(__file__).resolve().parent / "patches"
-# Applied to the embedded source only, in order.
-EMBEDDED_PATCHES = (
-    "0004-direct-web-run-literature-search.patch",
-    "0005-realtime-v2-webrtc-chatgpt.patch",
-    "0006-live-api-and-mcp-sign-in.patch",
-)
-
-
-class PrepareError(Exception):
-    pass
 
 
 def packages(lock_text):
@@ -392,16 +382,6 @@ def embedded_realtime_shutdown(workspace, sources):
         if text.count(anchor) != 1:
             raise PrepareError(f"embedded realtime shutdown anchor must occur exactly once in {relative}")
         sources[path] = text.replace(anchor, replacement)
-
-
-def embedded_patches(root, check):
-    """Check, or apply, the embedded patch files at the checkout root. Each may build on those before it."""
-    command = ["git", "-c", "core.autocrlf=false", "-C", str(root), "apply", "-p1", *(["--check"] if check else []), "-"]
-    texts = [(PATCHES / name).read_bytes() for name in EMBEDDED_PATCHES]
-    for index, name in enumerate(EMBEDDED_PATCHES):
-        patch = b"".join(texts[: index + 1]) if check else texts[index]
-        if subprocess.run(command, input=patch, capture_output=True, check=False).returncode != 0:
-            raise PrepareError(f"embedded patch {name} does not apply")
 
 
 def gate_mxc(sdk):

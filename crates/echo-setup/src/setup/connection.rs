@@ -25,6 +25,8 @@ pub struct InstalledConnection {
     version: Option<String>,
     /// Installed `live.mode` and `live.credential_file`; never the credential.
     live: (AuthMode, Option<String>),
+    /// Codex's loopback listener on the Echo; read only for a connection's sign-in.
+    callback: Result<u16>,
     /// A2 signs in from the host, parked, instead of on the Echo screen.
     pub(super) host_signin: bool,
 }
@@ -59,6 +61,7 @@ impl InstalledConnection {
                 launch,
                 version,
                 live: config.live()?,
+                callback: config.callback_port(),
                 host_signin: false,
             })
         })
@@ -126,6 +129,13 @@ impl InstalledConnection {
     /// Fixed forward, cleanup or deadline categories.
     pub async fn forward(&self) -> Result<super::ForwardSession> {
         super::ForwardSession::selected(self.adb.clone(), self.remote_ports(), self.deadline).await
+    }
+
+    /// Lead a connection's sign-in from this PC's loopback to the Echo's.
+    /// # Errors
+    /// `connection_port_in_use`, or the fixed config, forward and deadline categories.
+    pub(crate) async fn callback_forward(&self) -> Result<super::CallbackForward> {
+        super::CallbackForward::open(self.adb.clone(), self.callback?, self.deadline).await
     }
 
     /// Drive the existing shell account owner on this same selected device.

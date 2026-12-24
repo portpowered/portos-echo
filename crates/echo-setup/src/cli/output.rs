@@ -42,7 +42,7 @@ pub fn exit_code(event: &Value) -> i32 {
     }
 }
 
-fn fix(error: &str) -> &'static str {
+pub(crate) fn fix(error: &str) -> &'static str {
     match error {
         "adb_required" => "Install Android platform-tools or select its executable with --adb PATH.",
         "hassmic_required" => "Hassmic must already be installed; install it separately before continuing.",
