@@ -247,9 +247,9 @@ def update_etherparse(text):
     original = tomllib.loads(text)
     linux = original.get("target", {}).get('cfg(target_os = "linux")', {})
     dependency = linux.get("dependencies", {}).get("etherparse", {})
-    if dependency.get("version") != "=0.21.0":
+    if dependency.get("version") != "=0.21.1":
         return text
-    anchor = 'etherparse = { version = "=0.21.0",'
+    anchor = 'etherparse = { version = "=0.21.1",'
     if text.count(anchor) != 1:
         raise PrepareError("embedded etherparse version anchor changed")
     dependency["version"] = "=0.21.2"
