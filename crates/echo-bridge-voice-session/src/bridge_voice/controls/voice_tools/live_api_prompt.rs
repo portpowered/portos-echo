@@ -8,6 +8,7 @@
 //! such a request would reach the agent as whatever the user said last. They
 //! replace `LIVE_SESSION_GUIDANCE` and `LIVE_EMOTION_GUIDANCE` on those calls
 //! alone; every other protocol keeps its own, byte for byte.
+use crate::bridge_endpoint::OwnCamera;
 use echo_config::LiveProtocol;
 
 const LIVE_API_SESSION_GUIDANCE: &str = r#"A hand-off to the background agent is only a signal: it carries no words of yours. The agent reads what the user just said, and the recent conversation, and works from the user's own words. So hand off a request only after the user has said all of it. Never hand off an idea of your own, and never hand off to add or correct something the user did not say. If the request is unclear or a detail is missing, ask the user first, and hand off once they have answered. A line such as You: [delegate] shows where the hand-off goes; never say it out loud.
@@ -29,6 +30,24 @@ Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one 
 User: Make an angry face! You: [delegate]
 User: Wave at me, then tell me the time. You: [delegate] It's ten past three.
 User: Rock, paper, scissors! You: Scissors! [delegate]"#;
+
+/// The camera streams into a Live API call as video, and `bridge_vision::uplink`
+/// says when it goes off and comes back.
+const LIVE_API_CAMERA_GUIDANCE: &str = "While you talk with the user, the camera's live video arrives in this call: you \
+     see what is in front of the screen now. It is background, not a request: answer what the user actually said, and \
+     never describe the scene unless asked. When the question is about what is in view or clearly needs it, such as \
+     what do you see, what am I holding, how many fingers am I holding up or how do I look, answer from the video \
+     yourself, directly and at once, without a hand-off. Hand off only when they also ask for an action. A note tells \
+     you when the camera goes off and when it is on again. While it is off you see nothing new: earlier pictures are \
+     history, so never describe them as what you see now.";
+
+/// The camera's line for a voice on `protocol`, whose view is `own`'s when it streams.
+pub(super) fn camera_guidance<'a>(protocol: LiveProtocol, own: Option<&OwnCamera>, line: &'a str) -> &'a str {
+    match protocol {
+        LiveProtocol::LiveApi if own.is_some_and(|own| own.vision().is_some()) => LIVE_API_CAMERA_GUIDANCE,
+        LiveProtocol::Live | LiveProtocol::Realtime | LiveProtocol::LiveApi => line,
+    }
+}
 
 /// The session guidance that leads the prompt of a voice on `protocol`.
 #[must_use]
@@ -108,6 +127,21 @@ mod tests {
         assert_eq!(stripped.replace("[delegate]", "").len(), without_examples(base));
         let open = "You: [delegate \"left\nopen\"] [delegate \"Hi\"] end";
         assert_eq!(super::bare(open), "You: [delegate \"left\nopen\"] [delegate] end");
+    }
+
+    #[test]
+    fn only_a_live_api_voice_with_the_camera_on_hears_of_live_video() {
+        let (own, _) = crate::bridge_camera::own_tests::own_camera(None);
+        let vision = echo_config::VisionConfig {
+            stream: true,
+            ..echo_config::VisionConfig::default()
+        };
+        let streams = own.clone().with_vision(&vision, true);
+        let line = |protocol, own| camera_guidance(protocol, own, "line");
+        assert_eq!(line(LiveProtocol::LiveApi, Some(&streams)), LIVE_API_CAMERA_GUIDANCE);
+        assert_eq!(line(LiveProtocol::LiveApi, Some(&own)), "line");
+        assert_eq!(line(LiveProtocol::Realtime, Some(&streams)), "line");
+        assert_eq!(line(LiveProtocol::Live, None), "line");
     }
 
     /// The length of `prompt` once each worded example is cut out whole.

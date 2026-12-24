@@ -220,7 +220,11 @@ impl Tools {
             runner.push_str("\n\n");
             runner.push_str(&own_runner);
             voice.push_str("\n\n");
-            voice.push_str(&own_voice);
+            voice.push_str(live_api_prompt::camera_guidance(
+                self.protocol,
+                self.own_camera.as_ref(),
+                &own_voice,
+            ));
         }
     }
 
