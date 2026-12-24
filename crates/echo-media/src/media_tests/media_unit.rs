@@ -104,7 +104,7 @@ fn setup_close_waits_for_inflight_observer_and_discards_late_notifications() {
         Arc, Barrier,
         atomic::{AtomicUsize, Ordering},
     };
-    let shared = Shared::new(1);
+    let shared = Shared::new(1, None);
     let entered = Arc::new(Barrier::new(2));
     let release = Arc::new(Barrier::new(2));
     let count = Arc::new(AtomicUsize::new(0));

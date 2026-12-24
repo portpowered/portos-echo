@@ -41,6 +41,7 @@ pub(crate) fn validate(config: &PeerConfig) -> Result<(), Error> {
         || config.negotiation_timeout.as_secs() > 300
         || config.queue_capacity.get() > 1000
         || config.stun_servers.len() > 8
+        || config.video.is_some_and(|video| video.queue_units.get() > 64)
         || config
             .stun_servers
             .iter()

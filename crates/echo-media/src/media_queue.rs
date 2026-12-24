@@ -90,16 +90,23 @@ impl<T> Queue<T> {
             ready.await;
         }
     }
-    pub(crate) fn discard(&self) {
-        self.discard_with(|| {});
+    pub(crate) fn is_full(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.frames.len() >= self.capacity
     }
-    pub(crate) fn discard_with(&self, applied: impl FnOnce()) {
+    /// Empty the queue; how many frames that dropped.
+    pub(crate) fn discard(&self) -> usize {
+        self.discard_with(|| {})
+    }
+    pub(crate) fn discard_with(&self, applied: impl FnOnce()) -> usize {
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let discarded = inner.frames.len();
         inner.frames.clear();
         // Serialize ingress admission with acknowledgement of the boundary.
         applied();
         drop(inner);
         self.space.notify_waiters();
+        discarded
     }
     pub(crate) fn close(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
