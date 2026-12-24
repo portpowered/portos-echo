@@ -275,10 +275,14 @@ fn resolve_defaults_approval_and_refuses_url_mixups() {
         }]);
         resolve_connections(&overlay, None).unwrap_err().to_string()
     };
-    assert_eq!(
-        refused("notion", Some(USER_URL)),
-        "connections.url: catalog connection takes no url"
-    );
+    // An address of the user's own wins over a catalog entry of the same name.
+    let own = SettingsOverlay::default().with_connections(vec![SettingsConnection {
+        name: "notion".into(),
+        url: Some(USER_URL.into()),
+        ..Default::default()
+    }]);
+    let own = &resolve_connections(&own, None).unwrap()[0];
+    assert_eq!((own.source, own.url.as_str()), (ConnectionSource::User, USER_URL));
     assert_eq!(refused("docs", None), "connections.url: missing required field");
     assert_eq!(resolve_connections(&SettingsOverlay::default(), None).unwrap(), []);
 }
