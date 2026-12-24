@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 23
-status: proposed; design only, nothing built. Needs the owner's answers in section 10 and a coordinator probe (section 9, step 0) before PR 3
+status: proposed; design only, nothing built. Needs the owner's answers in section 10 and a coordinator probe (section 9, step 0) before PR 6
 ---
 
 # GPT-Live 1.2 on an API key, with camera video and the operator's own MCP servers
@@ -38,9 +38,11 @@ work as pull requests. No code changes here.
   hardware MediaCodec AVC encoder in the screen app**, fed from the Camera2 session that already streams 640x480 YUV.
   It needs no new dependency. The target is 640x480 at 5 fps, about 300 kbps, with a keyframe every 2 s.
   Mute (which cuts the camera in the kernel on `cronos`) and the shutter stop the track.
-- **Custom MCP servers already work without ChatGPT** through the runner's `device` connections: phone OAuth over the
-  Echo's HTTPS callback, tokens in `<codex.home>/.credentials.json`. What is missing is **bearer-token servers** and an
-  operator path from `echo-setup`. Both are small and independent of GPT-Live 1.2.
+- **MCP servers without ChatGPT get a Connections tab in Settings** (owner, 2026-12-23). It shows a carousel of
+  default remote servers with their pictures, OAuth sign-in on the phone, key-based auth and add-by-address. It is
+  built on the runner's `device` connections, which already sign in on a phone over the Echo's HTTPS callback in
+  API-key mode. What is new is the page, a larger catalog with auth kinds and pictures, and key storage. All of it
+  is independent of GPT-Live 1.2.
 - **Cost guard first.** A gifted Echo spends the key owner's money. A bridge-side minute budget (per call, per day,
   per month), an idle cutoff and a dedicated OpenAI project with its own budget come **before** GPT-Live 1.2. They
   help the Realtime + vision gift Echo set up today too.
@@ -177,35 +179,180 @@ forbid outside `ffi` crates.
   model, so the stop happens before the shutter state is reported.
 - No frame reaches a trace. As today, only sequence, size and timing do.
 
-## 6. The operator's own MCP servers, without ChatGPT
+## 6. MCP servers without ChatGPT: a Connections tab in Settings
 
-**Today.** Connections have three sources (configuration, "Connections"). `chatgpt` lists nothing in API-key mode
-(`features.apps = false`). `device` works in both modes. It covers the shipped catalog (`notion`) and any MCP URL the
-user names. Sign-in finishes on a phone over the Echo's HTTPS callback on port 8765. Codex holds the tokens in
-`<codex.home>/.credentials.json` (0600), and the runner calls the tools directly. `portos` is the device-code link.
+Owner, 2026-12-23: custom servers must work for a recipient without ChatGPT through a **Settings page for MCP
+servers**. It lists default servers for remote users (Slack, Notion, Gmail and others) as a **carousel with
+images**, signs in to them with **OAuth**, and also takes **key-based auth**. This adds a page to the voice-first
+connections design. It does not replace it: "connect Notion" by voice keeps working, and the page and the voice
+tools act on the same saved list. The connections design's anti-goal "connecting needs a config page" still holds,
+because the page is an extra way in, not the only one.
 
-**What a remote recipient still lacks:**
+### 6.1 What exists
 
-1. **Bearer-token servers.** Many self-hosted MCP servers take a static token, not OAuth. Codex supports
-   `bearer_token_env_var`, `http_headers` and `env_http_headers` on a streamable-HTTP server. Proposal: a
-   `[[connections]]` entry gains `auth = "bearer"` and `token_file`, a private 0600 file next to
-   `live.credential_file`, never in TOML. The bridge passes the token as `bearer_token_env_var =
-   "ECHO_MCP_<NAME>_TOKEN"`. The variable is set during the re-exec the bridge already does for `CODEX_HOME`, so no
-   `set_var` runs in a threaded process and no token is written into Codex's config. The re-exec's trigger, today
-   a `CODEX_HOME` or `CODEX_CA_CERTIFICATE` that differs from the config, gains "a token variable that differs".
-   Adding one needs a restart.
-   That is acceptable for an operator-set server. `http_headers` is not used, because `config/batchWrite` would
-   write the token to disk in Codex's config.
-2. **An operator path.** `echo-setup connection add --name docs --url https://… [--token-file docs.token]` streams
-   the token over adb stdin, as `--openai-api-key-file` does. `connection list` and `connection remove` round it
-   out. OAuth servers still finish on the phone.
-3. **Voice calls MCP tools only through the runner.** The Live session has no tools, and `client` delegation hands
-   every action to the runner, which calls the connection's tools. One tool path for all three protocols. The
-   cost is about a second of hand-off on each tool use, the same as GPT-Live today.
+- **Three sources** (configuration, "Connections"). `chatgpt` lists nothing in API-key mode
+  (`features.apps = false`). `device` works in both modes. `portos` is the device-code link.
+- **The device catalog** (`crates/echo-config/src/config_connections/connections_catalog.toml`) has one entry,
+  `notion` (`https://mcp.notion.com/mcp`, DCR). A user may also name any MCP URL.
+- **OAuth on the phone.** The bridge asks Codex for `mcpServer/oauth/login`, shows the authorization URL as a QR
+  (`web/screen/src/connect.ts`), and serves the redirect on `https://<echo-wifi-ip>:8765/callback` while a login
+  waits. Codex exchanges the code with PKCE and keeps the tokens in `<codex.home>/.credentials.json` (0600).
+  Registration is DCR, or a fixed `oauth.client_id` from the catalog.
+- **Settings pieces to reuse.** The tab rail and collapsed rows (`settings/layout`), the screen-pack carousel
+  (`settings/packs.ts`, `mountCarousel`), the sign-in popup with its QR (`settings/accounts/signin-popup.ts`), the
+  on-screen keyboard (`settings/keyboard.ts`) and the confirm dialog (`settings/layout/confirm.ts`).
+- **Missing.** No page lists or manages connections. There is no key-based auth. The catalog holds one server and
+  no pictures.
 
-Secrets: the API key stays in `live.credential_file`. MCP OAuth tokens stay in `<codex.home>/.credentials.json`.
-Bearer tokens go in `<private>/connections/<name>.token`. All are 0600 and owned by the bridge user, never in TOML,
-traces, logs, Settings responses or the repository. Settings and `echo-setup status` show only whether each is set.
+### 6.2 The page
+
+A new **Connections** tab in the rail, after Voice & Assistant. The rail has room for seven 64 px tabs on the
+960 × 600 screen.
+
+```text
+Settings                                                          ✕
+ Accounts           Connected
+ Voice & Assistant    [Notion  ●]  [Linear  ●]                       (cards with the service's picture)
+[Connections]       Add a service                      ‹ 1 / 3 ›
+ Display              [ Slack ] [ Gmail ] [ GitHub ] [ Asana ]       (carousel, 4 cards a page)
+ Port OS              Sign in on your phone · Key
+ Device             Add by address                                   (row: URL, sign-in or key)
+ Instructions
+```
+
+- **Connected.** One card per saved connection: picture, name, and a status dot (connected, needs sign-in,
+  error). A tap opens the card with **Sign in again**, **Ask before acting** / **Always allow** (the existing
+  `approval`) and **Remove** (confirms; it deletes the tokens as `disconnect_service` does).
+- **Add a service.** The catalog as a carousel: the screen-pack carousel's paging and swipe, four cards a page,
+  each card a picture, a name and a short auth hint ("Phone", "Key" or "Set up once"). A tap starts that card's sign-in
+  (6.3, 6.4). A card already connected is not shown here.
+- **Add by address.** A row with an HTTPS URL field (on-screen keyboard), then a choice: **Sign in on your phone**
+  (OAuth, DCR) or **Use a key**. Same rules as a voice-added URL: `https` only, no credentials in the URL.
+- **Not in API-key mode.** The ChatGPT connectors section appears only with a ChatGPT sign-in, under its own
+  heading. A recipient on an API key sees device connections only.
+
+### 6.3 OAuth from the page
+
+The page starts the same login the voice tool starts. The sign-in popup shows the authorization URL's QR, the
+service's picture and the countdown. The phone signs in and returns to the Echo's HTTPS callback, and the popup
+reports the outcome and closes. Rules already in force carry over: the phone must be on the Echo's Wi-Fi, one
+certificate warning, one login at a time, and cancel through Codex's own listener.
+
+The catalog decides how each service registers its client:
+
+- `oauth = "dcr"`: the server registers clients dynamically. Nothing to ship, nothing to set up. Card hint:
+  "Phone".
+- `oauth = "own_app"`: the vendor accepts only a registered app with a **client secret** (Slack, Google, Asana,
+  HubSpot, Box). A secret cannot ship in a public repository or on a device someone else holds, so the Echo cannot
+  carry one shared app. Instead the card walks the user through **their own app**, once: a QR to the vendor's
+  console and a short checklist, then the app's client id and secret go in through the key page (6.4), and the
+  sign-in runs on the phone as for `dcr`. Their own app on their own Echo is theirs to protect. Card hint:
+  "Set up once". Codex takes `oauth.client_secret` only inline in its config, so a small addition to the embedded
+  patch adds `oauth.client_secret_env_var`, filled like a connection key; no secret is written to Codex's config.
+- A vendor that requires workspace-admin approval or a paid plan says so on its card ("Needs your admin's
+  approval"), so nobody is surprised half-way.
+
+**Redirects are the weak point.** Today's redirect is `https://<echo-wifi-ip>:8765/callback`, an address that
+changes with the network. Notion accepts it. A vendor that requires registered redirect URIs on a public domain,
+or forbids IP addresses, refuses it. Google is expected to, from memory, so that needs checking. The MCP spec is
+also moving from DCR to client metadata documents (CIMD, protocol 2026-07-28), which list fixed redirect URIs. One
+fix covers both: a **fixed name for the Echo**, `https://<name>.local:8765/callback` over mDNS (phones resolve
+`.local`), plus a client metadata document for the Echo's client hosted with the project's public pages. That is
+its own design and probe (section 10). Until then, an `own_app` service whose console refuses the LAN address gets
+the fallback: sign in on a PC with `echo-setup connection signin <name>`, using a loopback redirect, then send the
+tokens to the Echo over adb.
+
+Signing in on the Echo's own screen stays out: the screen app cannot reach the internet (the boot firewall lets
+only gid 3990 out), and Google refuses sign-in inside an embedded WebView.
+
+### 6.4 Key-based auth
+
+For servers that take a static key (a personal access token, an API key, or a self-hosted server's bearer token).
+
+- **Catalog entry.** `auth = "key"` with `header` (default `Authorization`, value `Bearer <key>`; some servers
+  name their own header), `key_hint` (where to make one, as a short URL shown as a QR) and `key_shape` (a length
+  and character check, so a typo is caught before the first call).
+- **Typing the key.** Keys are long, so the default is the phone: the card shows a QR to a one-time page the bridge
+  serves on the same HTTPS front (`https://<echo-wifi-ip>:8765/key/<one-time id>`), open only while the card
+  waits, at most 5 minutes and one submit. The phone pastes the key and the page answers "Saved". The on-screen
+  keyboard is the fallback. The key never appears on the Echo's screen after entry, only "Key set".
+- **`echo-setup` for the operator.** `echo-setup connection add --name docs --url https://… --key-file docs.key`
+  streams the key over adb stdin, as `--openai-api-key-file` does. `connection list` and `connection remove` round
+  it out.
+- **Storage.** `<private>/connections/<name>.key`, 0600, owned by the bridge user. Never in TOML, a trace, a log,
+  a Settings response or the repository. Settings and `echo-setup status` show only "Key set". Replacing keeps one
+  `.previous`, as the API key does.
+- **Handing it to Codex.** Codex's streamable-HTTP config takes `bearer_token_env_var` and `env_http_headers`. The
+  bridge names `ECHO_MCP_<NAME>_KEY` there and sets the variable during the re-exec it already does for
+  `CODEX_HOME`, so no `set_var` runs in a threaded process. The re-exec's trigger, today a `CODEX_HOME` or
+  `CODEX_CA_CERTIFICATE` that differs from the config, gains "a connection key that differs". A new or changed key
+  therefore applies at the next settled boundary, as Save key does for the OpenAI key: the page says "Ready after
+  the conversation ends". `http_headers` is not used, because `config/batchWrite` would write the key into Codex's
+  config file on disk.
+
+### 6.5 Pictures
+
+- Each catalog entry names a picture shipped in the screen bundle (`web/screen/assets/connections/<name>.svg`),
+  at most 8 KiB each. No picture is fetched at runtime: the screen app has no internet, and a remote image would
+  tell the vendor who looks at the page.
+- The pictures are the vendors' marks. The repository is public, so each one comes from the vendor's own brand
+  page, unmodified, used only to name the integration, and its terms are recorded beside it in
+  `web/screen/assets/connections/NOTICE.md`. A vendor whose terms forbid this gets a lettered tile (initial on the
+  vendor's colour) instead. The owner approves the first set (section 10).
+- A user-added server gets a lettered tile from its host name.
+
+### 6.6 Contract and code
+
+- **Screen contract** (coordinator's own PR): Settings V2 gains `connections`. A snapshot lists catalog entries
+  (name, display name, picture id, auth kind, hint) and saved connections (name, status, approval, key set or
+  not). Operations: `POST /settings/v2/connections` with `connect`, `disconnect`, `set_approval`; and
+  `PUT /settings/v2/connections/<name>/key`. The key is never echoed back.
+- **Bridge:** the same `bridge_connections` owner the voice tools use, so a page change and a voice change can
+  never disagree. Status comes from Codex's `mcpServerStatus/list`.
+- **Catalog:** `connections_catalog.toml` gains `auth` (`oauth` or `key`), `oauth` (`dcr` or `own_app`),
+  `setup_hint`, `header`, `key_hint`, `key_shape`, `picture` and `notice`. Each new entry is checked by hand once
+  against the live server: registration, redirect accepted, tools listed. No sign-in is kept.
+- **Voice parity:** "what can you connect to?" reads the same catalog, so a carousel card and a spoken name are the
+  same service.
+
+### 6.7 The default set
+
+Checked against each vendor's own documentation on 2026-12-23. Each entry is checked again by hand against the
+live server in the catalog PR, and an entry that fails is dropped.
+
+| Service | Server | Card | Sign-in | Picture | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Notion | `https://mcp.notion.com/mcp` | Phone | OAuth, DCR (shipped today) | lettered until Notion grants use (its guide allows only Notion-supplied assets) | |
+| Linear | `https://mcp.linear.app/mcp` | Phone, or Key | OAuth, DCR; or an API key as `Bearer` | mark, unaltered | read-only variant `/mcp/readonly` |
+| Zapier | `https://mcp.zapier.com/api/v1/connect` | Phone, or Key | OAuth, DCR; or a connection token | mark, no endorsement implied | reaches thousands of apps through one connection, including Gmail and Slack actions |
+| Stripe | `https://mcp.stripe.com` | Phone, or Key | OAuth (Codex's client is documented); or a restricted key | per Stripe's marks page | full secret keys refused from 2027-01-11 |
+| monday.com | `https://mcp.monday.com/mcp` | Phone | OAuth, DCR | not checked: lettered | the account admin must approve the client |
+| GitHub | `https://api.githubcopilot.com/mcp/` | Key | a personal access token as `Bearer` (no DCR) | mark, unaltered, smaller than ours | |
+| Airtable | `https://mcp.airtable.com/mcp` | Key | a personal access token | per its trademark guide | OAuth registration unconfirmed |
+| Cloudflare | `https://mcp.cloudflare.com/mcp` | Key | an API token | not checked: lettered | |
+| Gmail, Google Calendar, Google Drive | `https://gmailmcp.googleapis.com/mcp/v1` (and `calendarmcp`, `drivemcp`) | Set up once | the user's own Google Cloud OAuth client (id and secret); no DCR | "for Gmail" naming with attribution | GA; redirect rules decide phone or PC sign-in (6.3) |
+| Slack | `https://mcp.slack.com/mcp` | Set up once | the user's own Slack app, internal to their workspace (id and secret); no DCR | lettered: Slack needs a written licence | an app must be internal or listed on the Marketplace; admins may have to approve |
+| Asana | `https://mcp.asana.com/v2/mcp` | Set up once | own MCP app (id and secret) | mark, unaltered | |
+
+Left out for now: Microsoft 365 (preview, tenant and licence setup, logos need a licence), Figma (new clients
+paused), ClickUp (vetted clients only), Dropbox (trusted clients only; whether embedded Codex counts is unknown),
+Atlassian (an origin allowlist that admits loopback, not a LAN address), Canva, Spotify (no public docs),
+HubSpot and Box (own app with admin console; later), Home Assistant (needs an internet-reachable instance),
+Shopify (merchant only).
+
+Zapier is the quick way to Gmail and Slack for a recipient who does not want to make a Google Cloud project or a
+Slack app: one phone sign-in, then the actions they enable in Zapier.
+
+### 6.8 How the voice reaches the tools
+
+The Live session has no tools, and `client` delegation hands every action to the runner, which calls the
+connection's tools. One tool path for all three protocols. The cost is about a second of hand-off on each tool use,
+the same as GPT-Live today. Live's own `responses` delegation could call these servers from OpenAI's cloud
+instead, but only for servers reachable from the internet, and it drops the runner (section 4).
+
+Secrets, in one place: the OpenAI key in `live.credential_file`, OAuth tokens in `<codex.home>/.credentials.json`,
+connection keys and own-app secrets in `<private>/connections/<name>.key` and `<name>.app`. All are 0600 and owned
+by the bridge user. The new files join the last-good backups beside `mcp_credentials`.
 
 ## 7. Cost and safety
 
@@ -255,17 +402,20 @@ One open pull request at a time (owner, 2026-12-03). Sizes: S < 300 lines, M 300
 | --- | --- | --- | --- | --- |
 | 0 | *(no PR)* Coordinator probe at T5 with the operator's key, outside the repository | A throwaway client, built from `echo-live`'s direct client and `echo-media`, sends the published create body with Opus and an H.264 `sendonly` section from webrtc-rs (DTLS 1.2) to `/v1/live/sessions` with `gpt-live-1.2`. It records the answer's video m-line (codecs, profile, `a=fmtp`), whether PLI arrives, the event names and payload of `session.delegation.created`, and `session.usage.updated`. It also tries the pinned Codex's API-key `/v1/live` multipart route once. On the Echo it reads `media_codecs.xml` for an AVC encoder. No frame or key is kept | Medium: decides A vs B and MediaCodec vs openh264 | — |
 | 1 | **Minute budget and idle cutoff** (`[budget]`, ledger, refusal clip, Settings readout) | `echo-config`, bridge call start and end, `bridge_settings`, screen Settings. Works for `realtime` and `live` in API-key mode now, and for `live_api` later. Tests with a paused clock and a fake usage stream | Low | M |
-| 2 | **Bearer-token MCP connections and `echo-setup connection`** | `[[connections]] auth`/`token_file`, env through the existing re-exec, `echo-setup` stdin streaming, status without values; docs | Medium (secret handling) | M |
-| 3 | **Screen-contract change** (coordinator's own PR, rules: contracts first) | Settings V2 `live.protocol` gains `live_api`, plus `live_model`, `live_voice` and `speech_eagerness`; the camera link gains the `h264` stream mode | Low | S |
-| 4 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` and `response.event`; hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Unit tests inside the patch (Codex's capturing transport) and `test_prepare_source.py` | High: undocumented corners, upstream drift | L |
-| 5 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge, usage into the budget); `echo-config` keys; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
-| 6 | **Screen app H.264 encoder** | MediaCodec AVC from the Camera2 session (input `Surface`), keyframe on request, `h264` mode on the camera link, stop on shutter or mute; Java unit tests with a fake encoder; `vision.video_fps`/`video_kbps` | High: LEGACY three-output session and encoder quirks on MT8163, memory at 1 GB | M–L |
-| 7 | **Video uplink in `echo-media`** | Register H.264 (`42e01f`, mode 1), `sendonly` transceiver before the offer on `live_api` with vision on, sample track, PLI to keyframe, stop and `thinking.append` on camera off; T3 loopback where a webrtc-rs answerer receives the access units | Medium | M |
-| 8 | **Settings, docs, ADR 0058, decisions row** | Voice model choice "GPT-Live 1.2 (API key)", voice list, configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
-| 9 | *(no PR)* T5 on the Echo by the coordinator | Close the loop through the Ring: a spoken question, a hand-off to a bearer-token MCP tool, "what am I holding up", mute stops video, the budget refuses a call past the cap; trace and snapshot | — | — |
+| 2 | **Connections contract** (coordinator's own PR, rules: contracts first) | Settings V2 `connections` snapshot and operations (6.6); no `live_api` yet | Low | S |
+| 3 | **Key-based and own-app connections** | catalog `auth = "key"`, `header`, `key_shape`, `oauth = "own_app"`; `oauth.client_secret_env_var` added to the embedded patch; `<private>/connections/<name>.key`; env through the re-exec; the one-time key page on the 8765 front; `echo-setup connection add/list/remove`; backups; T3 with a fake MCP server that checks the header | Medium (secret handling) | M |
+| 4 | **Connections tab in Settings** | Connected cards, the catalog carousel (reusing `mountCarousel`), add by address, sign-in popup for OAuth, key entry (QR to the phone page, keyboard fallback), Remove confirms; page tests with fake clocks and rendered frames; the look rubric | Medium | M–L |
+| 5 | **Default catalog and pictures** | the entries of 6.7, each checked by hand against its live server; own-app checklists for Google, Slack and Asana; vendor marks with `NOTICE.md`, lettered tiles otherwise; voice "what can you connect to?" reads the same list | Medium (vendor terms and app reviews) | M |
+| 6 | **Live screen-contract change** (coordinator's own PR) | Settings V2 `live.protocol` gains `live_api`, plus `live_model`, `live_voice` and `speech_eagerness`; the camera link gains the `h264` stream mode | Low | S |
+| 7 | **Codex patch 0006: Platform Live dialect** | v3 under an API key, selected by a new start field: `POST /v1/live/sessions` JSON `{session, transport}`; 201 parse; sideband `…/sessions/{id}/attach` with `event_id` dedupe; parser for `session.*` and `response.event`; hand-off results as `session.commentary.append`/`thinking.append` with `delegation_id`; context as `thinking.append`; `session.close`; `model`, `voice`, `speech_eagerness`, `wake_policy`, `idle_timeout_s`; `handoffImagePath` for v3 too. Unit tests inside the patch (Codex's capturing transport) and `test_prepare_source.py` | High: undocumented corners, upstream drift | L |
+| 8 | **Bridge `live_api` protocol** | `echo-codex` `RealtimeStart` fields; a `call_live` reader on `oai-events` (speech from transcript deltas, reply end, one-cut barge, usage into the budget); `echo-config` keys; T3 against a fake Live peer through the pinned media tests | Medium–high | L |
+| 9 | **Screen app H.264 encoder** | MediaCodec AVC from the Camera2 session (input `Surface`), keyframe on request, `h264` mode on the camera link, stop on shutter or mute; Java unit tests with a fake encoder; `vision.video_fps`/`video_kbps` | High: LEGACY three-output session and encoder quirks on MT8163, memory at 1 GB | M–L |
+| 10 | **Video uplink in `echo-media`** | Register H.264 (`42e01f`, mode 1), `sendonly` transceiver before the offer on `live_api` with vision on, sample track, PLI to keyframe, stop and `thinking.append` on camera off; T3 loopback where a webrtc-rs answerer receives the access units | Medium | M |
+| 11 | **Settings, docs, ADR 0058, decisions row** | Voice model choice "GPT-Live 1.2 (API key)", voice list, configuration "Call protocol", architecture, ADR for the dialect patch | Low | M |
+| 12 | *(no PR)* T5 on the Echo by the coordinator | Close the loop through the Ring: a spoken question, a hand-off to a bearer-token MCP tool, "what am I holding up", mute stops video, the budget refuses a call past the cap; trace and snapshot | — | — |
 
-PRs 1 and 2 do not depend on GPT-Live 1.2 and can land first: they help the gift Echo on Realtime + vision. PRs 6
-and 7 can be built against a fake peer while 4 and 5 are in review, but the one-open-PR rule keeps them in order.
+PRs 1–5 do not depend on GPT-Live 1.2 and can land first: they help the gift Echo on Realtime + vision. PRs 9
+and 10 can be built against a fake peer while 7 and 8 are in review, but the one-open-PR rule keeps them in order.
 
 ## 10. Questions for the owner
 
@@ -277,5 +427,15 @@ and 7 can be built against a fake peer while 4 and 5 are in review, but the one-
 3. **Whose key.** A rooted Echo exposes its key to whoever holds it. Ship the gift with the recipient's own key
    (recommended), or a capped project key of yours?
 4. **Default protocol in API-key mode** once this ships: `live_api` (GPT-Live 1.2 with video), or keep `realtime`?
-5. **Option C later?** A "remote tools only" mode where OpenAI calls the MCP servers directly (no runner), for a
+5. **Gmail and Slack.** Neither offers sign-in without a registered app holding a secret, and a secret cannot ship
+   on a gifted device. The proposal is that each recipient makes their own app once ("Set up once"), with Zapier
+   as the no-setup way to reach both. The alternative is a Port OS-hosted broker holding one shared app. That
+   reverses the 2026-12-02 rule that sign-in stays device side, with no cloud relay, and Google would review
+   the Gmail scopes. Own app, or broker?
+6. **Pictures.** Vendor marks only where the vendor's terms allow showing them to indicate an integration,
+   unaltered (Linear, GitHub, Google "for Gmail", Asana, Stripe, Zapier, Airtable). Lettered tiles for Slack,
+   Notion, Microsoft and any vendor not checked. Agree?
+7. **A fixed name for the Echo** (`<name>.local` over mDNS) and a hosted client metadata document, so redirects stop
+   depending on the Wi-Fi address and the Echo keeps working when servers drop DCR. Worth its own design now?
+8. **Option C later?** A "remote tools only" mode where OpenAI calls the MCP servers directly (no runner), for a
    lighter Echo: worth a design, or not?
