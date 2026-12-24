@@ -265,7 +265,7 @@ async fn a_unit_already_in_hand_is_not_sent_once_the_shutter_closed() {
     let mut film = Film::new(camera, room.track.clone(), None);
     room.camera.close();
     assert!(matches!(film.send(unit), Err(Stop::Camera(StreamEnd::Shuttered))));
-    assert!(room.track.sent().is_empty());
+    assert_eq!(room.track.sent(), []);
 }
 
 #[tokio::test(start_paused = true)]
@@ -375,7 +375,7 @@ async fn a_call_without_video_is_told_once_and_keeps_the_picture_for_hand_offs()
         pass(1).await;
         assert!(room.picture(), "{reason}");
         assert_eq!(room.camera.video_requests.lock().unwrap().len(), streams, "{reason}");
-        assert!(room.track.sent().is_empty());
+        assert_eq!(room.track.sent(), []);
         assert_eq!(room.told(), texts(&[Camera::NoVideo]), "{reason}");
         assert_eq!(room.traced("vision.video_unavailable"), [json!({ "reason": reason })]);
         view.finish().await;

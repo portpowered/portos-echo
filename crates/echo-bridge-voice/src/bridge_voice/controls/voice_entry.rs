@@ -187,6 +187,9 @@ pub(super) fn prepare(mut settings: Settings) -> Result<Configured, Error> {
 
 /// The peers of a configuration's calls: a `local` route stays on loopback, and
 /// a call whose model takes the camera's video offers it from the start.
+///
+/// One answer serves every call of a process: a saved voice or camera setting
+/// replaces the process, and until then calls keep the settings it started with.
 fn media_config(config: Option<&echo_config::BridgeConfig>, local: bool) -> PeerConfig {
     let camera = config.is_some_and(|config| config.live.video_uplink(config.vision.stream));
     let mut media = PeerConfig {
