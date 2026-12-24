@@ -7,7 +7,7 @@
 //! browser would bring back for the same `state`.
 use super::{
     credentials,
-    owner::{AppServer, Connections, normal, portos_name},
+    owner::{AppServer, Connections, means, normal, portos_name},
     signin::{
         attempt::{Attempt, Phone, Redirect, Waiting, token},
         inputs::Way,
@@ -91,7 +91,7 @@ impl Connections {
     /// Start whatever this entry needs from the phone: its own sign-in page, or
     /// the one-time page for its key or app.
     pub(super) async fn connect_entry(&mut self, app: &mut impl AppServer, entry: SettingsConnection) -> ToolResult {
-        let display = Self::display(&entry.name);
+        let display = self.display(&entry.name);
         let way = self.way(&entry);
         if let Some(attempt) = &self.pending
             && attempt.name == entry.name
@@ -185,11 +185,15 @@ impl Connections {
         let Some(url) = url else {
             return self.resolve(spoken).ok_or("That service is not one the Echo knows.");
         };
-        let name = normal(spoken).replace([' ', '-'], "_");
+        let spoken = normal(spoken);
+        let name = spoken.replace([' ', '-'], "_");
         if validate_connection_name(&name, portos_name(&self.base)).is_err() {
             return Err("That name cannot be used. Use a short name of lower-case letters, digits or underscores.");
         }
-        if connection_catalog().iter().any(|entry| entry.name == name) {
+        if connection_catalog()
+            .iter()
+            .any(|entry| entry.name == name || means(entry, &spoken))
+        {
             return Err("The Echo already knows that service. Connect it by name, without an address.");
         }
         if validate_connection_url(url).is_err() {
@@ -202,7 +206,10 @@ impl Connections {
     /// only when it is not the service's default.
     fn with_entry(&self, entry: &SettingsConnection) -> Result<Vec<SettingsConnection>, Error> {
         let mut list = self.overlay()?.connections().to_vec();
-        let known = connection_catalog().iter().find(|known| known.name == entry.name);
+        // An entry with an address is the user's own server, whatever its name.
+        let known = connection_catalog()
+            .iter()
+            .find(|known| entry.url.is_none() && known.name == entry.name);
         let default = known
             .and_then(|known| known.auth.first().copied())
             .unwrap_or(ConnectionAuth::Oauth);
@@ -231,7 +238,7 @@ impl Connections {
         address: &str,
     ) -> Result<(), Error> {
         let paste = loopback
-            .then(|| OneTime::new(Ask::Address, &Self::display(name)))
+            .then(|| OneTime::new(Ask::Address, &self.display(name)))
             .transpose()?;
         let front = self.open_front(paste.as_ref()).await?;
         app.await_login(Some(name));
@@ -291,7 +298,7 @@ impl Connections {
         let mut attempt = Attempt {
             id: format!("connect-{}-{:016x}", self.attempts, token()),
             name: name.to_owned(),
-            display: Self::display(name),
+            display: self.display(name),
             deadline: Instant::now() + life,
             waiting,
             posted: None,

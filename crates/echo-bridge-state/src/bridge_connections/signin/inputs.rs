@@ -13,7 +13,7 @@ use super::{
     one_time::{Answer, Ask, OneTime, Submission},
 };
 use crate::Error;
-use echo_config::{ConnectionAuth, SettingsConnection, connection_catalog};
+use echo_config::{ConnectionAuth, SettingsConnection};
 use serde_json::json;
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ impl Connections {
     ) -> Result<SettingsConnection, &'static str> {
         let name = self.device_name(spoken, url)?;
         let saved = self.entry(&name).unwrap_or_default();
-        let known = connection_catalog().iter().find(|entry| entry.name == name);
+        let known = self.offered().into_iter().find(|entry| entry.name == name);
         let auth = auth
             .or(saved.auth)
             .or_else(|| known.and_then(|known| known.auth.first().copied()))
@@ -92,7 +92,11 @@ impl Connections {
         ask: Ask,
         address: &str,
     ) -> Result<(), Error> {
-        let page = OneTime::new(ask, &Self::display(&entry.name))?;
+        let page = OneTime::new(ask, &self.display(&entry.name))?;
+        let service = self.offered().into_iter().find(|service| service.name == entry.name);
+        if let Some(setup) = service.and_then(|service| service.setup_url.as_deref()) {
+            page.link(setup);
+        }
         let life = self.options.timeout.min(PAGE_LIFE);
         let url = format!("https://{address}:{}{}", self.options.phone_port, page.path());
         let phone = Self::phone(url, life)?;
@@ -159,7 +163,7 @@ impl Connections {
             return;
         }
         let _ = answer.send(Answer::Done("Saved. You can go back to your Echo."));
-        let display = Self::display(&entry.name);
+        let display = self.display(&entry.name);
         self.close_page(LAST_PAGE).await;
         self.done(&display, true);
         let text = format!("What {display} needs is saved. It takes effect after this conversation ends.");

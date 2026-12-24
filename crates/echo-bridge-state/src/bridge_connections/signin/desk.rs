@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{Error, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
-use echo_config::{ApprovalMode, BridgeConfig, Connection, ConnectionAuth, connection_catalog};
+use echo_config::{ApprovalMode, BridgeConfig, Connection, ConnectionAuth};
 use echo_screen_contract::settings_v2::{
     CatalogConnectionV2, ConnectionApprovalV2, ConnectionAuthV2, ConnectionOperationV2, ConnectionsV2,
     SavedConnectionV2, SettingsVersionV2,
@@ -67,8 +67,9 @@ impl ConnectionDesk {
         owner.board.look();
         ConnectionsV2 {
             version: SettingsVersionV2,
-            catalog: connection_catalog()
-                .iter()
+            catalog: owner
+                .offered()
+                .into_iter()
                 .map(|entry| CatalogConnectionV2 {
                     name: entry.name.clone(),
                     display_name: entry.display_name.clone(),
@@ -95,8 +96,10 @@ impl ConnectionDesk {
                 ApprovalMode::ReadOnly => ConnectionApprovalV2::ReadOnly,
             },
             key_set: self.owner.keys.read(&connection.name, connection.auth).is_some(),
-            picture: connection_catalog()
-                .iter()
+            picture: self
+                .owner
+                .offered()
+                .into_iter()
                 .find(|entry| entry.name == connection.name)
                 .and_then(|entry| entry.picture.clone()),
         }

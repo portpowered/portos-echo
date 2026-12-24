@@ -16,7 +16,9 @@ use super::{
 };
 use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
-use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, SettingsOverlay, connection_catalog};
+use echo_config::{
+    ApprovalMode, BridgeConfig, CatalogEntry, Connection, SettingsConnection, SettingsOverlay, connection_catalog,
+};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::Instant};
@@ -196,12 +198,8 @@ impl Connections {
     /// The catalog or saved name a spoken name means.
     pub(super) fn resolve(&self, spoken: &str) -> Option<String> {
         let name = normal(spoken);
-        let catalog = connection_catalog().iter().find(|entry| {
-            entry.name == name
-                || entry.display_name.to_lowercase() == name
-                || entry.aliases.iter().any(|alias| alias.to_lowercase() == name)
-        });
-        catalog.map(|entry| entry.name.clone()).or_else(|| {
+        let offered = self.offered().into_iter().find(|entry| means(entry, &name));
+        offered.map(|entry| entry.name.clone()).or_else(|| {
             self.saved()
                 .into_iter()
                 .find(|saved| saved.name == name)
@@ -209,14 +207,25 @@ impl Connections {
         })
     }
 
+    /// The catalog's services, less any whose name a server of the user's own
+    /// already has: that name is the user's, not the service.
+    pub(super) fn offered(&self) -> Vec<&'static CatalogEntry> {
+        let saved = self.saved();
+        let taken = |entry: &CatalogEntry| {
+            let own = |saved: &Connection| saved.source == echo_config::ConnectionSource::User;
+            saved.iter().any(|saved| own(saved) && saved.name == entry.name)
+        };
+        connection_catalog().iter().filter(|entry| !taken(entry)).collect()
+    }
+
     /// The saved connections as resolved now; a refused list is none.
     pub(super) fn saved(&self) -> Vec<Connection> {
         self.base.saved_connections().unwrap_or_default()
     }
 
-    pub(super) fn display(name: &str) -> String {
-        connection_catalog()
-            .iter()
+    pub(super) fn display(&self, name: &str) -> String {
+        self.offered()
+            .into_iter()
             .find(|entry| entry.name == name)
             .map_or_else(|| name.to_owned(), |entry| entry.display_name.clone())
     }
@@ -365,7 +374,7 @@ impl Connections {
         let list = self
             .overlay()
             .map_or_else(|_| Vec::new(), |overlay| overlay.connections().to_vec());
-        let display = Self::display(&name);
+        let display = self.display(&name);
         let rest = list.into_iter().filter(|entry| entry.name != name).collect();
         if self.write_list(rest).is_err() || self.forget_secret(&name).is_err() || self.render(app, None).await.is_err()
         {
@@ -389,7 +398,7 @@ impl Connections {
             .filter(|name| self.saved().iter().any(|saved| &saved.name == name));
         let Some((name, display)) = device
             .map(|name| {
-                let display = Self::display(&name);
+                let display = self.display(&name);
                 (name, display)
             })
             .or_else(|| self.saved_chatgpt(spoken).map(|app| (app.id, app.display_name)))
@@ -434,6 +443,13 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 /// One row of `list_connections`, for `chatgpt.rs`.
 pub(super) fn list_row(name: &str, display: &str, source: &str, state: &str) -> Value {
     row(name, display, source, state)
+}
+
+/// Whether this spoken name, as [`normal`] gives it, is the catalog service's.
+pub(super) fn means(entry: &CatalogEntry, name: &str) -> bool {
+    entry.name == name
+        || entry.display_name.to_lowercase() == name
+        || entry.aliases.iter().any(|alias| alias.to_lowercase() == name)
 }
 
 pub(super) fn normal(spoken: &str) -> String {

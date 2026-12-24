@@ -10,7 +10,10 @@ use super::super::{
     tools::ConnectionTool,
 };
 use super::fake::{DOCS, FakeApp, THREAD, World, denial, pump, world};
-use echo_screen_contract::settings_v2::{ConnectionApprovalV2, ConnectionInputV2, ConnectionStatusV2, ConnectionsV2};
+use echo_config::SettingsConnection;
+use echo_screen_contract::settings_v2::{
+    ConnectionApprovalV2, ConnectionAuthV2, ConnectionInputV2, ConnectionStatusV2, ConnectionsV2,
+};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -63,6 +66,49 @@ async fn the_page_and_the_voice_act_on_one_list() {
     assert_eq!(desk.snapshot().connections, []);
     let again = json!({"operation": "disconnect", "name": "docs", "confirm": true});
     assert!(operate(&mut desk, again).await.is_err());
+}
+
+/// A list saved before the catalog gained the name: it stays the user's server,
+/// and a new connect cannot take a catalog service's name for an address.
+#[tokio::test]
+async fn a_users_server_with_a_catalog_name_is_not_shown_as_the_service() {
+    let mut world = world(Some("echo.test"), LOGIN).await;
+    let mut desk = world.desk();
+    for name in ["gmail", "Google Mail"] {
+        let taken = json!({"operation": "connect", "name": name, "url": DOCS});
+        let Refusal(reason) = operate(&mut desk, taken).await.unwrap_err();
+        assert!(reason.contains("already knows"), "{reason}");
+        let voice = json!({"name": name, "url": DOCS});
+        let voice = world.call(ConnectionTool::Connect, voice).await;
+        assert!(voice.is_error && World::text(&voice).contains("already knows"));
+    }
+    let offered = |list: &ConnectionsV2| list.catalog.iter().any(|entry| entry.name == "gmail");
+    assert!(offered(&desk.snapshot()) && world.saved().is_empty());
+
+    world.save_list(vec![SettingsConnection {
+        name: "github".into(),
+        url: Some(DOCS.into()),
+        ..Default::default()
+    }]);
+    let snapshot = desk.snapshot();
+    assert!(snapshot.catalog.iter().all(|entry| entry.name != "github"));
+    let own = &snapshot.connections[0];
+    assert_eq!((own.display_name.as_str(), &own.picture), ("github", &None));
+    assert_eq!(own.auth, ConnectionAuthV2::Oauth);
+    // By name the voice signs in to the user's server, not with GitHub's key.
+    let result = world.call(ConnectionTool::Connect, json!({"name": "GitHub"})).await;
+    assert!(
+        World::text(&result).contains("QR code for github is"),
+        "{}",
+        World::text(&result)
+    );
+    assert_eq!(world.app.last("mcpServer/oauth/login").params["name"], "github");
+    assert_eq!(world.saved()[0].url.as_deref(), Some(DOCS));
+
+    world.call(ConnectionTool::Disconnect, json!({"name": "github"})).await;
+    let snapshot = desk.snapshot();
+    let github = snapshot.catalog.iter().find(|entry| entry.name == "github").unwrap();
+    assert!(github.picture.is_some() && snapshot.connections.is_empty());
 }
 
 #[tokio::test]

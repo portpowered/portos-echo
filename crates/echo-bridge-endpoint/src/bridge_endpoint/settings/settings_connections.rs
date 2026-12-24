@@ -1,8 +1,8 @@
 //! The Settings page's connections in the settings owner's loop: its requests,
 //! its one-time page, and the restart a changed secret asks for.
 use crate::{
-    bridge_connections::{ConnectionBoard, ConnectionDesk, ConnectionsOptions, Due, Refusal},
-    bridge_settings::settings_restart::Restart,
+    bridge_connections::{ConnectionDesk, ConnectionsOptions, Due, Refusal},
+    bridge_settings::{openai_account::Account, settings_restart::Restart},
     bridge_trace::Trace,
 };
 use echo_config::BridgeConfig;
@@ -25,7 +25,8 @@ pub(super) enum Step {
 }
 
 impl PageConnections {
-    pub(super) fn open(config: &BridgeConfig, board: ConnectionBoard, trace: Option<Trace>) -> Self {
+    pub(super) fn open(config: &BridgeConfig, account: Option<&Account>, trace: Option<Trace>) -> Self {
+        let board = account.map_or_default(|account| account.connections().clone());
         let secrets = board.secrets();
         let desk = config.home.as_ref().map(|home| {
             // The directory the voice's owner uses (`voice_tools/connections.rs`).

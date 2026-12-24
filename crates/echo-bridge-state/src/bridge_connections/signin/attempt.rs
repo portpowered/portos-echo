@@ -247,9 +247,8 @@ pub(crate) fn token() -> u64 {
 mod tests {
     use super::*;
 
-    // lint-rules: allow-literal synthetic authorization URL, never contacted
     const URL: &str =
-        "https://auth.example.invalid/a?state=s%2Bt&redirect_uri=http%3A%2F%2F127.0.0.1%3A8766%2Fcallback%2Fid1";
+        "https://auth.example.invalid/a?state=s%2Bt&redirect_uri=http%3A%2F%2F127.0.0.1%3A8766%2Fcallback%2Fid1"; // lint-rules: allow-literal synthetic authorization URL, never contacted
 
     #[test]
     fn only_this_sign_ins_own_loopback_redirect_reaches_codex() {

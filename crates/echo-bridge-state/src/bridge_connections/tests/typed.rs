@@ -7,7 +7,7 @@ use super::super::{
     },
     tools::ConnectionTool,
 };
-use super::fake::{DOCS, STATE, World, edit, login_url, world};
+use super::fake::{DOCS, STATE, World, chatgpt_world, edit, login_url, world};
 use axum::{body::Body, extract::Request};
 use echo_config::{ConnectionAuth, SettingsConnection};
 use echo_screen_contract::UiState;
@@ -115,6 +115,40 @@ async fn a_key_typed_on_the_phone_is_stored_and_named_never_shown() {
         "{}",
         World::text(&list)
     );
+}
+
+/// A catalog service that Codex cannot sign in to by itself: the voice opens
+/// the page for its app or key, also when it falls back from ChatGPT.
+#[tokio::test]
+async fn a_service_that_needs_an_app_or_a_key_gets_the_page_not_a_sign_in() {
+    let steps = [
+        (
+            "Gmail",
+            "of your own Gmail app",
+            "client_secret",
+            "console.cloud.google.com",
+        ),
+        ("git hub", "paste your GitHub key", "\"key\"", "github.com/settings"),
+    ];
+    for mut world in [
+        world(Some("echo.test"), LOGIN).await,
+        chatgpt_world(Some("echo.test"), LOGIN).await,
+    ] {
+        for (name, task, field, setup) in steps {
+            let result = world.call(ConnectionTool::Connect, json!({"name": name})).await;
+            assert!(
+                !result.is_error && World::text(&result).contains(task),
+                "{}",
+                World::text(&result)
+            );
+            let path = page_path(&mut world);
+            let (client, url) = phone(&world, &path);
+            let form = client.get(url).send().await.unwrap().text().await.unwrap();
+            assert!(form.contains(field) && form.contains(setup), "{form}");
+        }
+        assert!(world.app.logins.is_empty());
+        assert!(!world.app.methods().contains(&"mcpServer/oauth/login"));
+    }
 }
 
 #[tokio::test]

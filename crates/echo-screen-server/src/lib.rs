@@ -148,9 +148,8 @@ impl ScreenServer {
         receive
     }
 
-    /// A handle that offers lip-sync batches to the streams that asked for
-    /// them. It never waits and outlives no stream: after shutdown it sends
-    /// to nobody.
+    /// A handle that offers lip-sync batches to the streams that asked for them. It
+    /// never waits and outlives no stream: after shutdown it sends to nobody.
     #[must_use]
     pub fn mouth(&self) -> MouthSender {
         MouthSender::new(self.core.clone())
@@ -180,9 +179,8 @@ impl ScreenServer {
         }
     }
 
-    /// Open the emote library under `<home>/emotes` (ADR 0054) once, and
-    /// report the files it skipped as invalid. Until then a VRM pack draws
-    /// only the built-ins and nothing can be saved.
+    /// Open the emote library under `<home>/emotes` (ADR 0054) once, and report the files it
+    /// skipped as invalid. Until then a VRM pack draws only the built-ins and nothing can be saved.
     #[must_use]
     pub fn open_emotes(&self, home: &std::path::Path) -> Vec<EmoteSkipped> {
         self.emotes.open(&home.join("emotes"))

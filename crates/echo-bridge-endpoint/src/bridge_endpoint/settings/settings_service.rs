@@ -254,11 +254,7 @@ impl SettingsService {
             account,
             ..
         } = self;
-        let board = account
-            .as_ref()
-            .map(|account| account.connections().clone())
-            .unwrap_or_default();
-        let mut connections = PageConnections::open(host.effective(), board, trace.clone());
+        let mut connections = PageConnections::open(host.effective(), account.as_ref(), trace.clone());
         let able = host.restart_allowed().then_some(&restart);
         let result = restart
             .scope(async {
@@ -276,10 +272,7 @@ impl SettingsService {
                         } else {
                             let handle = async {
                                 if request.is_muse_probe() {
-                                    request.probe_muse(
-                                        host.as_mut(), SettingsHost::prepare_muse_probe, SettingsHost::finish_muse_probe,
-                                    ).await;
-                                    return;
+                                    return probe_muse(host.as_mut(), request).await;
                                 }
                                 let grant = current_grant();
                                 let view = GrantView::read(grant.as_deref(), request.reads_portos()).await;
@@ -314,6 +307,11 @@ impl SettingsService {
             },
         )
     }
+}
+
+async fn probe_muse(host: &mut SettingsHost, request: SettingsRequest) {
+    let (prepare, finish) = (SettingsHost::prepare_muse_probe, SettingsHost::finish_muse_probe);
+    request.probe_muse(host, prepare, finish).await;
 }
 
 /// Run one step of the settings owner; the work's end wins over it.

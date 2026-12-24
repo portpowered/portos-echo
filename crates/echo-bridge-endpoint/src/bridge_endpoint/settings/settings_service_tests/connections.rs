@@ -2,7 +2,7 @@
 //! voice tools use. A typed key asks for the settled restart.
 use super::*;
 
-const SAVED: &str = "[[connections]]\nname='docs'\nurl='https://docs.example.invalid/mcp'\nauth='key'\n";
+const SAVED: &str = "[[connections]]\nname='docs'\nurl='https://docs.example.invalid/mcp'\nauth='key'\n"; // lint-rules: allow-literal synthetic connection, never contacted
 
 #[tokio::test]
 async fn t3_settings_connection_key_applies_at_the_settled_restart_and_is_never_echoed() {

@@ -74,7 +74,8 @@ struct Served {
     path: String,
     ask: Ask,
     service: String,
-    /// The service's sign-in page, once Codex has started the login.
+    /// Where the user makes the key or the app; for an address, the service's
+    /// sign-in page, once Codex has started the login.
     link: OnceLock<Secret<String>>,
     taken: AtomicBool,
     requests: AtomicU32,
@@ -172,16 +173,25 @@ impl Page {
 
     fn form(&self, status: StatusCode, message: Option<&str>) -> Response {
         let service = escaped(&self.0.service);
+        let link = self.0.link.get().map(|url| escaped(url.expose()));
+        let make = link
+            .as_ref()
+            .filter(|_| self.0.ask != Ask::Address)
+            .map_or_default(|url| {
+                format!(
+                    "<p>None yet? <a href=\"{url}\" target=\"_blank\" rel=\"noreferrer\">Make one at {service}</a>.</p>"
+                )
+            });
         let mut body = message.map_or_else(String::new, |text| format!("<p role=\"alert\"><b>{text}</b></p>"));
         let secret = "type=\"password\" autocomplete=\"off\" maxlength=\"4096\" required";
         let _ = match self.0.ask {
             Ask::Key => write!(
                 body,
-                "<p>Paste your {service} key.</p>{FORM}<input name=\"key\" {secret}>"
+                "<p>Paste your {service} key.</p>{make}{FORM}<input name=\"key\" {secret}>"
             ),
             Ask::App => write!(
                 body,
-                "<p>Paste the client id and secret of your own {service} app.</p>{FORM}<label>Client id<input \
+                "<p>Paste the client id and secret of your own {service} app.</p>{make}{FORM}<label>Client id<input \
                  name=\"client_id\" autocomplete=\"off\" maxlength=\"512\" required></label><label>Client \
                  secret<input name=\"client_secret\" {secret}></label>"
             ),
@@ -190,7 +200,7 @@ impl Page {
                 "<p>1. <a href=\"{}\" target=\"_blank\" rel=\"noreferrer\">Sign in to {service}</a>. It ends on a page \
                  that cannot be opened.</p><p>2. Copy that page's whole address, come back here and paste \
                  it.</p>{FORM}<input name=\"address\" autocomplete=\"off\" maxlength=\"4096\" required>",
-                self.0.link.get().map_or_default(|url| escaped(url.expose()))
+                link.unwrap_or_default()
             ),
         };
         body.push_str("<button>Send to your Echo</button></form>");
