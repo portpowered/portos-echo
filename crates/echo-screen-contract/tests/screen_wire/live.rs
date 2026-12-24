@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
-    use echo_screen_contract::settings_v2::{
-        LivePatchV2, LiveProtocolV2, LiveValuesV2, SettingsPatchV2, SpeechEagernessV2,
-    };
+    use echo_screen_contract::settings_v2::{LivePatchV2, LiveProtocolV2, SettingsPatchV2, SpeechEagernessV2};
     use serde_json::{Value, from_value, json, to_value};
 
     let body = |live| json!({"version":2,"settings":{"live":live}});
@@ -58,6 +56,14 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     ] {
         assert!(from_value::<SettingsPatchV2>(body(live)).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn settings_v2_live_values_name_every_field() -> Result<(), Box<dyn Error>> {
+    use echo_screen_contract::settings_v2::{LiveProtocolV2, LiveValuesV2, SpeechEagernessV2};
+    use serde_json::{from_value, json};
+
     round_trip(
         &LiveValuesV2 {
             protocol: LiveProtocolV2::Realtime,

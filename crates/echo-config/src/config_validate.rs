@@ -77,6 +77,24 @@ const AUDIO_KEYS: &[&str] = &[
     "voice_presence_db",
 ];
 
+const LIVE_KEYS: &[&str] = &[
+    "mode",
+    "credential_file",
+    "voice",
+    "session_idle_seconds",
+    "protocol",
+    "live_model",
+    "live_voice",
+    "speech_eagerness",
+    "realtime_model",
+    "realtime_voice",
+    "realtime_effort",
+    "realtime_vad",
+    "realtime_vad_threshold",
+    "realtime_vad_eagerness",
+    "realtime_noise_reduction",
+];
+
 // Only schema-defined ancestors may enter a diagnostic. Unknown subtrees are
 // still scanned, but their keys and array positions are rejected input values.
 fn schema_field(path: &str, key: &str) -> bool {
@@ -106,23 +124,7 @@ fn schema_field(path: &str, key: &str) -> bool {
         "codex.exec" => &["listen", "token_file", "workspace"],
         "chatgpt_auth" => crate::chatgpt_auth::FIELDS,
         "echo" => &["host", "wyoming_port"],
-        "live" => &[
-            "mode",
-            "credential_file",
-            "voice",
-            "session_idle_seconds",
-            "protocol",
-            "live_model",
-            "live_voice",
-            "speech_eagerness",
-            "realtime_model",
-            "realtime_voice",
-            "realtime_effort",
-            "realtime_vad",
-            "realtime_vad_threshold",
-            "realtime_vad_eagerness",
-            "realtime_noise_reduction",
-        ],
+        "live" => LIVE_KEYS,
         "agent" => &["max_tool_calls", "task_deadline_seconds", "daily_request_cap", "model"],
         "muse" => &["state_dir", "ca_file", "url", "credential_file"],
         "portos_endpoint" => &["enabled", "device_name", "gateway_url", "api_base", "remote_mic"],

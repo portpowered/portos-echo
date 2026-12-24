@@ -55,7 +55,8 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
   then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
 - Voice model Settings stores `live.protocol`, `live.live_voice`, `live.speech_eagerness`,
-  `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` and `vision.stream` ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
+  `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` and `vision.stream`
+  ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
 - Agent settings include `agent.daily_request_cap`
   and the `prompts` group in `home.agent_tools`. `notes` is still accepted but selects nothing since the notes
   tools retired (B6). An empty group list disables the prompt tools.
