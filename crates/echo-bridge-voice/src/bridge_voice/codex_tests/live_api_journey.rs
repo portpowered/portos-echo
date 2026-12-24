@@ -11,6 +11,7 @@ use crate::{
     },
     bridge_voice::{Notice, SessionNotice, SessionOptions, conversation, quiescence::pending as pump},
 };
+use echo_bridge_world::bridge_pacing::BARGE_QUIET;
 use echo_link::{
     EchoLink, LinkConnector, LinkEvent, LinkEvents, MicFrame,
     fake::{Command, FakeConnector, Observer},
@@ -91,15 +92,17 @@ fn told(notice: &SessionNotice, notices: &RefCell<Vec<&'static str>>) {
     notices.borrow_mut().push(name);
 }
 
-#[tokio::test(start_paused = true)]
-async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
+/// The example configuration on an API key, which names no protocol.
+fn on_a_key() -> echo_config::BridgeConfig {
     let mode = "mode = \"api_key\"";
     let config = echo_config::BridgeConfig::from_toml_str(&EXAMPLE.replace("mode = \"chatgpt\"", mode)).unwrap();
-    assert_eq!(
-        config.live.protocol,
-        echo_config::LiveProtocol::LiveApi,
-        "the default on a key"
-    );
+    assert_eq!(config.live.protocol, echo_config::LiveProtocol::LiveApi);
+    config
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
+    let config = on_a_key();
     let (mut io, mut server) = fixture();
     let (mut media, audio) = voice(None);
     let (events, sender) = channel();
@@ -135,67 +138,76 @@ async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
         result = &mut work => unreachable!("the call is open: {result:?}"),
         () = accept(&mut server) => {}
     }
-
-    // The user asks; the hand-off carries no words, and the agent works.
-    peer.event(&json!({"type": "session.started"}));
-    peer.said("input", "Turn on");
-    peer.said("input", " the lamp.");
-    pump(work.as_mut()).await;
-    tokio::time::advance(Duration::from_secs(1)).await;
-    let delegation = json!({"id": "handoff-1", "type": "client", "target": null});
-    peer.event(&json!({"type": "session.delegation.created", "offset_ms": 900, "delegation": delegation}));
-    let item = json!({"type": "handoff_request", "handoff_id": "handoff-1"});
-    notification(
-        &mut server,
-        "thread/realtime/itemAdded",
-        json!({"threadId": "thread-1", "item": item}),
-    )
-    .await;
-    turn(&mut server, "turn/started", "turn-1").await;
-    pump(work.as_mut()).await;
-    tokio::time::advance(Duration::from_secs(3)).await;
-    turn(&mut server, "turn/completed", "turn-1").await;
-    pump(work.as_mut()).await;
-    assert_eq!(heard(&observer), 0);
-
-    // The result is spoken; Codex relays the same words, which are not doubled.
-    speak(&peer, "The lamp is on.", 4).await;
-    let relayed = json!({"threadId": "thread-1", "role": "assistant", "delta": "The lamp is on."});
-    notification(&mut server, "thread/realtime/transcript/delta", relayed).await;
-    pump(work.as_mut()).await;
-    settle(&observer, work.as_mut()).await;
-    // The device's own framing may close the reply with a part-filled frame.
-    assert!(heard(&observer) >= 4);
-    assert_eq!(cuts(&observer), 0);
-
-    // A later turn talks over its answer: one cut, however many words it has.
-    peer.said("input", "Which lamp?");
-    pump(work.as_mut()).await;
-    tokio::time::advance(Duration::from_secs(1)).await;
-    pump(work.as_mut()).await;
-    speak(&peer, "The one in the", 4).await;
-    pump(work.as_mut()).await;
-    for word in ["No,", " the", " kitchen."] {
-        peer.said("input", word);
-        pump(work.as_mut()).await;
-    }
-    tokio::time::advance(echo_bridge_world::bridge_pacing::BARGE_QUIET).await;
-    pump(work.as_mut()).await;
-    assert_eq!(cuts(&observer), 1);
-    observer.finish(Ok(()));
-    pump(work.as_mut()).await;
-    speak(&peer, "The kitchen one is on.", 4).await;
-    pump(work.as_mut()).await;
-    settle(&observer, work.as_mut()).await;
-    assert_eq!(cuts(&observer), 1);
-    assert_eq!(
-        *notices.borrow(),
-        ["started", "speaking", "reply", "speaking", "speaking", "reply"]
-    );
-
+    hand_off(&mut server, &peer, &observer, work.as_mut()).await;
+    talk_over(&peer, &observer, work.as_mut()).await;
+    let heard = ["started", "speaking", "reply", "speaking", "speaking", "reply"];
+    assert_eq!(*notices.borrow(), heard);
     // The session's own end ends the call as a failure does.
     peer.event(&json!({"type": "session.closed", "reason": "expired", "usage": {}}));
     assert_eq!(work.await, Err(Error::Unavailable));
+}
+
+/// The call handles what came, then `ms` pass.
+async fn after<F: Future<Output: std::fmt::Debug>>(ms: u64, mut work: std::pin::Pin<&mut F>) {
+    pump(work.as_mut()).await;
+    tokio::time::advance(Duration::from_millis(ms)).await;
+}
+
+/// The user asks; the hand-off carries no words, and the agent's result is spoken.
+async fn hand_off<F: Future<Output: std::fmt::Debug>>(
+    server: &mut Server,
+    peer: &Peer,
+    observer: &Observer,
+    mut work: std::pin::Pin<&mut F>,
+) {
+    peer.event(&json!({"type": "session.started"}));
+    peer.said("input", "Turn on");
+    peer.said("input", " the lamp.");
+    after(1_000, work.as_mut()).await;
+    let delegation = json!({"id": "handoff-1", "type": "client", "target": null});
+    peer.event(&json!({"type": "session.delegation.created", "offset_ms": 900, "delegation": delegation}));
+    let item = json!({"type": "handoff_request", "handoff_id": "handoff-1"});
+    let added = json!({"threadId": "thread-1", "item": item});
+    notification(server, "thread/realtime/itemAdded", added).await;
+    turn(server, "turn/started", "turn-1").await;
+    after(3_000, work.as_mut()).await;
+    turn(server, "turn/completed", "turn-1").await;
+    pump(work.as_mut()).await;
+    assert_eq!(heard(observer), 0);
+
+    // Codex relays the words the channel brought, which are not doubled.
+    speak(peer, "The lamp is on.", 4).await;
+    let relayed = json!({"threadId": "thread-1", "role": "assistant", "delta": "The lamp is on."});
+    notification(server, "thread/realtime/transcript/delta", relayed).await;
+    pump(work.as_mut()).await;
+    settle(observer, work.as_mut()).await;
+    // The device's own framing may close the reply with a part-filled frame.
+    assert!(heard(observer) >= 4 && cuts(observer) == 0);
+}
+
+/// A later turn talks over its answer: one cut, however many words it has.
+async fn talk_over<F: Future<Output: std::fmt::Debug>>(
+    peer: &Peer,
+    observer: &Observer,
+    mut work: std::pin::Pin<&mut F>,
+) {
+    peer.said("input", "Which lamp?");
+    after(1_000, work.as_mut()).await;
+    pump(work.as_mut()).await;
+    speak(peer, "The one in the", 4).await;
+    for word in ["No,", " the", " kitchen."] {
+        pump(work.as_mut()).await;
+        peer.said("input", word);
+    }
+    after(BARGE_QUIET.as_millis().try_into().unwrap(), work.as_mut()).await;
+    pump(work.as_mut()).await;
+    assert_eq!(cuts(observer), 1);
+    observer.finish(Ok(()));
+    pump(work.as_mut()).await;
+    speak(peer, "The kitchen one is on.", 4).await;
+    pump(work.as_mut()).await;
+    settle(observer, work.as_mut()).await;
+    assert_eq!(cuts(observer), 1);
 }
 
 /// Her words, then their audio.

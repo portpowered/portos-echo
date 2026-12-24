@@ -3,7 +3,7 @@
 use super::*;
 use crate::bridge_codex::{
     Options,
-    call_tests::{deadline, fixture, notification, options, read, thread, write},
+    call_tests::{deadline, fixture, notification, options, read, write},
     fixture::{channel, voice},
 };
 use echo_config::BridgeConfig;

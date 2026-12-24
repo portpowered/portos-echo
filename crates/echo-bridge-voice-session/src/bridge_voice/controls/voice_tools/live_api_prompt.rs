@@ -99,13 +99,13 @@ mod tests {
             echo_config::REALTIME_EMOTION_GUIDANCE
         );
         let live_api = LiveProtocol::LiveApi;
-        let bare = base_prompt(live_api, base.into());
-        for text in [session_guidance(live_api), emotion_guidance(live_api), &bare] {
+        let stripped = base_prompt(live_api, base.into());
+        for text in [session_guidance(live_api), emotion_guidance(live_api), &stripped] {
             assert!(!text.contains(worded) && text.contains("You: [delegate]"), "{text}");
             assert!(!text.contains("camera view"), "{text}");
         }
-        assert!(bare.contains("User: End the call now. You: [delegate] Okay, ending the call. Goodbye!"));
-        assert_eq!(bare.replace("[delegate]", "").len(), without_examples(base));
+        assert!(stripped.contains("User: End the call now. You: [delegate] Okay, ending the call. Goodbye!"));
+        assert_eq!(stripped.replace("[delegate]", "").len(), without_examples(base));
         let open = "You: [delegate \"left\nopen\"] [delegate \"Hi\"] end";
         assert_eq!(super::bare(open), "You: [delegate \"left\nopen\"] [delegate] end");
     }
