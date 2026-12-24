@@ -17,7 +17,7 @@ pub enum LiveProtocol {
 
 impl LiveProtocol {
     /// The protocol when `live.protocol` is absent (owner, 2026-12-23): an API
-    /// key calls GPT-Live on the public Live API, a ChatGPT sign-in the
+    /// key calls GPT-Live on the public Live API, a `ChatGPT` sign-in the
     /// account's own voice.
     #[must_use]
     pub const fn default_for(mode: LiveMode) -> Self {

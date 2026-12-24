@@ -81,7 +81,10 @@ fn a_reply_ends_when_its_words_and_its_sound_are_quiet() {
     // A cut reply ends before the next one's first word.
     let mut cut = opened();
     cut.cut();
-    assert_eq!(told(cut.server_event(&delta("output", "Okay."), now)), ["reply=Noon.", "reply+Okay."]);
+    assert_eq!(
+        told(cut.server_event(&delta("output", "Okay."), now)),
+        ["reply=Noon.", "reply+Okay."]
+    );
     assert_eq!(told(cut.server_event(&delta("output", " Bye."), now)), ["reply+ Bye."]);
     // Sound alone opens no reply.
     spoken.sounded(now + 9_000 * MS);

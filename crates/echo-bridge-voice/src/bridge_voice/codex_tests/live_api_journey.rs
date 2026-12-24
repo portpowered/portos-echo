@@ -44,8 +44,10 @@ impl Peer {
     }
 
     fn said(&self, side: &str, delta: &str) {
-        self.event(&json!({"type": format!("session.{side}_transcript.delta"), "event_id": "event-1",
-            "delta": delta, "start_ms": 0, "end_ms": 20}));
+        self.event(
+            &json!({"type": format!("session.{side}_transcript.delta"), "event_id": "event-1",
+            "delta": delta, "start_ms": 0, "end_ms": 20}),
+        );
     }
 }
 
@@ -93,7 +95,11 @@ fn told(notice: &SessionNotice, notices: &RefCell<Vec<&'static str>>) {
 async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
     let mode = "mode = \"api_key\"";
     let config = echo_config::BridgeConfig::from_toml_str(&EXAMPLE.replace("mode = \"chatgpt\"", mode)).unwrap();
-    assert_eq!(config.live.protocol, echo_config::LiveProtocol::LiveApi, "the default on a key");
+    assert_eq!(
+        config.live.protocol,
+        echo_config::LiveProtocol::LiveApi,
+        "the default on a key"
+    );
     let (mut io, mut server) = fixture();
     let (mut media, audio) = voice(None);
     let (events, sender) = channel();
@@ -139,7 +145,12 @@ async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
     let delegation = json!({"id": "handoff-1", "type": "client", "target": null});
     peer.event(&json!({"type": "session.delegation.created", "offset_ms": 900, "delegation": delegation}));
     let item = json!({"type": "handoff_request", "handoff_id": "handoff-1"});
-    notification(&mut server, "thread/realtime/itemAdded", json!({"threadId": "thread-1", "item": item})).await;
+    notification(
+        &mut server,
+        "thread/realtime/itemAdded",
+        json!({"threadId": "thread-1", "item": item}),
+    )
+    .await;
     turn(&mut server, "turn/started", "turn-1").await;
     pump(work.as_mut()).await;
     tokio::time::advance(Duration::from_secs(3)).await;
@@ -166,7 +177,7 @@ async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
         peer.said("input", word);
         pump(work.as_mut()).await;
     }
-    tokio::time::advance(crate::bridge_world::bridge_pacing::BARGE_QUIET).await;
+    tokio::time::advance(echo_bridge_world::bridge_pacing::BARGE_QUIET).await;
     pump(work.as_mut()).await;
     assert_eq!(cuts(&observer), 1);
     observer.finish(Ok(()));
@@ -175,7 +186,10 @@ async fn t3_a_live_api_call_hears_delegates_speaks_yields_and_ends() {
     pump(work.as_mut()).await;
     settle(&observer, work.as_mut()).await;
     assert_eq!(cuts(&observer), 1);
-    assert_eq!(*notices.borrow(), ["started", "speaking", "reply", "speaking", "speaking", "reply"]);
+    assert_eq!(
+        *notices.borrow(),
+        ["started", "speaking", "reply", "speaking", "speaking", "reply"]
+    );
 
     // The session's own end ends the call as a failure does.
     peer.event(&json!({"type": "session.closed", "reason": "expired", "usage": {}}));
