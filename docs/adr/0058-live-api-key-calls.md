@@ -15,8 +15,7 @@ far used fakes. The owner accepted the design on 2026-12-24
 before it reaches main.
 
 This record covers what is merged on the side branch `claude/gpt-live-12`. There the bridge runs such a call by
-voice. Sending the camera's video in it follows in
-[pull request 808](https://github.com/portpowered/portos-echo/pull/808), which is not merged.
+voice, with the camera's video when Camera vision is on.
 
 ## Context
 
@@ -102,7 +101,8 @@ With `PeerConfig::video`, `echo-media` puts one `sendonly` H.264 section (Constr
 the offer through unread, so patch 0006 has nothing for video. The camera link can carry the Echo's H.264 to the
 bridge.
 
-These parts are merged but not joined: no call sets `PeerConfig::video` yet. PR 808 connects them.
+The bridge joins them (`bridge_vision::uplink`). The camera starts only after the answer accepts the track, and only
+while a run is open. A mute, a closed shutter or the end of a run drops what is queued before the voice hears of it.
 
 ### MCP sign-in
 
