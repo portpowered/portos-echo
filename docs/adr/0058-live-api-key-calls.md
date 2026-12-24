@@ -110,7 +110,7 @@ while a run is open. A mute, a closed shutter or the end of a run drops what is 
   which lists only loopback callbacks, so the Echo's own callback fell back to dynamic registration. Now a server
   that supports these documents gets our address as the client id when the callback is not loopback. Other servers
   keep dynamic registration, and an explicit `clientRegistration` in the request is obeyed. Only the app server's
-  `mcpServer/oauth/login` reads the key. The bridge does not set it yet.
+  `mcpServer/oauth/login` reads the key. The bridge sets it only while a sign-in that uses the fixed name waits.
 - **`oauth.client_secret_env_var`** names the environment variable that holds a client secret, as
   `bearer_token_env_var` does for a token. The secret of the user's own app then never reaches Codex's config file.
   Naming both this and `client_secret` is refused, and so is a variable that is not set; the error names the

@@ -77,6 +77,7 @@ impl ConnectionDesk {
                     picture: entry.picture.clone(),
                     notice: entry.notice.clone(),
                     setup_url: entry.setup_url.clone(),
+                    redirect_url: owner.app_redirect(entry),
                 })
                 .collect(),
             connections: owner.saved().iter().map(|connection| self.saved(connection)).collect(),

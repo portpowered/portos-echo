@@ -127,7 +127,7 @@ export function decodeConnections(value: unknown): ConnectionsV2 {
         assertShape(
             entry,
             ["name", "display_name", "auth"],
-            ["picture", "notice", "setup_url"],
+            ["picture", "notice", "setup_url", "redirect_url"],
         );
         identity(entry);
         if (
@@ -135,7 +135,8 @@ export function decodeConnections(value: unknown): ConnectionsV2 {
             !entry.auth.length ||
             !entry.auth.every((way) => ways.includes(way)) ||
             ("notice" in entry && typeof entry.notice !== "string") ||
-            ("setup_url" in entry && !httpsUrl(entry.setup_url))
+            ("setup_url" in entry && !httpsUrl(entry.setup_url)) ||
+            ("redirect_url" in entry && !httpsUrl(entry.redirect_url))
         )
             invalid();
     }

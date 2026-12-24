@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -425,6 +425,9 @@ echo-setup connection remove docs
 - `signin`, and `add` for an `oauth` service, open the sign-in page in this PC's browser and wait until it ends.
   `--no-browser` only prints the address. The PC must be on the Echo's Wi-Fi, and the browser warns once about the
   Echo's own certificate. The Echo starts a sign-in once no conversation is open.
+- Your own Slack or Asana app must list the Echo's redirect address exactly. `echo-setup connection add slack` (or
+  `asana`) prints it on a line of its own, also before you have a client id. `add` and `app` print it again before
+  they ask for the secret, and `list` shows it too. Google apps need no such address here.
 - After `add` or `app` stores your own app, wait until no conversation is open, then run `signin`.
 
 Some services, such as Google, send a finished sign-in to `127.0.0.1` on the PC. While a sign-in waits, `echo-setup`

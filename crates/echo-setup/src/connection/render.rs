@@ -3,7 +3,8 @@
 use super::{Outcome, Stop, browser};
 use crate::{Failure, Result, cli::output};
 use echo_screen_contract::settings_v2::{
-    ConnectionApprovalV2, ConnectionAuthV2, ConnectionSigninV2, ConnectionStatusV2, ConnectionsV2, SavedConnectionV2,
+    CatalogConnectionV2, ConnectionApprovalV2, ConnectionAuthV2, ConnectionSigninV2, ConnectionStatusV2, ConnectionsV2,
+    SavedConnectionV2,
 };
 use serde_json::{Value, json};
 use std::io::{self, Write as _};
@@ -18,6 +19,16 @@ pub(super) struct Screen {
 impl Screen {
     pub(super) fn waiting(self) {
         self.say(&json!({"type":"instruction", "message":WAITING}), WAITING);
+    }
+
+    /// Show the redirect address the user's own app must list.
+    pub(super) fn redirect(self, service: &CatalogConnectionV2) {
+        if let Some(text) = registered(service) {
+            let event = json!({
+                "type":"instruction", "message":REDIRECT, "name":service.name, "redirect_url":service.redirect_url
+            });
+            self.say(&event, &text);
+        }
     }
 
     /// Show the sign-in page's address and open it.
@@ -80,6 +91,7 @@ impl Screen {
 }
 
 const WAITING: &str = "Asking the Echo to start the sign-in. It starts once no conversation is open on the Echo.";
+const REDIRECT: &str = "Your own app must list this redirect address, exactly as it is:";
 const PAGE: &str = "Sign in on this page. This PC must be on the Echo's Wi-Fi. The browser may warn once about the \
     Echo's own certificate: choose Advanced, then continue. If the page is the Echo's own, choose Sign in and leave its box empty. Leave this command running until it ends.";
 
@@ -105,7 +117,16 @@ impl Outcome {
 }
 
 fn list(state: &ConnectionsV2) -> String {
-    let mut lines: Vec<String> = state.connections.iter().map(line).collect();
+    let own_app = |connection: &&SavedConnectionV2| connection.auth == ConnectionAuthV2::OwnApp;
+    let mut lines = Vec::new();
+    for connection in &state.connections {
+        lines.push(line(connection));
+        let service = Some(connection).filter(own_app).and_then(|connection| {
+            let same = |service: &&CatalogConnectionV2| service.name == connection.name;
+            state.catalog.iter().find(same)
+        });
+        lines.extend(service.and_then(registered));
+    }
     if lines.is_empty() {
         lines.push("No connections yet.".into());
     }
@@ -114,8 +135,14 @@ fn list(state: &ConnectionsV2) -> String {
         let ways: Vec<&str> = service.auth.iter().copied().map(way).collect();
         let (name, display) = (plain(&service.name), plain(&service.display_name));
         lines.push(format!("Can be added: {name} ({display}), {}", ways.join(" or ")));
+        lines.extend(registered(service));
     }
     lines.join("\n")
+}
+
+fn registered(service: &CatalogConnectionV2) -> Option<String> {
+    let url = service.redirect_url.as_deref()?;
+    Some(format!("{REDIRECT}\n{}", plain(url)))
 }
 
 fn line(connection: &SavedConnectionV2) -> String {

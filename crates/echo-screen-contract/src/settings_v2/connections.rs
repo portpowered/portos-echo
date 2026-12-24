@@ -59,6 +59,10 @@ pub struct CatalogConnectionV2 {
     #[schemars(with = "String")]
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub setup_url: Option<String>,
+    /// The redirect address the user's own app must list, exactly as it is.
+    #[schemars(with = "String")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub redirect_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

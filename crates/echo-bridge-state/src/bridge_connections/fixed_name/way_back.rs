@@ -99,13 +99,22 @@ impl Connections {
         })
     }
 
-    /// The redirect address the user must register in their own app, exactly as
-    /// Codex will send it. It carries Codex's id for the server already, so
-    /// Codex sends it unchanged whether or not the server names itself.
+    /// The address this entry's sign-in uses when it is the user's own app.
     pub(crate) fn registered(&self, entry: &SettingsConnection) -> Option<String> {
-        let service = self
-            .named(entry)
-            .filter(|_| entry.auth == Some(ConnectionAuth::OwnApp))?;
+        let own_app = entry.auth == Some(ConnectionAuth::OwnApp);
+        self.named(entry)
+            .filter(|_| own_app)
+            .and_then(|service| self.app_redirect(service))
+    }
+
+    /// The redirect address the user must register in their own app for this
+    /// service, exactly as Codex will send it. It carries Codex's id for the
+    /// server already, so Codex sends it unchanged whether or not the server
+    /// names itself. None for a service that takes no own app or no fixed name.
+    pub(crate) fn app_redirect(&self, service: &CatalogEntry) -> Option<String> {
+        if !service.fixed_name || !service.auth.contains(&ConnectionAuth::OwnApp) {
+            return None;
+        }
         let id = callback_id(&service.url)?;
         Some(format!("https://{HOST}:{}/callback/{id}", self.options.phone_port))
     }

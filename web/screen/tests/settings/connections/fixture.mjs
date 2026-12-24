@@ -25,6 +25,7 @@ export const catalog = [
         picture: "missing",
         notice: "Your workspace admin may have to approve the app.",
         setup_url: SETUP,
+        redirect_url: "https://echo.example.invalid:8765/callback/synthetic-id",
     }),
     service("zapier", "Zapier", ["oauth", "key"], { picture: "zapier" }),
     service("monday", "monday.com", ["oauth"], {

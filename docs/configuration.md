@@ -603,7 +603,7 @@ The phone comes back to one of these addresses:
 | Service | Callback | Client |
 | --- | --- | --- |
 | Linear, Zapier, Stripe, monday.com | `https://portos-echo.local:8765/callback` | The document at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`, for a server that takes one; else the server registers the Echo |
-| Slack, Asana | `https://portos-echo.local:8765/callback/<id>` | The user's own app. The page that asks for its id and secret shows this address; the app must list it exactly |
+| Slack, Asana | `https://portos-echo.local:8765/callback/<id>` | The user's own app. The page that asks for its id and secret shows this address, and so does `echo-setup connection`; the app must list it exactly |
 | Notion, and servers added by address | `https://<echo-wifi-ipv4>:8765/callback` | The server registers the Echo |
 | Google | Codex's own `http://127.0.0.1` address | The user's own app |
 
