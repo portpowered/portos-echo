@@ -73,6 +73,7 @@ async fn exercise() {
         ..CodexConfig::default()
     };
     let probes = Box::pin(delegate(&config, &private)).await;
+    check_environment(&probes);
     check(&probes, &private, &workspace);
 
     role.start_kill().unwrap();
@@ -162,6 +163,12 @@ async fn delegate(config: &CodexConfig, private: &Path) -> Value {
     value["probes"].clone()
 }
 
+fn check_environment(probes: &Value) {
+    let environment = probes["exec-environment"].as_str().unwrap();
+    assert!(environment.contains("ECHO_EXEC_CONTROL=inherited"), "{environment}");
+    assert!(!environment.contains("SYNTHETIC_"), "{environment}");
+}
+
 fn check(probes: &Value, private: &Path, workspace: &Path) {
     let probe = |name: &str| probes[name].as_str().unwrap().to_owned();
     let secret = probe("exec-secret");
@@ -178,9 +185,6 @@ fn check(probes: &Value, private: &Path, workspace: &Path) {
         assert_eq!(values, [soft, hard], "{name}: {limits}");
     }
     assert!(limits.contains(workspace.to_str().unwrap()), "{limits}");
-    let environment = probe("exec-environment");
-    assert!(environment.contains("ECHO_EXEC_CONTROL=inherited"), "{environment}");
-    assert!(!environment.contains("SYNTHETIC_"), "{environment}");
     let outside = probe("patch-outside");
     assert!(!outside.contains("Success"), "{outside}");
     let inside = probe("patch-inside");
