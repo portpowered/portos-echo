@@ -154,8 +154,8 @@ impl Reply {
     }
 
     /// [`Reply::invalid`] with what is wrong there, cut to [`screen::MAX_REASON`]
-    /// characters. The reason names keys and expected types, never a value of
-    /// the body.
+    /// characters. The reason names keys, component ids and names, and expected
+    /// types, never the content the body shows.
     #[must_use]
     pub fn invalid_because(field: Option<String>, reason: &str) -> Self {
         let mut reply = Self::invalid(field);
@@ -206,8 +206,8 @@ pub struct ErrorReply {
 impl ErrorReply {
     /// The dispatch error's specific message, if any: the active session id and
     /// origin of a `BUSY`, the field pointer and the reason of an
-    /// `INVALID_REQUEST`. Never a value of the body; without one the code's
-    /// fixed text in [`wire::ERRORS`] is sent.
+    /// `INVALID_REQUEST`. Never the content the body shows; without one the
+    /// code's fixed text in [`wire::ERRORS`] is sent.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         if let (Some(id), Some(origin)) = (&self.session_id, self.origin) {

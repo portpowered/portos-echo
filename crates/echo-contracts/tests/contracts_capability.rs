@@ -1,11 +1,11 @@
 //! T0: a route declaration outside Port OS's bounds is caught before it is
-//! sent, one bound at a time; an `INVALID_REQUEST` pointer is kept only when valid.
+//! sent, one bound at a time; an `INVALID_REQUEST` keeps only a valid pointer, and says what is wrong there.
 use echo_contracts::endpoint::{
     CAPABILITY_PREFIX, Reply, Report,
     capability::{self, Configuration, RouteInterface},
     screen::{
         ComponentDescriptor, Components, Density, ECHO_DISPLAY, Expression, FacialExpressionConfiguration,
-        GenerativeUiConfiguration,
+        GenerativeUiConfiguration, MAX_REASON,
     },
     wire::{self, RouteIdentity},
 };
@@ -206,4 +206,28 @@ fn an_invalid_request_dispatches_only_a_valid_pointer() {
     for dropped in [None, Some("a2ui"), Some(long.as_str())] {
         assert_eq!(error(dropped), invalid, "{dropped:?}");
     }
+}
+
+#[test]
+fn an_invalid_request_says_where_and_what_is_wrong() {
+    let message = |reply| {
+        let report = Report::reply("request-1", reply);
+        serde_json::to_value(wire::message("synthetic-device", &report)).unwrap()["payload"]["error"]["message"].clone()
+    };
+    let field = Some("/a2ui/0".to_owned());
+    let fixed = wire::dispatch("INVALID_REQUEST").2;
+    assert_eq!(message(Reply::invalid(None)), fixed);
+    assert_eq!(message(Reply::invalid(field.clone())), "/a2ui/0");
+    assert_eq!(
+        message(Reply::invalid_because(field.clone(), "missing field `text`")),
+        "/a2ui/0: missing field `text`"
+    );
+    assert_eq!(
+        message(Reply::invalid_because(None, " missing field `text` ")),
+        "missing field `text`"
+    );
+    assert_eq!(message(Reply::invalid_because(field, " ")), "/a2ui/0");
+    assert_eq!(message(Reply::invalid_because(None, "")), fixed);
+    let long = "é".repeat(MAX_REASON + 1);
+    assert_eq!(message(Reply::invalid_because(None, &long)), "é".repeat(MAX_REASON));
 }

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2026, december, 31
 status: implemented on the Echo side; deploy waits on Port OS's pilot change and the owner's go-ahead
 ---
 
@@ -111,11 +111,14 @@ provider type takes its provider family: `PROVIDER_SERVICE_UNAVAILABLE` pairs wi
 | `TIMEOUT` | `PROVIDER_TIMEOUT` | `PROVIDER_TIMEOUT` |
 | `CAMERA_ERROR` | `PROVIDER_INTERNAL_ERROR` | `PROVIDER_BAD_RESPONSE` |
 
-`message` is the refused field's JSON Pointer (RFC 6901, at most 256 characters) where the check knows it (for
-example `/a2ui/1/updateComponents/components/2`, an unknown body key, `/expression`), followed by `: ` and what is
-wrong there where the check knows that too (at most 512 characters; it names keys and expected types), or
-`sessionId=<id> origin=<origin>` when a start is refused because another session holds the Echo; otherwise it is the
-code's fixed text from `wire::ERRORS`. It never holds a value of the body.
+For an `INVALID_REQUEST`, `message` holds what the check knows of two parts, with a colon and a space between them:
+
+- the refused field's JSON Pointer (RFC 6901, at most 256 characters), for example
+  `/a2ui/1/updateComponents/components/2`, an unknown body key or `/expression`;
+- what is wrong there (at most 512 characters). It names keys, component ids and names, and expected types.
+
+When a start is refused because another session holds the Echo, `message` is `sessionId=<id> origin=<origin>`. In
+every other case it is the code's fixed text from `wire::ERRORS`. It never holds the content a body shows.
 
 A surface reply is `{surfaceId or null, visible, sequence, components, dataModel?, display}`, the surface the command
 left. A close answers the closed id, `visible` false, its last sequence and no components; a later `get-surface` reads
