@@ -30,6 +30,10 @@ ignore = [
     { id = "RUSTSEC-2026-0550", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
     { id = "RUSTSEC-2026-0551", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
     { id = "RUSTSEC-2026-0620", reason = "The affected AVX-512 backend in inherited dalek 4 is gated to nightly x86-64 builds." },
+    { id = "RUSTSEC-2026-0724", reason = "Inherited zbus 4 has no fixed compatible release and only talks to the local desktop password store. Accepted by the owner 2026-12-31." },
+    { id = "RUSTSEC-2026-0733", reason = "Inherited eventsource-stream has no fixed release; a malformed reply stream can crash the task that reads it. Accepted by the owner 2026-12-31." },
+    { id = "RUSTSEC-2026-0740", reason = "Inherited zbus 4 has no fixed compatible release and only talks to the local desktop password store. Accepted by the owner 2026-12-31." },
+    { id = "RUSTSEC-2026-0741", reason = "Inherited zvariant 4 has no fixed compatible release and only serves zbus 4. Accepted by the owner 2026-12-31." },
 ]
 
 [licenses]
