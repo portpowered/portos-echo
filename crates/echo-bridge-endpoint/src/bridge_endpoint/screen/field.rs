@@ -98,6 +98,9 @@ pub(super) fn renderer(at: Option<&str>, items: &[Value]) -> Option<String> {
     })
 }
 
+/// Where serde starts to quote a value.
+const QUOTES: [&str; 3] = ["invalid type: ", "invalid value: ", "unknown variant "];
+
 /// The renderer's `detail` for its error `code`, without values from the body.
 /// A refused function or catalog is quoted as written, which can be any text,
 /// so only what follows it stays. Of serde's
@@ -108,7 +111,6 @@ pub(super) fn reason(code: &str, detail: &str) -> String {
         let fixed = detail.rsplit_once("`: ").map_or("", |(_, fixed)| fixed);
         return format!("{code}: {fixed}");
     }
-    const QUOTES: [&str; 3] = ["invalid type: ", "invalid value: ", "unknown variant "];
     let Some(start) = QUOTES
         .iter()
         .filter_map(|quote| detail.find(quote).map(|at| at + quote.len()))

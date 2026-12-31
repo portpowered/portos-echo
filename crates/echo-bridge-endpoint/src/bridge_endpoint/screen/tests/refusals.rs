@@ -1,7 +1,11 @@
 use super::*;
 
 fn invalid_because(field: &str, reason: &str) -> Value {
-    json!({"requestId":"request-1","error":{"code":"INVALID_REQUEST","field":field,"reason":reason}})
+    let mut answer = json!({"requestId":"request-1","error":{"code":"INVALID_REQUEST","reason":reason}});
+    if !field.is_empty() {
+        answer["error"]["field"] = json!(field);
+    }
+    answer
 }
 
 /// A bad `show-surface` body, where its refusal points and a part of the reason.
