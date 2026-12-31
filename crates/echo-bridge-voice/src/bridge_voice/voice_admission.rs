@@ -364,7 +364,7 @@ fn admitted_instructions(
 ) -> Result<(String, String), Error> {
     let prompts = super::prompts::snapshot(call.instructions, call.prompt, trace)?;
     // A call with tools advertises end_session, so it carries its guidance.
-    let (mut runner, mut voice) = super::voice_config::session_guidance(prompts, tools.is_some());
+    let (mut runner, mut voice) = super::voice_config::session_guidance(prompts, tools.is_some(), call.protocol());
     if call
         .connections
         .is_some_and(|config| config.live.mode == echo_config::LiveMode::Chatgpt && config.home.is_some())

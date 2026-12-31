@@ -4,12 +4,19 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 #[path = "screen_settings_codex.rs"]
 mod codex;
+#[path = "settings_v2/connections.rs"]
+mod connections;
 #[path = "screen_settings_live.rs"]
 mod live;
 #[path = "screen_settings_muse.rs"]
 mod muse;
 pub use codex::{CodexPatchV2, CodexValuesV2, DelegateSpeedV2};
-pub use live::{LivePatchV2, LiveProtocolV2, LiveValuesV2};
+pub use connections::{
+    CatalogConnectionV2, ConnectionAppRequestV2, ConnectionApprovalV2, ConnectionAuthV2, ConnectionInputV2,
+    ConnectionKeyRequestV2, ConnectionOperationV2, ConnectionSecretInput, ConnectionSigninV2, ConnectionStatusV2,
+    ConnectionsV2, SavedConnectionV2,
+};
+pub use live::{LivePatchV2, LiveProtocolV2, LiveValuesV2, SpeechEagernessV2};
 pub use muse::{
     MusePatchV2, MuseProbeReasonV2, MuseProbeRequestV2, MuseProbeResultV2, MuseReachabilityV2, MuseStatusV2,
 };

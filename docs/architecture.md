@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: current; describes release v0.2.0 plus main
 ---
 
@@ -171,8 +171,9 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
 
 1. **`boot firewall`**, started `on boot`. One writer applies the fixed IPv4 and IPv6 filter and checks it every
    5 s, repairing drift. Wi-Fi egress is open; inbound Wi-Fi accepts only replies, DHCP and the connection
-   callback port 8765, and loopback TCP to adb (5555 and 5037) is dropped for every uid but root
-   ([ADR 0039](adr/0039-a2-boot-supervision.md), [firewall](../crates/echo-boot/src/firewall.rs)).
+   callback port 8765, and multicast DNS (UDP 5353) only while the bridge holds that port; loopback TCP to adb
+   (5555 and 5037) is dropped for every uid but root
+   ([ADR 0039](adr/0039-a2-boot-supervision.md), [firewall](../crates/echo-boot/src/firewall/mod.rs)).
 2. **`boot run`**, started on `sys.boot_completed`. The supervisor
    ([echo-boot](../crates/echo-boot/src/lib.rs) policy, [boot](../crates/echo-bridge-install/src/boot/mod.rs) effects):
    - picks the slot: it records an attempt before each `current` start; the core must print `bridge.ready`, or
@@ -452,7 +453,7 @@ phone. Each tool routes by source:
 | Source | Code | Connect | Tokens |
 | --- | --- | --- | --- |
 | `ChatGpt` | [chatgpt.rs](../crates/echo-bridge-state/src/bridge_connections/chatgpt.rs) | With ChatGPT sign-in only (`features.apps`). `app/list {forceRefetch}` finds the connector; the screen's QR is its `installUrl`; the phone links it in ChatGPT, signed in to the Echo's account; the owner checks `app/list` every 5 s until `isAccessible`, saves `apps.<id>` and refreshes the call with `app/installed {threadId, forceRefresh}`. Disconnect only sets `enabled = false` on the Echo | OpenAI |
-| `Device` | [login.rs](../crates/echo-bridge-state/src/bridge_connections/login.rs), [callback_front.rs](../crates/echo-bridge-state/src/bridge_connections/callback_front.rs) | Writes `mcp_servers.<name>` with `mcp_oauth_callback_url = https://<wifi-ipv4>:8765/callback`, opens the TLS front on 8765, calls `mcpServer/oauth/login` and shows the `authorizationUrl` as a QR. The phone returns to the front, which forwards `GET /callback` unchanged to Codex's listener on `127.0.0.1:8766`; `mcpServer/oauthLogin/completed` closes the front. Cancel and timeout send `error=access_denied` with the login's `state` to that listener | `<codex.home>/.credentials.json`, removed per server by [credentials.rs](../crates/echo-bridge-state/src/bridge_state/credentials.rs) on disconnect |
+| `Device` | [login.rs](../crates/echo-bridge-state/src/bridge_connections/login.rs), [callback_front.rs](../crates/echo-bridge-state/src/bridge_connections/callback_front.rs) | Writes `mcp_servers.<name>` with `mcp_oauth_callback_url = https://<wifi-ipv4>:8765/callback`, or the fixed name `portos-echo.local` for some services ([fixed_name](../crates/echo-bridge-state/src/bridge_connections/fixed_name/mod.rs)), opens the TLS front on 8765, calls `mcpServer/oauth/login` and shows the `authorizationUrl` as a QR. The phone returns to the front, which forwards `GET /callback` unchanged to Codex's listener on `127.0.0.1:8766`; `mcpServer/oauthLogin/completed` closes the front. Cancel and timeout send `error=access_denied` with the login's `state` to that listener | `<codex.home>/.credentials.json`, removed per server by [credentials.rs](../crates/echo-bridge-state/src/bridge_state/credentials.rs) on disconnect |
 | `PortOs` | [login.rs](../crates/echo-bridge-state/src/bridge_connections/login.rs) | Starts the [Port OS grant owner](#port-os-mcp-and-oauth)'s device-code link, as Settings does; `link_code` shows a QR beside the code. Already linked: says so and does nothing | Port OS grant store |
 
 A spoken name resolves to Port OS, then a saved device entry or a URL (device), then ChatGPT's directory with
@@ -470,7 +471,7 @@ install link, an authorization URL, its `state`, a code or a token. A connection
 leave content-free `delegation.tool` rows whatever `trace.payloads` says
 ([delegation_payload.rs](../crates/echo-bridge-world/src/bridge_trace/delegation_payload.rs)), and `screen_render`
 refuses an image URL that came back in a connection result this runner turn. The phone reaches the Echo only on
-port 8765 while a device sign-in waits; nothing listens there otherwise.
+port 8765, and by name on UDP 5353, while a device sign-in waits; the bridge listens on neither otherwise.
 
 ### Optional Muse link
 
@@ -880,7 +881,8 @@ delegation. Measured values are in [baselines](program/baselines.md); this page 
 - **Local transports.** Wyoming has no encryption or authentication and is confined to a local socket. The screen
   server is loopback HTTP with pairing-token admission. Port OS MCP uses Bearer access without resource-server DPoP
   proofs. The firewall admits inbound Wi-Fi connections only on port 8765, where the connection callback front
-  listens while a device sign-in waits.
+  listens while a device sign-in waits. It also admits multicast DNS on UDP 5353 while a sign-in that uses the name
+  `portos-echo.local` waits. For that time Android's own `mdnsd`, which is in the same group, hears those packets too.
 - **Copies.** Last-known-good copies and operator snapshots hold the same credentials as the live files, inside
   `private/` with the same owner and modes. The bridge never prints, traces or sends them.
 

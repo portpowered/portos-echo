@@ -55,7 +55,7 @@ async fn fixture(codex_status: u16) -> Fixture {
     let cert = load_or_create_cert(private.path()).unwrap();
     let (codex_port, codex) = fake_codex(codex_status).await;
     let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-    let front = CallbackFront::open(&cert, bind, codex_port).await.unwrap();
+    let front = CallbackFront::open(&cert, bind, codex_port, None).await.unwrap();
     Fixture {
         front,
         codex,
@@ -142,7 +142,7 @@ async fn front_retry_page_when_codex_is_not_listening() {
     closed.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
     let closed_port = closed.local_addr().unwrap().port();
     let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-    let front = CallbackFront::open(&cert, bind, closed_port).await.unwrap();
+    let front = CallbackFront::open(&cert, bind, closed_port, None).await.unwrap();
     let (status, body) = get(&front, "/callback?code=c&state=s").await;
     assert_eq!(status, 502);
     assert!(body.contains(RETRY), "{body}");

@@ -20,7 +20,8 @@ import java.util.function.Consumer;
  *
  * <p>One still and one stream at a time. A still that arrives while the stream runs pauses it: the
  * stream's capture is closed so the still can open the camera, and the stream resumes with its
- * remaining duration and its next sequence number once the still's result is sent or cancelled.
+ * remaining duration and its next sequence number once the still's result is sent or cancelled. A stream's
+ * H.264 units have their own numbers and their own sender ({@link VideoUplink}).
  */
 final class NativeCameraClient implements AutoCloseable {
     private final CameraPairing pairing;
@@ -31,6 +32,7 @@ final class NativeCameraClient implements AutoCloseable {
     private HttpURLConnection stream;
     private HttpURLConnection upload;
     private HttpURLConnection frameUpload;
+    private HttpURLConnection videoUpload;
     private Active active;
     private Active reporting;
     private Streaming streaming;
@@ -58,6 +60,7 @@ final class NativeCameraClient implements AutoCloseable {
                 connection.setRequestProperty(CameraWire.NONCE, wire.nonce);
                 connection.setRequestProperty(CameraWire.PROOF, wire.attach());
                 connection.setRequestProperty(CameraWire.STILL_MAX, Integer.toString(CameraWire.MAX_STILL_MS));
+                connection.setRequestProperty(CameraWire.VIDEO, CameraWire.VIDEO_MODE);
                 synchronized (this) {
                     if (closed) return;
                     stream = connection;
@@ -99,6 +102,8 @@ final class NativeCameraClient implements AutoCloseable {
                     stream(wire, frame);
                 } else if ("stream_stop".equals(frame.event)) {
                     stopStream(frame.id);
+                } else if ("stream_video".equals(frame.event)) {
+                    video(frame);
                 } else {
                     capture(wire, frame);
                 }
@@ -189,6 +194,13 @@ final class NativeCameraClient implements AutoCloseable {
         if (closed || stream == null || streaming != null) throw new IOException();
         Streaming current = new Streaming(wire, frame, stream, millis());
         streaming = current;
+        if (frame.frames && frame.video != null) {
+            current.video = frame.video;
+            current.fps = frame.video.fps;
+            current.uplink = new VideoUplink((first, batch) -> sendVideo(current, first, batch),
+                    () -> keyframe(current), () -> stopStream(current.id));
+            current.uplink.start();
+        }
         selectStreamCapture(frame.frames, this::resumeStream, failure -> streamEnded(current, failure));
     }
 
@@ -219,7 +231,8 @@ final class NativeCameraClient implements AutoCloseable {
             streamEnded(current, StillCapture.Failure.TIMEOUT);
             return;
         }
-        StreamCapture.Request request = new StreamCapture.Request(current.interval, current.maxBytes, remaining);
+        StreamCapture.Request request = new StreamCapture.Request(current.interval, current.maxBytes, remaining,
+                current.video);
         current.capture = streams.start(current.camera, request, new StreamCapture.Sink() {
             @Override public void frame(StreamCapture.Frame frame) {
                 frameReady(current, frame);
@@ -228,7 +241,80 @@ final class NativeCameraClient implements AutoCloseable {
             @Override public void ended(StillCapture.Failure failure) {
                 streamEnded(current, failure);
             }
+
+            @Override public void unit(AvcStream.Unit unit) {
+                unitReady(current, unit);
+            }
+
+            @Override public void videoRefused(AvcStream.Refusal refusal) {
+                refused(current, refusal);
+            }
         });
+        if (current.video != null) current.capture.rate(current.fps);
+    }
+
+    /** The bridge asks a running stream for a rate or a keyframe; one for another stream is late. */
+    private synchronized void video(CameraWire.Frame asked) {
+        Streaming current = streaming;
+        if (current == null || current.video == null || !asked.id.equals(current.id)) return;
+        // A still may have paused the capture: the rate holds for the resumed one, which starts with a keyframe.
+        if (asked.fps > 0) current.fps = asked.fps;
+        if (current.capture == null) return;
+        if (asked.fps > 0) current.capture.rate(asked.fps);
+        if (asked.keyframe) current.capture.keyframe();
+    }
+
+    private synchronized void keyframe(Streaming current) {
+        if (streaming == current && current.capture != null) current.capture.keyframe();
+    }
+
+    /** Nothing reaches the uplink once the stream stopped or paused. */
+    private void unitReady(Streaming current, AvcStream.Unit unit) {
+        synchronized (this) {
+            if (closed || streaming != current || current.capture == null || current.video == null) return;
+        }
+        current.uplink.add(unit);
+    }
+
+    /** The frames go on alone, also after a still. */
+    private synchronized void refused(Streaming current, AvcStream.Refusal refusal) {
+        if (closed || streaming != current) return;
+        current.video = null;
+        current.uplink.close();
+        long seq = ++current.seq;
+        results.execute(() -> sendFrame(current, seq, null, "{\"video\":\"" + refusal.wire + "\"}"));
+    }
+
+    /** One batch, on the uplink's thread. The connection stays open for the next. */
+    private int sendVideo(Streaming current, long first, byte[] batch) throws IOException {
+        HttpURLConnection connection = open("/camera/v1/frames/" + current.id);
+        try {
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(batch.length);
+            connection.setRequestProperty("Content-Type", VideoUplink.CONTENT_TYPE);
+            connection.setRequestProperty(CameraWire.NONCE, current.wire.nonce);
+            connection.setRequestProperty(CameraWire.PROOF, current.wire.video(current.id, first, batch));
+            connection.setRequestProperty("X-Echo-Camera-Seq", Long.toString(first));
+            synchronized (this) {
+                if (closed || stream != current.owner || streaming != current) throw new IOException();
+                videoUpload = connection;
+            }
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(batch);
+            }
+            int status = connection.getResponseCode();
+            if (status == 204) connection.getInputStream().close();
+            else connection.disconnect();
+            return status;
+        } catch (IOException | GeneralSecurityException lost) {
+            connection.disconnect();
+            throw new IOException(lost);
+        } finally {
+            synchronized (this) {
+                if (videoUpload == connection) videoUpload = null;
+            }
+        }
     }
 
     /** The newest frame goes out when no upload is in flight; otherwise it is dropped. */
@@ -243,16 +329,17 @@ final class NativeCameraClient implements AutoCloseable {
         if (closed || streaming != current) return;
         streaming = null;
         current.capture = null;
+        endVideo(current);
         long seq = ++current.seq;
-        results.execute(() -> sendFrame(current, seq, null, failure));
+        results.execute(() -> sendFrame(current, seq, null, "{\"error\":\"" + failure.wire + "\"}"));
     }
 
-    private void sendFrame(Streaming current, long seq, StreamCapture.Frame frame, StillCapture.Failure failure) {
+    /** One frame or, without it, a report: the stream's end, or that it has no video. */
+    private void sendFrame(Streaming current, long seq, StreamCapture.Frame frame, String report) {
         HttpURLConnection connection = null;
         try {
             boolean jpeg = frame != null;
-            byte[] bytes = jpeg ? frame.jpeg
-                    : ("{\"error\":\"" + failure.wire + "\"}").getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = jpeg ? frame.jpeg : report.getBytes(StandardCharsets.UTF_8);
             String content = jpeg ? "image/jpeg" : "application/json";
             String width = jpeg ? Integer.toString(frame.width) : "";
             String height = jpeg ? Integer.toString(frame.height) : "";
@@ -300,6 +387,12 @@ final class NativeCameraClient implements AutoCloseable {
         if (current.capture != null) current.capture.close();
         current.capture = null;
         if (frameUpload != null) frameUpload.disconnect();
+        endVideo(current);
+    }
+
+    private void endVideo(Streaming current) {
+        if (current.uplink != null) current.uplink.close();
+        if (videoUpload != null) videoUpload.disconnect();
     }
 
     private static long millis() {
@@ -348,9 +441,13 @@ final class NativeCameraClient implements AutoCloseable {
         final int maxBytes;
         final long deadline;
         /** The running capture; null while a still has paused the stream. */
-        StillCapture.Cancel capture;
+        StreamCapture.Running capture;
         long seq;
         boolean uploading;
+        /** The video asked for, or null once refused; its uplink and the rate asked last. */
+        AvcStream.Settings video;
+        VideoUplink uplink;
+        int fps;
 
         Streaming(CameraWire wire, CameraWire.Frame frame, HttpURLConnection owner, long now) {
             this.id = frame.id;

@@ -1,5 +1,6 @@
 //! One pending account operation for the lifetime of paired Settings.
-use crate::bridge_operator::{HostOptions, screen_account};
+use crate::bridge_connections::ConnectionBoard;
+use crate::bridge_operator::{HostOptions, connection_signin, screen_account};
 use crate::{Error, bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_config::LiveMode;
 use echo_screen_contract::UiState;
@@ -69,7 +70,7 @@ fn lifetime_token() -> u64 {
 }
 
 #[derive(Clone)]
-pub struct Account(watch::Sender<State>, Presentation, Trace, AccountVoice);
+pub struct Account(watch::Sender<State>, Presentation, Trace, AccountVoice, ConnectionBoard);
 
 tokio::task_local! {
     static CURRENT: Account;
@@ -101,12 +102,19 @@ impl Account {
             presentation,
             trace.clone(),
             AccountVoice::new(Some(trace)),
+            ConnectionBoard::default(),
         )
     }
 
     #[must_use]
     pub fn voice(&self) -> &AccountVoice {
         &self.3
+    }
+
+    /// The board this runtime's connections owners share.
+    #[must_use]
+    pub fn connections(&self) -> &ConnectionBoard {
+        &self.4
     }
 
     /// Only a linked `ChatGPT` sign-in has an account voice to read.
@@ -296,7 +304,7 @@ impl Account {
     }
 
     pub async fn scope<T>(&self, future: impl Future<Output = T>) -> T {
-        CURRENT.scope(self.clone(), future).await
+        self.4.scope(CURRENT.scope(self.clone(), future)).await
     }
 
     async fn requested(&self) {
@@ -312,23 +320,28 @@ impl Account {
     ) -> bool {
         use super::settings_restart::replacement_requested;
         loop {
-            tokio::select! {
+            let connection = tokio::select! {
                 biased;
                 () = cancelled.as_mut() => return false,
                 () = replacement_requested() => return false,
-                () = self.requested() => (),
+                () = self.requested() => false,
+                () = self.4.requested() => true,
                 () = std::future::ready(()), if !signed_out => return false,
-            }
+            };
             let stopping = Cell::new(false);
-            let readmit = self
-                .operate(host, async {
-                    tokio::select! {
-                        () = cancelled.as_mut() => (),
-                        () = replacement_requested() => (),
-                    }
-                    stopping.set(true);
-                })
-                .await;
+            let stop = async {
+                tokio::select! {
+                    () = cancelled.as_mut() => (),
+                    () = replacement_requested() => (),
+                }
+                stopping.set(true);
+            };
+            let readmit = if connection {
+                connection_signin(host, &self.4, (self.1.clone(), self.2.clone()), stop).await;
+                !signed_out
+            } else {
+                self.operate(host, stop).await
+            };
             if stopping.get() || readmit {
                 return !stopping.get();
             }

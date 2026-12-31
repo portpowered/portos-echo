@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { bind, createHandler } from "./handler.mjs";
 
 const assets = {};
@@ -19,6 +19,12 @@ for (const [route, name, type] of [
         body: await readFile(new URL(`../dist/${name}`, import.meta.url)),
     };
 }
+const pictures = new URL("../dist/connections/", import.meta.url);
+for (const name of await readdir(pictures))
+    assets[`/connections/${name}`] = {
+        type: "image/svg+xml",
+        body: await readFile(new URL(name, pictures)),
+    };
 const handler = createHandler(assets);
 const server = createServer((request, response) => {
     void handler.handle(request, response).catch(() => {

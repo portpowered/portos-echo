@@ -1,5 +1,5 @@
 //! Offline configuration admission, then explicitly nominated credential loading.
-use super::{HostOptions, RunnerSkills, RuntimeOptions, ServeOptions, SessionOptions};
+use super::{HostOptions, RunnerSkills, RuntimeOptions, ServeOptions, SessionOptions, voice_tools::live_api_prompt};
 use crate::{Error, bridge_codex, bridge_time::Watch, bridge_trace::Trace};
 use echo_bridge_core::utc::time_context;
 use echo_codex::DynamicTool;
@@ -375,14 +375,21 @@ impl Configured {
 /// voice's guidance leads its prompt: placed after a base prompt that says to
 /// avoid hand-offs, the Live model on the Echo answered every goodbye with a
 /// farewell and never handed it off, so `end_session` was never called.
-pub(super) fn session_guidance((runner, voice): (String, String), advertised: bool) -> (String, String) {
+/// A Live API voice cannot word a hand-off, so it reads its own texts
+/// (`live_api_prompt`).
+pub(super) fn session_guidance(
+    (runner, voice): (String, String),
+    advertised: bool,
+    protocol: echo_config::LiveProtocol,
+) -> (String, String) {
+    let voice = live_api_prompt::base_prompt(protocol, voice);
     if !advertised {
         return (runner, voice);
     }
     // The admitted text stays byte for byte; the guidance only joins it.
     (
         format!("{runner}\n\n{}", echo_config::RUNNER_SESSION_GUIDANCE),
-        format!("{}\n\n{voice}", echo_config::LIVE_SESSION_GUIDANCE),
+        format!("{}\n\n{voice}", live_api_prompt::session_guidance(protocol)),
     )
 }
 

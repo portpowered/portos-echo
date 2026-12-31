@@ -13,8 +13,10 @@ pub use account::AccountCommand;
 pub use confirmation::{ConfirmationEvidence, WakeConfirmation};
 pub use connection::InstalledConnection;
 pub(crate) use connection::{installed_auth_mode, screen_ready};
+pub(crate) use forward::CallbackForward;
 pub use forward::ForwardSession;
 pub use http::{Health, ScreenEvents, camera_check, health, link_required};
+pub(crate) use http::{exchange, paired};
 pub use prompt::{Prompt, Provider};
 pub use wake::{WakeAttempt, WakeEvidence};
 

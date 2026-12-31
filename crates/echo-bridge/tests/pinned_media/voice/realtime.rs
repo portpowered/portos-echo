@@ -21,6 +21,8 @@ use echo_codex::{
 use echo_config::{AgentTools, BridgeConfig, HomeConfig, LiveProtocol};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod live_api;
+
 const EXAMPLE: &str = include_str!("../../../../../examples/bridge.example.toml");
 const REQUEST: &str = "Call realtime_probe with text vision and report the result.";
 const REPLY: &str = "probe result: vision seen; connection: mcp seen";
@@ -33,6 +35,8 @@ enum Remote {
     /// The user's turn: speech start on the channel, the transcript (and a
     /// relayed speech start) on the sideband, speech end on the channel.
     Turn,
+    /// The user's words and their hand-off, all on the sideband.
+    Words,
     /// The reply's audio started and stopped.
     Spoken,
     End,
@@ -106,8 +110,16 @@ fn bridge_config(root: &Path, url: &str) -> BridgeConfig {
 }
 
 async fn start() -> (Child, ChildStdin, Lines<BufReader<ChildStdout>>, LocalRoutes) {
+    start_script("realtime_provider.py").await
+}
+
+async fn start_script(script: &str) -> (Child, ChildStdin, Lines<BufReader<ChildStdout>>, LocalRoutes) {
     let mut provider = Command::new("python3")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned_media/realtime_provider.py"))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/pinned_media")
+                .join(script),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -120,6 +132,32 @@ async fn start() -> (Child, ChildStdin, Lines<BufReader<ChildStdout>>, LocalRout
     (provider, input, output, routes)
 }
 
+async fn loopback_peer() -> Peer {
+    Peer::create(PeerConfig {
+        interface_allowlist: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        allow_loopback: true,
+        queue_capacity: NonZeroUsize::new(32).unwrap(),
+        ..PeerConfig::default()
+    })
+    .await
+    .unwrap()
+}
+
+fn runner_options(bridge: &BridgeConfig) -> Options<'_> {
+    Options {
+        instructions: "Client audio bridge",
+        prompt: "Realtime voice prompt",
+        model: Some("gpt-5.4"),
+        effort: None,
+        speed: echo_config::DelegateSpeed::Standard,
+        time_zone: None,
+        wake_time: echo_bridge::bridge_time::now,
+        web_search: echo_config::WebSearch::Disabled,
+        exec_cwd: None,
+        connections: Some(bridge),
+    }
+}
+
 async fn client(
     config: &CodexConfig,
     bridge: &BridgeConfig,
@@ -130,27 +168,8 @@ async fn client(
     let key = Secret::new("dummy-local-only".to_owned());
     let mut seen = Vec::new();
     let result = with_host_options(host_options(config, routes, &key), std::future::pending(), async |io| {
-        let peer = Peer::create(PeerConfig {
-            interface_allowlist: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
-            allow_loopback: true,
-            queue_capacity: NonZeroUsize::new(32).unwrap(),
-            ..PeerConfig::default()
-        })
-        .await
-        .unwrap();
-        let mut call = MediaCall::new(io, peer);
-        let options = Options {
-            instructions: "Client audio bridge",
-            prompt: "Realtime voice prompt",
-            model: Some("gpt-5.4"),
-            effort: None,
-            speed: echo_config::DelegateSpeed::Standard,
-            time_zone: None,
-            wake_time: echo_bridge::bridge_time::now,
-            web_search: echo_config::WebSearch::Disabled,
-            exec_cwd: None,
-            connections: Some(bridge),
-        };
+        let mut call = MediaCall::new(io, loopback_peer().await);
+        let options = runner_options(bridge);
         call.open_with_text(TEXT_START);
         call.start(&options, vec![probe()], Instant::now() + Duration::from_secs(10))
             .await?;
@@ -341,6 +360,7 @@ async fn act(command: Option<Remote>, input: &mut ChildStdin, peer: &mut LivePee
             let speech = r#"{"type":"input_audio_buffer.speech_stopped","item_id":"item_user"}"#;
             peer.send_text(speech).await.unwrap();
         }
+        Some(Remote::Words) => input.write_all(b"{\"transcripts\":true}\n").await.unwrap(),
         Some(Remote::Spoken) => {
             stopped.store(true, Ordering::SeqCst);
             for kind in ["started", "stopped"] {

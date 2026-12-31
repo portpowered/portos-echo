@@ -107,9 +107,15 @@ export function v2Snapshot() {
     };
 }
 
+// Without the reads Settings makes on its own beside the ones under test.
 export async function calls(page) {
     return (await allCalls(page)).filter(
-        ({ url }) => new URL(url).pathname !== "/settings/v2/openai",
+        ({ url, method }) =>
+            new URL(url).pathname !== "/settings/v2/openai" &&
+            !(
+                method === "GET" &&
+                new URL(url).pathname === "/settings/v2/connections"
+            ),
     );
 }
 
@@ -126,12 +132,18 @@ export async function open(
     });
     await response(page, snapshot);
     await page.evaluate(
-        ({ settingsV2Body, settingsV2Status, openAIAccount }) => {
+        ({ settingsV2Body, settingsV2Status, openAIAccount, connections }) => {
             window.settingsV2Body = settingsV2Body;
             window.settingsV2Status = settingsV2Status;
             window.openAIAccount = openAIAccount;
+            window.connectionsBody = connections;
         },
-        { settingsV2Body, settingsV2Status, openAIAccount: options.openAI },
+        {
+            settingsV2Body,
+            settingsV2Status,
+            openAIAccount: options.openAI,
+            connections: options.connections,
+        },
     );
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     return page;

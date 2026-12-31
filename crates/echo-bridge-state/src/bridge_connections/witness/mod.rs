@@ -6,6 +6,7 @@
 use super::{
     callback_front::FrontWatch,
     credentials,
+    fixed_name::NameOptions,
     owner::{AppServer, Connections, ConnectionsOptions},
     tools::ConnectionTool,
 };
@@ -114,6 +115,7 @@ impl Owner {
             timeout: setup.timeout,
             poll: Duration::from_secs(5),
             address: Arc::new(move || Ok(address.clone())),
+            name: NameOptions::default(),
             fronts: Some(sender),
         };
         let (states, screen) = mpsc::channel(64);

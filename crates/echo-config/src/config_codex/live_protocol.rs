@@ -1,6 +1,6 @@
 //! The Codex realtime protocol a call runs on, with the model, voice and
 //! reasoning effort only `realtime` uses.
-use crate::{BridgeConfig, ConfigError};
+use crate::{BridgeConfig, ConfigError, LiveMode};
 
 /// `live` is GPT-Live (Codex realtime v3, the account's voice); `realtime` is the
 /// standard Realtime API (Codex realtime v2), which also takes image items.
@@ -10,15 +10,30 @@ pub enum LiveProtocol {
     #[default]
     Live,
     Realtime,
+    /// GPT-Live on the public Live API (`live.live_model`), which needs
+    /// `live.mode = "api_key"`.
+    LiveApi,
 }
 
 impl LiveProtocol {
+    /// The protocol when `live.protocol` is absent (owner, 2026-12-23): an API
+    /// key calls GPT-Live on the public Live API, a `ChatGPT` sign-in the
+    /// account's own voice.
+    #[must_use]
+    pub const fn default_for(mode: LiveMode) -> Self {
+        match mode {
+            LiveMode::Chatgpt => Self::Live,
+            LiveMode::ApiKey => Self::LiveApi,
+        }
+    }
+
     /// The TOML spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Live => "live",
             Self::Realtime => "realtime",
+            Self::LiveApi => "live_api",
         }
     }
 }
@@ -60,7 +75,7 @@ pub(crate) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
             "expected minimal, low, medium, high or xhigh",
         ));
     }
-    Ok(())
+    super::live_api::validate(&config.live)
 }
 
 #[cfg(test)]
@@ -89,6 +104,21 @@ mod tests {
             ),
             (LiveProtocol::Live, "gpt-realtime-2.1", "marin", "minimal")
         );
+    }
+
+    /// Owner, 2026-12-23: only an absent key takes the mode's default.
+    #[test]
+    fn an_absent_protocol_follows_the_sign_in_and_a_written_one_wins() {
+        for (mode, absent) in [("chatgpt", LiveProtocol::Live), ("api_key", LiveProtocol::LiveApi)] {
+            let load = |protocol: &str| {
+                let lines = format!("mode = \"{mode}\"{protocol}");
+                let input = EXAMPLE.replace("mode = \"chatgpt\"", &lines);
+                BridgeConfig::from_toml_str(&input).unwrap().live.protocol
+            };
+            assert_eq!(load(""), absent, "{mode}");
+            assert_eq!(load("\nprotocol = \"live\""), LiveProtocol::Live, "{mode}");
+            assert_eq!(load("\nprotocol = \"realtime\""), LiveProtocol::Realtime, "{mode}");
+        }
     }
 
     #[test]

@@ -1,4 +1,11 @@
-import { mkdir, copyFile, readFile, rm, writeFile } from "node:fs/promises";
+import {
+    copyFile,
+    mkdir,
+    readdir,
+    readFile,
+    rm,
+    writeFile,
+} from "node:fs/promises";
 import { build } from "esbuild";
 import { tokensCss } from "./tokens.mjs";
 
@@ -70,6 +77,15 @@ await build({
 await mkdir("dist/fonts", { recursive: true });
 for (const file of ["index.html", "fonts/manrope-latin-wght-normal.woff2"])
     await copyFile(`src/${file}`, `dist/${file}`);
+// The Connections cards' logos; NOTICE.md beside them holds sources and terms.
+await rm("dist/connections", { recursive: true, force: true });
+await mkdir("dist/connections", { recursive: true });
+for (const file of await readdir("assets/connections"))
+    if (file.endsWith(".svg"))
+        await copyFile(
+            `assets/connections/${file}`,
+            `dist/connections/${file}`,
+        );
 const styles = await Promise.all(
     [
         "screen.css",

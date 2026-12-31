@@ -5,13 +5,52 @@ use echo_contracts::secret::Secret;
 use std::ffi::OsString;
 use tokio::{sync::oneshot, task::JoinHandle, time::Instant};
 
-/// Only dynamically allocated forwards belong to this lease. No remove-all,
+/// Dynamically allocated forwards to the screen and health servers. No remove-all,
 /// fixed local port, device serial or pairing credential is exposed by it.
 pub struct ForwardSession {
     screen: u16,
     health: u16,
+    lease: Lease,
+}
+
+/// This invocation's forwards, removed when it is closed or dropped.
+struct Lease {
     release: Option<oneshot::Sender<()>>,
     owner: JoinHandle<Result<()>>,
+}
+
+/// One forward to allocate. Local port 0 lets adb choose.
+#[derive(Clone, Copy)]
+struct Mapping {
+    local: u16,
+    remote: u16,
+}
+
+/// The same port on this PC and on the Echo, for a sign-in that returns to this
+/// PC's own loopback address (GPT-Live 1.2 design, section 6.3).
+pub(crate) struct CallbackForward(Lease);
+
+impl CallbackForward {
+    /// # Errors
+    /// `connection_port_in_use` when anything on this PC holds the port, or the
+    /// fixed forward, cleanup and deadline categories.
+    pub(super) async fn open(adb: Adb, port: u16, deadline: Instant) -> Result<Self> {
+        // The sign-in returns to exactly this port, so no other will do.
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+            .map_err(|_| Failure("connection_port_in_use"))?;
+        let mapping = Mapping {
+            local: port,
+            remote: port,
+        };
+        let (lease, _) = Lease::take(adb, vec![mapping], deadline).await?;
+        Ok(Self(lease))
+    }
+
+    /// # Errors
+    /// Fixed cleanup failure, never adb bytes or identifiers.
+    pub(crate) async fn close(self) -> Result<()> {
+        self.0.close().await
+    }
 }
 
 impl ForwardSession {
@@ -36,32 +75,12 @@ impl ForwardSession {
         if remote.contains(&0) {
             return Err(Failure("setup_forward_failed"));
         }
-        if Instant::now() >= deadline {
-            return Err(Failure("setup_timeout"));
-        }
-        let (ready, response) = oneshot::channel();
-        let (release, released) = oneshot::channel();
-        let owner = tokio::spawn(own(adb, remote, ready, released, deadline));
-        let outcome = tokio::time::timeout_at(deadline, response)
-            .await
-            .map_err(|_| Failure("setup_timeout"))
-            .and_then(|result| result.map_err(|_| Failure("setup_forward_failed")))
-            .and_then(std::convert::identity);
-        let ports = match outcome {
-            Ok(ports) => ports,
-            Err(error) => {
-                // Stop requesting work, then drain its bounded cleanup before
-                // a failure can reach a command's terminal result/runtime exit.
-                drop(release);
-                owner.await.map_err(|_| Failure("setup_forward_cleanup_failed"))??;
-                return Err(error);
-            }
-        };
+        let mappings = remote.map(|remote| Mapping { local: 0, remote });
+        let (lease, ports) = Lease::take(adb, mappings.to_vec(), deadline).await?;
         Ok(Self {
             screen: ports[0],
             health: ports[1],
-            release: Some(release),
-            owner,
+            lease,
         })
     }
 
@@ -93,7 +112,39 @@ impl ForwardSession {
     /// session also releases the lease, with cleanup continuing on the runtime.
     /// # Errors
     /// Fixed cleanup failure, never adb bytes or identifiers.
-    pub async fn close(mut self) -> Result<()> {
+    pub async fn close(self) -> Result<()> {
+        self.lease.close().await
+    }
+}
+
+impl Lease {
+    async fn take(adb: Adb, mappings: Vec<Mapping>, deadline: Instant) -> Result<(Self, Vec<u16>)> {
+        if Instant::now() >= deadline {
+            return Err(Failure("setup_timeout"));
+        }
+        let (ready, response) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let owner = tokio::spawn(own(adb, mappings, ready, released, deadline));
+        let outcome = tokio::time::timeout_at(deadline, response)
+            .await
+            .map_err(|_| Failure("setup_timeout"))
+            .and_then(|result| result.map_err(|_| Failure("setup_forward_failed")))
+            .and_then(std::convert::identity);
+        let ports = match outcome {
+            Ok(ports) => ports,
+            Err(error) => {
+                // Stop requesting work, then drain its bounded cleanup before
+                // a failure can reach a command's terminal result/runtime exit.
+                drop(release);
+                owner.await.map_err(|_| Failure("setup_forward_cleanup_failed"))??;
+                return Err(error);
+            }
+        };
+        let release = Some(release);
+        Ok((Self { release, owner }, ports))
+    }
+
+    async fn close(mut self) -> Result<()> {
         self.release.take();
         self.owner.await.map_err(|_| Failure("setup_forward_cleanup_failed"))?
     }
@@ -101,21 +152,21 @@ impl ForwardSession {
 
 async fn own(
     adb: Adb,
-    remote: [u16; 2],
-    ready: oneshot::Sender<Result<[u16; 2]>>,
+    mappings: Vec<Mapping>,
+    ready: oneshot::Sender<Result<Vec<u16>>>,
     released: oneshot::Receiver<()>,
     deadline: Instant,
 ) -> Result<()> {
     let mut allocated = Vec::new();
-    let result = allocate(&adb, remote, &mut allocated, &ready, deadline).await;
+    let result = allocate(&adb, &mappings, &mut allocated, &ready, deadline).await;
     let wait = result.is_ok();
     if ready.send(result).is_ok() && wait {
         let _ = released.await;
     }
     let mut clean = true;
-    for (port, remote) in allocated.into_iter().zip(remote).rev() {
+    for Mapping { local, remote } in allocated.into_iter().rev() {
         // Removal is scoped to the selected device and this allocation only.
-        clean &= adb.remove_forward(port, remote).await.is_ok();
+        clean &= adb.remove_forward(local, remote).await.is_ok();
     }
     if !clean {
         return Err(Failure("setup_forward_cleanup_failed"));
@@ -125,29 +176,40 @@ async fn own(
 
 async fn allocate(
     adb: &Adb,
-    remote: [u16; 2],
-    allocated: &mut Vec<u16>,
-    ready: &oneshot::Sender<Result<[u16; 2]>>,
+    mappings: &[Mapping],
+    allocated: &mut Vec<Mapping>,
+    ready: &oneshot::Sender<Result<Vec<u16>>>,
     deadline: Instant,
-) -> Result<[u16; 2]> {
-    for remote in remote {
+) -> Result<Vec<u16>> {
+    for &mapping in mappings {
         if ready.is_closed() || Instant::now() >= deadline {
             return Err(Failure("setup_timeout"));
+        }
+        if mapping.local != 0 {
+            // Known before adb answers, so an unclear answer is cleaned up too.
+            allocated.push(mapping);
         }
         let raw = adb
             .forward(&[
                 OsString::from("--no-rebind"),
-                OsString::from("tcp:0"),
-                OsString::from(format!("tcp:{remote}")),
+                OsString::from(format!("tcp:{}", mapping.local)),
+                OsString::from(format!("tcp:{}", mapping.remote)),
             ])
             .await?;
-        let port = parse_port(&raw)?;
-        if allocated.contains(&port) {
+        // Older adb versions print nothing for a port they were given.
+        if mapping.local != 0 {
+            if !raw.trim().is_empty() && parse_port(&raw) != Ok(mapping.local) {
+                return Err(Failure("setup_forward_failed"));
+            }
+            continue;
+        }
+        let local = parse_port(&raw)?;
+        if allocated.iter().any(|taken| taken.local == local) {
             return Err(Failure("setup_forward_failed"));
         }
-        allocated.push(port);
+        allocated.push(Mapping { local, ..mapping });
     }
-    Ok([allocated[0], allocated[1]])
+    Ok(allocated.iter().map(|mapping| mapping.local).collect())
 }
 
 fn parse_port(raw: &str) -> Result<u16> {

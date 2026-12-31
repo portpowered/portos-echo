@@ -14,8 +14,10 @@ mod media_runtime;
 mod media_signal;
 mod media_state;
 mod media_track;
+mod media_video;
 mod rtp_fanout;
 pub use media_peer::Peer;
+pub use media_video::{AccessUnit, KeyframeWait, MAX_ACCESS_UNIT, VideoChannel, VideoSent, VideoState, VideoUplink};
 /// RTP packets as the fan-out forwards them.
 pub use rtc::rtp::Packet as RtpPacket;
 pub use rtp_fanout::{Fanout, Feed, Line, Media, Subscriber, Upstream};
@@ -35,6 +37,8 @@ pub struct PeerConfig {
     pub stun_servers: Vec<String>,
     pub queue_capacity: NonZeroUsize,
     pub negotiation_timeout: Duration,
+    /// Offer the camera as live video beside the audio; `None` offers audio only.
+    pub video: Option<VideoUplink>,
 }
 
 impl Default for PeerConfig {
@@ -45,6 +49,7 @@ impl Default for PeerConfig {
             stun_servers: Vec::new(),
             queue_capacity: NonZeroUsize::new(10).unwrap_or(NonZeroUsize::MIN),
             negotiation_timeout: Duration::from_secs(15),
+            video: None,
         }
     }
 }
@@ -170,6 +175,10 @@ pub trait EventChannel: Send + Sync {
 pub trait MediaPeer: Sized {
     /// The call's event channel, when this peer offers one. Audio is unaffected.
     fn events(&self) -> Option<Arc<dyn EventChannel>> {
+        None
+    }
+    /// The call's camera uplink, when the configuration offers one.
+    fn video(&self) -> Option<Arc<dyn VideoChannel>> {
         None
     }
     fn create(config: PeerConfig) -> impl Future<Output = Result<Self, Error>> + Send;

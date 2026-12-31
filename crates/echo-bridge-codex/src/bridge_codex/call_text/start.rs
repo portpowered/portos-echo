@@ -6,7 +6,10 @@ use crate::{
     Error,
     bridge_camera::OwnCamera,
     bridge_trace::Trace,
-    bridge_vision::Vision,
+    bridge_vision::{
+        Vision,
+        uplink::{self, CallMedia},
+    },
     bridge_wake::{
         admission::{
             Voice,
@@ -15,6 +18,7 @@ use crate::{
         park,
     },
 };
+use echo_config::LiveProtocol;
 use echo_contracts::endpoint::{AssistantState, Reply, StartSessionReply};
 use echo_media::MediaPeer;
 use tokio::{
@@ -31,11 +35,28 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         self.handoff_image(image.as_deref());
     }
 
-    /// Start the call's camera view when the camera may stream into it; it
-    /// takes the held reply request.
+    /// Start the call's camera view when the camera may stream into it: images
+    /// that take the held reply request, or a Live API call's video.
     pub async fn start_vision(&mut self, own: Option<&OwnCamera>, trace: Option<Trace>) -> Option<Vision> {
-        let reply = self.held_reply();
-        crate::bridge_vision::start(own, self.events(), reply, trace).await
+        match self.protocol() {
+            LiveProtocol::Live | LiveProtocol::Realtime => {
+                let reply = self.held_reply();
+                crate::bridge_vision::start(own, self.events(), reply, trace).await
+            }
+            LiveProtocol::LiveApi => {
+                let media = self.camera_media();
+                self.realtime.rewire(media);
+                uplink::start(own, self.realtime.camera(), trace)
+            }
+        }
+    }
+
+    /// The current peer's parts a Live API call's camera view sends on.
+    pub(in crate::bridge_codex) fn camera_media(&self) -> CallMedia {
+        CallMedia {
+            video: self.peer.video(),
+            events: self.peer.events(),
+        }
     }
 
     /// Open a remote start's call with its first text turn, then start it.

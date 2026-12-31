@@ -7,7 +7,7 @@ use crate::bridge_mcp::{
 use crate::bridge_settings::portos_permissions::portos_server;
 use echo_config::{
     BridgeConfig, CaptionReadings, DelegateSpeed, LiveProtocol, SettingsEndpoint, SettingsLive, SettingsOptions,
-    SettingsOverlay, SettingsScreen, SettingsServerTools, WebSearch,
+    SettingsOverlay, SettingsScreen, SettingsServerTools, SpeechEagerness, WebSearch,
 };
 use echo_mcp_auth::GrantStatus;
 use echo_screen_contract::{
@@ -17,7 +17,7 @@ use echo_screen_contract::{
         HomeToolGroupV2, LinkStatusV2, LivePatchV2, LiveProtocolV2, LiveValuesV2, PortosActionV2,
         PortosOperationStartedV2, PortosOperationStateV2, PortosOperationV2, PortosScopeV2, PortosServerV2,
         PortosStatusV2, PortosToolV2, SaveResultV2, ScreenPatchV2, ScreenValuesV2, SettingsErrorV2, SettingsFieldsV2,
-        SettingsSnapshotV2, SettingsValuesV2, SettingsVersionV2, WebSearchV2,
+        SettingsSnapshotV2, SettingsValuesV2, SettingsVersionV2, SpeechEagernessV2, WebSearchV2,
     },
 };
 use echo_screen_server::SettingsReply;
@@ -231,6 +231,13 @@ fn live_from_v2(live: LivePatchV2) -> SettingsLive {
         protocol: live.protocol.map(|protocol| match protocol {
             LiveProtocolV2::Live => LiveProtocol::Live,
             LiveProtocolV2::Realtime => LiveProtocol::Realtime,
+            LiveProtocolV2::LiveApi => LiveProtocol::LiveApi,
+        }),
+        live_voice: live.live_voice,
+        speech_eagerness: live.speech_eagerness.map(|eagerness| match eagerness {
+            SpeechEagernessV2::Low => SpeechEagerness::Low,
+            SpeechEagernessV2::Medium => SpeechEagerness::Medium,
+            SpeechEagernessV2::High => SpeechEagerness::High,
         }),
         realtime_model: live.realtime_model,
         realtime_voice: live.realtime_voice,
@@ -244,6 +251,13 @@ fn live_to_v2(config: &BridgeConfig) -> LiveValuesV2 {
         protocol: match config.live.protocol {
             LiveProtocol::Live => LiveProtocolV2::Live,
             LiveProtocol::Realtime => LiveProtocolV2::Realtime,
+            LiveProtocol::LiveApi => LiveProtocolV2::LiveApi,
+        },
+        live_voice: config.live.live_voice.clone(),
+        speech_eagerness: match config.live.speech_eagerness {
+            SpeechEagerness::Low => SpeechEagernessV2::Low,
+            SpeechEagerness::Medium => SpeechEagernessV2::Medium,
+            SpeechEagerness::High => SpeechEagernessV2::High,
         },
         realtime_model: config.live.realtime_model.clone(),
         realtime_voice: config.live.realtime_voice.clone(),

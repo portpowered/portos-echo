@@ -10,6 +10,7 @@ use std::{
 mod media_stun;
 mod media_tone;
 mod media_unit;
+mod media_video;
 
 fn config() -> PeerConfig {
     PeerConfig {

@@ -22,6 +22,8 @@ use tokio::{sync::mpsc, time::Instant};
 mod arrival_gap;
 #[path = "voice_tool_session_cases.rs"]
 mod conversation;
+#[path = "live_api_journey.rs"]
+mod live_api;
 #[path = "voice_retry_tests.rs"]
 mod retry;
 #[path = "voice_session_cases.rs"]

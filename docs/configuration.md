@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2026, december, 24
 status: active; accepted bridge configuration reference
 ---
 
@@ -54,8 +54,9 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
   A `codex.voice` an earlier release saved still loads and is ignored with one settings warning; the bridge
   then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
-- Voice model Settings stores `live.protocol`, `live.realtime_model`, `live.realtime_voice`,
-  `live.realtime_effort` and `vision.stream` ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
+- Voice model Settings stores `live.protocol`, `live.live_voice`, `live.speech_eagerness`,
+  `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` and `vision.stream`
+  ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
 - Agent settings include `agent.daily_request_cap`
   and the `prompts` group in `home.agent_tools`. `notes` is still accepted but selects nothing since the notes
   tools retired (B6). An empty group list disables the prompt tools.
@@ -72,13 +73,14 @@ Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link ei
 verification URL on a phone or PC and enter the code before it expires. Confirm Unlink to remove the selected
 account's stored sign-in. OpenAI account changes wait for the current conversation to settle, then update the
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
-The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** or **Realtime** (needed for
-camera vision), and **Voice** lists the voices that model speaks in. For GPT-Live they are your ChatGPT account's
-voices (see [call voice](#call-voice)); for Realtime they are the Realtime API's voices (alloy, ash, ballad, cedar, coral,
-echo, marin, sage, shimmer, verse, plus a saved voice the list lacks). Switching the model swaps the list and
-keeps each model's pick. **Realtime model** and **Camera vision** show only for Realtime. Saving a new voice model
-or Realtime value waits for the current conversation to settle, restarts the voice and reports when the saved
-values are active. Both choices work in either `live.mode`.
+The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** (ChatGPT sign-in),
+**GPT-Live 1.2** (OpenAI API key) or **Realtime** (either), and **Voice** lists the voices that model speaks in. For
+GPT-Live they are your ChatGPT account's voices (see [call voice](#call-voice)); for Realtime they are the Realtime
+API's voices (alloy, ash, ballad, cedar, coral, echo, marin, sage, shimmer, verse, plus a saved voice the list lacks);
+for GPT-Live 1.2 they are the Live API's voices. Switching the model swaps the list and keeps each model's pick.
+**Realtime model** shows only for Realtime, and **Camera vision** for Realtime and GPT-Live 1.2. Saving a new voice
+model or one of its values waits for the current conversation to settle, restarts the bridge and reports when the
+saved values are active. Until then calls keep the settings the bridge started with.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
 and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
@@ -403,8 +405,9 @@ for a browser-capable host. `api_key` is an alternate credential mode: the bridg
 mode. Never put a key or token in TOML, prompt text or command-line arguments.
 
 With an OpenAI API key, voice and delegated runner usage is billed to that key at API token rates, not to a ChatGPT
-plan. The Ultrafast speed tier (`codex.delegate_speed`, the default) needs the runner model `gpt-6.2-sol` and is
-billed at API rates, about six times the standard rate.
+plan. The voice runs on OpenAI's public Live API unless `live.protocol` says otherwise
+([call protocol](#call-protocol)). The Ultrafast speed tier (`codex.delegate_speed`, the default) needs the runner
+model `gpt-6.2-sol` and is billed at API rates, about six times the standard rate.
 
 To install in this mode, set `[live] mode = "api_key"` and keep `live.credential_file` a plain file directly in
 `/data/local/echo-bridge/private/` (the example's `live.json` works). Then pass the key's local file to the installer:
@@ -551,9 +554,12 @@ sources sit behind the same six runner tools:
 - `chatgpt`: the connectors linked to the Echo's ChatGPT account. They need ChatGPT sign-in: `features.apps` is
   on only with `live.mode = "chatgpt"`, so in API-key mode this source lists nothing. The phone that scans the QR
   must use the same ChatGPT account as the Echo. Linking happens in ChatGPT; the Echo keeps only its own settings.
-- `device`: the shipped catalog (`notion` today) and MCP URLs the user names, signed in on the phone through the
-  Echo's HTTPS callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
+- `device`: the shipped catalog and MCP URLs the user names, signed in on the phone through the Echo's HTTPS
+  callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
 - `portos`: the existing Port OS device-code link. Nothing about it is written to Codex's config.
+
+From a PC, `echo-setup connection` lists, adds, signs in and removes `device` connections over USB
+([quickstart](quickstart.md#connections-from-a-pc)).
 
 Base `bridge.toml` keeps the optional `[connections]` table (`codex_callback_port`, `login_timeout_secs`). The
 home `settings.toml` overlay keeps the saved list as `[[connections]]` entries; the tools write it, and a change
@@ -588,8 +594,29 @@ that changes the list, it sends one `config/batchWrite` and then `config/mcpServ
 | `mcp_servers.<name>` | Each saved device entry: `url`, `default_tools_approval_mode` (`approve`, or `writes` for `read_only`), and `scopes`, `enabled_tools` and `oauth.client_id` when the catalog has them. Replaced whole; empty when none is saved |
 | `mcp_oauth_credentials_store` | `"file"`: tokens in `<codex.home>/.credentials.json` ([Codex home](#codex-home-and-codex_home)) |
 | `mcp_oauth_callback_port` | `connections.codex_callback_port` (default `8766`), Codex's own loopback listener |
-| `mcp_oauth_callback_url` | `https://<echo-wifi-ipv4>:8765/callback`, only while a device sign-in waits |
+| `mcp_oauth_callback_url` | Where the phone comes back, only while a device sign-in waits: see below. Cleared after it |
+| `mcp_oauth_client_metadata_url` | The Echo's client document, only while a sign-in that uses the fixed name waits, and never for the user's own app. Cleared after it |
 | `apps.<id>` | ChatGPT mode only: each saved ChatGPT entry's `enabled` and `default_tools_approval_mode`. Replaced whole |
+
+The phone comes back to one of these addresses:
+
+| Service | Callback | Client |
+| --- | --- | --- |
+| Linear, Zapier, Stripe, monday.com | `https://portos-echo.local:8765/callback` | The document at `https://auth.portoperatingsystem.com/oauth/clients/echo/client.json`, for a server that takes one; else the server registers the Echo |
+| Slack, Asana | `https://portos-echo.local:8765/callback/<id>` | The user's own app. The page that asks for its id and secret shows this address, and so does `echo-setup connection`; the app must list it exactly |
+| Notion, and servers added by address | `https://<echo-wifi-ipv4>:8765/callback` | The server registers the Echo |
+| Google | Codex's own `http://127.0.0.1` address | The user's own app |
+
+`<id>` is Codex's id for the server, made from the server's address, so it never changes. Codex also adds it to the
+callbacks without one, unless the server names itself in its reply.
+
+The Echo answers `portos-echo.local` with its Wi-Fi address over multicast DNS (UDP 5353), only while such a
+sign-in waits. The boot firewall opens that port within 5 s of the wait's start and closes it within 5 s of its end
+([ADR 0039](adr/0039-a2-boot-supervision.md#sign-in-name-port-amendment-2026-12-24)). When the document does not
+answer within 3 s, or the port cannot be used, the sign-in of Linear, Zapier, Stripe or monday.com uses the IP
+address and registers the Echo instead. Slack or Asana is then refused, since the user's app lists only the name.
+The `connection.connect` trace row says which way was used: `redirect` is `name`, `address` or `loopback`, and
+`fallback` is `document` or `name`, whichever was missing.
 
 The embedded launch adds, in ChatGPT mode only, `features.apps = true` and
 `apps._default.default_tools_approval_mode = "approve"`, so every linked connector's tools run without asking.
@@ -639,7 +666,10 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
 | `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
-| `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model`, `realtime_voice` and `realtime_effort`, which streaming vision needs. Settings (ChatGPT > Voice) can set it. See [call protocol](#call-protocol). | restart / yes |
+| `live.protocol` | `live` (default with `live.mode = "chatgpt"`): GPT-Live (Codex realtime v3) in the account's voice. `live_api` (default with `live.mode = "api_key"`, and only allowed there): GPT-Live on OpenAI's public Live API with `live_voice` and `speech_eagerness`. `realtime`: the Realtime API (v2) with `realtime_model`, `realtime_voice` and `realtime_effort`, which streaming vision needs. Settings (ChatGPT > Voice) can set it. See [call protocol](#call-protocol). | restart / yes |
+| `live.live_model` | Default `gpt-live-1.2`; read only with `protocol = "live_api"`, GPT-Live on the public Live API, which needs `live.mode = "api_key"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. | restart / no |
+| `live.live_voice` | Default `marin`; the `live_api` voice, at most 32 of the same characters. Settings can set it. | restart / yes |
+| `live.speech_eagerness` | `low`, `medium` (default) or `high`: how soon the `live_api` voice answers. Settings can set it. | restart / yes |
 | `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. Settings can set it. | restart / yes |
 | `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). Settings can set it. | restart / yes |
 | `live.realtime_effort` | Default `minimal`; read only with `protocol = "realtime"`. The Realtime model's reasoning effort: `minimal`, `low`, `medium`, `high` or `xhigh`; lower answers sooner. Sent as `reasoningEffort` on the v2 start, which patch 0005 applies as `session.reasoning.effort`. Settings can set it. | restart / yes |
@@ -703,9 +733,11 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `camera.enabled` | Boolean, default true on Android and false on Linux. Linux always reports the production camera as unavailable. | restart / no |
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
 | `vision` | Optional table for the realtime call's camera view; see [camera vision stream](#camera-vision-stream). | see individual keys |
-| `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call; a GPT-Live call ignores it. Settings **Camera vision** can set it. | restart / yes |
+| `vision.stream` | Boolean, default false. Sends the camera to the call: sampled frames to a `realtime` call, live video to a `live_api` one. A GPT-Live (`live`) call ignores it. Settings **Camera vision** can set it. | restart / yes |
 | `vision.fps` | Frames per second sent during a run, a float from 1/60 to 10, default 1.0. The retired `fps_speaking` and `fps_idle` load with a warning and are ignored. | restart / no |
 | `vision.keep_frames` | Frames kept in the conversation, integer 1–10, default 3; older frames are deleted. | restart / no |
+| `vision.video_fps` | The most frames a second a `live_api` call's camera video carries, integer 1–30, default 30. | restart / no |
+| `vision.video_kbps` | That video's constant bitrate in kilobits a second, integer 100–4000, default 1000. | restart / no |
 | `vision.max_frame_bytes` | Largest JPEG in bytes, integer 4096–262144, default 61440; the call's data-channel limit can lower it. | restart / no |
 | `connections` | Optional table for connection sign-ins (user MCP servers; see the [connections design](design/2026-12-02-mcp-connections.md)). Unknown keys are rejected. In `settings.toml` the same name is the `[[connections]]` list below, not this table. | restart / no |
 | `connections.codex_callback_port` | Integer 1024 to 65535, default `8766`: the loopback port of the app server's own OAuth listener. Never `8765`, the phone-facing callback port. | restart / no |
@@ -720,7 +752,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `screen.caption_readings` | `"auto"` (default) or `"off"`: whether Chinese, Japanese and Korean captions carry ruby readings (pinyin, hiragana, Revised Romanization). | restart / yes |
 | `screen.clock` | Boolean, default `true`: show the clock and the date, on every screen pack and on the page without one. `false` shows neither, in any state (handy for recordings); the screen server marks every frame with `hide_clock` and republishes the current one at once. | at once / yes |
 | `screen.caption_linger_ms` | Integer 0 to 60000, default `2500`: how long the last caption stays after the call ends. Within a call the last caption stays through the user's turn and a barge-in cut until the next reply's first caption replaces it; mute or a screen that covers the face clears it at once. | restart / no |
-| `screen.faces_from_transcript` | Boolean, default `true`: on the GPT-Live (`live`) voice, show a fitting face when her words cue one ("haha", "great", "hmm", "wow", "sorry"), when those words are heard, for 2 s and at most one every 2 s. A face asked for with `show_emotion` wins. Never on the `realtime` protocol, whose voice shows faces itself. The trace holds only the face and the cue's category. See [emotes](emotes.md#faces-from-her-words). | restart / no |
+| `screen.faces_from_transcript` | Boolean, default `true`: on the GPT-Live voices (`live` and `live_api`), show a fitting face when her words cue one ("haha", "great", "hmm", "wow", "sorry"), when those words are heard, for 2 s and at most one every 2 s. A face asked for with `show_emotion` wins. Never on the `realtime` protocol, whose voice shows faces itself. The trace holds only the face and the cue's category. See [emotes](emotes.md#faces-from-her-words). | restart / no |
 | `screen.surface_idle_seconds` | Integer 1 to 4294967295, default `300`: an agent screen surface (A2UI) that nobody touched for this many seconds is closed and the face returns. A tap, a gallery move or a page action counts as a touch. | restart / no |
 | `maps` | Optional table: Google Maps for the screen's `Map` component and the runner's `maps_route` tool (design 2026-12-02-a2ui-screen.md, 4.2 and 4.4). Absent or without a key, neither is offered, the screen skill does not mention maps and a `Map` render is refused. | restart / no |
 | `maps.google_api_key` | Optional string of letters, digits, `-` and `_`, at most 128: a Google Maps Platform key with the Maps JavaScript API and the Routes API enabled. Keep it in `private/bridge.toml` only. The bridge sends it to the Routes API in the `X-Goog-Api-Key` header, never in a URL, and to the paired screen page only through the token-checked `/a2ui/settings` endpoint, which loads the Maps JavaScript API with it. It is never traced, logged or shown in a diagnostic. Restrict the key to those two APIs; a referrer restriction does not work because the screen page sends no referrer. Empty means no key. | restart / no |
@@ -828,6 +860,31 @@ left the bridge named no voice. `voice_settings.read` records `outcome` (`ok` wi
 
 ### Call protocol
 
+`[live] protocol` picks how a call reaches the voice model. Without the key it follows `live.mode`: `live` with
+ChatGPT sign-in, `live_api` with an API key. A value in `bridge.toml` or one saved in Settings always wins. An
+Echo on an API key with no `live.protocol` therefore moves to the Live API with this release; write
+`protocol = "live"` to keep the earlier route.
+
+#### Live API
+
+`[live] protocol = "live_api"` runs the call on OpenAI's public Live API, with its own model, `live_voice` and
+`speech_eagerness`. It needs `live.mode = "api_key"`. The call goes through the embedded app server and the
+bridge's own WebRTC peer, as on GPT-Live. Differences:
+
+- The voice is `live_voice`, not the account's; `call.realtime_start_sent` records `voice_source` as `"config"`
+  and `protocol` as `"live_api"`.
+- A hand-off to the agent carries no words of the voice's own: the agent works from the conversation. The
+  voice's instructions say so, and leave out the examples of worded hand-offs.
+- The API sends transcript pieces and no sign that a turn is over. The bridge ends the user's turn 1 s after
+  their last word, and the reply 800 ms after its last word and last audible sound.
+- When the session ends on OpenAI's side the call ends as a failed call does. `call.live_closed` records the
+  `reason`, and `call.live_error` the `code` and `type` of an error the API sent, never its text.
+- When OpenAI refuses the key for quota or billing, the screen says so in its own message.
+- With camera vision on, the camera's live video goes into the call itself; see
+  [camera vision stream](#camera-vision-stream).
+
+#### Realtime API
+
 `[live] protocol = "realtime"` runs the call on the Realtime API (Codex realtime v2) instead of GPT-Live (v3),
 with `realtime_model` (default `gpt-realtime-2.1`), `realtime_voice` (default `marin`) and `realtime_effort`
 (default `minimal`, the quickest to answer). The call still goes through the embedded app server and the bridge's
@@ -847,8 +904,11 @@ GPT-Live. Differences:
   (`server_vad` at 0.5, 500 ms of silence, `near_field`). `call.realtime_start_sent` records them as `turn`.
 - Image items another client adds to the conversation (streaming vision) are not relayed by the app server.
 
-Change the keys in `bridge.toml` and restart the bridge, or choose the voice model in Settings (ChatGPT > Voice): it saves
-`live.protocol`, `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` (Thinking effort) and
+#### Changing it
+
+Change the keys in `bridge.toml` and restart the bridge, or choose the voice model in Settings (ChatGPT > Voice):
+it saves `live.protocol`, `live.live_voice`, `live.speech_eagerness`, `live.realtime_model`,
+`live.realtime_voice`, `live.realtime_effort` (Thinking effort) and
 `vision.stream` in `settings.toml`, and the bridge restarts the voice once the conversation settles. A saved
 value wins over the base file.
 
@@ -1012,7 +1072,8 @@ the last one sent is skipped. If the stream ends during a run (the app's camera 
 camera error), the bridge starts it again after 250 ms, doubling up to 2 s, until the run ends. Only the newest
 `keep_frames` stay in the conversation; the bridge deletes older items, because the model bills every image still
 in the conversation again on each reply. Settings (ChatGPT > Voice) turns
-`stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
+`stream` on or off with **Camera vision**, which **Realtime** and **GPT-Live 1.2** have; the rates and limits stay in
+the base file.
 
 ```toml
 [vision]
@@ -1029,6 +1090,25 @@ with no frame, and each frame carries the app's pairing proof. Traces hold seque
 dimensions only, never pixels. While a stream is running, an agent snapshot of this device is answered with the
 stream's newest frame when it is under 2 s old and the shutter is open (`endpoint.snapshot_streamed`); otherwise a
 still snapshot pauses the stream for the capture and resumes it.
+
+#### Live video on a Live API call
+
+A `live_api` call on a model that takes video (`gpt-live-1.2`) offers a video track in its first offer when `stream`
+is on. The camera starts only after OpenAI's answer accepts the track, and only while a run is open. The screen app
+encodes H.264 at up to `video_fps` frames a second and `video_kbps`; the bridge passes the units on unchanged. `fps`,
+`keep_frames` and the image items above are not used on these calls. One JPEG a second still becomes the newest
+picture that each hand-off carries.
+
+- A closed shutter, a mute that cuts the camera or the end of a run stops the video at once: units still queued are
+  dropped, and nothing is sent until the camera is back. It then starts with a whole picture (a keyframe). The voice
+  is told once when the camera goes off and once when it is on again.
+- When the track falls behind, the rate steps down from 30 to 15 to 5 frames a second. It goes up one step after
+  each 30 s without an overflow, never above `video_fps`.
+- If OpenAI rejects the track, or the screen app or the board cannot give video, the call goes on with voice only and
+  does not try again. `vision.video_unavailable` records the `reason`, and the voice is told to hand off when asked to
+  look.
+- The trace rows are `vision.video_started`, `vision.video_rate`, `vision.video_stopped`, `vision.camera_away` and
+  `vision.video_unavailable`. They hold counts, sizes, times and reasons, never a picture.
 
 ## Last-known-good state and snapshots
 

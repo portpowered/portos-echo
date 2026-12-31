@@ -1,4 +1,5 @@
 //! Bounded typed dispatch. The bridge owns validation, persistence and restart.
+mod connections;
 mod receipt;
 mod voice_pick;
 
@@ -16,11 +17,13 @@ use echo_screen_contract::settings_v1::{
     PromptSaveV1, SaveResultV1, SettingsErrorV1, SettingsPatchV1, SettingsSnapshotV1,
 };
 use echo_screen_contract::settings_v2::{
-    MuseProbeResultV2, OpenAiAccountV2, PortosOperationStartedV2, PortosOperationV2, SaveResultV2, SettingsErrorV2,
-    SettingsPatchV2, SettingsSnapshotV2,
+    ConnectionsV2, MuseProbeResultV2, OpenAiAccountV2, PortosOperationStartedV2, PortosOperationV2, SaveResultV2,
+    SettingsErrorV2, SettingsPatchV2, SettingsSnapshotV2,
 };
 use std::{future::Future, sync::Arc};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
+
+pub use connections::ConnectionsRequest;
 
 /// Fixed prompt selector; never a user-controlled filesystem path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +54,7 @@ pub enum SettingsOperation {
     /// Replace the `api_key`-mode credential; the bridge validates and stores it.
     OpenAiApiKey(echo_screen_contract::settings_v2::OpenAiApiKeyRequestV2),
     MuseProbe,
+    Connections(ConnectionsRequest),
     Prompt(PromptKind, PromptSaveV1),
 }
 
@@ -63,6 +67,7 @@ pub enum SettingsReply {
     PersistenceV2(SettingsErrorV2),
     OpenAiSnapshot(OpenAiAccountV2),
     MuseProbe(MuseProbeResultV2),
+    Connections(ConnectionsV2),
     AccountStarted(PortosOperationStartedV2),
     AccountConflict(SettingsErrorV2),
     Unavailable,
@@ -95,6 +100,7 @@ impl SettingsReply {
             Self::PersistenceV2(value) => (StatusCode::INTERNAL_SERVER_ERROR, Json(value)).into_response(),
             Self::OpenAiSnapshot(value) => Json(value).into_response(),
             Self::MuseProbe(value) => Json(value).into_response(),
+            Self::Connections(value) => Json(value).into_response(),
             Self::AccountStarted(value) => (StatusCode::ACCEPTED, Json(value)).into_response(),
             Self::AccountConflict(value) => (StatusCode::CONFLICT, Json(value)).into_response(),
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE.into_response(),

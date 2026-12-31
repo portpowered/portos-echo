@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 24
 status: accepted; the tools are on by default since B2's second pull request, and the Echo declares Codex's defaults since its third
 ---
 
@@ -40,6 +40,7 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
   address space 2 GiB, 512 processes, file size 64 MiB. The exec role receives only the token's SHA-256.
 - **The boundary is the uid.** `private/` and the rest of the home stay the core's (0700 and 0710), so tools cannot
   read secrets or write outside the workspace; apply_patch outside the workspace fails on file permissions.
+  Connection keys (`ECHO_MCP_*`) stay in the core's environment: `shell_environment_policy` drops them from commands.
 - **Install and handback.** The installer accepts a 0710 home. A handback copies the home without `workspace`, which
   holds tool output of any shape and owner.
 - **Notes.** Before the uid drop the launcher copies `home/notes` into `home/workspace/notes` once, when the

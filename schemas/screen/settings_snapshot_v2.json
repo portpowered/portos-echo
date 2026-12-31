@@ -144,17 +144,21 @@
       ]
     },
     "LiveProtocolV2": {
-      "description": "`live` is GPT-Live in the `ChatGPT` account's voice; `realtime` is the\nRealtime API, which camera vision needs.",
+      "description": "`live` is GPT-Live in the `ChatGPT` account's voice; `realtime` is the\nRealtime API, which sees the camera as pictures; `live_api` is GPT-Live on an\n`OpenAI` API key, which sees it as live video.",
       "type": "string",
       "enum": [
         "live",
-        "realtime"
+        "realtime",
+        "live_api"
       ]
     },
     "LiveValuesV2": {
-      "description": "The accepted voice model. A GPT-Live call ignores the realtime model, voice,\nreasoning effort and camera view.",
+      "description": "The accepted voice model. Each protocol reads only its own leaves; `live`\nalso ignores the camera view.",
       "type": "object",
       "properties": {
+        "live_voice": {
+          "type": "string"
+        },
         "protocol": {
           "$ref": "#/$defs/LiveProtocolV2"
         },
@@ -174,6 +178,9 @@
         "realtime_voice": {
           "type": "string"
         },
+        "speech_eagerness": {
+          "$ref": "#/$defs/SpeechEagernessV2"
+        },
         "vision_stream": {
           "type": "boolean"
         }
@@ -181,6 +188,8 @@
       "additionalProperties": false,
       "required": [
         "protocol",
+        "live_voice",
+        "speech_eagerness",
         "realtime_model",
         "realtime_voice",
         "realtime_effort",
@@ -449,6 +458,15 @@
     "SettingsVersionV2": {
       "type": "integer",
       "const": 2
+    },
+    "SpeechEagernessV2": {
+      "description": "How soon a `live_api` voice answers after the user stops.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
     },
     "VoiceValuesV1": {
       "type": "object",

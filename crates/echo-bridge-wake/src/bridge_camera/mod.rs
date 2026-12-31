@@ -64,6 +64,7 @@ mod own;
 #[path = "presence/fixture.rs"]
 pub mod presence_fixture;
 pub mod stream;
+pub mod video;
 #[cfg(target_os = "android")]
 pub use native::NativeCamera;
 pub use own::OwnCamera;
@@ -134,6 +135,18 @@ impl Mute {
             code
         }
     }
+
+    /// Wait for the mute to change; never on a board whose mute leaves the
+    /// camera on, or once the screen is gone.
+    async fn changed(&mut self) {
+        if self.cuts == MuteCuts::Camera
+            && let Some(muted) = &mut self.muted
+            && muted.changed().await.is_ok()
+        {
+            return;
+        }
+        std::future::pending::<()>().await;
+    }
 }
 
 pub struct Sample {
@@ -171,6 +184,23 @@ pub trait CameraSource: Send + Sync {
     /// # Errors
     /// The source cannot stream; the default refuses.
     fn stream(&self, _request: stream::FrameRequest) -> Result<stream::RawStream, CaptureError> {
+        Err(CaptureError::Unavailable)
+    }
+
+    /// Whether the attached app can send H.264 beside its frames.
+    fn takes_video(&self) -> bool {
+        false
+    }
+
+    /// As `stream`, with video beside the frames.
+    ///
+    /// # Errors
+    /// The source cannot stream video; the default refuses.
+    fn stream_video(
+        &self,
+        _frames: stream::FrameRequest,
+        _video: video::VideoRequest,
+    ) -> Result<(stream::RawStream, video::RawVideo), CaptureError> {
         Err(CaptureError::Unavailable)
     }
 }

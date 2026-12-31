@@ -1,6 +1,11 @@
 //! Process-generation resources retained across an unsuccessful settings exec.
 use crate::Error;
-use std::{ffi::OsString, io::Read, process::Command, sync::OnceLock};
+use std::{
+    ffi::{OsStr, OsString},
+    io::Read,
+    process::Command,
+    sync::OnceLock,
+};
 use tokio::sync::{oneshot, watch};
 
 #[derive(Clone, Copy)]
@@ -129,26 +134,29 @@ impl ProcessImage {
         Ok(command)
     }
 
-    /// Install the environment embedded Codex reads (its trust bundle and
-    /// `CODEX_HOME`) in the next image, before Codex can read either. The
-    /// image is replaced, never forked, so no thread sees the change and no
+    /// Install the environment embedded Codex reads (its trust bundle,
+    /// `CODEX_HOME` and the connections' secrets) in the next image, before
+    /// Codex can read it. `None` removes a variable. The image is replaced, never forked, so no thread sees the change and no
     /// child process appears. Matching values return at once, which also
     /// terminates the exec loop.
     ///
     /// # Errors
     /// A fixed diagnostic if the image cannot be re-executed.
-    pub fn prepare_codex_env(vars: &[(&'static str, OsString)]) -> Result<(), Error> {
-        if vars
-            .iter()
-            .all(|(key, value)| std::env::var_os(key).as_ref() == Some(value))
-        {
+    pub fn prepare_codex_env<K: AsRef<OsStr>>(vars: &[(K, Option<OsString>)]) -> Result<(), Error> {
+        if vars.iter().all(|(key, value)| std::env::var_os(key) == *value) {
             return Ok(());
         }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             let mut command = Self::capture().command()?;
-            let _ = command.envs(vars.iter().map(|(key, value)| (*key, value))).exec();
+            for (key, value) in vars {
+                match value {
+                    Some(value) => command.env(key, value),
+                    None => command.env_remove(key),
+                };
+            }
+            let _ = command.exec();
         }
         Err(Error::Control)
     }

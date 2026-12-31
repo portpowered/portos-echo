@@ -1,5 +1,5 @@
 use super::{HttpState, SettingsOperation, authorized};
-use crate::{PromptKind, cancelled};
+use crate::{ConnectionsRequest, PromptKind, cancelled};
 use axum::{
     body::to_bytes,
     extract::{Path, Query, Request, State},
@@ -10,6 +10,7 @@ use echo_screen_contract::{
     settings_v1::{PromptSaveV1, SettingsPatchV1},
     settings_v2::{MuseProbeRequestV2, OpenAiApiKeyRequestV2, PortosOperationV2, SettingsPatchV2},
 };
+use serde::de::DeserializeOwned;
 
 async fn guard(state: &HttpState, uri: &Uri, headers: &HeaderMap) -> Result<(), StatusCode> {
     let core = state.core.lock().await;
@@ -105,6 +106,46 @@ pub(super) async fn openai_api_key_v2(State(state): State<HttpState>, request: R
         serde_json::from_slice::<OpenAiApiKeyRequestV2>(bytes)
             .ok()
             .map(SettingsOperation::OpenAiApiKey)
+    })
+    .await
+}
+
+pub(super) async fn connections_v2(State(state): State<HttpState>, request: Request) -> Response {
+    let operation = SettingsOperation::Connections(ConnectionsRequest::Read);
+    read(state, request, operation).await
+}
+
+pub(super) async fn connection_operation_v2(State(state): State<HttpState>, request: Request) -> Response {
+    connection(state, request, 1024, ConnectionsRequest::Operate).await
+}
+
+/// The key is decoded once into its private input type; no echo, no logging.
+pub(super) async fn connection_key_v2(
+    State(state): State<HttpState>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    connection(state, request, 32_768, |body| ConnectionsRequest::Key(name, body)).await
+}
+
+/// The app's secret is decoded as a key is.
+pub(super) async fn connection_app_v2(
+    State(state): State<HttpState>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    connection(state, request, 32_768, |body| ConnectionsRequest::App(name, body)).await
+}
+
+async fn connection<T: DeserializeOwned>(
+    state: HttpState,
+    request: Request,
+    limit: usize,
+    of: impl FnOnce(T) -> ConnectionsRequest,
+) -> Response {
+    submit(state, request, limit, |bytes| {
+        let body = serde_json::from_slice(bytes).ok()?;
+        Some(SettingsOperation::Connections(of(body)))
     })
     .await
 }

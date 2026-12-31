@@ -33,7 +33,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
-rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "net", "process", "thread", "time"] }
 # The configured CA bundle for the Port OS grant and Muse: already in the tree through reqwest.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

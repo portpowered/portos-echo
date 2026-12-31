@@ -8,6 +8,7 @@
 import type { PortosChallengeV2 } from "../model";
 import { renderLinkCode } from "../../setup/link-code";
 import { element } from "../forms";
+import { popupCard } from "../layout/popup";
 
 export const OUTCOME_MS = 4000;
 
@@ -18,28 +19,15 @@ const TITLES: Record<Account, string> = {
 };
 
 export function signinPopup(account: Account) {
-    const overlay = element("div");
-    overlay.className = "settings-signin";
-    overlay.hidden = true;
-    const card = element("section");
-    card.className = "signin-card";
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-modal", "true");
-    card.setAttribute("aria-label", TITLES[account]);
-    const details = element("div");
-    details.className = "details";
-    const controls = element("div");
-    controls.className = "controls";
     const close = element("button", "Close");
     close.type = "button";
-    controls.append(close);
-    card.append(element("h2", TITLES[account]), details, controls);
-    overlay.append(card);
+    const popup = popupCard(TITLES[account], () => close.click());
+    const { element: overlay, details } = popup;
+    popup.controls.append(close);
     // The code on show, and the one the owner closed: a poll that reads it
     // again does not bring it back.
     let shown: string | undefined;
     let closed: string | undefined;
-    let returnTo: Element | null = null;
     let stopExpiry: (() => void) | undefined;
     let outcome: ReturnType<typeof setTimeout> | undefined;
 
@@ -51,23 +39,13 @@ export function signinPopup(account: Account) {
         details.replaceChildren();
     }
     function hide() {
-        const focused = overlay.contains(document.activeElement);
         clear();
         shown = undefined;
-        overlay.hidden = true;
-        if (focused && returnTo instanceof HTMLElement && returnTo.isConnected)
-            returnTo.focus();
+        popup.close();
     }
     close.addEventListener("click", () => {
         closed = shown;
         hide();
-    });
-    overlay.addEventListener("keydown", (event) => {
-        // The panel's own Escape would leave Settings.
-        event.stopPropagation();
-        if (event.key === "Escape") close.click();
-        // Close is the popup's one control: focus stays on it.
-        else if (event.key === "Tab") event.preventDefault();
     });
 
     return {
@@ -82,10 +60,8 @@ export function signinPopup(account: Account) {
                 ...challenge,
                 state: account === "openai" ? "open_ai_signin" : "link_code",
             });
-            if (overlay.hidden) returnTo = document.activeElement;
-            overlay.hidden = false;
             close.disabled = false;
-            close.focus();
+            popup.open(close);
         },
         /** The sign-in ended: its outcome stays briefly, then the popup goes. */
         settle(message: string) {
@@ -94,12 +70,16 @@ export function signinPopup(account: Account) {
             if (!message) return hide();
             clear();
             shown = undefined;
-            const result = element("p", message);
-            result.className = "connect-result";
-            result.setAttribute("aria-live", "polite");
-            details.append(result);
+            details.append(outcomeLine(message));
             outcome = setTimeout(hide, OUTCOME_MS);
         },
         hide,
     };
+}
+
+export function outcomeLine(message: string) {
+    const result = element("p", message);
+    result.className = "connect-result";
+    result.setAttribute("aria-live", "polite");
+    return result;
 }

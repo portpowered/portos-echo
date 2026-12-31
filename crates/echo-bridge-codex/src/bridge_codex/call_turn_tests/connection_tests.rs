@@ -52,27 +52,39 @@ const CURATED: [&str; 4] = [
     "mcp__codex_apps__notion",
 ];
 
-fn declared(first: &[&str]) -> Value {
-    json!(
-        first
-            .iter()
-            .chain(CURATED.iter())
-            .chain([&"image_gen"])
-            .collect::<Vec<_>>()
-    )
+/// Every catalog name, which each call declares, and `saved`.
+fn device_names(saved: &[&str]) -> BTreeSet<String> {
+    echo_config::connection_catalog()
+        .iter()
+        .map(|entry| entry.name.clone())
+        .chain(saved.iter().map(|name| (*name).to_owned()))
+        .collect()
+}
+
+/// The namespaces of a call: the built-in ones, `saved` with the catalog, `apps`.
+fn declared(saved: &[&str], apps: &[&str]) -> Value {
+    let devices = device_names(saved).into_iter().map(|name| format!("mcp__{name}"));
+    let mut all = vec!["web".to_owned(), "functions".to_owned()];
+    all.extend(devices);
+    all.extend(apps.iter().map(|name| (*name).to_owned()));
+    json!(all)
 }
 
 fn assert_installed_namespaces(params: &Value) {
-    let expected: Vec<_> = ["web", "functions", "mcp__notion"]
-        .into_iter()
-        .chain(CURATED)
-        .chain([
+    let apps = [
+        &CURATED[..],
+        &[
             "mcp__codex_apps__spoof_mail",
             "mcp__codex_apps__team_calendar",
             "image_gen",
-        ])
-        .collect();
-    assert_eq!(namespaces(params), &json!(expected));
+        ],
+    ]
+    .concat();
+    assert_eq!(namespaces(params), &declared(&[], &apps));
+}
+
+fn curated() -> Vec<&'static str> {
+    [&CURATED[..], &["image_gen"]].concat()
 }
 
 /// With `ChatGPT` sign-in the trace under `root` holds one `call.apps_declared`
@@ -122,7 +134,7 @@ async fn call_start_writes_saved_connections_before_thread_start() {
         };
         call.start(&options, vec![], "fixture-offer", deadline()).await.unwrap();
         let names = call.tool_trace.as_ref().unwrap().connection_names().clone();
-        assert_eq!(names, BTreeSet::from(["docs".to_owned(), "notion".to_owned()]));
+        assert_eq!(names, device_names(&["docs"]));
         call.stop(deadline()).await.unwrap();
     };
     let remote = async {
@@ -135,16 +147,15 @@ async fn call_start_writes_saved_connections_before_thread_start() {
                     "notion":{"url":NOTION_URL,"default_tools_approval_mode":"approve"}}},
                 {"keyPath":"mcp_oauth_credentials_store","mergeStrategy":"replace","value":"file"},
                 {"keyPath":"mcp_oauth_callback_port","mergeStrategy":"replace","value":8766},
-                {"keyPath":"apps","mergeStrategy":"replace","value":{}}
+                {"keyPath":"apps","mergeStrategy":"replace","value":{}},
+                {"keyPath":"mcp_oauth_callback_url","mergeStrategy":"replace","value":null},
+                {"keyPath":"mcp_oauth_client_metadata_url","mergeStrategy":"replace","value":null}
             ]})
         );
         installed(&mut server, json!([])).await;
         let params = start(&mut server).await;
         assert_eq!(params["config"].get("mcp_servers"), None);
-        assert_eq!(
-            namespaces(&params),
-            &declared(&["web", "functions", "mcp__docs", "mcp__notion"])
-        );
+        assert_eq!(namespaces(&params), &declared(&["docs"], &curated()));
         stop(&mut server).await;
     };
     tokio::join!(client, remote);
@@ -166,7 +177,7 @@ async fn call_start_without_saved_connections_clears_servers() {
             };
             call.start(&options, vec![], "fixture-offer", deadline()).await.unwrap();
             let names = call.tool_trace.as_ref().unwrap().connection_names().clone();
-            assert_eq!(names, BTreeSet::from(["notion".to_owned()]));
+            assert_eq!(names, device_names(&[]));
             call.stop(deadline()).await.unwrap();
         };
         let remote = async {
@@ -177,7 +188,7 @@ async fn call_start_without_saved_connections_clears_servers() {
             );
             installed(&mut server, json!([])).await;
             let params = start(&mut server).await;
-            assert_eq!(namespaces(&params), &declared(&["web", "functions", "mcp__notion"]));
+            assert_eq!(namespaces(&params), &declared(&[], &curated()));
             stop(&mut server).await;
         };
         tokio::join!(client, remote);
@@ -262,7 +273,7 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
             } else {
                 assert_eq!(apps, None);
                 let params = start(&mut server).await;
-                assert_eq!(namespaces(&params), &json!(["web", "functions", "mcp__notion"]));
+                assert_eq!(namespaces(&params), &declared(&[], &[]));
                 params
             };
             assert_eq!(params["config"].get("apps"), None);
@@ -334,4 +345,30 @@ async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
         .map(|row| json!([row["voice_source"], row["protocol"]]))
         .collect();
     assert_eq!(sent, [json!(["config", "realtime"])]);
+}
+
+/// `live.protocol = "live_api"` starts the public Live API with its own model,
+/// voice and eagerness, and the prompt as its instructions alone; a typed start
+/// closes the history as the user's item.
+#[tokio::test(start_paused = true)]
+async fn live_api_protocol_starts_the_public_route_with_its_own_settings() {
+    let live = "mode = \"api_key\"\nprotocol = \"live_api\"\nlive_voice = \"cedar\"\nspeech_eagerness = \"high\"";
+    let text = EXAMPLE.replace("mode = \"chatgpt\"", live);
+    let config = echo_config::BridgeConfig::from_toml_str(&text).unwrap();
+    let options = Options {
+        connections: Some(&config),
+        ..options()
+    };
+    let (mut io, _server) = fixture();
+    let mut call = Call::new(&mut io);
+    call.thread = Some("thread-1".into());
+    let (start, fields) = call.realtime_params(&options, "fixture-offer").unwrap();
+    let mut expected =
+        echo_codex::codex_protocol::live_api_start("thread-1", "fixture-offer", "gpt-live-1.2", "cedar", "high", None);
+    expected["prompt"] = "Live prompt".into();
+    assert_eq!(start, expected);
+    assert_eq!(fields, json!({"voice_source": "config", "protocol": "live_api"}));
+    call.first_text = Some("typed".into());
+    let (start, _) = call.realtime_params(&options, "fixture-offer").unwrap();
+    assert_eq!(start["initialItems"], json!([{"role": "user", "text": "typed"}]));
 }

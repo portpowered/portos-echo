@@ -16,6 +16,11 @@ async fn run() -> i32 {
             .await
             .unwrap_or_else(|_| invalid_usage());
     }
+    if args.peek().is_some_and(|arg| arg == "connection") {
+        return Box::pin(echo_setup::connection::run(args.skip(1)))
+            .await
+            .unwrap_or_else(|_| invalid_usage());
+    }
     let Ok(options) = cli::Options::parse(args) else {
         return invalid_usage();
     };

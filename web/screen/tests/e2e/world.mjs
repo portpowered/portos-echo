@@ -48,6 +48,7 @@ function config({ wyoming, codexHome, home, extra, screen, idleSeconds }) {
         "wyoming_port = " + wyoming,
         "[live]",
         "mode = 'api_key'",
+        "protocol = 'live'",
         "credential_file = 'live-key'",
         "session_idle_seconds = " + idleSeconds,
         "[agent]",

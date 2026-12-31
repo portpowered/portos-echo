@@ -82,7 +82,7 @@ async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, 
             let path = root.join("configured.private/bridge.toml");
             let text = std::fs::read_to_string(&path).map_err(|_| "presence: missing fixture config")?;
             let text = text
-                .replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
+                .replace("protocol = \"live\"", "protocol = \"realtime\"")
                 .replace("delegate_model = 'gpt-5.4'", "delegate_model = 'gpt-6.1-sol'");
             std::fs::write(path, text).map_err(|_| "presence: cannot configure Realtime".into())
         },

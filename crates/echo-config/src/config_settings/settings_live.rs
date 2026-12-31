@@ -1,6 +1,7 @@
 //! The voice-model leaves the Settings overlay may carry: the call's protocol,
-//! the Realtime API model, voice and reasoning effort, and the camera view.
-use crate::{BridgeConfig, ConfigError, LiveProtocol, config_decode::Fields};
+//! the Live API voice and answering speed, the Realtime API model, voice and
+//! reasoning effort, and the camera view.
+use crate::{BridgeConfig, ConfigError, LiveProtocol, SpeechEagerness, config_decode::Fields};
 use std::collections::BTreeMap;
 use toml::de::{DeTable, DeValue};
 
@@ -9,6 +10,8 @@ use toml::de::{DeTable, DeValue};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SettingsLive {
     pub protocol: Option<LiveProtocol>,
+    pub live_voice: Option<String>,
+    pub speech_eagerness: Option<SpeechEagerness>,
     pub realtime_model: Option<String>,
     pub realtime_voice: Option<String>,
     pub realtime_effort: Option<String>,
@@ -33,6 +36,8 @@ impl SettingsLive {
         let mut result = Self::default();
         if let Some(mut live) = fields.section("live")? {
             result.protocol = live.optional("protocol")?;
+            result.live_voice = live.optional("live_voice")?;
+            result.speech_eagerness = live.optional("speech_eagerness")?;
             result.realtime_model = live.optional("realtime_model")?;
             result.realtime_voice = live.optional("realtime_voice")?;
             result.realtime_effort = live.optional("realtime_effort")?;
@@ -49,6 +54,12 @@ impl SettingsLive {
     pub(super) fn apply_to(&self, config: &mut BridgeConfig) {
         if let Some(protocol) = self.protocol {
             config.live.protocol = protocol;
+        }
+        if let Some(voice) = &self.live_voice {
+            config.live.live_voice.clone_from(voice);
+        }
+        if let Some(eagerness) = self.speech_eagerness {
+            config.live.speech_eagerness = eagerness;
         }
         if let Some(model) = &self.realtime_model {
             config.live.realtime_model.clone_from(model);
@@ -67,6 +78,8 @@ impl SettingsLive {
     pub(super) fn merge(&self, patch: &Self) -> Self {
         Self {
             protocol: patch.protocol.or(self.protocol),
+            live_voice: patch.live_voice.clone().or_else(|| self.live_voice.clone()),
+            speech_eagerness: patch.speech_eagerness.or(self.speech_eagerness),
             realtime_model: patch.realtime_model.clone().or_else(|| self.realtime_model.clone()),
             realtime_voice: patch.realtime_voice.clone().or_else(|| self.realtime_voice.clone()),
             realtime_effort: patch.realtime_effort.clone().or_else(|| self.realtime_effort.clone()),
@@ -84,6 +97,12 @@ impl SettingsLive {
             "live",
             "protocol",
             self.protocol.map(|protocol| protocol.as_str().into()),
+        );
+        leaf("live", "live_voice", self.live_voice.clone().map(Into::into));
+        leaf(
+            "live",
+            "speech_eagerness",
+            self.speech_eagerness.map(|eagerness| eagerness.as_str().into()),
         );
         leaf("live", "realtime_model", self.realtime_model.clone().map(Into::into));
         leaf("live", "realtime_voice", self.realtime_voice.clone().map(Into::into));

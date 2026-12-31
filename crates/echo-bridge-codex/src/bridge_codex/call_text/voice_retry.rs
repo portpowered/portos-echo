@@ -148,6 +148,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         };
         // Dropping the stale peer releases it.
         drop(std::mem::replace(&mut self.peer, peer));
+        self.realtime.rewire(self.camera_media());
         self.call.start_answer(Some(offer), "offer_renewed")
     }
 
@@ -194,6 +195,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
         let Some(frame) = frame else { return };
         if self.call.agent_first.live_wake.frame(frame) {
             self.call.agent_first.live_wake.audio(Instant::now());
+            self.realtime.sounded(Instant::now());
             self.first_audio();
             self.voiced();
         }

@@ -7,6 +7,8 @@ use echo_screen_server::{
 };
 use tokio::sync::mpsc;
 
+mod connections;
+
 const PATCH: &str = r#"{"version":1,"settings":{"agent":{"max_tool_calls":8}}}"#;
 const JSON: &str = "Content-Type: application/json\r\n";
 

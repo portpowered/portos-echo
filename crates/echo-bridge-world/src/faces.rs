@@ -17,6 +17,7 @@
 //! call or a clear ends what is left of it.
 use crate::{bridge_presentation::Presentation, bridge_screen::emotion, bridge_trace::Trace};
 use echo_agent_api::{ToolResult, ToolSpec};
+use echo_config::LiveProtocol;
 use echo_screen_server::{EmoteArt, EmoteChanges};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -137,10 +138,14 @@ impl Faces {
         }
     }
 
-    /// The voice of a call on `protocol`: a realtime (v2) one shows faces itself.
+    /// The voice of a call on `protocol`: a realtime (v2) one shows faces itself;
+    /// a GPT-Live or Live API one has no function tools.
     #[must_use]
-    pub fn voiced(mut self, protocol: echo_config::LiveProtocol) -> Self {
-        self.direct = protocol == echo_config::LiveProtocol::Realtime;
+    pub fn voiced(mut self, protocol: LiveProtocol) -> Self {
+        self.direct = match protocol {
+            LiveProtocol::Realtime => true,
+            LiveProtocol::Live | LiveProtocol::LiveApi => false,
+        };
         self
     }
 

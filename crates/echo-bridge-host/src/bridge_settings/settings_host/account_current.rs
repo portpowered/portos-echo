@@ -34,7 +34,10 @@ pub fn voice() -> Option<AccountVoice> {
 /// Share the settled voice boundary with settings restart without requesting exec.
 pub async fn requested() {
     if let Ok(account) = CURRENT.try_with(Clone::clone) {
-        account.requested().await;
+        tokio::select! {
+            () = account.requested() => (),
+            () = account.4.requested() => (),
+        }
     } else {
         std::future::pending::<()>().await;
     }

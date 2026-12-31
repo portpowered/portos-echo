@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectionKeyRequestV2",
+  "description": "Store one connection's key. Write-only.",
+  "type": "object",
+  "properties": {
+    "key": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 1,
+      "writeOnly": true
+    },
+    "version": {
+      "$ref": "#/$defs/SettingsVersionV2"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "key"
+  ],
+  "$defs": {
+    "SettingsVersionV2": {
+      "type": "integer",
+      "const": 2
+    }
+  }
+}

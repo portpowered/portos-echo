@@ -110,6 +110,11 @@ pub trait HostOps {
     /// # Errors
     /// The ADB properties or listeners could not be read or corrected.
     fn usb_adb_only(&mut self, enforce: bool) -> Result<bool>;
+    /// Whether a process of this uid has an IPv4 UDP socket on this local port.
+    ///
+    /// # Errors
+    /// The kernel's socket list could not be read.
+    fn holds_udp(&mut self, port: u16, uid: u32) -> Result<bool>;
     /// # Errors
     /// The Android startup service could not be started.
     fn prepare_device(&mut self, slot: Slot, first: bool) -> Result<()>;

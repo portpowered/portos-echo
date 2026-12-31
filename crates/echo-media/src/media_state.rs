@@ -27,13 +27,15 @@ pub(crate) struct Shared {
     pub(crate) max_message: std::sync::atomic::AtomicUsize,
     /// UTF-8 events the remote sent on `oai-events`, oldest first.
     pub(crate) remote_events: Queue<String>,
+    /// The camera uplink, when the configuration offers one.
+    pub(crate) video: Option<Arc<crate::media_video::Lane>>,
     #[cfg(test)]
     pub(crate) sent: watch::Sender<(u32, u32)>,
     #[cfg(test)]
     pub(crate) received: watch::Sender<(u32, u32)>,
 }
 impl Shared {
-    pub(crate) fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize, video: Option<crate::VideoUplink>) -> Self {
         Self {
             state: watch::channel(PeerState::New).0,
             error: Mutex::new(Error::Transport),
@@ -51,6 +53,7 @@ impl Shared {
             events: Mutex::new(None),
             max_message: std::sync::atomic::AtomicUsize::new(crate::DEFAULT_MAX_MESSAGE),
             remote_events: Queue::new(crate::RECEIVED_EVENTS),
+            video: video.map(|video| Arc::new(crate::media_video::Lane::new(video))),
             #[cfg(test)]
             sent: watch::channel((0, 0)).0,
             #[cfg(test)]
@@ -147,6 +150,9 @@ impl Shared {
         self.ingress.close();
         self.resets.close();
         self.remote_events.close();
+        if let Some(video) = &self.video {
+            video.close();
+        }
     }
     pub(crate) fn check(&self) -> Result<(), Error> {
         match *self.state.borrow() {
@@ -235,7 +241,7 @@ mod tests {
     /// frame for, and stops once the caller's frames resume.
     #[tokio::test(start_paused = true)]
     async fn a_kept_alive_uplink_sends_silence_only_between_frames() {
-        let shared = Shared::new(4);
+        let shared = Shared::new(4, None);
         let mut uplink = shared.uplink();
         let idle = tokio::time::timeout(Duration::from_secs(5), shared.next_uplink(&mut uplink)).await;
         assert!(idle.is_err(), "no silence before keep-alive");

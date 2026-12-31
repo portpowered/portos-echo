@@ -106,6 +106,10 @@ fn settings_process_final_gate_observes_cleanup_control_and_durable_kill() {
     }
 }
 
+/// A removed connection's secret, which the prepared image no longer has.
+#[cfg(target_os = "linux")]
+const KEY: &str = "ECHO_MCP_GONE_KEY";
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn t3_settings_process_real_exec_keeps_pid_image_argv_and_stdin() {
@@ -133,6 +137,7 @@ fn exec_parent(child_env: &str, ca: Option<&str>) {
         .env(child_env, directory.path().join("phase"))
         .env("ECHO_SETTINGS_EXEC_CA", ca.unwrap_or_default())
         .env("CODEX_CA_CERTIFICATE", "/synthetic/inherited.pem")
+        .env(KEY, "SYNTHETIC_VALUE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -149,7 +154,7 @@ fn exec_parent(child_env: &str, ca: Option<&str>) {
     let ended = witness(&mut output);
     assert_eq!(
         ended,
-        serde_json::json!({"eof": true, "ca": ca.unwrap_or("/synthetic/inherited.pem")})
+        serde_json::json!({"eof": true, "ca": ca.unwrap_or("/synthetic/inherited.pem"), "key": ca.is_none()})
     );
     assert!(child.wait().unwrap().success());
 }
@@ -166,7 +171,8 @@ async fn exec_child(path: &std::path::Path) {
         std::fs::write(path, b"exec requested").unwrap();
         emit(&value);
         if !ca.is_empty() {
-            let result = ProcessImage::prepare_codex_env(&[("CODEX_CA_CERTIFICATE", ca.clone().into())]);
+            let result =
+                ProcessImage::prepare_codex_env(&[("CODEX_CA_CERTIFICATE", Some(ca.clone().into())), (KEY, None)]);
             unreachable!("CA exec unexpectedly returned: {result:?}");
         }
         let _shutdown = shutdown().unwrap();
@@ -174,12 +180,13 @@ async fn exec_child(path: &std::path::Path) {
         unreachable!("exec unexpectedly returned: {result:?}");
     }
     if !ca.is_empty() {
-        ProcessImage::prepare_codex_env(&[("CODEX_CA_CERTIFICATE", ca.clone().into())]).unwrap();
+        ProcessImage::prepare_codex_env(&[("CODEX_CA_CERTIFICATE", Some(ca.clone().into())), (KEY, None)]).unwrap();
     }
     emit(&value);
     emit(&serde_json::json!({
         "eof": shutdown().unwrap().await.unwrap(),
         "ca": std::env::var("CODEX_CA_CERTIFICATE").unwrap(),
+        "key": std::env::var_os(KEY).is_some(),
     }));
 }
 

@@ -12,6 +12,7 @@ pub(crate) mod check;
 pub(crate) mod http;
 mod report;
 pub(crate) mod stream;
+mod video;
 mod warm;
 mod wire;
 
@@ -80,6 +81,8 @@ struct Session {
     nonce: String,
     /// The most `remainingMs` this app accepts, at most `STILL_BUDGET_MAX`.
     still_max: Duration,
+    /// Whether this app knows the `h264` stream mode (`video::offered`).
+    video: bool,
     generation: Arc<()>,
     events: mpsc::Sender<Event>,
     pending: Option<Pending>,
@@ -106,8 +109,15 @@ pub(super) enum Event {
         look: bool,
         look_hz: Option<u8>,
         frames: bool,
+        /// H.264 beside the frames: its highest rate and its kbit/s.
+        video: Option<(u8, u32)>,
     },
     StreamStop(String),
+    /// A lower rate for the running stream's video, or a keyframe now.
+    Video {
+        id: String,
+        fps: Option<u8>,
+    },
 }
 
 /// Whether the native app holds the event stream, and the fixed reason its
@@ -253,6 +263,7 @@ impl Camera {
         *lock = Some(Session {
             nonce: nonce.clone(),
             still_max: still_max.min(STILL_BUDGET_MAX),
+            video: false,
             generation: generation.clone(),
             events,
             pending: None,
@@ -269,6 +280,15 @@ impl Camera {
             },
             receiver,
         ))
+    }
+
+    /// Note that the app attached as `nonce` knows the `h264` stream mode.
+    fn offer_video(&self, nonce: &str) {
+        if let Ok(mut lock) = self.session.lock()
+            && let Some(session) = lock.as_mut().filter(|session| session.nonce == nonce)
+        {
+            session.video = true;
+        }
     }
 
     fn pending(&self, nonce: &str, id: &str) -> bool {
@@ -353,7 +373,7 @@ impl Connection {
     fn live(&self, event: &Event) -> bool {
         match event {
             Event::Capture { id, .. } => self.owner.pending(&self.nonce, id),
-            Event::Stream { id, .. } => self.owner.streaming(&self.nonce, id),
+            Event::Stream { id, .. } | Event::Video { id, .. } => self.owner.streaming(&self.nonce, id),
             Event::Cancel(_) | Event::StreamStop(_) => self.current(),
         }
     }

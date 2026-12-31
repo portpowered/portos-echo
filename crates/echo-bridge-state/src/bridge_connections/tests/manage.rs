@@ -152,7 +152,7 @@ async fn cancel_action_from_screen_cancels() {
     // The callback URL is gone from the app server's config.
     assert_eq!(
         edit(&world.app.last("config/batchWrite").params, "mcp_oauth_callback_url"),
-        None
+        Some(&json!(null))
     );
 }
 

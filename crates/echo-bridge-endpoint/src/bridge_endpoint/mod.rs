@@ -15,6 +15,8 @@ pub use snapshot::{OwnCamera, presence_fixture, stream as camera_stream};
 mod screen;
 use crate::bridge_wake::admission::speaker;
 pub use screen::ScreenCommands;
+#[path = "settings/settings_connections.rs"]
+mod settings_connections;
 #[path = "settings/settings_service.rs"]
 mod settings_service;
 pub use settings_service::{SettingsCompletion, SettingsService};

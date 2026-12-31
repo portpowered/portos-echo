@@ -26,7 +26,8 @@ async fn t3_settings_voice_model_save_writes_live_leaves_and_requests_restart() 
     let journey = async {
         assert_eq!(
             live_values(&fixture).await,
-            json!({"protocol":"live","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
+            json!({"protocol":"live","live_voice":"marin","speech_eagerness":"medium",
+                "realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
                 "realtime_effort":"minimal","vision_stream":false})
         );
         // The base file's validation refuses the save, without the value, and writes nothing.
@@ -57,7 +58,8 @@ async fn t3_settings_voice_model_save_writes_live_leaves_and_requests_restart() 
         );
         assert_eq!(
             live_values(&fixture).await,
-            json!({"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
+            json!({"protocol":"realtime","live_voice":"marin","speech_eagerness":"medium",
+                "realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
                 "realtime_effort":"low","vision_stream":true})
         );
         stop.send(()).unwrap();

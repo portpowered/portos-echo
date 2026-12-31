@@ -1,5 +1,8 @@
 //! The endpoint camera's repeating feed and its shutter observation.
-use super::{Camera, CameraSource, CaptureError, Shutter};
+use super::{
+    Camera, CameraSource, CaptureError, Mute, Shutter,
+    video::{RawVideo, VideoEnd, VideoRequest, VideoUnsupported},
+};
 use echo_screen_server::CameraStreamRequest;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -65,6 +68,20 @@ pub struct RawStream {
     pub ended: watch::Receiver<Option<CaptureError>>,
     pub guard: Box<dyn Send + Sync>,
 }
+
+impl RawStream {
+    #[must_use]
+    pub fn native(stream: echo_screen_server::CameraFrameStream) -> Self {
+        Self {
+            frames: stream.counted_frames(),
+            ended: stream.ended.clone(),
+            guard: Box::new(stream),
+        }
+    }
+}
+
+/// A started feed, with its video when that was asked for.
+pub type Started = (FrameFeed, Option<RawVideo>);
 
 /// The upstream feed owned by the bus. Its guard stays with the owner while
 /// the forwarding task waits on a clone of the observations.
@@ -133,11 +150,14 @@ impl FrameFeed {
             None => Ok(work()),
         };
         match &self.watch.end {
-            FeedEnd::Native { shutter, ended, .. } => {
+            FeedEnd::Native {
+                shutter, mute, ended, ..
+            } => {
                 let shutter_state = shutter.borrow();
                 let failure = ended.borrow();
                 checked(
                     shutter_end(shutter, *shutter_state)
+                        .or_else(|| mute.refuses().then_some(StreamEnd::Muted))
                         .or_else(|| failure.map(StreamEnd::from_capture))
                         .or_else(|| closed(ended)),
                 )
@@ -150,19 +170,22 @@ impl FrameFeed {
         }
     }
 
-    /// Keep observing the same shutter through a cadence change.
+    /// Keep observing the same shutter while the cadence or the video changes.
     pub(super) fn replace(
         self,
         request: FrameRequest,
-        restart: impl FnOnce() -> Result<Self, StreamEnd>,
-    ) -> Result<Self, StreamEnd> {
+        video: Option<VideoRequest>,
+        restart: impl FnOnce() -> Result<Started, StreamEnd>,
+    ) -> Result<Started, StreamEnd> {
         let Self { watch, guard } = self;
         // The exchange cannot accept a new stream until the previous guard is gone.
         drop(guard);
         match watch.end {
-            FeedEnd::Native { shutter, source, .. } => {
+            FeedEnd::Native {
+                shutter, source, mute, ..
+            } => {
                 drop(restart);
-                native_feed(source, shutter, request)
+                native_feed(source, shutter, mute, request, video)
             }
             #[cfg(any(test, feature = "fake"))]
             FeedEnd::Fake(_) => restart(),
@@ -181,6 +204,7 @@ enum FeedEnd {
     Native {
         source: Arc<dyn CameraSource>,
         shutter: watch::Receiver<Shutter>,
+        mute: Mute,
         ended: watch::Receiver<Option<CaptureError>>,
     },
     #[cfg(any(test, feature = "fake"))]
@@ -190,9 +214,12 @@ enum FeedEnd {
 impl FeedWatch {
     pub(super) async fn changed(&mut self) {
         match &mut self.end {
-            FeedEnd::Native { shutter, ended, .. } => {
+            FeedEnd::Native {
+                shutter, mute, ended, ..
+            } => {
                 tokio::select! {
                     _ = shutter.changed() => {}
+                    () = mute.changed() => {}
                     _ = ended.changed() => {}
                     _ = self.frames.changed() => {}
                 }
@@ -226,13 +253,31 @@ pub trait FrameSource: Send + Sync {
     /// The fixed reason the stream could not start.
     fn start(&self, request: FrameRequest) -> Result<FrameFeed, StreamEnd>;
 
+    /// Whether `start_video` can give video, asked before a running stream is
+    /// stopped for it.
+    ///
+    /// # Errors
+    /// Why there would be none; the default source has no video.
+    fn video_ready(&self) -> Result<(), VideoEnd> {
+        Err(VideoEnd::Unsupported(VideoUnsupported::App))
+    }
+
+    /// As `start`, with video beside the frames.
+    ///
+    /// # Errors
+    /// The fixed reason the stream could not start.
+    fn start_video(&self, _request: FrameRequest, _video: VideoRequest) -> Result<(FrameFeed, RawVideo), StreamEnd> {
+        Err(StreamEnd::Unsupported)
+    }
+
     fn shared_stream(&self) -> Option<Newest> {
         None
     }
 }
 
-impl FrameSource for Camera {
-    fn start(&self, request: FrameRequest) -> Result<FrameFeed, StreamEnd> {
+impl Camera {
+    /// The source and a fresh shutter observation, when the camera may stream.
+    fn observed(&self) -> Result<(Arc<dyn CameraSource>, watch::Receiver<Shutter>), StreamEnd> {
         let source = self.source.clone().ok_or(StreamEnd::Unsupported)?;
         if self.mute.refuses() {
             return Err(StreamEnd::Muted);
@@ -246,7 +291,29 @@ impl FrameSource for Camera {
             Shutter::Closed => return Err(StreamEnd::Shuttered),
             Shutter::Unknown => return Err(StreamEnd::Camera),
         }
-        native_feed(source, shutter, request)
+        Ok((source, shutter))
+    }
+}
+
+impl FrameSource for Camera {
+    fn start(&self, request: FrameRequest) -> Result<FrameFeed, StreamEnd> {
+        let (source, shutter) = self.observed()?;
+        native_feed(source, shutter, self.mute.clone(), request, None).map(|(feed, _)| feed)
+    }
+
+    fn video_ready(&self) -> Result<(), VideoEnd> {
+        let (source, _) = self.observed().map_err(VideoEnd::Stopped)?;
+        if source.takes_video() {
+            Ok(())
+        } else {
+            Err(VideoEnd::Unsupported(VideoUnsupported::App))
+        }
+    }
+
+    fn start_video(&self, request: FrameRequest, video: VideoRequest) -> Result<(FrameFeed, RawVideo), StreamEnd> {
+        let (source, shutter) = self.observed()?;
+        let (feed, video) = native_feed(source, shutter, self.mute.clone(), request, Some(video))?;
+        Ok((feed, video.ok_or(StreamEnd::Camera)?))
     }
 
     fn shared_stream(&self) -> Option<Newest> {
@@ -257,24 +324,34 @@ impl FrameSource for Camera {
 fn native_feed(
     source: Arc<dyn CameraSource>,
     shutter: watch::Receiver<Shutter>,
+    mute: Mute,
     request: FrameRequest,
-) -> Result<FrameFeed, StreamEnd> {
+    video: Option<VideoRequest>,
+) -> Result<Started, StreamEnd> {
     if let Some(end) = shutter_end(&shutter, *shutter.borrow()) {
         return Err(end);
     }
-    let raw = source.stream(request).map_err(StreamEnd::from_capture)?;
+    let (raw, video) = match video {
+        None => source.stream(request).map(|raw| (raw, None)),
+        Some(video) => source
+            .stream_video(request, video)
+            .map(|(raw, video)| (raw, Some(video))),
+    }
+    .map_err(StreamEnd::from_capture)?;
     if let Some(end) = shutter_end(&shutter, *shutter.borrow()) {
         return Err(end);
     }
-    Ok(FrameFeed {
+    let feed = FrameFeed {
         watch: FeedWatch {
             frames: raw.frames,
             end: FeedEnd::Native {
                 source,
                 shutter,
+                mute,
                 ended: raw.ended,
             },
         },
         guard: raw.guard,
-    })
+    };
+    Ok((feed, video))
 }

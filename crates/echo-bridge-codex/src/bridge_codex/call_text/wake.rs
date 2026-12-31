@@ -64,8 +64,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> super::super::Me
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        if self.protocol() != LiveProtocol::Realtime {
-            return self.call.append_wake(wake, deadline, cancelled).await;
+        match self.protocol() {
+            LiveProtocol::Live | LiveProtocol::LiveApi => {
+                return self.call.append_wake(wake, deadline, cancelled).await;
+            }
+            LiveProtocol::Realtime => {}
         }
         let events = self.events().ok_or(Error::Unavailable)?;
         let text = wake_text(wake);

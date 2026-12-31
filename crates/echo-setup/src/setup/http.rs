@@ -45,9 +45,7 @@ impl ScreenEvents {
     /// # Errors
     /// Fixed categories for HTTP, pairing, protocol or deadline failures.
     pub async fn connect(port: u16, pairing: &Secret<String>, deadline: Instant) -> Result<Self> {
-        validate_pairing(pairing)?;
-        let mut url = endpoint(port, "/events")?;
-        url.query_pairs_mut().append_pair("token", pairing.expose());
+        let url = paired(port, "/events", pairing)?;
         let response = request(Method::GET, url, deadline).await?;
         let mime = response
             .headers()
@@ -115,9 +113,7 @@ pub async fn health(port: u16, deadline: Instant) -> Result<Health> {
 /// # Errors
 /// Fixed pairing, HTTP, settings, unconfigured or absolute deadline categories.
 pub async fn link_required(port: u16, pairing: &Secret<String>, deadline: Instant) -> Result<bool> {
-    validate_pairing(pairing)?;
-    let mut url = endpoint(port, "/settings/v1")?;
-    url.query_pairs_mut().append_pair("token", pairing.expose());
+    let url = paired(port, "/settings/v1", pairing)?;
     let snapshot: LinkSnapshot = json_response(Method::GET, url, deadline, 262_144, "setup_settings_invalid").await?;
     if snapshot.version != 1 {
         return Err(Failure("setup_settings_invalid"));
@@ -135,9 +131,7 @@ pub async fn link_required(port: u16, pairing: &Secret<String>, deadline: Instan
 /// Fixed pairing, HTTP, deadline categories; `setup_camera_check_missing`
 /// when the bridge has no camera or predates the check.
 pub async fn camera_check(port: u16, pairing: &Secret<String>, deadline: Instant) -> Result<serde_json::Value> {
-    validate_pairing(pairing)?;
-    let mut url = endpoint(port, "/_screen/camera-check/v1")?;
-    url.query_pairs_mut().append_pair("token", pairing.expose());
+    let url = paired(port, "/_screen/camera-check/v1", pairing)?;
     json_response(Method::POST, url, deadline, 16_384, "setup_camera_check_invalid").await
 }
 
@@ -173,19 +167,54 @@ async fn json_response<T: serde::de::DeserializeOwned>(
     invalid: &'static str,
 ) -> Result<T> {
     tokio::time::timeout_at(deadline, async {
-        let mut response = request(method, url, deadline).await?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| Failure("setup_observation_failed"))?
-        {
-            if chunk.len() > limit.saturating_sub(bytes.len()) {
-                return Err(Failure(invalid));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let response = request(method, url, deadline).await?;
+        let bytes = body(response, limit, invalid).await?;
         serde_json::from_slice(&bytes).map_err(|_| Failure(invalid))
+    })
+    .await
+    .map_err(|_| Failure("setup_timeout"))?
+}
+
+async fn body(mut response: Response, limit: usize, invalid: &'static str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| Failure("setup_observation_failed"))?
+    {
+        if chunk.len() > limit.saturating_sub(bytes.len()) {
+            return Err(Failure(invalid));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// A screen route on this lease's local port, with the pairing it asks for.
+/// # Errors
+/// Fixed pairing or forward categories.
+pub(crate) fn paired(port: u16, path: &str, pairing: &Secret<String>) -> Result<Url> {
+    validate_pairing(pairing)?;
+    let mut url = endpoint(port, path)?;
+    url.query_pairs_mut().append_pair("token", pairing.expose());
+    Ok(url)
+}
+
+/// Send one request, with a JSON body that may hold a secret, and return any
+/// answer with its status.
+/// # Errors
+/// Fixed HTTP or deadline categories, and `invalid` for an oversized answer.
+pub(crate) async fn exchange(
+    method: Method,
+    url: Url,
+    json: Option<&Secret<String>>,
+    deadline: Instant,
+    invalid: &'static str,
+) -> Result<(StatusCode, Vec<u8>)> {
+    tokio::time::timeout_at(deadline, async {
+        let response = send(method, url, json, deadline).await?;
+        let status = response.status();
+        Ok((status, body(response, 262_144, invalid).await?))
     })
     .await
     .map_err(|_| Failure("setup_timeout"))?
@@ -202,6 +231,19 @@ fn endpoint(port: u16, path: &str) -> Result<Url> {
 }
 
 async fn request(method: Method, url: Url, deadline: Instant) -> Result<Response> {
+    let post = method == Method::POST;
+    let response = send(method, url, None, deadline).await?;
+    // The only POST here is the camera check, which a bridge without a camera lacks.
+    if post && response.status() == StatusCode::NOT_FOUND {
+        return Err(Failure("setup_camera_check_missing"));
+    }
+    if !response.status().is_success() {
+        return Err(Failure("setup_observation_failed"));
+    }
+    Ok(response)
+}
+
+async fn send(method: Method, url: Url, json: Option<&Secret<String>>, deadline: Instant) -> Result<Response> {
     if Instant::now() >= deadline {
         return Err(Failure("setup_timeout"));
     }
@@ -211,17 +253,14 @@ async fn request(method: Method, url: Url, deadline: Instant) -> Result<Response
         .connect_timeout(Duration::from_secs(5))
         .build()
         .map_err(|_| Failure("setup_observation_failed"))?;
-    let post = method == Method::POST;
-    let response = tokio::time::timeout_at(deadline, client.request(method, url).send())
+    let mut request = client.request(method, url);
+    if let Some(json) = json {
+        request = request
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(json.expose().clone());
+    }
+    tokio::time::timeout_at(deadline, request.send())
         .await
         .map_err(|_| Failure("setup_timeout"))?
-        .map_err(|_| Failure("setup_observation_failed"))?;
-    // The only POST here is the camera check, which a bridge without a camera lacks.
-    if post && response.status() == StatusCode::NOT_FOUND {
-        return Err(Failure("setup_camera_check_missing"));
-    }
-    if !response.status().is_success() {
-        return Err(Failure("setup_observation_failed"));
-    }
-    Ok(response)
+        .map_err(|_| Failure("setup_observation_failed"))
 }

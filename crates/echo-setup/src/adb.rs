@@ -1,4 +1,6 @@
 //! A bounded native process boundary; never forward adb output to diagnostics.
+pub(crate) mod process;
+
 use crate::cli::InstallPath;
 use crate::{Failure, Result};
 use std::ffi::{OsStr, OsString};
@@ -249,6 +251,7 @@ impl Adb {
         if let Some(serial) = &self.serial {
             command.arg("-s").arg(serial);
         }
+        process::shield_forward(&mut command, arguments);
         let mut child = command
             .args(arguments)
             .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })

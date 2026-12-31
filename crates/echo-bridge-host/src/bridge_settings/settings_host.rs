@@ -103,6 +103,11 @@ impl SettingsHost {
         self.permissions.clone()
     }
 
+    #[must_use]
+    pub fn restart_allowed(&self) -> bool {
+        self.store.restart_allowed
+    }
+
     pub fn disable_restart(&mut self) {
         self.store.restart_allowed = false;
     }
@@ -165,6 +170,7 @@ impl SettingsHost {
             }
             SettingsOperation::OpenAiSnapshot
             | SettingsOperation::OpenAiOperation(_)
+            | SettingsOperation::Connections(_)
             | SettingsOperation::MuseProbe => {
                 return SettingsReply::Unavailable;
             }

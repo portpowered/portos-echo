@@ -4,14 +4,22 @@
 //! for the user to link a `ChatGPT` connector (`chatgpt.rs`).
 //! Tool text and traces carry names and states only, never a URL or `state`.
 use super::{
-    callback_front::{CallbackFront, FrontWatch},
-    config_edits, credentials,
+    callback_front::FrontWatch,
+    credentials,
+    fixed_name::{Callback, NameOptions},
+    signin::{
+        ConnectionBoard,
+        attempt::{Attempt, Event},
+        keys::Keys,
+        standing::word,
+    },
     tools::{ConnectionRequest, ConnectionSource, ConnectionTool, refused, said},
 };
 use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
-use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, SettingsOverlay, connection_catalog};
-use echo_contracts::secret::Secret;
+use echo_config::{
+    ApprovalMode, BridgeConfig, CatalogEntry, Connection, SettingsConnection, SettingsOverlay, connection_catalog,
+};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::Instant};
@@ -35,6 +43,8 @@ pub struct ConnectionsOptions {
     /// How often a `ChatGPT` link is checked while it waits.
     pub poll: Duration,
     pub address: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
+    /// The fixed sign-in name's group and client document.
+    pub(crate) name: NameOptions,
     /// Each callback front the owner opens is reported here. The bridge
     /// leaves it unset; T3 tests and the witness watch whether a front listens.
     pub(crate) fronts: Option<mpsc::UnboundedSender<FrontWatch>>,
@@ -50,6 +60,7 @@ impl ConnectionsOptions {
             timeout: Duration::from_secs(config.login_timeout_secs),
             poll: Duration::from_secs(5),
             address: Arc::new(|| crate::device_wifi::wifi_ipv4().map(|address| address.to_string())),
+            name: NameOptions::default(),
             fronts: None,
         }
     }
@@ -57,40 +68,6 @@ impl ConnectionsOptions {
 
 /// Copies the boot state to last-good after a connection changes.
 pub type SaveHook = Arc<dyn Fn(Option<&mut Trace>) + Send + Sync>;
-
-/// One sign-in waiting for the phone.
-pub(super) struct Attempt {
-    pub(super) id: String,
-    /// The saved name, or a `ChatGPT` connector's app id.
-    pub(super) name: String,
-    pub(super) display: String,
-    pub(super) deadline: Instant,
-    pub(super) waiting: Waiting,
-}
-
-/// What a sign-in waits for.
-pub(super) enum Waiting {
-    /// Codex's login: the original QR details, the callback front and the
-    /// URL's `state` for cancelling through Codex's listener.
-    Device {
-        authorization_url: Secret<String>,
-        expires_at_unix: u64,
-        state: String,
-        front: CallbackFront,
-    },
-    /// The user linking a `ChatGPT` connector, checked at `next_poll`.
-    ChatGpt { next_poll: Instant },
-}
-
-impl Attempt {
-    /// When the owner next has work: a `ChatGPT` check or the deadline.
-    fn due(&self) -> Instant {
-        match self.waiting {
-            Waiting::ChatGpt { next_poll } => next_poll.min(self.deadline),
-            Waiting::Device { .. } => self.deadline,
-        }
-    }
-}
 
 pub struct Connections {
     pub(super) base: BridgeConfig,
@@ -104,11 +81,17 @@ pub struct Connections {
     pub(super) attempts: u64,
     /// The Port OS grant owner: connecting Port OS starts its link (`login.rs`).
     pub(super) portos: Option<Arc<crate::bridge_mcp::Grant>>,
+    /// Stored keys and own apps (`signin/keys.rs`).
+    pub(super) keys: Keys,
+    /// What the bridge's other owner, a call's or the Settings page's, knows too.
+    pub(super) board: ConnectionBoard,
 }
 
 impl Connections {
     pub fn new(base: BridgeConfig, options: ConnectionsOptions, private: PathBuf, save: SaveHook) -> Self {
         Self {
+            keys: Keys::new(&private),
+            board: ConnectionBoard::current(),
             base,
             options,
             private,
@@ -143,6 +126,15 @@ impl Connections {
     /// When the waiting sign-in times out or is next checked.
     pub fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(Attempt::due)
+    }
+
+    /// What the waiting sign-in reports next, besides its deadline and Codex's
+    /// completion; pending without one. Cancellation safe.
+    pub(super) async fn event(&mut self) -> Event {
+        match &mut self.pending {
+            Some(attempt) => attempt.event().await,
+            None => std::future::pending().await,
+        }
     }
 
     /// Answer one tool call.
@@ -210,12 +202,8 @@ impl Connections {
     /// The catalog or saved name a spoken name means.
     pub(super) fn resolve(&self, spoken: &str) -> Option<String> {
         let name = normal(spoken);
-        let catalog = connection_catalog().iter().find(|entry| {
-            entry.name == name
-                || entry.display_name.to_lowercase() == name
-                || entry.aliases.iter().any(|alias| alias.to_lowercase() == name)
-        });
-        catalog.map(|entry| entry.name.clone()).or_else(|| {
+        let offered = self.offered().into_iter().find(|entry| means(entry, &name));
+        offered.map(|entry| entry.name.clone()).or_else(|| {
             self.saved()
                 .into_iter()
                 .find(|saved| saved.name == name)
@@ -223,14 +211,25 @@ impl Connections {
         })
     }
 
+    /// The catalog's services, less any whose name a server of the user's own
+    /// already has: that name is the user's, not the service.
+    pub(super) fn offered(&self) -> Vec<&'static CatalogEntry> {
+        let saved = self.saved();
+        let taken = |entry: &CatalogEntry| {
+            let own = |saved: &Connection| saved.source == echo_config::ConnectionSource::User;
+            saved.iter().any(|saved| own(saved) && saved.name == entry.name)
+        };
+        connection_catalog().iter().filter(|entry| !taken(entry)).collect()
+    }
+
     /// The saved connections as resolved now; a refused list is none.
     pub(super) fn saved(&self) -> Vec<Connection> {
         self.base.saved_connections().unwrap_or_default()
     }
 
-    pub(super) fn display(name: &str) -> String {
-        connection_catalog()
-            .iter()
+    pub(super) fn display(&self, name: &str) -> String {
+        self.offered()
+            .into_iter()
             .find(|entry| entry.name == name)
             .map_or_else(|| name.to_owned(), |entry| entry.display_name.clone())
     }
@@ -254,15 +253,19 @@ impl Connections {
         }
     }
 
-    /// Replace the overlay's list, validated against the base config first.
-    /// Returns whether the file changed.
+    /// The overlay with this list, validated against the base config.
+    pub(super) fn candidate(&self, list: Vec<SettingsConnection>) -> Result<SettingsOverlay, Error> {
+        let candidate = self.overlay()?.with_connections(list);
+        candidate.apply_to(&self.base).map_err(|_| Error::Input)?;
+        Ok(candidate)
+    }
+
+    /// Replace the overlay's list. Returns whether the file changed.
     pub(super) fn write_list(&self, list: Vec<SettingsConnection>) -> Result<bool, Error> {
-        let overlay = self.overlay()?;
-        if overlay.connections() == list.as_slice() {
+        if self.overlay()?.connections() == list.as_slice() {
             return Ok(false);
         }
-        let candidate = overlay.with_connections(list);
-        candidate.apply_to(&self.base).map_err(|_| Error::Input)?;
+        let candidate = self.candidate(list)?;
         let text = candidate.to_toml_string().map_err(|_| Error::Input)?;
         crate::bridge_state::store_io::write_atomic(&self.overlay_path()?, text.as_bytes(), 0o600)
             .map_err(|_| Error::Unavailable)?;
@@ -270,8 +273,8 @@ impl Connections {
     }
 
     /// Write the saved list into the app server's config, then reload.
-    pub(super) async fn render(&self, app: &mut impl AppServer, callback: Option<&str>) -> Result<(), Error> {
-        let params = config_edits(&self.base, callback, self.options.codex_port);
+    pub(super) async fn render(&self, app: &mut impl AppServer, callback: Option<&Callback>) -> Result<(), Error> {
+        let params = self.edits(callback);
         app.request("config/batchWrite", params).await?;
         app.request("config/mcpServer/reload", Value::Null).await?;
         Ok(())
@@ -292,17 +295,19 @@ impl Connections {
     }
 
     async fn list(&mut self, app: &mut impl AppServer) -> ToolResult {
-        let rows = statuses(app).await;
+        let answered = self.observe(app).await.is_ok();
         let saved = self.saved();
         let pending = self.pending.as_ref().map(|attempt| attempt.name.clone());
         let connecting = |name: &str| pending.as_deref() == Some(name);
         let mut entries = Vec::new();
         let more = self.chatgpt_rows(app, &mut entries).await;
         for connection in &saved {
-            let state = match &rows {
-                _ if connecting(&connection.name) => "connecting",
-                Ok(rows) => state_of(rows.iter().find(|row| row["name"] == connection.name.as_str())),
-                Err(_) => "error",
+            let state = if connecting(&connection.name) {
+                "connecting"
+            } else if answered {
+                word(self.standing(connection))
+            } else {
+                "error"
             };
             let source = match connection.source {
                 echo_config::ConnectionSource::Catalog => "catalog",
@@ -348,12 +353,7 @@ impl Connections {
     pub(super) fn status(&self) -> ToolResult {
         match &self.pending {
             Some(attempt) => {
-                let left = attempt
-                    .deadline
-                    .saturating_duration_since(Instant::now())
-                    .as_secs()
-                    .div_ceil(60)
-                    .max(1);
+                let left = attempt.minutes();
                 said(format!(
                     "The QR code for {} is on the screen, waiting for the phone: about {left} minute{} left.",
                     attempt.display,
@@ -364,7 +364,7 @@ impl Connections {
         }
     }
 
-    async fn disconnect(&mut self, app: &mut impl AppServer, spoken: &str) -> ToolResult {
+    pub(super) async fn disconnect(&mut self, app: &mut impl AppServer, spoken: &str) -> ToolResult {
         let Some(name) = self
             .resolve(spoken)
             .filter(|name| self.saved().iter().any(|saved| &saved.name == name))
@@ -378,17 +378,16 @@ impl Connections {
         let list = self
             .overlay()
             .map_or_else(|_| Vec::new(), |overlay| overlay.connections().to_vec());
-        let display = Self::display(&name);
-        if self
-            .write_list(list.into_iter().filter(|entry| entry.name != name).collect())
-            .is_err()
-            || self.render(app, None).await.is_err()
+        let display = self.display(&name);
+        let rest = list.into_iter().filter(|entry| entry.name != name).collect();
+        if self.write_list(rest).is_err() || self.forget_secret(&name).is_err() || self.render(app, None).await.is_err()
         {
             return refused(format!("{display} could not be disconnected."));
         }
         let removed = self
             .codex_home()
             .map_or(Ok(0), |home| credentials::remove_server_tokens(&home, &name));
+        self.board.unobserve(&name);
         self.record(
             "connection.disconnect",
             json!({"name": name, "tokens_removed": removed.as_ref().ok()}),
@@ -397,13 +396,13 @@ impl Connections {
         said(format!("{display} is disconnected."))
     }
 
-    async fn approval(&mut self, app: &mut impl AppServer, spoken: &str, mode: ApprovalMode) -> ToolResult {
+    pub(super) async fn approval(&mut self, app: &mut impl AppServer, spoken: &str, mode: ApprovalMode) -> ToolResult {
         let device = self
             .resolve(spoken)
             .filter(|name| self.saved().iter().any(|saved| &saved.name == name));
         let Some((name, display)) = device
             .map(|name| {
-                let display = Self::display(&name);
+                let display = self.display(&name);
                 (name, display)
             })
             .or_else(|| self.saved_chatgpt(spoken).map(|app| (app.id, app.display_name)))
@@ -433,37 +432,6 @@ impl Connections {
     }
 }
 
-/// Read every server's auth state, a few pages at most.
-async fn statuses(app: &mut impl AppServer) -> Result<Vec<Value>, Error> {
-    let mut data = Vec::new();
-    let mut cursor: Option<String> = None;
-    for _ in 0..4 {
-        let mut params = json!({"detail": "toolsAndAuthOnly", "limit": 50});
-        if let Some(cursor) = &cursor {
-            params["cursor"] = json!(cursor);
-        }
-        let page = app.request("mcpServerStatus/list", params).await?;
-        data.extend(page["data"].as_array().cloned().unwrap_or_default());
-        match page["nextCursor"].as_str() {
-            Some(next) if !next.is_empty() => cursor = Some(next.to_owned()),
-            _ => break,
-        }
-    }
-    Ok(data)
-}
-
-/// A saved server's state from its status row; no row is not signed in.
-fn state_of(row: Option<&Value>) -> &'static str {
-    let Some(row) = row else {
-        return "needs_sign_in";
-    };
-    match (row["runtimeStatus"].as_str(), row["authStatus"].as_str()) {
-        (Some("failed"), _) => "error",
-        (Some("authenticationRequired"), _) | (_, Some("notLoggedIn" | "unknown") | None) => "needs_sign_in",
-        _ => "connected",
-    }
-}
-
 /// One row of `list_connections`.
 fn row(name: &str, display: &str, source: &str, state: &str) -> Value {
     json!({"name": name, "display_name": display, "source": source, "state": state})
@@ -481,6 +449,13 @@ pub(super) fn list_row(name: &str, display: &str, source: &str, state: &str) -> 
     row(name, display, source, state)
 }
 
+/// Whether this spoken name, as [`normal`] gives it, is the catalog service's.
+pub(super) fn means(entry: &CatalogEntry, name: &str) -> bool {
+    entry.name == name
+        || entry.display_name.to_lowercase() == name
+        || entry.aliases.iter().any(|alias| alias.to_lowercase() == name)
+}
+
 pub(super) fn normal(spoken: &str) -> String {
     spoken.trim().to_lowercase()
 }
@@ -492,4 +467,16 @@ pub(super) fn portos_name(base: &BridgeConfig) -> Option<&str> {
         .first()
         .filter(|server| server.auth == echo_config::McpAuth::PortosDeviceCode)
         .map(|server| server.name.as_str())
+}
+
+/// Whether Codex holds tokens for this server.
+pub(super) fn saved_tokens(home: &std::path::Path, name: &str) -> bool {
+    credentials::has_server_tokens(home, name)
+}
+
+pub(super) async fn until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
 }

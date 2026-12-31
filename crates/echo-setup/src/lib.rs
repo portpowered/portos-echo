@@ -1,6 +1,7 @@
 //! Native host orchestration for A2 and the legacy bundle.
 mod adb;
 pub mod cli;
+pub mod connection;
 pub mod doctor;
 pub mod install;
 pub mod integrity;
@@ -14,7 +15,7 @@ pub mod wifi;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure(pub &'static str);
 
-pub type Result<T> = std::result::Result<T, Failure>;
+pub type Result<T, E = Failure> = std::result::Result<T, E>;
 
 /// Authored lifecycle and release helper travel as one stdin program.
 pub const DEVICE_SCRIPT: &str = concat!(

@@ -22,6 +22,8 @@ use std::{sync::Arc, time::Duration};
 mod connections;
 #[path = "voice_tools/emotion.rs"]
 pub(super) mod emotion;
+#[path = "voice_tools/live_api_prompt.rs"]
+pub mod live_api_prompt;
 #[path = "voice_tools/muse.rs"]
 mod muse;
 use echo_bridge_host::runner_skills;
@@ -158,7 +160,7 @@ pub struct Tools {
     cloud: Option<crate::bridge_cloud::Cloud>,
     screen_offered: bool,
     pub timers: Option<cron::Timers>,
-    realtime: bool,
+    protocol: echo_config::LiveProtocol,
 }
 
 impl Tools {
@@ -189,7 +191,7 @@ impl Tools {
             cloud: None,
             screen_offered: false,
             timers: None,
-            realtime: config.live.protocol == echo_config::LiveProtocol::Realtime,
+            protocol: config.live.protocol,
         }
     }
 
@@ -218,7 +220,11 @@ impl Tools {
             runner.push_str("\n\n");
             runner.push_str(&own_runner);
             voice.push_str("\n\n");
-            voice.push_str(&own_voice);
+            voice.push_str(live_api_prompt::camera_guidance(
+                self.protocol,
+                self.own_camera.as_ref(),
+                &own_voice,
+            ));
         }
     }
 

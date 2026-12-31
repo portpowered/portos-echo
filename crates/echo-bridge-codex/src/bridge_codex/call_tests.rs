@@ -1,4 +1,5 @@
 //! T1: signaling component with in-memory JSONL IO and a paused clock.
+use super::call_events::live_history;
 use super::fixture as fake;
 use super::*;
 use echo_codex::ThreadSettings;

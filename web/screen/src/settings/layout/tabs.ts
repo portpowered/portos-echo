@@ -1,11 +1,13 @@
 import { element } from "../forms";
 
 // Settings' categories, in the order a game's options menu would list them:
-// sign-ins first, then what configures the assistant, the screen, Port OS and
-// the device, and the long instruction texts last (owner, 2026-12-13).
+// sign-ins first, then what configures the assistant and the services it
+// reaches, the screen, Port OS and the device, and the long instruction texts
+// last (owner, 2026-12-13).
 export const TABS = [
     ["accounts", "Accounts"],
     ["assistant", "Voice & Assistant"],
+    ["connections", "Connections"],
     ["display", "Display"],
     ["portos", "Port OS"],
     ["device", "Device"],
@@ -16,7 +18,8 @@ export type Tab = (typeof TABS)[number][0];
 // The category rail at Settings' left and one panel per category inside the
 // scrolling fields. The rail stays outside the fields, so a running request
 // never disables it. The tab last shown is shown again when Settings reopens.
-export function settingsTabs(fields: HTMLElement) {
+// `shown` hears of each tab as it shows.
+export function settingsTabs(fields: HTMLElement, shown: (tab: Tab) => void) {
     const rail = element("div");
     rail.className = "settings-rail";
     rail.setAttribute("role", "tablist");
@@ -42,13 +45,14 @@ export function settingsTabs(fields: HTMLElement) {
     function select(id: Tab, focus = false) {
         current = id;
         for (const entry of entries) {
-            const shown = entry.id === id;
-            entry.tab.setAttribute("aria-selected", String(shown));
-            entry.tab.tabIndex = shown ? 0 : -1;
-            entry.panel.hidden = !shown;
-            if (shown && focus) entry.tab.focus();
+            const selected = entry.id === id;
+            entry.tab.setAttribute("aria-selected", String(selected));
+            entry.tab.tabIndex = selected ? 0 : -1;
+            entry.panel.hidden = !selected;
+            if (selected && focus) entry.tab.focus();
         }
         fields.scrollTop = 0;
+        shown(id);
     }
     // Arrow keys move along the rail, as a tab list's keys do.
     rail.addEventListener("keydown", (event) => {

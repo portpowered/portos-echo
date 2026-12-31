@@ -34,15 +34,21 @@ final class CameraWire {
      * leaves the camera on. Absent from older bridges, which the app then never warms for.
      */
     static final String WARM = "X-Echo-Camera-Warm";
+    /** Sent on attach by an app that knows the H.264 stream mode; without it the bridge never asks for video. */
+    static final String VIDEO = "X-Echo-Camera-Video";
+    /** The mode's name, on attach and in a stream event. */
+    static final String VIDEO_MODE = "h264";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern PROOF_TEXT = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern FIELD = Pattern.compile(
             "\\s*\"([A-Za-z]+)\"\\s*:\\s*(?:\"((?:[^\"\\\\\\x00-\\x1f]|\\\\[\"\\\\/bfnrt]|\\\\u[0-9a-fA-F]{4})*)\"|([0-9]+)|(true|false))\\s*([,}])");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
-    private static final List<String> NUMBERS = Arrays.asList("remainingMs", "intervalMs", "maxBytes", "maxMs", "lookHz");
-    private static final List<String> BOOLEANS = Arrays.asList("look", "frames");
+    private static final List<String> NUMBERS = Arrays.asList("remainingMs", "intervalMs", "maxBytes", "maxMs", "lookHz",
+            "fps", "kbps");
+    private static final List<String> BOOLEANS = Arrays.asList("look", "frames", "keyframe");
     private static final List<String> STREAM_FIELDS = Arrays.asList("streamId", "cameraId", "intervalMs", "maxBytes",
-            "maxMs", "look", "lookHz", "frames");
+            "maxMs", "look", "lookHz", "frames", "video", "fps", "kbps");
+    private static final List<String> VIDEO_FIELDS = Arrays.asList("streamId", "fps", "keyframe");
 
     final String nonce;
     private final SecretKeySpec key;
@@ -80,6 +86,11 @@ final class CameraWire {
             throws GeneralSecurityException {
         return hex(sign("app", "frame", id, Long.toString(seq), contentType, width, height, sampledAt,
                 hex(digest(body))));
+    }
+
+    /** One batch of H.264 units, numbered by its first; the whole body is under the one proof. */
+    String video(String id, long first, byte[] body) throws GeneralSecurityException {
+        return hex(sign("app", "video", id, Long.toString(first), VideoUplink.CONTENT_TYPE, hex(digest(body))));
     }
 
     final class Stream {
@@ -144,6 +155,12 @@ final class CameraWire {
         if (("cancel".equals(event) || "stream_stop".equals(event)) && fields.size() == 1) {
             return new Frame(event, id, null, 0);
         }
+        if ("stream_video".equals(event)) {
+            boolean keyframe = "true".equals(fields.get("keyframe"));
+            boolean rate = fields.containsKey("fps");
+            if (!VIDEO_FIELDS.containsAll(fields.keySet()) || !(keyframe || rate)) throw new IOException();
+            return new Frame(event, id, rate ? bounded(fields.get("fps"), 1, 30) : 0, keyframe);
+        }
         String camera = fields.get("cameraId");
         if (camera == null || camera.trim().isEmpty() || camera.codePoints().anyMatch(Character::isISOControl)) {
             throw new IOException();
@@ -153,11 +170,18 @@ final class CameraWire {
             return new Frame(event, id, camera, 0, bounded(fields.get("intervalMs"), 100, 60000),
                     bounded(fields.get("maxBytes"), 4096, MAX_JPEG), bounded(fields.get("maxMs"), 1000, 3600000),
                     "true".equals(fields.get("look")), rate == null ? null : bounded(rate, 1, 10),
-                    !"false".equals(fields.get("frames")));
+                    !"false".equals(fields.get("frames")), video(fields));
         }
         if (!"capture".equals(event) || fields.size() != 3) throw new IOException();
         return new Frame(event, id, camera, Math.min(bounded(fields.get("remainingMs"), 1, Integer.MAX_VALUE),
                 MAX_STILL_MS));
+    }
+
+    /** A stream's video settings: all of them, or none for JPEG frames alone. */
+    private static AvcStream.Settings video(Map<String, String> fields) throws IOException {
+        if (!fields.containsKey("video") && !fields.containsKey("fps") && !fields.containsKey("kbps")) return null;
+        if (!VIDEO_MODE.equals(fields.get("video"))) throw new IOException();
+        return new AvcStream.Settings(bounded(fields.get("fps"), 1, 30), bounded(fields.get("kbps"), 100, 4000));
     }
 
     private static int bounded(String text, int min, int max) throws IOException {
@@ -234,13 +258,27 @@ final class CameraWire {
         final boolean look;
         final Integer lookHz;
         final boolean frames;
+        /** A stream's H.264 beside its frames, or null. */
+        final AvcStream.Settings video;
+        /** What a running stream's video is asked for: a rate, unless 0, and a keyframe now. */
+        final int fps;
+        final boolean keyframe;
 
         Frame(String event, String id, String camera, int remaining) {
-            this(event, id, camera, remaining, 0, 0, 0, false, null, true);
+            this(event, id, camera, remaining, 0, 0, 0, false, null, true, null);
         }
 
         Frame(String event, String id, String camera, int remaining, int interval, int maxBytes, int maxMs,
-                boolean look, Integer lookHz, boolean frames) {
+                boolean look, Integer lookHz, boolean frames, AvcStream.Settings video) {
+            this(event, id, camera, remaining, interval, maxBytes, maxMs, look, lookHz, frames, video, 0, false);
+        }
+
+        Frame(String event, String id, int fps, boolean keyframe) {
+            this(event, id, null, 0, 0, 0, 0, false, null, true, null, fps, keyframe);
+        }
+
+        private Frame(String event, String id, String camera, int remaining, int interval, int maxBytes, int maxMs,
+                boolean look, Integer lookHz, boolean frames, AvcStream.Settings video, int fps, boolean keyframe) {
             this.event = event;
             this.id = id;
             this.camera = camera;
@@ -251,6 +289,9 @@ final class CameraWire {
             this.look = look;
             this.lookHz = lookHz;
             this.frames = frames;
+            this.video = video;
+            this.fps = fps;
+            this.keyframe = keyframe;
         }
     }
 }

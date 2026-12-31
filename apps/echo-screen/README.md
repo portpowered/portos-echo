@@ -56,8 +56,30 @@ uses zero padding. The band follows the existing paired state stream. The
 page shows `Waiting for bridge` on stream loss, browser offline, or a failed
 document probe. A valid paired frame restores the band.
 
-`make test-echo-screen-jvm` runs network-free policy tests with a fake scheduler
-and preference store. `make test-echo-screen-url` checks exact nested encoding
+## The camera's H.264 stream
+
+The bridge may ask a camera stream for H.264 beside its JPEG frames. The board's
+hardware AVC encoder is then the capture session's second output: Constrained
+Baseline, a constant bitrate, a keyframe every two seconds with its SPS and PPS
+in front, at most the frame rate the bridge gives. The JPEG reader still gives
+one frame per interval; its other images are dropped unconverted. While the
+stream runs, the bridge can ask for a keyframe or another rate.
+
+Units go to `POST /camera/v1/frames/{id}` as `application/x-echo-h264`, in one
+signed batch at a time: a batch leaves when the one before was answered, with
+every unit encoded meanwhile. The body repeats, big-endian: length (`u32`), flags
+(one byte, 1 for a keyframe), capture time in microseconds since 1970 (`u64`),
+then the Annex-B unit. `X-Echo-Camera-Seq` is the number of the batch's first
+unit. A unit is at most 256 KiB, a batch 512 KiB and 32 units. After a lost unit
+the app sends nothing older than the next keyframe.
+
+Without a hardware encoder, a session with both outputs, or units within 5 s, the
+app reports `{"video":"no_encoder"}`, `"session"` or `"encoder"` once and goes on
+with JPEG frames alone. An app offers the mode with `X-Echo-Camera-Video: h264`
+when it attaches; without it the bridge sends the older stream event unchanged.
+
+`make test-echo-screen-jvm` runs policy tests with a fake scheduler and
+preference store, and the camera client's video over a loopback server. `make test-echo-screen-url` checks exact nested encoding
 and the page parser's origin rules without opening sockets. These tests do not
 prove Android rendering, real preference permissions, touch accuracy, boot or
 overlay coexistence. Those remain the coordinator's A2 T5 gate; factory

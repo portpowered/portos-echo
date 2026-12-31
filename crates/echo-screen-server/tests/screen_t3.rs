@@ -329,6 +329,7 @@ async fn t3_stream_capacity_assets_and_cleanup() -> Result {
         "/src/index.html",
         "/fonts/OFL.txt",
         "/fonts/manrope.woff2",
+        "/connections/NOTICE.md",
     ] {
         assert_eq!(request(addr, "GET", path, "", "").await?.0, 404);
     }

@@ -1,5 +1,6 @@
 //! One repeating feed per camera, with a single newest frame and independent readers.
 use super::{FeedWatch, Frame, FrameFeed, FrameRequest, FrameSource, FrameUpdate, StreamEnd};
+use crate::bridge_camera::video::{JPEG_INTERVAL, RawVideo, VideoEnd, VideoRequest, VideoSub};
 use std::{
     collections::BTreeMap,
     future::{Future, poll_fn},
@@ -36,6 +37,8 @@ struct Active {
     updates: watch::Sender<Option<StreamEnd>>,
     running: Running,
     request: FrameRequest,
+    /// The reader that has the stream's video.
+    video: Option<u64>,
     /// A new native feed can restart its sequence without ending the subscriptions.
     revision: u64,
     /// Accepted frames from previous feeds in this subscription generation.
@@ -95,19 +98,18 @@ impl FrameBus {
             ..self.request
         };
         if let Some(active) = state.active.as_mut() {
-            let effective = combine(active.request, request);
-            self.reconfigure(&mut state, effective)?;
+            let mut effective = combine(active.request, request);
+            if active.video.is_some() {
+                // A restart would cut the video: this reader takes its JPEG rate.
+                effective.interval = JPEG_INTERVAL;
+                if effective != active.request {
+                    return Err(StreamEnd::Unavailable);
+                }
+            } else {
+                self.reconfigure(&mut state, effective, None)?;
+            }
         } else {
-            let running = self.forward(self.source.start(request)?, id);
-            state.active = Some(Active {
-                readers: BTreeMap::new(),
-                updates: watch::channel(None).0,
-                running,
-                request,
-                revision: id,
-                previous_frames: 0,
-                latest: None,
-            });
+            self.open(&mut state, self.source.start(request)?, request, id);
         }
         let active = state.active.as_mut().ok_or(StreamEnd::Unavailable)?;
         active.readers.insert(id, request);
@@ -120,6 +122,81 @@ impl FrameBus {
             seen,
             dropped: 0,
         })
+    }
+
+    /// The camera as H.264, for one reader at a time. JPEG readers stay
+    /// subscribed and get one frame a second while the video runs.
+    ///
+    /// # Errors
+    /// Why there is no video. `Unsupported` leaves running JPEG readers alone.
+    pub fn subscribe_video(&self, video: VideoRequest) -> Result<VideoSub, VideoEnd> {
+        let stopped = VideoEnd::Stopped;
+        let mut state = self.newest.0.lock().map_err(|_| stopped(StreamEnd::Camera))?;
+        state.validate();
+        if state.active.as_ref().is_some_and(|active| active.video.is_some()) {
+            return Err(stopped(StreamEnd::Unavailable));
+        }
+        self.source.video_ready()?;
+        let id = state.next_id;
+        state.next_id += 1;
+        let request = FrameRequest {
+            interval: JPEG_INTERVAL,
+            ..self.request
+        };
+        let raw = if let Some(active) = &state.active {
+            let effective = FrameRequest {
+                interval: JPEG_INTERVAL,
+                ..combine(active.request, request)
+            };
+            self.reconfigure(&mut state, effective, Some((id, video)))
+                .map_err(stopped)?
+        } else {
+            let (feed, raw) = self.source.start_video(request, video).map_err(stopped)?;
+            self.open(&mut state, feed, request, id);
+            Some(raw)
+        };
+        let active = state.active.as_mut().ok_or(stopped(StreamEnd::Unavailable))?;
+        active.video = Some(id);
+        active.readers.insert(id, request);
+        let raw = raw.ok_or(stopped(StreamEnd::Camera))?;
+        Ok(VideoSub::new(self.clone(), id, active.updates.subscribe(), raw))
+    }
+
+    /// Why the reader's stream is over, from the shutter, the mute and the app
+    /// themselves; none while it runs.
+    pub(in crate::bridge_camera) fn ended(
+        &self,
+        id: u64,
+        updates: &watch::Receiver<Option<StreamEnd>>,
+    ) -> Option<StreamEnd> {
+        let Ok(mut state) = self.newest.0.lock() else {
+            return Some(StreamEnd::Camera);
+        };
+        state.validate();
+        if state.reader(id).is_some() {
+            return None;
+        }
+        Some((*updates.borrow()).unwrap_or(StreamEnd::Unavailable))
+    }
+
+    /// Remove a reader: the stream goes on as the others need it, or stops.
+    pub(in crate::bridge_camera) fn leave(&self, id: u64) {
+        let Ok(mut state) = self.newest.0.lock() else {
+            return;
+        };
+        state.validate();
+        let Some(active) = state.active.as_mut() else { return };
+        if active.readers.remove(&id).is_none() {
+            return;
+        }
+        let Some(request) = active.readers.values().copied().reduce(combine) else {
+            state.end(StreamEnd::Unavailable);
+            return;
+        };
+        if active.video.is_none_or(|video| video == id) {
+            // On a failed replacement, reconfigure ends all remaining readers.
+            let _ = self.reconfigure(&mut state, request, None);
+        }
     }
 
     /// # Panics
@@ -147,6 +224,19 @@ impl FrameBus {
         self.newest.newest(max_age)
     }
 
+    fn open(&self, state: &mut State, feed: FrameFeed, request: FrameRequest, revision: u64) {
+        state.active = Some(Active {
+            readers: BTreeMap::new(),
+            updates: watch::channel(None).0,
+            running: self.forward(feed, revision),
+            request,
+            video: None,
+            revision,
+            previous_frames: 0,
+            latest: None,
+        });
+    }
+
     fn forward(&self, feed: FrameFeed, revision: u64) -> Running {
         let task = tokio::spawn(forward(Arc::downgrade(&self.newest.0), revision, feed.watch()));
         Running {
@@ -155,13 +245,19 @@ impl FrameBus {
         }
     }
 
-    fn reconfigure(&self, state: &mut State, request: FrameRequest) -> Result<(), StreamEnd> {
+    /// Restart the app's stream for another request, or to start or stop its video.
+    fn reconfigure(
+        &self,
+        state: &mut State,
+        request: FrameRequest,
+        video: Option<(u64, VideoRequest)>,
+    ) -> Result<Option<RawVideo>, StreamEnd> {
         let Some(active) = state.active.take() else {
-            return Ok(());
+            return Ok(None);
         };
-        if active.request == request {
+        if active.request == request && active.video.is_none() && video.is_none() {
             state.active = Some(active);
-            return Ok(());
+            return Ok(None);
         }
         let Active {
             readers,
@@ -175,19 +271,27 @@ impl FrameBus {
         let previous = feed.watch();
         let revision = state.next_id;
         state.next_id += 1;
-        match feed.replace(request, || self.source.start(request)) {
-            Ok(feed) => {
+        let restart = || match video {
+            None => self.source.start(request).map(|feed| (feed, None)),
+            Some((_, video)) => {
+                let (feed, raw) = self.source.start_video(request, video)?;
+                Ok((feed, Some(raw)))
+            }
+        };
+        match feed.replace(request, video.map(|(_, video)| video), restart) {
+            Ok((feed, raw)) => {
                 state.active = Some(Active {
                     readers,
                     updates,
                     running: self.forward(feed, revision),
                     request,
+                    video: video.map(|(id, _)| id),
                     revision,
                     // The old guard is gone, so this includes uploads the forwarder never saw.
                     previous_frames: previous_frames + previous.frames.borrow().0,
                     latest: None,
                 });
-                Ok(())
+                Ok(raw)
             }
             Err(end) => {
                 updates.send_replace(Some(end));
@@ -331,20 +435,7 @@ impl FrameSub {
 
 impl Drop for FrameSub {
     fn drop(&mut self) {
-        let Ok(mut state) = self.bus.newest.0.lock() else {
-            return;
-        };
-        state.validate();
-        let Some(active) = state.active.as_mut() else { return };
-        if active.readers.remove(&self.id).is_none() {
-            return;
-        }
-        if let Some(request) = active.readers.values().copied().reduce(combine) {
-            // On a failed replacement, reconfigure ends all remaining readers.
-            let _ = self.bus.reconfigure(&mut state, request);
-        } else {
-            state.end(StreamEnd::Unavailable);
-        }
+        self.bus.leave(self.id);
     }
 }
 

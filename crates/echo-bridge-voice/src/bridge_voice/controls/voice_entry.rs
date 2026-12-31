@@ -6,7 +6,7 @@ use crate::bridge_settings::{
 };
 use crate::{Error, bridge_input::Settings};
 use echo_link::LinkConnector;
-use echo_media::{MediaPeer, Peer, PeerConfig};
+use echo_media::{MediaPeer, Peer, PeerConfig, VideoUplink};
 use std::cell::Cell;
 use tokio::sync::oneshot;
 
@@ -35,7 +35,7 @@ pub fn owner_runtime() -> Result<tokio::runtime::Runtime, Error> {
 pub fn execute_process(settings: Settings) -> Result<(), Error> {
     let image = ProcessImage::capture();
     let endpoint = settings.wyoming.clone();
-    let media = media_config(settings.model_url.is_some());
+    let media = media_config(settings.config.as_ref(), settings.model_url.is_some());
     let kill = settings
         .config
         .as_ref()
@@ -122,9 +122,9 @@ pub async fn execute<C: LinkConnector>(
 ) -> Result<(), Error> {
     let local = settings.model_url.is_some();
     let settings_witness = settings.sim_epoch.is_some();
+    let media = media_config(settings.config.as_ref(), local);
     let mut configured = prepare(settings)?.with_clock(control.utc_day);
     configured.set_world(world);
-    let media = media_config(local);
     let clean_stop = Cell::new(true);
     let cancelled = async {
         clean_stop.set(matches!(control.shutdown.await, Ok(true)));
@@ -185,14 +185,46 @@ pub(super) fn prepare(mut settings: Settings) -> Result<Configured, Error> {
     Ok(configured)
 }
 
-fn media_config(local: bool) -> PeerConfig {
+/// The peers of a configuration's calls: a `local` route stays on loopback, and
+/// a call whose model takes the camera's video offers it from the start.
+///
+/// One answer serves every call of a process: a saved voice or camera setting
+/// replaces the process, and until then calls keep the settings it started with.
+fn media_config(config: Option<&echo_config::BridgeConfig>, local: bool) -> PeerConfig {
+    let camera = config.is_some_and(|config| config.live.video_uplink(config.vision.stream));
+    let mut media = PeerConfig {
+        video: camera.then(VideoUplink::default),
+        ..PeerConfig::default()
+    };
     if local {
-        PeerConfig {
-            interface_allowlist: vec![std::net::Ipv4Addr::LOCALHOST.into()],
-            allow_loopback: true,
-            ..PeerConfig::default()
+        media.interface_allowlist = vec![std::net::Ipv4Addr::LOCALHOST.into()];
+        media.allow_loopback = true;
+    }
+    media
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_live_api_call_with_vision_on_offers_video() {
+        const EXAMPLE: &str = include_str!("../../../../../examples/bridge.example.toml");
+        for (protocol, stream, video) in [
+            ("live_api", true, true),
+            ("live_api", false, false),
+            ("realtime", true, false),
+            ("live", true, false),
+        ] {
+            let mode = format!("mode = \"api_key\"\nprotocol = \"{protocol}\"");
+            let mut config =
+                echo_config::BridgeConfig::from_toml_str(&EXAMPLE.replace("mode = \"chatgpt\"", &mode)).unwrap();
+            config.vision.stream = stream;
+            for local in [true, false] {
+                let media = media_config(Some(&config), local);
+                assert_eq!(media.video.is_some(), video, "{protocol} {stream}");
+                assert_eq!(media.allow_loopback, local);
+            }
         }
-    } else {
-        PeerConfig::default()
     }
 }

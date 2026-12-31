@@ -9,6 +9,7 @@
 //! (`fields`): whether a mute voice was told of a quota or a limit. The peer
 //! holds the newest [`echo_media::RECEIVED_EVENTS`].
 use super::super::super::MediaCall;
+use echo_config::LiveProtocol;
 use echo_media::{EventChannel, MediaPeer};
 use serde_json::{Map, Value, json};
 use std::{
@@ -34,10 +35,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R,
     /// Trace the event types the agent-first voice sent.
     pub(in crate::bridge_codex) fn note_voice_events(&mut self) {
         let first = &self.call.agent_first;
-        if first.answered.is_none() || self.call.protocol() != echo_config::LiveProtocol::Live {
+        if first.answered.is_none() {
             return;
         }
-        self.note_voice_uplink();
+        match self.call.protocol() {
+            LiveProtocol::Live => self.note_voice_uplink(),
+            // The call's own reader takes these events (`call_live`), and counts them.
+            LiveProtocol::LiveApi => return self.note_voice_uplink(),
+            LiveProtocol::Realtime => return,
+        }
         let Some(events) = self.peer.events() else { return };
         let (types, shapes) = drain(events.as_ref());
         let fields = json!({"types": types, "fields": shapes});

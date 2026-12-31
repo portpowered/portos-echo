@@ -4,7 +4,9 @@
 use super::super::{
     credentials,
     driver::{ConnectionDriver, Outgoing},
+    fixed_name::NameOptions,
     owner::{AppServer, Connections, ConnectionsOptions},
+    signin::{ConnectionDesk, keys::Keys},
     tools::ConnectionTool,
     witness::{Fronts, PhonePort},
 };
@@ -14,6 +16,7 @@ use echo_config::{AgentTools, BridgeConfig, HomeConfig, LiveMode, SettingsConnec
 use echo_screen_contract::UiState;
 use serde_json::{Value, json};
 use std::{
+    net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -193,6 +196,11 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
         timeout,
         poll: Duration::from_millis(100),
         address: Arc::new(move || address.map(String::from).ok_or(Error::Unavailable)),
+        // This world's own port on the group, and no client document.
+        name: NameOptions {
+            group: SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), phone_port),
+            document: "http://127.0.0.1:1/client.json".into(), // lint-rules: allow-literal a closed loopback port
+        },
         fronts: Some(sender),
     };
     let saves = Arc::new(AtomicU32::new(0));
@@ -232,6 +240,36 @@ impl World {
     pub(super) async fn call(&mut self, tool: ConnectionTool, args: Value) -> ToolResult {
         let owner = self.owner.as_mut().unwrap();
         owner.call(&mut self.app, tool, &args).await
+    }
+
+    /// Pretend Codex already runs with this value as every connection secret.
+    pub(super) fn applied(&mut self, secret: &'static str) {
+        let environment = Arc::new(move |_: &str| Some(secret.into()));
+        self.owner().keys = Keys::with_environment(self.root.path(), environment);
+    }
+
+    /// The Settings page's owner on the same files and board.
+    pub(super) fn desk(&mut self) -> ConnectionDesk {
+        let private = self.root.path().to_path_buf();
+        let owner = self.owner();
+        ConnectionDesk::new(
+            owner.base.clone(),
+            owner.options.clone(),
+            private,
+            Arc::new(|_: Option<&mut Trace>| ()),
+            owner.board.clone(),
+        )
+    }
+
+    /// Run the owner until its waiting sign-in reports something, and act on it.
+    pub(super) async fn react(&mut self) {
+        let owner = self.owner.as_mut().unwrap();
+        let event = owner.event().await;
+        owner.act(&mut self.app, event).await;
+    }
+
+    pub(super) fn key_file(&self, name: &str) -> PathBuf {
+        self.root.path().join("connections").join(name)
     }
 
     /// Whether a callback front the owner opened still listens for the phone.

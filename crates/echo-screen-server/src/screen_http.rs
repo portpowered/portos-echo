@@ -14,7 +14,7 @@ use axum::{
     http::{StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response, Sse},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use echo_screen_contract::{UiAction, a2ui::ClientMessage};
 use futures_util::stream;
@@ -46,6 +46,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/tokens.css", get(screen_assets::tokens))
         .route("/screen.css", get(screen_assets::css))
         .route("/fonts/manrope-latin-wght-normal.woff2", get(screen_assets::font))
+        .route("/connections/{name}", get(screen_assets::connection_picture))
         .route("/screen.js", get(screen_assets::js))
         .route("/vrm.js", get(screen_assets::vrm))
         .route("/events", get(events))
@@ -67,19 +68,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/media/{dir}/{name}", get(crate::media::file))
         .route("/camera/latest.jpg", get(crate::media::latest))
         .route(crate::camera::check::PATH, post(crate::camera::check::post))
-        .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
-        .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
-        .route(
-            "/settings/v2",
-            get(settings_http::snapshot_v2).patch(settings_http::save_v2),
-        )
-        .route("/settings/v2/portos", post(settings_http::portos_v2))
-        .route("/settings/v2/muse", post(settings_http::muse_v2))
-        .route(
-            "/settings/v2/openai",
-            get(settings_http::openai_v2).post(settings_http::openai_operation_v2),
-        )
-        .route("/settings/v2/openai/api-key", post(settings_http::openai_api_key_v2))
+        .merge(settings())
         .route("/emotes/v1", get(crate::emotes::http::list))
         .route("/emotes/v1/{name}", get(crate::emotes::http::get))
         .route("/screen-packs/v1", get(crate::packs::view::snapshot))
@@ -99,6 +88,35 @@ pub(crate) fn router(state: HttpState) -> Router {
         )
         .layer(middleware::from_fn(headers))
         .with_state(state)
+}
+
+fn settings() -> Router<HttpState> {
+    Router::new()
+        .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
+        .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
+        .route(
+            "/settings/v2",
+            get(settings_http::snapshot_v2).patch(settings_http::save_v2),
+        )
+        .route("/settings/v2/portos", post(settings_http::portos_v2))
+        .route("/settings/v2/muse", post(settings_http::muse_v2))
+        .route(
+            "/settings/v2/openai",
+            get(settings_http::openai_v2).post(settings_http::openai_operation_v2),
+        )
+        .route("/settings/v2/openai/api-key", post(settings_http::openai_api_key_v2))
+        .route(
+            "/settings/v2/connections",
+            get(settings_http::connections_v2).post(settings_http::connection_operation_v2),
+        )
+        .route(
+            "/settings/v2/connections/{name}/key",
+            put(settings_http::connection_key_v2),
+        )
+        .route(
+            "/settings/v2/connections/{name}/app",
+            put(settings_http::connection_app_v2),
+        )
 }
 
 async fn headers(request: Request, next: Next) -> Response {

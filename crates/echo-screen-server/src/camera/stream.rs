@@ -4,10 +4,10 @@
 //!
 //! One stream per native connection, beside at most one still. The app pauses
 //! its stream for a still and resumes it after the still's upload.
-use super::{Camera, CaptureError, Event, Session, wire};
+use super::{Camera, CaptureError, Event, Session, video, wire};
 use crate::{cancelled, draining, screen_http::HttpState};
 use axum::{
-    body::to_bytes,
+    body::{Body, Bytes, to_bytes},
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode},
 };
@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-const SEQ: &str = "x-echo-camera-seq";
+pub(super) const SEQ: &str = "x-echo-camera-seq";
 const WIDTH: &str = "x-echo-camera-width";
 const HEIGHT: &str = "x-echo-camera-height";
 const SAMPLED_AT: &str = "x-echo-camera-sampled-at-ms";
@@ -84,6 +84,7 @@ pub(super) struct Active {
     ended: watch::Sender<Option<CaptureError>>,
     counted: watch::Sender<FrameUpdate>,
     upload: Arc<tokio::sync::Mutex<()>>,
+    pub(super) video: Option<video::Uplink>,
 }
 
 impl Camera {
@@ -93,6 +94,17 @@ impl Camera {
     /// `Unavailable` without an app, `Busy` while another stream runs and
     /// `Camera` for a request outside the wire's bounds.
     pub fn stream(&self, camera_id: &str, request: StreamRequest) -> Result<FrameStream, CaptureError> {
+        self.open_stream(camera_id, request, None).map(|(stream, _)| stream)
+    }
+
+    /// Start a stream, with the video rate, bitrate and queue when it has video;
+    /// the stream and its id.
+    pub(super) fn open_stream(
+        &self,
+        camera_id: &str,
+        request: StreamRequest,
+        video: Option<(u8, u32, video::Uplink)>,
+    ) -> Result<(FrameStream, String), CaptureError> {
         let interval_ms = u64::try_from(request.interval.as_millis()).unwrap_or(u64::MAX);
         let max_ms = u64::try_from(request.max_duration.as_millis()).unwrap_or(u64::MAX);
         if !INTERVAL_MS.contains(&interval_ms)
@@ -117,6 +129,7 @@ impl Camera {
             look: request.look,
             look_hz: request.look_hz,
             frames: request.frames,
+            video: video.as_ref().map(|(fps, kbps, _)| (*fps, *kbps)),
         };
         session.events.try_send(event).map_err(|_| CaptureError::Unavailable)?;
         let (frames, frames_rx) = watch::channel(None);
@@ -130,16 +143,18 @@ impl Camera {
             ended,
             counted,
             upload: Arc::default(),
+            video: video.map(|(_, _, uplink)| uplink),
         });
-        Ok(FrameStream {
+        let stream = FrameStream {
             frames: frames_rx,
             ended: ended_rx,
             counted: counted_rx,
             _guard: Guard {
                 owner: self.clone(),
-                id,
+                id: id.clone(),
             },
-        })
+        };
+        Ok((stream, id))
     }
 
     pub(super) fn with_stream<T>(&self, nonce: &str, id: &str, act: impl FnOnce(&mut Session) -> T) -> Option<T> {
@@ -171,7 +186,8 @@ impl Drop for Guard {
     }
 }
 
-/// `POST /camera/v1/frames/{id}`: one stream frame, or the app's end report.
+/// `POST /camera/v1/frames/{id}`: one stream frame, a batch of video units, the
+/// app's report that it has no video, or its end report.
 /// 409 tells the app the stream is gone, so it stops.
 pub(crate) async fn frame(
     State(state): State<HttpState>,
@@ -185,11 +201,10 @@ pub(crate) async fn frame(
         return Err(StatusCode::BAD_REQUEST);
     }
     let (parts, body) = request.into_parts();
+    if video::is_batch(&parts.headers) {
+        return batch(&state, camera, &nonce, &proof, &id, &parts.headers, body).await;
+    }
     let metadata = Metadata::read(&parts.headers)?;
-    let core = state.core.lock().await;
-    core.camera_key().ok_or(StatusCode::UNAUTHORIZED)?;
-    let revoke = core.revocation();
-    drop(core);
     let (limit, slot) = camera
         .with_stream(&nonce, &id, |session| {
             session
@@ -201,24 +216,78 @@ pub(crate) async fn frame(
         .ok_or(StatusCode::CONFLICT)?;
     let _upload = slot.try_lock_owned().map_err(|_| StatusCode::CONFLICT)?;
     let limit = if metadata.jpeg { limit } else { MAX_END_BYTES };
-    let bytes = tokio::select! {
-        biased;
-        () = cancelled(revoke) => return Err(StatusCode::UNAUTHORIZED),
-        () = cancelled(state.stop.clone()) => return Err(StatusCode::CONFLICT),
-        () = draining(state.drain.clone()) => return Err(StatusCode::CONFLICT),
-        () = tokio::time::sleep(Duration::from_secs(3)) => return Err(StatusCode::CONFLICT),
-        bytes = to_bytes(body, limit) => bytes.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?,
-    };
+    let bytes = read(&state, body, limit, StatusCode::CONFLICT).await?;
     let core = state.core.lock().await;
     let key = core.camera_key().ok_or(StatusCode::UNAUTHORIZED)?;
     if !metadata.verify(key, &nonce, &proof, &id, &bytes) {
         return Err(StatusCode::UNAUTHORIZED);
     }
     drop(core);
+    if !metadata.jpeg
+        && let Some(word) = video::refusal(&bytes)
+    {
+        let seq = wire::decimal::<u64>(metadata.seq).ok_or(StatusCode::BAD_REQUEST)?;
+        return camera
+            .with_stream(&nonce, &id, |session| refuse_video(session, seq, word))
+            .ok_or(StatusCode::CONFLICT)?;
+    }
     let result = metadata.result(bytes.into()).ok_or(StatusCode::BAD_REQUEST)?;
     camera
         .with_stream(&nonce, &id, |session| accept(session, result))
         .ok_or(StatusCode::CONFLICT)?
+}
+
+/// Read an upload's body while the pairing, the listener and the clock allow.
+async fn read(state: &HttpState, body: Body, limit: usize, late: StatusCode) -> Result<Bytes, StatusCode> {
+    let core = state.core.lock().await;
+    core.camera_key().ok_or(StatusCode::UNAUTHORIZED)?;
+    let revoke = core.revocation();
+    drop(core);
+    tokio::select! {
+        biased;
+        () = cancelled(revoke) => Err(StatusCode::UNAUTHORIZED),
+        () = cancelled(state.stop.clone()) => Err(StatusCode::CONFLICT),
+        () = draining(state.drain.clone()) => Err(StatusCode::CONFLICT),
+        () = tokio::time::sleep(Duration::from_secs(3)) => Err(late),
+        bytes = to_bytes(body, limit) => bytes.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE),
+    }
+}
+
+/// One signed batch of the stream's video units (`video`). Only a stream that is
+/// over answers 409, which stops the app's; a late or doubled batch is just lost.
+async fn batch(
+    state: &HttpState,
+    camera: &Camera,
+    nonce: &str,
+    proof: &[u8; 32],
+    id: &str,
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<StatusCode, StatusCode> {
+    let (limit, slot) = camera
+        .with_stream(nonce, id, |session| video::slot(session))
+        .flatten()
+        .ok_or(StatusCode::CONFLICT)?;
+    let _upload = slot.try_lock_owned().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let bytes = read(state, body, limit, StatusCode::REQUEST_TIMEOUT).await?;
+    let core = state.core.lock().await;
+    let key = core.camera_key().ok_or(StatusCode::UNAUTHORIZED)?;
+    let units = video::verified(key, nonce, proof, id, headers, &bytes)?;
+    drop(core);
+    camera
+        .with_stream(nonce, id, |session| video::accept(session, units))
+        .ok_or(StatusCode::CONFLICT)?
+}
+
+fn refuse_video(session: &mut Session, seq: u64, word: &'static str) -> Result<StatusCode, StatusCode> {
+    let active = session.stream.as_mut().ok_or(StatusCode::CONFLICT)?;
+    let uplink = active.video.as_ref().ok_or(StatusCode::CONFLICT)?;
+    if active.last_seq.is_some_and(|last| seq <= last) {
+        return Err(StatusCode::CONFLICT);
+    }
+    uplink.refuse(word);
+    active.last_seq = Some(seq);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn accept(session: &mut Session, result: Result<StreamFrame, (u64, CaptureError)>) -> Result<StatusCode, StatusCode> {

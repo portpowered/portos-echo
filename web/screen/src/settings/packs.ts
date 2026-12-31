@@ -1,5 +1,6 @@
 import { decodeSaved } from "./api";
 import { actions as actionRow, element } from "./forms";
+import { carousel } from "./layout/carousel";
 import { packGallery } from "./pack-gallery";
 import type { Section, Track } from "./forms";
 import {
@@ -62,60 +63,32 @@ function mountCarousel(
     active: string | null,
     select: HTMLSelectElement,
 ) {
-    const rail = element("div");
-    rail.className = "pack-rail";
-    rail.setAttribute("role", "group");
-    rail.setAttribute("aria-label", "Installed screen packs");
-    const cards = packs.map((pack) => ({
-        pack,
-        button: packCard(actions, pack),
-    }));
-    const navigation = element("div");
-    navigation.className = "pack-navigation";
-    const previous = element("button", "Previous");
-    const next = element("button", "Next");
-    previous.type = next.type = "button";
-    let current = 0;
+    const cards = packs.map((pack) => packCard(actions, pack));
+    const { rail, previous, next, show } = carousel(
+        "Installed screen packs",
+        cards,
+        1,
+        pick,
+    );
 
     function mark(selected: number) {
-        if (selected !== -1) current = selected;
-        cards.forEach(({ button }, index) => {
-            button.tabIndex = index === current ? 0 : -1;
-            button.setAttribute("aria-pressed", String(index === selected));
-        });
-        previous.setAttribute("aria-disabled", String(current === 0));
-        next.setAttribute(
-            "aria-disabled",
-            String(current === cards.length - 1),
+        cards.forEach((card, index) =>
+            card.setAttribute("aria-pressed", String(index === selected)),
         );
-        const selectedButton = cards[selected]?.button;
-        if (!selectedButton) return;
-        const card = selectedButton.getBoundingClientRect();
-        const viewport = rail.getBoundingClientRect();
-        // Scroll the rail only. scrollIntoView can also move the Settings panel.
-        rail.scrollBy({
-            left:
-                card.left + card.width / 2 - viewport.left - viewport.width / 2,
-        });
+        show(selected);
     }
 
     function pick(index: number, focus = false) {
-        const card = cards[index];
-        if (!card) return;
-        const { id } = card.pack;
+        const id = packs[index]?.id;
+        if (id === undefined) return;
         select.value = isDefault(id) ? "default" : id;
         mark(index);
-        if (focus) card.button.focus({ preventScroll: true });
+        if (focus) cards[index]?.focus({ preventScroll: true });
     }
 
-    cards.forEach(({ button }, index) => {
-        button.addEventListener("click", () => pick(index));
-        button.addEventListener("keydown", (event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            pick(index + (event.key === "ArrowLeft" ? -1 : 1), true);
-        });
-    });
+    cards.forEach((card, index) =>
+        card.addEventListener("click", () => pick(index)),
+    );
     select.addEventListener("change", () => {
         // Default is an alias. Only the catalog confirms its effective id.
         mark(
@@ -124,11 +97,10 @@ function mountCarousel(
                 : packs.findIndex((pack) => pack.id === select.value),
         );
     });
-    previous.addEventListener("click", () => pick(current - 1));
-    next.addEventListener("click", () => pick(current + 1));
-    rail.append(...cards.map(({ button }) => button));
     catalog.prepend(rail);
     if (cards.length > 1) {
+        const navigation = element("div");
+        navigation.className = "pack-navigation";
         navigation.append(previous, next);
         rail.after(navigation);
     }

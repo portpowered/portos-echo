@@ -50,6 +50,7 @@ public final class CameraTest {
         stillBudget(nonce);
         streams(wire, nonce, vectors);
         lookOnly(wire, sse(vectors.get(11)));
+        video(wire, nonce, vectors);
         replay(wire, sse(vectors.get(1)), sse(vectors.get(7)));
         pairing();
         System.out.println("camera JVM: signed vectors, capture report and decoded luma, stream events and frame"
@@ -143,6 +144,37 @@ public final class CameraTest {
         check(!wire.frame(nonce, 8, "image/jpeg", "640", "480", "125", jpeg).equals(frame[0]));
         byte[] ended = "{\"error\":\"camera_error\"}".getBytes(StandardCharsets.UTF_8);
         check(wire.frame(nonce, 8, "application/json", "", "", "", ended).equals(vectors.get(10).split("\t")[0]));
+    }
+
+    /** The video mode's settings, requests, batch and refusal; an event without the mode is the older one. */
+    private static void video(CameraWire wire, String nonce, List<String> vectors) throws Exception {
+        CameraWire.Frame stream = wire.frame(new StringReader(sse(vectors.get(12))));
+        check(stream.interval == 1000 && stream.frames && stream.video.fps == 30 && stream.video.kbps == 1000);
+        check(wire.frame(new StringReader(sse(vectors.get(7)))).video == null);
+        CameraWire.Frame rate = wire.frame(new StringReader(sse(vectors.get(13))));
+        check("stream_video".equals(rate.event) && nonce.equals(rate.id) && rate.fps == 15 && !rate.keyframe);
+        CameraWire.Frame key = wire.frame(new StringReader(sse(vectors.get(14))));
+        check(key.fps == 0 && key.keyframe);
+        String valid = vectors.get(12).split("\t")[4];
+        String asked = vectors.get(13).split("\t")[4];
+        for (String refused : Arrays.asList(valid.replace("h264", "vp8"), valid.replace(",\"video\":\"h264\"", ""),
+                valid.replace("\"fps\":30,", ""), valid.replace("\"fps\":30", "\"fps\":31"),
+                valid.replace("\"kbps\":1000", "\"kbps\":99"), valid.replace("\"kbps\":1000", "\"kbps\":4001"),
+                asked.replace("\"fps\":15,", ""), asked.replace("15", "31"),
+                asked.replace("\"fps\":15", "\"keyframe\":false"), asked.replace("\"fps\":15", "\"kbps\":500"))) {
+            try {
+                CameraWire.decode(refused.contains("cameraId") ? "stream" : "stream_video", refused);
+                throw new AssertionError("video event outside the wire accepted: " + refused);
+            } catch (IOException expected) {
+                // The mode comes whole and within its bounds, or not at all.
+            }
+        }
+        byte[] batch = java.nio.ByteBuffer.allocate(38)
+                .putInt(6).put((byte) 1).putLong(1000000).put(new byte[] {0, 0, 0, 1, 0x67, 0x42})
+                .putInt(6).put((byte) 0).putLong(1033333).put(new byte[] {0, 0, 0, 1, 0x41, (byte) 0x9a}).array();
+        check(wire.video(nonce, 9, batch).equals(vectors.get(15).split("\t")[0]));
+        byte[] refusal = "{\"video\":\"no_encoder\"}".getBytes(StandardCharsets.UTF_8);
+        check(wire.frame(nonce, 10, "application/json", "", "", "", refusal).equals(vectors.get(16).split("\t")[0]));
     }
 
     private static void lookOnly(CameraWire wire, String signed) throws Exception {

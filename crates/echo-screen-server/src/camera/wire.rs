@@ -105,6 +105,7 @@ pub(super) fn named(event: Option<Event>) -> Option<(&'static str, String)> {
             look,
             look_hz,
             frames,
+            video,
         }) => {
             let mut data = serde_json::json!({
                 "streamId": id, "cameraId": camera_id, "intervalMs": interval_ms,
@@ -119,8 +120,12 @@ pub(super) fn named(event: Option<Event>) -> Option<(&'static str, String)> {
             if !frames {
                 data["frames"] = false.into();
             }
+            if let Some(settings) = video {
+                super::video::describe(&mut data, settings);
+            }
             ("stream", data.to_string())
         }
+        Some(Event::Video { id, fps }) => ("stream_video", super::video::asked(&id, fps).to_string()),
         Some(Event::Capture {
             id,
             camera_id,

@@ -22,8 +22,8 @@ use tokio::{
 /// The first wait after a camera end, doubled after each start that sent no
 /// frame, up to `RETRY_MAX`: a short blip resumes within a second, and a
 /// long outage costs one refused start every two seconds.
-const RETRY_FIRST: Duration = Duration::from_millis(250);
-const RETRY_MAX: Duration = Duration::from_secs(2);
+pub(super) const RETRY_FIRST: Duration = Duration::from_millis(250);
+pub(super) const RETRY_MAX: Duration = Duration::from_secs(2);
 
 /// Why a stream stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -111,25 +111,9 @@ impl View {
         let bus = FrameBus::new(source, request);
         let mut policy = Policy::new(self.config.keep_frames, max_message);
         // Each run streams anew, however the last run's stream ended.
-        while self.opened(&mut stopped).await {
+        while opened(&mut self.look, &mut stopped).await {
             if !self.stream_run(&bus, request, &mut policy, &mut stopped).await {
                 return;
-            }
-        }
-    }
-
-    /// Wait for a run to open; false once the call ends first.
-    async fn opened(&mut self, stopped: &mut oneshot::Receiver<()>) -> bool {
-        loop {
-            if *self.look.borrow_and_update() != Look::Idle {
-                return true;
-            }
-            tokio::select! {
-                biased;
-                _ = &mut *stopped => return false,
-                changed = self.look.changed() => if changed.is_err() {
-                    return false;
-                },
             }
         }
     }
@@ -174,7 +158,7 @@ impl View {
                 attempts: 0,
             });
             outage.attempts += 1;
-            match self.wait(now + delay, stopped).await {
+            match wait(&mut self.look, now + delay, stopped).await {
                 Some(true) => {}
                 Some(false) => return self.cleared(true),
                 None => return false,
@@ -222,23 +206,6 @@ impl View {
             json!({ "reason": stop.reason(), "sends": sends }),
         );
         (stop, self.sends.frames > 0)
-    }
-
-    /// Wait until `until` before the next start: `Some(true)` to start again,
-    /// `Some(false)` once the run ended first, `None` once the call did.
-    async fn wait(&mut self, until: Instant, stopped: &mut oneshot::Receiver<()>) -> Option<bool> {
-        let mut look_open = true;
-        loop {
-            if *self.look.borrow_and_update() == Look::Idle {
-                return Some(false);
-            }
-            tokio::select! {
-                biased;
-                _ = &mut *stopped => return None,
-                changed = self.look.changed(), if look_open => look_open = changed.is_ok(),
-                () = sleep_until(until) => return Some(true),
-            }
-        }
     }
 
     /// Send the newest frame once a second until the stream, the channel, the
@@ -348,6 +315,43 @@ impl View {
     fn note(&self, event: &'static str, fields: serde_json::Value) {
         if let Some(trace) = &self.trace {
             let _ = trace.clone().record(event, None, fields);
+        }
+    }
+}
+
+/// Wait for a run to open; false once the call ends first.
+pub(super) async fn opened(look: &mut watch::Receiver<Look>, stopped: &mut oneshot::Receiver<()>) -> bool {
+    loop {
+        if *look.borrow_and_update() != Look::Idle {
+            return true;
+        }
+        tokio::select! {
+            biased;
+            _ = &mut *stopped => return false,
+            changed = look.changed() => if changed.is_err() {
+                return false;
+            },
+        }
+    }
+}
+
+/// Wait until `until` before the next start: `Some(true)` to start again,
+/// `Some(false)` once the run ended first, `None` once the call did.
+pub(super) async fn wait(
+    look: &mut watch::Receiver<Look>,
+    until: Instant,
+    stopped: &mut oneshot::Receiver<()>,
+) -> Option<bool> {
+    let mut look_open = true;
+    loop {
+        if *look.borrow_and_update() == Look::Idle {
+            return Some(false);
+        }
+        tokio::select! {
+            biased;
+            _ = &mut *stopped => return None,
+            changed = look.changed(), if look_open => look_open = changed.is_ok(),
+            () = sleep_until(until) => return Some(true),
         }
     }
 }

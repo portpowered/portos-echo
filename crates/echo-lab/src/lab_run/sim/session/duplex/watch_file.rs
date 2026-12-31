@@ -173,7 +173,7 @@ fn configure(root: &Path, home: &Path, listen: SocketAddr) -> Result<(), String>
     let text = fs::read_to_string(&path).map_err(|_| "file watch: missing fixture config")?;
     let text = text
         .replace("[trace]\npayloads = true\n", "[trace]\npayloads = false\n")
-        .replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
+        .replace("protocol = \"live\"", "protocol = \"realtime\"")
         .replace("delegate_model = 'gpt-5.4'", "delegate_model = 'gpt-6.1-sol'");
     if !text.contains("[trace]\npayloads = false\n") {
         return Err("file watch: missing fixture trace payload opt-out".into());

@@ -15,6 +15,7 @@ use crate::{
 };
 use echo_codex::codex_protocol::RequestId;
 use echo_codex::{codex_protocol::Message, codex_rpc::RpcError};
+use echo_config::LiveProtocol;
 use serde_json::json;
 use std::{future::Future, task::Poll};
 use tokio::{
@@ -60,7 +61,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
         let text = self.first_text.clone().ok_or(Error::Input)?;
         let chars = text.chars().count();
-        if self.protocol == echo_config::LiveProtocol::Realtime {
+        let appends = match self.protocol {
+            LiveProtocol::Realtime => true,
+            LiveProtocol::Live | LiveProtocol::LiveApi => false,
+        };
+        if appends {
             self.queue_text(&text, Instant::now() + std::time::Duration::from_secs(10))?;
             return self.note_turn("call.text_sent", json!({"chars": chars, "via": "append_text"}));
         }

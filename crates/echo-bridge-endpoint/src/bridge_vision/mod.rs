@@ -19,9 +19,12 @@
 //!
 //! Each frame sent is also the newest frame on disk (`latest`), which every
 //! hand-off to the runner carries, until the view stops.
+//!
+//! A Live API call takes no images: its view is the camera's video (`uplink`).
 mod latest;
 mod pace;
 mod policy;
+pub mod uplink;
 mod view;
 
 use crate::{

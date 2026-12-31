@@ -44,7 +44,7 @@ fn configure_at(
         .replace("wake_earcon = true", "wake_earcon = false")
         .replace("echo.example.invalid", "127.0.0.1")
         .replace("wyoming_port = 16700", &format!("wyoming_port = {}", address.port()))
-        .replace("mode = \"chatgpt\"", "mode = \"api_key\"")
+        .replace("mode = \"chatgpt\"", "mode = \"api_key\"\nprotocol = \"live\"")
         .replace("voice = \"default\"", "voice = \"alloy\"")
         .replace("0.0.0.0:16900", "127.0.0.1:0") // lint-rules: allow-literal inert example replaced with loopback
         // Each wake gets a fresh pinned call, including after a host restart.

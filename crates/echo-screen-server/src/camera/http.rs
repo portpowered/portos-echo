@@ -39,6 +39,9 @@ async fn attach(state: &HttpState, camera: &Camera, request: Request) -> Result<
     }
     let still_max = wire::still_max(request.headers())?;
     let (owner, frames) = camera.attach(nonce.to_owned(), still_max).ok_or(StatusCode::CONFLICT)?;
+    if super::video::offered(request.headers()) {
+        camera.offer_video(nonce);
+    }
     let stream = Stream {
         owner,
         frames,

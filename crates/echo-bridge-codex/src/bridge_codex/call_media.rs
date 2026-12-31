@@ -158,7 +158,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             self.fail().await;
         } else {
             self.state.send(|call| CallEvent::PeerConnected { call });
-            self.realtime = super::call_realtime::Realtime::new(self.events()).with_tools(&self.call.client);
+            let reader = super::call_realtime::Realtime::for_call(self.protocol(), self.peer.events());
+            self.realtime = reader.with_tools(&self.call.client);
         }
         if self.trace_failed.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::Trace);
@@ -355,11 +356,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             let _ = trace.close("failed", Some("media_failed"));
         }
         self.fail().await;
-        result.and_then(|event| diagnostic.map(|()| event))
+        self.live_notes()?;
+        self.refusal()
+            .map_or(result, Err)
+            .and_then(|event| diagnostic.map(|()| event))
     }
 
     pub fn retire_audio(&mut self) {
         self.state.send(|call| CallEvent::RetireReceive { call });
+        self.realtime.cut();
     }
 
     /// Apply a held voice's answer (`agent_live`), renew its stale offer
@@ -370,6 +375,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         self.renew_offer()?;
         self.voice_check()?;
         self.wake_retry()?;
+        self.live_notes()?;
         if view.receive == CallReceive::Resetting {
             self.finish_receive_reset(view.receive_generation).await?;
         }
@@ -437,12 +443,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     pub fn dropped_frames(&self) -> DropCounts {
         self.peer.dropped_frames()
     }
-    /// The call's `oai-events` sender for camera frames; only a Realtime API (v2) call takes image items.
-    pub(crate) fn events(&self) -> Option<std::sync::Arc<dyn echo_media::EventChannel>> {
-        let realtime = self.protocol() == echo_config::LiveProtocol::Realtime;
-        self.peer.events().filter(|_| realtime)
-    }
-
     /// Take one already accepted PCM frame without waiting for future media.
     /// A pending receive is a local queue boundary, never remote audio EOF.
     /// # Errors

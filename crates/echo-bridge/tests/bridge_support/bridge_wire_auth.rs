@@ -19,7 +19,7 @@ pub(super) fn config(directory: &Path, mode: &str, auth: &str) -> PathBuf {
         .replace("credentials/live.json", "credential")
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3")
-        .replace("mode = \"chatgpt\"", &format!("mode = \"{mode}\""));
+        .replace("mode = \"chatgpt\"", &format!("mode = \"{mode}\"\nprotocol = \"live\""));
     let path = directory.join("bridge.toml");
     std::fs::write(&path, format!("{template}\n{auth}")).unwrap();
     path

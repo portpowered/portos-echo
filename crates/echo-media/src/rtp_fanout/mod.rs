@@ -10,11 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{broadcast, watch};
 
 mod keyframes;
-mod peer;
+pub(crate) mod peer;
 mod subscriber;
 mod upstream;
 
+pub(crate) use keyframes::asks_keyframe;
 pub use subscriber::Subscriber;
+pub(crate) use subscriber::video;
 pub use upstream::{Line, Media, Upstream};
 
 #[cfg(test)]

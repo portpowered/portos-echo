@@ -37,6 +37,43 @@ pub mod codex_protocol {
     pub use portos_codex::protocol::*;
     pub use portos_jsonrpc::{Message, RequestId};
 
+    /// How long a `live_api` call hears no speech before it drops to standby.
+    const LIVE_IDLE_SECONDS: u8 = 30;
+
+    /// `thread/realtime/start` parameters for the public Live API (patch 0006), API-key
+    /// accounts only. `liveApi` selects that route and holds session fields in the API's own
+    /// names. The caller may add `prompt` and `initialItems`, as on a GPT-Live start.
+    /// `handoff_image` is the absolute path of an image each hand-off carries while fresh.
+    #[must_use]
+    pub fn live_api_start(
+        thread_id: &str,
+        sdp: &str,
+        model: &str,
+        voice: &str,
+        speech_eagerness: &str,
+        handoff_image: Option<&str>,
+    ) -> serde_json::Value {
+        let mut start = serde_json::json!({
+            "threadId": thread_id,
+            "outputModality": "audio",
+            "transport": {"type": "webrtc", "sdp": sdp},
+            "version": "v3",
+            "model": model,
+            "liveApi": {
+                "audio": {"output": {"voice": voice}},
+                "speech_eagerness": speech_eagerness,
+                "wake_policy": {"type": "speech"},
+                "idle_timeout_s": LIVE_IDLE_SECONDS,
+            },
+            "includeStartupContext": false,
+            "clientManagedHandoffs": false,
+        });
+        if let Some(path) = handoff_image {
+            start["handoffImagePath"] = path.into();
+        }
+        start
+    }
+
     /// Decode one serialized Codex envelope.
     ///
     /// # Errors
@@ -79,6 +116,22 @@ mod tests {
             serde_json::to_value(settings)?["environments"],
             json!([{"environmentId": "echo", "cwd": "/home/workspace"}])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_live_api_start_selects_the_platform_route_and_keeps_the_gpt_live_shape() -> Result<(), serde_json::Error> {
+        let start = codex_protocol::live_api_start("thread-local", "v=0\r\n", "gpt-live-1.2", "marin", "medium", None);
+        let mut expected = serde_json::to_value(codex_protocol::RealtimeStart::new("thread-local", "v=0\r\n"))?;
+        expected["model"] = json!("gpt-live-1.2");
+        expected["liveApi"] = json!({
+            "audio": {"output": {"voice": "marin"}}, "speech_eagerness": "medium",
+            "wake_policy": {"type": "speech"}, "idle_timeout_s": 30
+        });
+        assert_eq!(start, expected);
+        let image = Some("/data/private/vision/latest.jpg");
+        let start = codex_protocol::live_api_start("t", "v=0\r\n", "m", "v", "low", image);
+        assert_eq!(start["handoffImagePath"], "/data/private/vision/latest.jpg");
         Ok(())
     }
 
