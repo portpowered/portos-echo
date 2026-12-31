@@ -294,11 +294,11 @@ fn neutral() -> Report {
 fn refused(result: Option<ToolResult>, items: &[Value]) -> Result<(), Reply> {
     match result {
         Some(result) if !result.is_error => Ok(()),
-        Some(result) => Err(match result.content["error"].as_str() {
-            Some("no_surface" | "unknown_surface") => refusal("NOT_FOUND"),
-            _ => Reply::invalid_because(
+        Some(result) => Err(match result.content["error"].as_str().unwrap_or_default() {
+            "no_surface" | "unknown_surface" => refusal("NOT_FOUND"),
+            code => Reply::invalid_because(
                 field::renderer(result.content["at"].as_str(), items),
-                &field::reason(result.content["detail"].as_str().unwrap_or_default()),
+                &field::reason(code, result.content["detail"].as_str().unwrap_or_default()),
             ),
         }),
         None => Err(refusal("NOT_READY")),

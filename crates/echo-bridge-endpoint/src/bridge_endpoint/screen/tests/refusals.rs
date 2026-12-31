@@ -40,6 +40,21 @@ fn misshapen() -> Vec<Bad> {
     ]
 }
 
+/// Bodies whose refused text the renderer quotes; it knows no place for them.
+fn quoted() -> Vec<Bad> {
+    let mut call = card("dinner");
+    call[1]["updateComponents"]["components"][1]["text"] = json!({"@call":"formatString('Dinner with Ana')"});
+    let mut data = card("dinner");
+    data[0]["createSurface"]["dataModel"] = json!({"note":{"@call":"Dinner with Ana"}});
+    let mut catalog = card("dinner");
+    catalog[0]["createSurface"]["catalogId"] = json!("Dinner");
+    vec![
+        (show(&call), "", "function: the function is in neither catalog"),
+        (show(&data), "", "function: the function is in neither catalog"),
+        (show(&catalog), "", "unknown_catalog: the page registers only"),
+    ]
+}
+
 /// Bodies the renderer refuses.
 fn undrawable() -> Vec<Bad> {
     let mut blink = card("dinner");
@@ -65,6 +80,7 @@ async fn bad_surfaces_are_refused_with_a_pointer_a_reason_and_nothing_is_shown()
     let shows = misshapen()
         .into_iter()
         .chain(undrawable())
+        .chain(quoted())
         .map(|bad| ("show-surface", bad));
     let late = (show(&card("dinner")), "/a2ui/0/createSurface", "an update takes");
     for (name, (body, field, reason)) in shows.chain([("update-surface", late)]) {
@@ -93,8 +109,8 @@ async fn bad_surfaces_are_refused_with_a_pointer_a_reason_and_nothing_is_shown()
         .iter()
         .map(|row| row["error"]["code"].clone())
         .collect();
-    assert_eq!(tools.len(), 4, "only the renderer's own refusals: {tools:?}");
-    assert_eq!((&tools[0], &tools[3]), (&json!("decode"), &json!("unknown_surface")));
+    assert_eq!(tools.len(), 7, "only the renderer's own refusals: {tools:?}");
+    assert_eq!((&tools[0], &tools[6]), (&json!("decode"), &json!("unknown_surface")));
     assert_eq!(world.a2ui.replay().await, Vec::<Value>::new());
     assert_eq!(world.rows("a2ui.sent"), Vec::<Value>::new());
 }

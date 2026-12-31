@@ -25,7 +25,8 @@ const ACTIONS: [&str; 7] = ["next", "previous", "close", "pause", "play", "scrol
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
-/// A refused call: a code and where, never a value. `detail` goes only to the model.
+/// A refused call: a code and where, never a value. `detail` goes to the model, and to a
+/// remote assistant without what it quotes from the body.
 pub(super) struct Refusal {
     pub(super) code: &'static str,
     pub(super) at: String,

@@ -98,10 +98,16 @@ pub(super) fn renderer(at: Option<&str>, items: &[Value]) -> Option<String> {
     })
 }
 
-/// The renderer's `detail` without the values serde quotes from the body: of
+/// The renderer's `detail` for its error `code`, without values from the body.
+/// A refused function or catalog is quoted as written, which can be any text,
+/// so only what follows it stays. Of serde's
 /// `invalid type: string "Dinner", expected a boolean` it keeps
 /// `invalid type: string, expected a boolean`.
-pub(super) fn reason(detail: &str) -> String {
+pub(super) fn reason(code: &str, detail: &str) -> String {
+    if matches!(code, "function" | "unknown_catalog") {
+        let fixed = detail.rsplit_once("`: ").map_or("", |(_, fixed)| fixed);
+        return format!("{code}: {fixed}");
+    }
     const QUOTES: [&str; 3] = ["invalid type: ", "invalid value: ", "unknown variant "];
     let Some(start) = QUOTES
         .iter()
@@ -154,7 +160,21 @@ mod tests {
             ("unknown variant `secret`, there are no variants", "unknown variant"),
             ("", ""),
         ] {
-            assert_eq!(reason(detail), kept, "{detail}");
+            assert_eq!(reason("decode", detail), kept, "{detail}");
+        }
+        for (code, detail, kept) in [
+            (
+                "function",
+                "function at `f('Dinner`: x')`: the function is in neither catalog",
+                "function: the function is in neither catalog",
+            ),
+            (
+                "unknown_catalog",
+                "unknown_catalog at `Dinner`: not registered",
+                "unknown_catalog: not registered",
+            ),
+        ] {
+            assert_eq!(reason(code, detail), kept, "{detail}");
         }
     }
 }
