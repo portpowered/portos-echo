@@ -249,8 +249,8 @@ times out, the bridge sends an uncorrelated attribute report `expression` `{"val
 Refusals carry the bridge's reason `code`, mapped to a dispatch `type` and `family` by one table:
 `INVALID_REQUEST` (its `message` is the refused field's JSON Pointer, such as
 `/a2ui/1/updateComponents/components/2`, and what is wrong there, where the check knows them),
-`NOT_FOUND` for a surface that is not open, `NOT_SUPPORTED` for a face the active pack does not draw, `BUSY` while a card or mute
-holds the face, and `NOT_READY` without a screen.
+`NOT_FOUND` for a surface that is not open, `NOT_SUPPORTED` for a face the active pack does not draw,
+`BUSY` while a card or mute holds the face, and `NOT_READY` without a screen.
 
 Surface commands run `screen_render` and `screen_close`, and a face runs `show_emotion`, so their
 trace rows (`a2ui.tool`, `a2ui.surface`, `a2ui.sent`, `emotion.shown`, `emotion.skipped`,
