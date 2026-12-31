@@ -184,57 +184,6 @@ async fn show_surface_renders_as_screen_render_does() {
 }
 
 #[tokio::test]
-async fn bad_surfaces_are_refused_with_a_pointer_and_nothing_is_shown() {
-    let world = world().await;
-    let mut late = card("dinner");
-    late.as_array_mut().unwrap().reverse();
-    let mut other = card("dinner");
-    other[1]["updateComponents"]["surfaceId"] = json!("lunch");
-    let mut blink = card("dinner");
-    blink[1]["updateComponents"]["components"][1]["component"] = json!("Blink");
-    let mut icon = card("dinner");
-    icon[1]["updateComponents"]["components"][1] = json!({"id":"title","component":"Icon","name":"notAnIcon"});
-    let huge = json!([{"version":"1.0","createSurface":{"surfaceId":"dinner","catalogId":BASIC,
-        "dataModel":{"title":"x".repeat(MAX_PAYLOAD_BYTES)}}}]);
-    let show = |a2ui: Value| json!({"surfaceId":"dinner","a2ui":a2ui});
-    let mut extra = show(card("dinner"));
-    extra["extra"] = json!(true);
-    for (name, body, field) in [
-        ("show-surface", show(late), "/a2ui/0/updateComponents"),
-        ("show-surface", show(other), "/a2ui/1/updateComponents/surfaceId"),
-        ("show-surface", show(blink), "/a2ui/1"),
-        ("show-surface", show(icon), "/a2ui/1/updateComponents/components/1"),
-        ("show-surface", show(huge), "/a2ui"),
-        (
-            "show-surface",
-            json!({"surfaceId":"-dinner","a2ui":card("-dinner")}),
-            "/surfaceId",
-        ),
-        ("show-surface", extra, "/extra"),
-        ("show-surface", json!({"a2ui":card("dinner")}), "/surfaceId"),
-        ("update-surface", show(card("dinner")), "/a2ui/0/createSurface"),
-    ] {
-        let answer = world.send(GENERATIVE_UI, name, body.clone()).await;
-        assert_eq!(answer, invalid(field), "{body}");
-    }
-    let update = json!({"surfaceId":"dinner","a2ui":[
-        {"version":"1.0","updateDataModel":{"surfaceId":"dinner","path":"/title","value":"Lunch"}}]});
-    assert_eq!(
-        world.send(GENERATIVE_UI, "update-surface", update).await,
-        refused("NOT_FOUND")
-    );
-    let tools: Vec<_> = world
-        .rows("a2ui.tool")
-        .iter()
-        .map(|row| row["error"]["code"].clone())
-        .collect();
-    assert_eq!(tools.len(), 3, "only the renderer's own refusals: {tools:?}");
-    assert_eq!((&tools[0], &tools[2]), (&json!("decode"), &json!("unknown_surface")));
-    assert_eq!(world.a2ui.replay().await, Vec::<Value>::new());
-    assert_eq!(world.rows("a2ui.sent"), Vec::<Value>::new());
-}
-
-#[tokio::test]
 async fn every_surface_command_answers_the_surface_and_close_deletes_it() {
     let world = world().await;
     let show = json!({"surfaceId":"dinner","a2ui":card("dinner")});
@@ -431,6 +380,8 @@ async fn get_components_answers_every_descriptor_from_the_catalogs() {
 
 #[path = "tests/bounds.rs"]
 mod bounds;
+#[path = "tests/refusals.rs"]
+mod refusals;
 
 #[tokio::test]
 async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {

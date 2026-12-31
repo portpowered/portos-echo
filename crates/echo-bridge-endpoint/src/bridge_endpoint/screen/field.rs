@@ -1,5 +1,7 @@
-//! Where an `INVALID_REQUEST` points: a JSON Pointer into the command body,
-//! where the check knows it. Pointers name keys and indices, never values.
+//! What an `INVALID_REQUEST` says: a JSON Pointer into the command body where
+//! the check knows it, and what is wrong there. Pointers name keys and indices;
+//! a reason also names component ids and names and expected types. Neither
+//! holds the content a body shows.
 use echo_contracts::endpoint::screen::{self, CATALOG_VERSION, Expression, MAX_PAYLOAD_BYTES, SurfaceItems};
 use serde::Deserialize;
 use serde_json::Value;
@@ -33,26 +35,35 @@ pub(super) fn body(body: &Value, fields: &[Field]) -> Option<String> {
         .map(|(name, ..)| format!("/{name}"))
 }
 
+const ONE_KIND: &str =
+    "an item is `version` \"1.0\" and exactly one of `createSurface`, `updateComponents` or `updateDataModel`";
+const SHOW_ORDER: &str = "a show starts with its one `createSurface`; `updateComponents` and `updateDataModel` follow";
+const UPDATE_ONLY: &str = "an update takes `updateComponents` and `updateDataModel` only";
+
 /// The items' shape before the renderer checks them: a valid id, the size
 /// limit, one known kind per item and every item for `surfaceId`; a show
-/// starts with its one `createSurface`. The error is where it fails.
-pub(super) fn admitted(items: &SurfaceItems, kinds: &[&str], create: bool) -> Result<(), Option<String>> {
+/// starts with its one `createSurface`. The error is where it fails and why.
+pub(super) fn admitted(items: &SurfaceItems, kinds: &[&str], create: bool) -> Result<(), (String, &'static str)> {
     if !screen::valid_surface_id(&items.surface_id) {
-        return Err(Some("/surfaceId".into()));
+        return Err(("/surfaceId".into(), "not a valid surface id"));
     }
     let size = serde_json::to_vec(&items.a2ui).ok().map(|bytes| bytes.len());
     if items.a2ui.is_empty() || size.is_none_or(|size| size > MAX_PAYLOAD_BYTES) {
-        return Err(Some("/a2ui".into()));
+        return Err(("/a2ui".into(), "an empty list, or more than `maxPayloadBytes`"));
     }
     for (index, item) in items.a2ui.iter().enumerate() {
         let Some(kind) = kind(item) else {
-            return Err(Some(format!("/a2ui/{index}")));
+            return Err((format!("/a2ui/{index}"), ONE_KIND));
         };
         if !kinds.contains(&kind) || (create && (index == 0) != (kind == "createSurface")) {
-            return Err(Some(format!("/a2ui/{index}/{}", escape(kind))));
+            let reason = if create { SHOW_ORDER } else { UPDATE_ONLY };
+            return Err((format!("/a2ui/{index}/{}", escape(kind)), reason));
         }
         if item[kind]["surfaceId"] != items.surface_id.as_str() {
-            return Err(Some(format!("/a2ui/{index}/{kind}/surfaceId")));
+            return Err((
+                format!("/a2ui/{index}/{kind}/surfaceId"),
+                "not the command's `surfaceId`",
+            ));
         }
     }
     Ok(())
@@ -87,7 +98,63 @@ pub(super) fn renderer(at: Option<&str>, items: &[Value]) -> Option<String> {
     })
 }
 
+/// The renderer's `detail` without the values serde quotes from the body: of
+/// `invalid type: string "Dinner", expected a boolean` it keeps
+/// `invalid type: string, expected a boolean`.
+pub(super) fn reason(detail: &str) -> String {
+    const QUOTES: [&str; 3] = ["invalid type: ", "invalid value: ", "unknown variant "];
+    let Some(start) = QUOTES
+        .iter()
+        .filter_map(|quote| detail.find(quote).map(|at| at + quote.len()))
+        .min()
+    else {
+        return detail.into();
+    };
+    let (known, quoted) = detail.split_at(start);
+    // The value may hold the same words, so the expectation is the last one.
+    let end = quoted.rfind(", expected ").unwrap_or(quoted.len());
+    let (value, expected) = quoted.split_at(end);
+    let kind = value.split(['`', '"']).next().unwrap_or_default().trim_end();
+    format!("{}{expected}", format!("{known}{kind}").trim_end())
+}
+
 /// One reference token (RFC 6901): `~` is `~0` and `/` is `~1`.
 fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reason;
+
+    #[test]
+    fn a_reason_keeps_keys_and_types_and_drops_values() {
+        for (detail, kept) in [
+            ("missing field `text`", "missing field `text`"),
+            (
+                "component `a`: unknown field `size`, expected `text` or `variant`",
+                "component `a`: unknown field `size`, expected `text` or `variant`",
+            ),
+            (
+                r#"component `a` (Text): invalid type: string "my \"secret\", expected x", expected a boolean"#,
+                "component `a` (Text): invalid type: string, expected a boolean",
+            ),
+            (
+                "invalid value: integer `4242`, expected u8",
+                "invalid value: integer, expected u8",
+            ),
+            (
+                "invalid type: null, expected a string",
+                "invalid type: null, expected a string",
+            ),
+            (
+                "unknown variant `secret, expected x`, expected one of `h1`, `h2`",
+                "unknown variant, expected one of `h1`, `h2`",
+            ),
+            ("unknown variant `secret`, there are no variants", "unknown variant"),
+            ("", ""),
+        ] {
+            assert_eq!(reason(detail), kept, "{detail}");
+        }
+    }
 }

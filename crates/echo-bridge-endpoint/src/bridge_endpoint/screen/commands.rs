@@ -6,8 +6,9 @@
 //! messages a voice turn would. A surface command is answered by
 //! `get-surface-response`, `get-components` by `get-components-response` from
 //! the screen's own catalogs, a face by an attribute report of `expression`,
-//! a refusal by `error-dispatch` (with a `field` pointer as its message where
-//! the check knows it); a face a command showed reports `NEUTRAL` when it ends.
+//! a refusal by `error-dispatch` (its message is a `field` pointer and what is
+//! wrong there, where the check knows them); a face a command showed reports
+//! `NEUTRAL` when it ends.
 #[path = "field.rs"]
 mod field;
 
@@ -179,7 +180,7 @@ impl ScreenCommands {
         } else {
             &screen::UPDATE_KINDS
         };
-        field::admitted(&items, kinds, create).map_err(Reply::invalid)?;
+        field::admitted(&items, kinds, create).map_err(|(at, why)| Reply::invalid_because(Some(at), why))?;
         let args = json!({ "messages": items.a2ui });
         refused(a2ui.call_tool(bridge_a2ui::RENDER, &args).await, &items.a2ui)?;
         self.step(&items.surface_id, create);
@@ -295,7 +296,10 @@ fn refused(result: Option<ToolResult>, items: &[Value]) -> Result<(), Reply> {
         Some(result) if !result.is_error => Ok(()),
         Some(result) => Err(match result.content["error"].as_str() {
             Some("no_surface" | "unknown_surface") => refusal("NOT_FOUND"),
-            _ => Reply::invalid(field::renderer(result.content["at"].as_str(), items)),
+            _ => Reply::invalid_because(
+                field::renderer(result.content["at"].as_str(), items),
+                &field::reason(result.content["detail"].as_str().unwrap_or_default()),
+            ),
         }),
         None => Err(refusal("NOT_READY")),
     }
