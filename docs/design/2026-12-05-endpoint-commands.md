@@ -112,9 +112,10 @@ provider type takes its provider family: `PROVIDER_SERVICE_UNAVAILABLE` pairs wi
 | `CAMERA_ERROR` | `PROVIDER_INTERNAL_ERROR` | `PROVIDER_BAD_RESPONSE` |
 
 `message` is the refused field's JSON Pointer (RFC 6901, at most 256 characters) where the check knows it (for
-example `/a2ui/1/updateComponents/components/2`, an unknown body key, `/expression`), or `sessionId=<id>
-origin=<origin>` when a start is refused because another session holds the Echo; otherwise it is the code's fixed
-text from `wire::ERRORS`, never user content.
+example `/a2ui/1/updateComponents/components/2`, an unknown body key, `/expression`), followed by `: ` and what is
+wrong there where the check knows that too (at most 512 characters; it names keys and expected types), or
+`sessionId=<id> origin=<origin>` when a start is refused because another session holds the Echo; otherwise it is the
+code's fixed text from `wire::ERRORS`. It never holds a value of the body.
 
 A surface reply is `{surfaceId or null, visible, sequence, components, dataModel?, display}`, the surface the command
 left. A close answers the closed id, `visible` false, its last sequence and no components; a later `get-surface` reads

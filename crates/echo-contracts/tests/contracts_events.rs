@@ -2,7 +2,7 @@
 use echo_contracts::endpoint::{
     AdjustVolume, AssistantReport, AssistantState, ECHO_PLUGIN_ID, EndSession, EndSessionReply, EndedReason, Frame,
     InstallRequest, RETIRED_PLUGIN_ID, Reply, Report, SessionEnded, SessionOrigin, SetOutputMute, SetVolume,
-    SpeakerReport, StartSession, StartSessionReply, VERSION, WhenActive, wire,
+    SpeakerReport, StartSession, StartSessionReply, VERSION, WhenActive, screen::MAX_REASON, wire,
 };
 use echo_contracts::{ids::DelegationId, live::*, wyoming::*};
 use serde_json::to_value;
@@ -316,6 +316,8 @@ fn every_refusal_is_a_dispatch_error_port_os_accepts() {
             Reply::refused("SOMETHING_NEW"),
             Reply::invalid(None),
             Reply::invalid(Some("/expression".into())),
+            Reply::invalid_because(Some("/expression".into()), "a face is a string"),
+            Reply::invalid_because(None, " "),
         ])
         .chain([Reply::busy("session-1", SessionOrigin::Remote)]);
     for refusal in refusals {
@@ -332,6 +334,27 @@ fn every_refusal_is_a_dispatch_error_port_os_accepts() {
         assert!(!error["code"].as_str().unwrap().is_empty(), "{error:?}");
         assert!(!error["message"].as_str().unwrap().trim().is_empty(), "{error:?}");
     }
+}
+
+#[test]
+fn an_invalid_request_says_where_and_what_is_wrong() {
+    let message = |reply| wire(&Report::reply("request-1", reply))["payload"]["error"]["message"].clone();
+    let field = Some("/a2ui/0".to_owned());
+    let fixed = wire::dispatch("INVALID_REQUEST").2;
+    assert_eq!(message(Reply::invalid(None)), fixed);
+    assert_eq!(message(Reply::invalid(field.clone())), "/a2ui/0");
+    assert_eq!(
+        message(Reply::invalid_because(field.clone(), "missing field `text`")),
+        "/a2ui/0: missing field `text`"
+    );
+    assert_eq!(
+        message(Reply::invalid_because(None, " missing field `text` ")),
+        "missing field `text`"
+    );
+    assert_eq!(message(Reply::invalid_because(field, " ")), "/a2ui/0");
+    assert_eq!(message(Reply::invalid_because(None, "")), fixed);
+    let long = "é".repeat(MAX_REASON + 1);
+    assert_eq!(message(Reply::invalid_because(None, &long)), "é".repeat(MAX_REASON));
 }
 
 #[test]

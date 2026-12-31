@@ -136,6 +136,7 @@ impl Reply {
             session_id: None,
             origin: None,
             field: None,
+            reason: None,
         })
     }
 
@@ -148,7 +149,21 @@ impl Reply {
             session_id: None,
             origin: None,
             field: field.filter(|field| field.starts_with('/') && field.chars().count() <= screen::MAX_FIELD),
+            reason: None,
         })
+    }
+
+    /// [`Reply::invalid`] with what is wrong there, cut to [`screen::MAX_REASON`]
+    /// characters. The reason names keys and expected types, never a value of
+    /// the body.
+    #[must_use]
+    pub fn invalid_because(field: Option<String>, reason: &str) -> Self {
+        let mut reply = Self::invalid(field);
+        if let Self::Error(error) = &mut reply {
+            let reason: String = reason.trim().chars().take(screen::MAX_REASON).collect();
+            error.reason = Some(reason).filter(|reason| !reason.is_empty());
+        }
+        reply
     }
 
     /// The endpoint is busy with the named session.
@@ -159,6 +174,7 @@ impl Reply {
             session_id: Some(session_id.into()),
             origin: Some(origin),
             field: None,
+            reason: None,
         })
     }
 
@@ -182,18 +198,24 @@ pub struct ErrorReply {
     /// A JSON Pointer into the command body, for `INVALID_REQUEST` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// What is wrong there, for `INVALID_REQUEST` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl ErrorReply {
     /// The dispatch error's specific message, if any: the active session id and
-    /// origin of a `BUSY`, the field pointer of an `INVALID_REQUEST`. Never user
-    /// content; without one the code's fixed text in [`wire::ERRORS`] is sent.
+    /// origin of a `BUSY`, the field pointer and the reason of an
+    /// `INVALID_REQUEST`. Never a value of the body; without one the code's
+    /// fixed text in [`wire::ERRORS`] is sent.
     #[must_use]
     pub fn message(&self) -> Option<String> {
-        match (&self.session_id, self.origin, &self.field) {
-            (Some(id), Some(origin), _) => Some(format!("sessionId={id} origin={}", origin.wire())),
-            (_, _, Some(field)) => Some(field.clone()),
-            _ => None,
+        if let (Some(id), Some(origin)) = (&self.session_id, self.origin) {
+            return Some(format!("sessionId={id} origin={}", origin.wire()));
+        }
+        match (&self.field, &self.reason) {
+            (Some(field), Some(reason)) => Some(format!("{field}: {reason}")),
+            (field, reason) => field.clone().or_else(|| reason.clone()),
         }
     }
 }
