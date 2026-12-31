@@ -316,6 +316,8 @@ fn every_refusal_is_a_dispatch_error_port_os_accepts() {
             Reply::refused("SOMETHING_NEW"),
             Reply::invalid(None),
             Reply::invalid(Some("/expression".into())),
+            Reply::invalid_because(Some("/expression".into()), "a face is a string"),
+            Reply::invalid_because(None, " "),
         ])
         .chain([Reply::busy("session-1", SessionOrigin::Remote)]);
     for refusal in refusals {

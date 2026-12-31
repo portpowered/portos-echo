@@ -36,6 +36,8 @@ pub const MAX_PAYLOAD_BYTES: usize = 49_152;
 pub const MAX_SURFACE_ID: usize = 128;
 /// An `INVALID_REQUEST`'s `field` pointer is at most this long, or left out.
 pub const MAX_FIELD: usize = 256;
+/// An `INVALID_REQUEST`'s `reason` is cut to this many characters.
+pub const MAX_REASON: usize = 512;
 /// Port OS refuses a configuration with more catalog ids.
 pub const MAX_CATALOG_IDS: usize = 8;
 /// Port OS refuses a configuration with more components.
