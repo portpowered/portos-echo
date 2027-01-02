@@ -248,7 +248,7 @@ async fn t3_settings_absent_closed_host_and_capability_are_explicit() -> Result 
         enabled.1,
         document.replacen(
             "<head>",
-            &format!("<head>\n    <meta name=\"echo-build\" content=\"{build}\" />\n    <meta name=\"echo-settings\" content=\"v1\" />\n    <meta name=\"echo-packs\" content=\"v1\" />\n    <meta name=\"echo-updates\" content=\"v1\" />"),
+            &format!("<head>\n    <meta name=\"echo-build\" content=\"{build}\" />\n    <meta name=\"echo-settings\" content=\"v1\" />\n    <meta name=\"echo-packs\" content=\"v1\" />\n    <meta name=\"echo-updates\" content=\"v1\" />\n    <meta name=\"echo-playback\" content=\"v1\" />"),
             1
         )
     );

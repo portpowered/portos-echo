@@ -162,3 +162,88 @@
 .screen-bridge-status:empty {
     padding: 0;
 }
+
+/* A single compact player leaves the face, captions and Settings gear clear. */
+.echo-player {
+    position: fixed;
+    top: calc(var(--screen-grip-height, 0px) + var(--space-4));
+    left: var(--space-4);
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: min(460px, calc(100vw - 136px));
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
+    border: 1px solid var(--color-border);
+    border-radius: 24px;
+    color: var(--color-foreground);
+    background: var(--color-background);
+    font-family: Manrope, system-ui, sans-serif;
+}
+.settings-open .echo-player {
+    display: none;
+}
+.echo-player div {
+    min-width: 0;
+    padding-right: var(--space-2);
+}
+.echo-player strong,
+.echo-player span {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.4;
+}
+.echo-player strong {
+    font-size: 21px;
+}
+.echo-player span {
+    font-size: 17px;
+    color: var(--color-muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+.echo-player button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 64px;
+    height: 64px;
+    min-width: 64px;
+    min-height: 64px;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+    color: var(--color-secondary-foreground);
+    background: var(--color-secondary);
+    touch-action: manipulation;
+}
+.echo-player button::before {
+    content: "";
+    width: 19px;
+    height: 19px;
+    border-radius: 3px;
+    background: currentColor;
+}
+.echo-player button:first-of-type {
+    color: var(--color-primary-foreground);
+    background: var(--color-primary);
+}
+.echo-player button:first-of-type::before {
+    height: 22px;
+    clip-path: polygon(
+        0 0,
+        35% 0,
+        35% 100%,
+        65% 100%,
+        65% 0,
+        100% 0,
+        100% 100%,
+        0 100%
+    );
+}
+.echo-player[data-state="PAUSED"] button:first-of-type::before {
+    transform: translateX(2px);
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
