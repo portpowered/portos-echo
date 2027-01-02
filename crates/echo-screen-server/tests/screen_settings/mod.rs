@@ -203,7 +203,7 @@ async fn revoke_while_reading(path: &str, body: &str) -> Result {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (mut server, _states, mut inbox) = mounted().await?;
     let mut socket = tokio::net::TcpStream::connect(server.bound_addr).await?;
-    socket.write_all(format!("POST {path}?token={TOKEN} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://{}\r\nConnection: close\r\n{JSON}Content-Length: {}\r\nExpect: 100-continue\r\n\r\n", server.bound_addr, body.len()).as_bytes()).await?;
+    socket.write_all(format!("POST {path}?token={TOKEN} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://{}\r\nConnection: close\r\n{JSON}Content-Length: {}\r\nExpect: 100-continue\r\n\r\n", server.bound_addr, body.len()).as_bytes()).await?; // lint-rules: allow-literal loopback request fixture
     let mut socket = BufReader::new(socket);
     let mut line = String::new();
     socket.read_line(&mut line).await?;

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 fn play() -> Command {
     Command::PlayUri {
-        uri: "https://radio.example.com/music.mp3?auth=synthetic".into(),
+        uri: "https://radio.example.com/music.mp3?auth=synthetic".into(), // lint-rules: allow-literal mock player on loopback only
         title: Some("News".into()),
         source_type: SourceType::File,
         offset_in_milliseconds: 1200,

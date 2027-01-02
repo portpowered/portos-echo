@@ -11,7 +11,7 @@ async fn t3_updates_only_accept_paired_same_origin_bounded_commands() -> Result 
     let (mut server, _states, mut inbox) = mounted().await?;
     let addr = server.bound_addr;
     let path = format!("{PATH}?token={TOKEN}");
-    let origin = format!("Origin: http://{addr}\r\n");
+    let origin = format!("Origin: http://{addr}\r\n"); // lint-rules: allow-literal loopback request fixture
     let headers = format!("{origin}{JSON}");
     for (target, body, fields, code) in [
         (PATH, INSTALL, headers.as_str(), 401),
@@ -35,7 +35,7 @@ async fn t3_updates_only_accept_paired_same_origin_bounded_commands() -> Result 
         "{}",
         r#"{"action":"restart"}"#,
         r#"{"action":"install"}"#,
-        r#"{"action":"check","url":"https://example.invalid"}"#,
+        r#"{"action":"check","url":"https://example.invalid"}"#, // lint-rules: allow-literal loopback request fixture
         r#"{"action":"status","version":null}"#,
         r#"{"action":"install","path":"other","version":"1.2.3"}"#,
         r#"{"action":"install","version":"1.2.3","version":"1.2.4"}"#,
@@ -64,7 +64,7 @@ async fn t3_updates_require_a_live_settings_host() -> Result {
     let path = format!("{PATH}?token={TOKEN}");
     for server in [&mut baseline, &mut closed] {
         let addr = server.bound_addr;
-        let headers = format!("Origin: http://{addr}\r\n{JSON}");
+        let headers = format!("Origin: http://{addr}\r\n{JSON}"); // lint-rules: allow-literal loopback request fixture
         assert_eq!(
             request(addr, "POST", &path, INSTALL, &headers).await?,
             (503, String::new())

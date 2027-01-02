@@ -74,7 +74,7 @@ mod tests {
             "1.2.3 ",
             "1.2./file",
             "1.2.18446744073709551616",
-            "https://example.invalid",
+            "https://example.invalid", // lint-rules: allow-literal rejected update metadata only
         ] {
             let body = serde_json::json!({"action":"install", "version":value});
             assert_eq!(decode(body.to_string().as_bytes()), None);

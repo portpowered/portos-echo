@@ -122,27 +122,27 @@ mod tests {
 
     #[test]
     fn only_clear_public_https_addresses_at_every_hop() {
-        let base = parse("https://radio.example.com:8443/room/live?auth=a%20b").unwrap();
+        let base = parse("https://radio.example.com:8443/room/live?auth=a%20b").unwrap(); // lint-rules: allow-literal address validation only
         assert_eq!(join(&base, "../news").unwrap().path(), "/news");
         assert!(join(&base, "//example.com/audio").is_some());
         for value in [
-            "http://example.com/",
-            "https://user@example.com/",
-            "https://@example.com/",
-            "https://example.com/#x",
-            "https://example.com/a%2",
-            "https://example.com:0",
-            "https://example.com:/",
-            "https://host/",
-            "https://my.local",
-            "https://a.home.arpa",
-            "https://0x7f000001",
-            "https://127.1/",
+            "http://example.com/",       // lint-rules: allow-literal address validation only
+            "https://user@example.com/", // lint-rules: allow-literal address validation only
+            "https://@example.com/",     // lint-rules: allow-literal address validation only
+            "https://example.com/#x",    // lint-rules: allow-literal address validation only
+            "https://example.com/a%2",   // lint-rules: allow-literal address validation only
+            "https://example.com:0",     // lint-rules: allow-literal address validation only
+            "https://example.com:/",     // lint-rules: allow-literal address validation only
+            "https://host/",             // lint-rules: allow-literal address validation only
+            "https://my.local",          // lint-rules: allow-literal address validation only
+            "https://a.home.arpa",       // lint-rules: allow-literal address validation only
+            "https://0x7f000001",        // lint-rules: allow-literal address validation only
+            "https://127.1/",            // lint-rules: allow-literal address validation only
             "https://[::1]/",
             "https://127.0.0.1",
-            "https://example.com/\\bad",
-            "https://example.com/path\n",
-            "https://example.com/ñ",
+            "https://example.com/\\bad",  // lint-rules: allow-literal address validation only
+            "https://example.com/path\n", // lint-rules: allow-literal address validation only
+            "https://example.com/ñ",      // lint-rules: allow-literal address validation only
         ] {
             assert!(!valid_uri(value));
             assert!(join(&base, value).is_none());
@@ -157,15 +157,15 @@ mod tests {
             "198.18.0.1",
             "224.0.0.1",
             "255.255.255.255",
-            "::1",
+            "::1", // lint-rules: allow-literal address validation only
             "::ffff:127.0.0.1",
-            "fd00::1",
-            "2001:db8::1",
-            "2002::1",
+            "fd00::1",     // lint-rules: allow-literal address validation only
+            "2001:db8::1", // lint-rules: allow-literal address validation only
+            "2002::1",     // lint-rules: allow-literal address validation only
         ] {
             assert!(!public(value.parse().unwrap()));
         }
         assert!(public("8.8.8.8".parse().unwrap()));
-        assert!(public("2606:4700:4700::1111".parse().unwrap()));
+        assert!(public("2606:4700:4700::1111".parse().unwrap())); // lint-rules: allow-literal address validation only
     }
 }

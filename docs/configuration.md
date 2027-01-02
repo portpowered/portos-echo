@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2027, january, 2
 status: active; accepted bridge configuration reference
 ---
 
@@ -121,10 +121,34 @@ linked again; the bridge then registers a new client.
 [portos_endpoint]
 # enabled = false  # unset: on while linked to Port OS
 remote_mic = false
+remote_configuration = false
 device_name = "Echo Show"
 gateway_url = "wss://gateway.example.invalid/devices/{authLinkId}"
 api_base = "https://api.example.invalid"
 ```
+
+Set `remote_configuration = true` in the operator file to let the linked owner manage assistant settings
+through Port OS. The default is off. Enable it only after the gateway accepts `assistant-configuration`
+on the `device` profile. An older gateway can reject a declaration that includes an unknown interface.
+The paired screen and remote edits use the same settings store. Neither can grant remote access to itself.
+
+Use `endpoint_query` to find the assistant and its advertised messages. Use `control` on that endpoint with
+`waitForResult: true` and a fresh idempotency key for each edit. Keep the returned instructions private.
+Only the editable base prompt is returned. Credentials, permissions and session guidance are excluded.
+
+| Message under `assistant-configuration` | Payload | Result |
+| --- | --- | --- |
+| `get-instructions` | `{"target":"voice"}` or `{"target":"runner"}` | Text and revision for that target |
+| `set-instructions` | `target`, `expectedRevision` and nonblank `text` up to 32,768 UTF-8 bytes | Replaced base text for new sessions |
+| `reset-instructions` | `target` and `expectedRevision` | Built-in base text |
+| `get-configuration` | `{}` | Runtime fields, revision and `restartPending` |
+| `update-configuration` | `expectedRevision` and a nonempty `changes` object | Accepted settings and restart status |
+
+Copy the latest `revision` into `expectedRevision`. After `STALE_CONFIGURATION`, read again and review the
+intervening edits. A runtime patch can change `protocol`, `realtimeModel`, `realtimeVoice`, `realtimeEffort`,
+`delegateModel`, `delegateEffort`, `delegateSpeed` or `webSearch`. An empty delegate model or effort restores
+its default. Omitted fields stay unchanged. A pending restart waits for the assistant to be idle.
+A remote protocol change cannot turn on camera streaming.
 
 Set network destinations in the base file only to override the defaults. The API base defaults
 to the configured Port OS grant's HTTPS resource origin, `https://api.portoperatingsystem.com`.
@@ -696,6 +720,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `portos_endpoint` | Optional Port OS endpoint table. | see individual keys |
 | `portos_endpoint.enabled` | Boolean, default unset. Unset, the endpoint is on while the Port OS grant is linked; `false` keeps it off and `true` keeps it on. | save / yes |
 | `portos_endpoint.remote_mic` | Boolean, default false. Enable only when the Wyoming peer supports the correlated remote capture handshake. | restart / no |
+| `portos_endpoint.remote_configuration` | Boolean, default false. Let the linked owner manage instructions and selected runtime fields. Only the operator file can grant this access. | restart / no |
 | `portos_endpoint.device_name` | Defaults to `Echo Show`. A nonblank name of 1 to 64 Unicode characters without controls. | save / yes |
 | `portos_endpoint.gateway_url` | Optional WSS template ending in `/devices/{authLinkId}`. Defaults to the Port OS device gateway when the API base is the Port OS API. | restart / no |
 | `portos_endpoint.api_base` | Optional HTTPS API base. Defaults to the configured Port OS grant's HTTPS resource origin. | restart / no |

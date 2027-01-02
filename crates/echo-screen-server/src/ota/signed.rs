@@ -97,7 +97,7 @@ mod tests {
         // SignEchoUpdate.java, a one-use test certificate and the four bytes "demo".
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/fixtures/echo-update.json")).unwrap();
-        let key = fixture["key"].as_str().unwrap();
+        let key = fixture["publicRsaDerHex"].as_str().unwrap();
         let signed = &fixture["release"];
         let good = Release::check(signed.to_string().as_bytes(), key).unwrap();
         assert_eq!(good.version, "1.10.0");
@@ -119,7 +119,7 @@ mod tests {
     fn metadata_does_not_supply_its_own_signer_or_destination() {
         let mut value = json!({"version":"1.2.3","bytes":5,"sha256":"a".repeat(64),"signature":"00"});
         assert_eq!(Release::check(value.to_string().as_bytes(), "00"), Err("signature"));
-        value["url"] = json!("https://example.invalid");
+        value["url"] = json!("https://example.invalid"); // lint-rules: allow-literal rejected update metadata only
         assert!(serde_json::from_value::<Release>(value).is_err());
         assert!(Release::check(&[b' '; METADATA_LIMIT + 1], "00").is_err());
     }

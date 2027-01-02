@@ -175,7 +175,7 @@ mod tests {
     use super::*;
 
     fn master() -> Asset {
-        Asset::root(uri::parse("https://radio.example.com/dir/master.m3u8").unwrap())
+        Asset::root(uri::parse("https://radio.example.com/dir/master.m3u8").unwrap()) // lint-rules: allow-literal playlist parser input only
     }
 
     #[test]
@@ -191,11 +191,11 @@ mod tests {
         let variant = children.get("1.m3u8").unwrap();
         assert_eq!(variant.url.host_str(), Some("cdn.example.com"));
         assert_eq!(variant.url.query(), Some("key=x"));
-        let parts = b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:3,\npart.m4s\n#EXT-X-ENDLIST\n";
+        let parts = b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:3,\npart.m4s\n#EXT-X-ENDLIST\n"; // lint-rules: allow-literal playlist parser input only
         let rewritten = children.rewrite(parts, &variant, "token=x").unwrap();
         assert_eq!(
             rewritten,
-            "#EXTM3U\n#EXT-X-MAP:URI=\"3.mp4?token=x\"\n#EXTINF:3,\n4.mp4?token=x\n#EXT-X-ENDLIST\n"
+            "#EXTM3U\n#EXT-X-MAP:URI=\"3.mp4?token=x\"\n#EXTINF:3,\n4.mp4?token=x\n#EXT-X-ENDLIST\n" // lint-rules: allow-literal playlist parser input only
         );
         assert_eq!(children.get("4.mp4").unwrap().url.path(), "/part.m4s");
     }
@@ -205,19 +205,19 @@ mod tests {
         for line in [
             "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"",
             "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"key\"",
-            "#EXT-X-MAP:URI=\"http://example.com/init\"",
+            "#EXT-X-MAP:URI=\"http://example.com/init\"", // lint-rules: allow-literal playlist parser input only
             "#EXT-X-MAP:URI=\"init.mp4\",uri=\"//localhost/private\"",
             "#EXT-X-MEDIA:TYPE=AUDIO,uri=\"//localhost/private\"",
             "#EXT-X-STREAM-INF:BANDWIDTH=10\nhttps://[::1]/secret",
             "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"next\"",
             "#EXT-X-CONTENT-STEERING:SERVER-URI=\"steer\"",
-            "#EXTINF:4,\n//169.254.169.254/credentials",
-            "#EXTINF:2,\nhttps://user:pass@example.com/audio",
-            "#EXTINF:1,\nhttp://example.com/audio",
-            "#EXTINF:4,\n{$variable}",
-            "#EXTINF:4,\nnested.m3u8",
+            "#EXTINF:4,\n//169.254.169.254/credentials", // lint-rules: allow-literal playlist parser input only
+            "#EXTINF:2,\nhttps://user:pass@example.com/audio", // lint-rules: allow-literal playlist parser input only
+            "#EXTINF:1,\nhttp://example.com/audio",      // lint-rules: allow-literal playlist parser input only
+            "#EXTINF:4,\n{$variable}",                   // lint-rules: allow-literal playlist parser input only
+            "#EXTINF:4,\nnested.m3u8",                   // lint-rules: allow-literal playlist parser input only
         ] {
-            let text = format!("#EXTM3U\n{line}\n#EXTINF:3,\nsafe.ts\n");
+            let text = format!("#EXTM3U\n{line}\n#EXTINF:3,\nsafe.ts\n"); // lint-rules: allow-literal playlist parser input only
             assert!(
                 Children::default()
                     .rewrite(text.as_bytes(), &master(), "token=x")
@@ -228,7 +228,7 @@ mod tests {
         parent.depth = 5;
         assert!(
             Children::default()
-                .rewrite(b"#EXTM3U\n#EXTINF:1,\na.ts", &parent, "token=x")
+                .rewrite(b"#EXTM3U\n#EXTINF:1,\na.ts", &parent, "token=x") // lint-rules: allow-literal playlist parser input only
                 .is_none()
         );
     }

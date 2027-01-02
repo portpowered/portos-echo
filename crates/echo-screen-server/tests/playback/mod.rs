@@ -15,7 +15,7 @@ type Pending = JoinHandle<std::result::Result<Playback, &'static str>>;
 
 fn play() -> Command {
     Command::PlayUri {
-        uri: "https://audio.example.com/news.m3u8?sig=synthetic".into(),
+        uri: "https://audio.example.com/news.m3u8?sig=synthetic".into(), // lint-rules: allow-literal mock player on loopback only
         title: Some("Live news".into()),
         source_type: SourceType::LiveStream,
         offset_in_milliseconds: 0,
@@ -52,7 +52,7 @@ async fn screen(addr: SocketAddr) -> Result<BufReader<TcpStream>> {
 async fn send(addr: SocketAddr, event: &Value, sequence: u64, state: State, ms: u64, expected: u16) -> Result {
     let path = format!("/_screen/playback?token={TOKEN}");
     let body = json!({"id":event["id"],"sequence":sequence,"state":state,"positionMs":ms});
-    let headers = format!("Origin: http://{addr}\r\nContent-Type: application/json\r\n");
+    let headers = format!("Origin: http://{addr}\r\nContent-Type: application/json\r\n"); // lint-rules: allow-literal mock player on loopback only
     assert_eq!(
         request(addr, "POST", &path, &body.to_string(), &headers).await?,
         (expected, String::new())
@@ -73,7 +73,7 @@ async fn t3_playback_orders_receipts_controls_progress_and_end() -> Result {
     assert_eq!(request(addr, "GET", resource, "", "").await?.0, 401);
     let path = format!("{resource}?token={TOKEN}");
     assert_eq!(
-        request(addr, "GET", &path, "", "Origin: https://other.invalid\r\n")
+        request(addr, "GET", &path, "", "Origin: https://other.invalid\r\n") // lint-rules: allow-literal mock player on loopback only
             .await?
             .0,
         403
@@ -113,7 +113,7 @@ async fn t3_playback_rejects_unpaired_or_malformed_reports_and_revocation_cancel
     let (pending, event) = next(&mut stream, player.clone(), play()).await?;
     let path = format!("/_screen/playback?token={TOKEN}");
     let json = "Content-Type: application/json\r\n";
-    let origin = format!("Origin: http://{addr}\r\n");
+    let origin = format!("Origin: http://{addr}\r\n"); // lint-rules: allow-literal mock player on loopback only
     let ok = format!("{origin}{json}");
     let body = json!({"id":event["id"],"sequence":1,"state":"PLAYING","positionMs":200}).to_string();
     for (uri, data, headers, code) in [
@@ -124,7 +124,7 @@ async fn t3_playback_rejects_unpaired_or_malformed_reports_and_revocation_cancel
         (
             &path,
             &body,
-            &format!("Origin: https://elsewhere.invalid\r\n{json}"),
+            &format!("Origin: https://elsewhere.invalid\r\n{json}"), // lint-rules: allow-literal mock player on loopback only
             403,
         ),
         (&path, &body, &origin, 415),

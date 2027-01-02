@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageFor } from "../browser.mjs";
-import { row, openSection } from "../support/settings-nav.mjs";
-import { snapshot, v2Snapshot } from "../support/settings.mjs";
+import { pageFor } from "../../browser.mjs";
+import { row, openSection } from "../../support/settings-nav.mjs";
+import { snapshot, v2Snapshot } from "../../support/settings.mjs";
 
 const title = "Software update";
 const query =

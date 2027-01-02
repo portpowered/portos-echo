@@ -1,3 +1,10 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2027, january, 2
+status: active
+---
+
 # Silent playback checks
 
 These files contain synthetic digital silence. They let a developer test a physical player over public

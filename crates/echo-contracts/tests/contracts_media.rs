@@ -34,7 +34,7 @@ fn route_advertises_only_clear_audio_uri_playback() {
 
 #[test]
 fn uri_requests_accept_live_or_file_and_reject_license_options() {
-    let uri = "https://example.org/audio.mp3";
+    let uri = "https://example.org/audio.mp3"; // lint-rules: allow-literal wire format only
     let file: PlayUri = serde_json::from_value(json!({"uri":uri})).unwrap();
     assert_eq!(file.source_type, SourceType::File);
     assert_eq!(file.offset_in_milliseconds, 0);
@@ -45,7 +45,7 @@ fn uri_requests_accept_live_or_file_and_reject_license_options() {
         json!({"action":"play-uri","uri":uri,"sourceType":"LIVE_STREAM","offsetInMilliseconds":0})
     );
     for invalid in [
-        json!({"uri":uri,"licenseUrl":"https://example.org/key"}),
+        json!({"uri":uri,"licenseUrl":"https://example.org/key"}), // lint-rules: allow-literal wire format only
         json!({"uri":uri,"drm":"widevine"}),
         json!({"uri":uri,"sourceType":"DRM"}),
         json!({"uri":uri,"offsetInMilliseconds":-1}),
