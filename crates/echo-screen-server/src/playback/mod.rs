@@ -128,7 +128,8 @@ impl Player {
     }
 
     pub(crate) fn disconnect(&self) {
-        *self.lock() = Inner::default();
+        let mut inner = self.lock();
+        *inner = Inner::default();
         self.publish(Playback::default());
     }
 

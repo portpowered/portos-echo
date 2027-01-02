@@ -161,7 +161,7 @@ async fn events(
     ) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    client.player = crate::playback::http::bind(&core, uri);
+    client.player = crate::playback::http::bind(&core, &request, &state.origin);
     drop(core);
     let frames = stream::unfold(
         (client, state.stop, state.drain),

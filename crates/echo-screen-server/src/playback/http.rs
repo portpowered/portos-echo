@@ -19,8 +19,16 @@ pub(crate) fn routes() -> Router<HttpState> {
         .route("/_screen/playback/{session}/{file}", get(media))
 }
 
-pub(crate) fn bind(core: &Core, uri: &Uri) -> Option<Binding> {
-    let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(uri).ok()?;
+pub(crate) fn bind(core: &Core, request: &Request, origin: &str) -> Option<Binding> {
+    if request
+        .headers()
+        .get_all(header::ORIGIN)
+        .iter()
+        .any(|sent| sent != origin)
+    {
+        return None;
+    }
+    let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(request.uri()).ok()?;
     let mut flags = pairs.iter().filter(|(key, _)| key == "playback");
     if flags.next()?.1 != "1" || flags.next().is_some() || !core.accepting() {
         return None;
@@ -95,6 +103,9 @@ async fn media(
                 .all(|b| b.is_ascii_alphanumeric() || b"-._~%+*".contains(&b))
     }) {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if request.headers().get_all(header::RANGE).iter().count() > 1 {
+        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
     }
     let range = request
         .headers()

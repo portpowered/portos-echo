@@ -63,6 +63,26 @@ is in progress the page reads status every two seconds, up to 300 polls or
 reopens. Closing Settings stops the page's requests and leaves an accepted
 install running.
 
+## Paired audio
+
+The `echo-playback` v1 page opts into the paired event stream with
+`playback=1`. One display owns audio at a time. Each `playback` event has a
+new command ID. The display reports the matching ID, sequence, state and
+position to `POST /_screen/playback`. The player waits for the audio clock to
+advance before confirming play. Progress follows about once per second, with
+immediate pause, stop and end reports. A lost stream stops playback. The
+compact player pauses for listening, respects manual pauses and closes when a
+YouTube video opens.
+
+The display only receives a local media path. The bridge handles external
+HTTPS, including redirects, and connects only to public addresses. Media
+requests use the paired URL with a per-track identifier and need no cookie.
+Single byte ranges support seeking. Clear HLS master and media playlists
+are rewritten to local session paths, including audio variants and
+initialization segments. Encrypted playlists, keys and unsupported fetch
+directives are refused. Native HLS support depends on the WebView decoder.
+No stream addresses or query strings belong in diagnostic output.
+
 Settings wears the Port OS look. The page links `tokens.css`, which the screen
 server emits from the vendored `portos-tokens` crate with the dark scheme forced;
 the Settings rules in `src/screen.css` take every colour, space, radius, border

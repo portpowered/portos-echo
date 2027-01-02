@@ -136,7 +136,7 @@ impl Children {
                     _ if !tag.starts_with("EXT") && !tag.starts_with(char::is_whitespace) => continue,
                     _ => return None,
                 }
-                if tag.contains("URI") || tag.contains("://") {
+                if tag.to_ascii_uppercase().contains("URI") || tag.contains("://") {
                     return None;
                 }
                 output.push_str(line);
@@ -151,13 +151,14 @@ impl Children {
 
 fn rewrite_attribute(line: &str, local: &mut impl FnMut(&str, bool) -> Option<String>) -> Option<String> {
     let playlist = line.starts_with("#EXT-X-MEDIA:");
-    if playlist && !line.contains("TYPE=AUDIO") {
+    if (playlist && !line.contains("TYPE=AUDIO")) || line.contains('\\') {
         return None;
     }
-    if playlist && !line.contains("URI") && !line.contains("://") {
+    let attributes = line.to_ascii_uppercase();
+    if playlist && !attributes.contains("URI") && !line.contains("://") {
         return Some(line.to_owned());
     }
-    if line.matches("URI").count() != 1 {
+    if attributes.matches("URI").count() != 1 {
         return None;
     }
     let (before, value) = line.split_once("URI=\"")?;
@@ -167,4 +168,82 @@ fn rewrite_attribute(line: &str, local: &mut impl FnMut(&str, bool) -> Option<St
     }
     let path = local(url, playlist)?;
     Some(format!("{before}URI=\"{path}\"{after}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn master() -> Asset {
+        Asset::root(uri::parse("https://radio.example.com/dir/master.m3u8").unwrap())
+    }
+
+    #[test]
+    fn master_audio_and_media_initialization_addresses_are_all_local() {
+        let mut children = Children::default();
+        let input = b"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"A\",URI=\"//cdn.example.com/live?key=x\",NAME=\"News\"\n#EXT-X-STREAM-INF:BANDWIDTH=40000,AUDIO=\"A\"\nfeed.m3u8\n";
+        let first = children.rewrite(input, &master(), "token=x").unwrap();
+        assert_eq!(
+            first,
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"A\",URI=\"1.m3u8?token=x\",NAME=\"News\"\n#EXT-X-STREAM-INF:BANDWIDTH=40000,AUDIO=\"A\"\n2.m3u8?token=x\n"
+        );
+        assert_eq!(children.rewrite(input, &master(), "token=x"), Some(first));
+        let variant = children.get("1.m3u8").unwrap();
+        assert_eq!(variant.url.host_str(), Some("cdn.example.com"));
+        assert_eq!(variant.url.query(), Some("key=x"));
+        let parts = b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:3,\npart.m4s\n#EXT-X-ENDLIST\n";
+        let rewritten = children.rewrite(parts, &variant, "token=x").unwrap();
+        assert_eq!(
+            rewritten,
+            "#EXTM3U\n#EXT-X-MAP:URI=\"3.mp4?token=x\"\n#EXTINF:3,\n4.mp4?token=x\n#EXT-X-ENDLIST\n"
+        );
+        assert_eq!(children.get("4.mp4").unwrap().url.path(), "/part.m4s");
+    }
+
+    #[test]
+    fn no_drm_keys_private_children_unhandled_fetch_tags_or_recursive_manifests() {
+        for line in [
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"",
+            "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"key\"",
+            "#EXT-X-MAP:URI=\"http://example.com/init\"",
+            "#EXT-X-MAP:URI=\"init.mp4\",uri=\"//localhost/private\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,uri=\"//localhost/private\"",
+            "#EXT-X-STREAM-INF:BANDWIDTH=10\nhttps://[::1]/secret",
+            "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"next\"",
+            "#EXT-X-CONTENT-STEERING:SERVER-URI=\"steer\"",
+            "#EXTINF:4,\n//169.254.169.254/credentials",
+            "#EXTINF:2,\nhttps://user:pass@example.com/audio",
+            "#EXTINF:1,\nhttp://example.com/audio",
+            "#EXTINF:4,\n{$variable}",
+            "#EXTINF:4,\nnested.m3u8",
+        ] {
+            let text = format!("#EXTM3U\n{line}\n#EXTINF:3,\nsafe.ts\n");
+            assert!(
+                Children::default()
+                    .rewrite(text.as_bytes(), &master(), "token=x")
+                    .is_none()
+            );
+        }
+        let mut parent = master();
+        parent.depth = 5;
+        assert!(
+            Children::default()
+                .rewrite(b"#EXTM3U\n#EXTINF:1,\na.ts", &parent, "token=x")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rolling_live_stream_bounds_references_without_reassigning_old_names() {
+        let mut children = Children::default();
+        let child = children.register(master().url, true, 1).unwrap();
+        for n in 0..MAX_URLS + 2 {
+            let segment = master().url.join(&format!("{n}.ts")).unwrap();
+            children.register(segment, false, 2).unwrap();
+        }
+        assert_eq!(children.entries.len(), MAX_URLS);
+        assert!(children.get(&child).unwrap().playlist);
+        assert!(children.get("2.ts").is_none());
+        assert_eq!(children.get("1027.ts").unwrap().url.path(), "/dir/1025.ts");
+    }
 }

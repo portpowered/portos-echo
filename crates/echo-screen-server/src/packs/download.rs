@@ -35,27 +35,23 @@ pub(super) async fn client(ca: Option<&Path>) -> Result<Client, Error> {
 }
 
 pub(crate) async fn trusted_builder(ca: &Path) -> Option<reqwest::ClientBuilder> {
-    trusted_roots(ca).await.ok()
-}
-
-async fn trusted_roots(ca: &Path) -> Result<reqwest::ClientBuilder, Error> {
-    let file = tokio::fs::File::open(ca).await.map_err(|_| Error::Ca)?;
+    let file = tokio::fs::File::open(ca).await.ok()?;
     let mut pem = Vec::new();
     tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::AsyncReadExt::take(file, 1_048_577), &mut pem)
         .await
-        .map_err(|_| Error::Ca)?;
+        .ok()?;
     if pem.len() > 1_048_576 {
-        return Err(Error::Ca);
+        return None;
     }
-    let roots = reqwest::Certificate::from_pem_bundle(&pem).map_err(|_| Error::Ca)?;
+    let roots = reqwest::Certificate::from_pem_bundle(&pem).ok()?;
     if roots.is_empty() {
-        return Err(Error::Ca);
+        return None;
     }
     let mut builder = client_builder().tls_built_in_root_certs(false);
     for root in roots {
         builder = builder.add_root_certificate(root);
     }
-    Ok(builder)
+    Some(builder)
 }
 
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {

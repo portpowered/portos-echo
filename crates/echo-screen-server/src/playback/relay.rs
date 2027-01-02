@@ -1,5 +1,8 @@
 //! Same-origin, read-only relay. No client-supplied addresses, credentials,
 //! cookies, referer or redirect forwarding. Resource names die with the track.
+#[cfg(test)]
+mod tests;
+
 use super::{
     nonce,
     playlist::{self, Asset, Children},
@@ -106,7 +109,8 @@ pub(super) async fn serve(source: Arc<Source>, file: &str, query: &str, range: O
                 if !asset.playlist && asset.depth != 0 { return Err(INVALID); }
                 return manifest(upstream, &source, &asset, query).await;
             }
-            audio(upstream, &mime, &asset, source.cancelled.subscribe(), permit).await
+            let start = response_start(&upstream,range).ok_or(INVALID)?;
+            audio(upstream, &mime, &asset, start, source.cancelled.subscribe(), permit).await
         }) => request.map_err(|_|StatusCode::GATEWAY_TIMEOUT)?,
     }
 }
@@ -116,10 +120,39 @@ fn valid_range(value: &str) -> bool {
         .strip_prefix("bytes=")
         .and_then(|value| value.split_once('-'))
         .is_some_and(|(start, end)| {
-            start.bytes().all(|c| c.is_ascii_digit())
-                && start.parse::<u64>().is_ok()
-                && (end.is_empty() || (end.bytes().all(|c| c.is_ascii_digit()) && end.parse::<u64>().is_ok()))
+            if start.is_empty() {
+                return decimal(end).is_some_and(|n| n > 0);
+            }
+            decimal(start).is_some_and(|first| end.is_empty() || decimal(end).is_some_and(|last| first <= last))
         })
+}
+
+fn decimal(part: &str) -> Option<u64> {
+    part.bytes()
+        .all(|c| c.is_ascii_digit())
+        .then(|| part.parse().ok())
+        .flatten()
+}
+
+// A forged Content-Range must not turn the start of an untrusted response
+// into arbitrary "seek bytes" that skip media type validation.
+fn response_start(response: &reqwest::Response, requested: Option<&str>) -> Option<u64> {
+    let range = response.headers().get(header::CONTENT_RANGE);
+    if response.status() == StatusCode::OK {
+        return range.is_none().then_some(0);
+    }
+    let (requested, end) = requested?.strip_prefix("bytes=")?.split_once('-')?;
+    let (interval, total) = range?.to_str().ok()?.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, last) = interval.split_once('-')?;
+    let (first, last) = (decimal(start)?, decimal(last)?);
+    let length = last.checked_sub(first)?.checked_add(1)?;
+    if response.content_length().is_some_and(|len| len != length) || (total != "*" && decimal(total)? <= last) {
+        return None;
+    }
+    if requested.is_empty() {
+        return (first == decimal(total)?.saturating_sub(decimal(end)?)).then_some(first);
+    }
+    (first == decimal(requested)? && (end.is_empty() || last <= decimal(end)?)).then_some(first)
 }
 
 async fn fetch(client: &Client, asset: &mut Asset, range: Option<&str>) -> Result<reqwest::Response> {
@@ -210,6 +243,7 @@ async fn audio(
     mut upstream: reqwest::Response,
     mime: &str,
     asset: &Asset,
+    start: u64,
     cancelled: watch::Receiver<bool>,
     permit: OwnedSemaphorePermit,
 ) -> Result<Response> {
@@ -218,11 +252,13 @@ async fn audio(
     let first = upstream.chunk().await.map_err(|_| INVALID)?.ok_or(INVALID)?;
     // Reject a text playlist disguised as an audio resource. Partial media
     // seeks are arbitrary bytes, so only check streams starting at byte zero.
-    let start = headers
-        .get(header::CONTENT_RANGE)
-        .and_then(|h| h.to_str().ok())
-        .is_none_or(|range| range.starts_with("bytes 0-"));
-    if start && !matches!(first.first(), Some(0x00 | 0x47 | 0xff | b'I')) {
+    // Continuous MP3 radio can begin partway through an MPEG frame.
+    let radio = mime == "audio/mpeg"
+        && upstream.content_length().is_none()
+        && first
+            .first()
+            .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'#' | b'<' | 0xef));
+    if start == 0 && !radio && !matches!(first.first(), Some(0x00 | 0x47 | 0xff | b'I')) {
         return Err(INVALID);
     }
     let body = stream::try_unfold(
