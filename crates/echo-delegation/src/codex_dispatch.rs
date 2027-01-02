@@ -13,7 +13,8 @@ pub use catalog::Catalog;
 
 use echo_agent_api::{ToolError, ToolHost};
 use echo_codex::codex_protocol::{ToolCall, ToolContent, ToolResult, TurnInterrupt};
-use std::{collections::HashSet, future::Future};
+use portos_inference::dispatch::{AdmissionError, TurnGuard};
+use std::future::Future;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DispatchError {
@@ -74,34 +75,31 @@ impl DailyBudget {
     }
 }
 
-struct Turn {
-    id: String,
-    calls: HashSet<String>,
-    terminal: bool,
+impl From<AdmissionError> for DispatchError {
+    fn from(error: AdmissionError) -> Self {
+        match error {
+            AdmissionError::Configuration => Self::Configuration,
+            AdmissionError::Stale => Self::Stale,
+            AdmissionError::Budget => Self::Budget,
+        }
+    }
 }
 
 /// One instance per thread/process generation; never transfer it to a restart.
 pub struct Dispatcher<H> {
     host: H,
     catalog: Catalog,
-    thread: String,
-    seen_turns: HashSet<String>,
-    active: Option<Turn>,
+    turns: TurnGuard,
 }
 
 impl<H: ToolHost> Dispatcher<H> {
     /// # Errors
     /// Invalid thread identity.
     pub fn new(host: H, catalog: Catalog, thread: String) -> Result<Self, DispatchError> {
-        if !valid_id(&thread) {
-            return Err(DispatchError::Configuration);
-        }
         Ok(Self {
             host,
             catalog,
-            thread,
-            seen_turns: HashSet::new(),
-            active: None,
+            turns: TurnGuard::new(thread, 1024)?,
         })
     }
 
@@ -110,42 +108,22 @@ impl<H: ToolHost> Dispatcher<H> {
     /// # Errors
     /// Invalid/foreign/duplicate turns, unfinished work or generation capacity.
     pub fn start_turn(&mut self, thread: &str, turn: &str) -> Result<(), DispatchError> {
-        if thread != self.thread || !valid_id(turn) || self.active.is_some() || self.seen_turns.contains(turn) {
-            return Err(DispatchError::Stale);
-        }
-        if self.seen_turns.len() == 1024 {
-            return Err(DispatchError::Budget);
-        }
-        self.seen_turns.insert(turn.to_owned());
-        self.active = Some(Turn {
-            id: turn.into(),
-            calls: HashSet::new(),
-            terminal: false,
-        });
-        Ok(())
+        self.turns.start_turn(thread, turn).map_err(Into::into)
     }
 
     /// Complete only the active turn; stale completion cannot clear newer work.
     /// # Errors
     /// A foreign thread/turn is never treated as current completion.
     pub fn finish_turn(&mut self, thread: &str, turn: &str) -> Result<(), DispatchError> {
-        if thread != self.thread || self.active.as_ref().is_none_or(|active| active.id != turn) {
-            return Err(DispatchError::Stale);
-        }
-        self.active = None;
-        Ok(())
+        self.turns.finish_turn(thread, turn).map_err(Into::into)
     }
 
     /// Refuse the active turn before any tool effect and interrupt it once.
     pub fn refuse_budget(&mut self) -> Option<TurnInterrupt> {
-        let turn = self.active.as_mut()?;
-        if turn.terminal {
-            return None;
-        }
-        turn.terminal = true;
+        let (thread, turn) = self.turns.interrupt()?;
         Some(TurnInterrupt {
-            thread_id: self.thread.clone(),
-            turn_id: turn.id.clone(),
+            thread_id: thread.to_owned(),
+            turn_id: turn.to_owned(),
         })
     }
 
@@ -153,23 +131,10 @@ impl<H: ToolHost> Dispatcher<H> {
     /// A matching server request ID remains the IO owner's responsibility.
     /// This future must be polled alongside IO, not block its event reader.
     pub async fn dispatch(&mut self, call: &ToolCall) -> ToolResult {
-        let name = match self.admit(call) {
-            Ok(name) => name,
+        let (name, key) = match self.admit(call) {
+            Ok(admitted) => admitted,
             Err(error) => return failed(&error.to_string()),
         };
-        let Some(turn) = &self.active else {
-            return failed(&DispatchError::Stale.to_string());
-        };
-        // Length prefixes prevent ambiguous keys when opaque IDs contain colons.
-        let key = format!(
-            "{}:{}{}:{}{}:{}",
-            self.thread.len(),
-            self.thread,
-            turn.id.len(),
-            turn.id,
-            call.call_id.len(),
-            call.call_id
-        );
         match Box::pin(self.host.call_tool(&name, call.arguments.clone(), &key)).await {
             Ok(result) => ToolResult {
                 content_items: content_items(&result.content),
@@ -191,7 +156,7 @@ impl<H: ToolHost> Dispatcher<H> {
         F: Future<Output = ToolResult>,
         Effect: FnOnce(serde_json::Value) -> F,
     {
-        let admission = self.admit(&call).and_then(|admitted| {
+        let admission = self.admit(&call).and_then(|(admitted, _)| {
             if admitted == name {
                 Ok(())
             } else {
@@ -206,25 +171,14 @@ impl<H: ToolHost> Dispatcher<H> {
         }
     }
 
-    fn admit(&mut self, call: &ToolCall) -> Result<String, DispatchError> {
-        let turn = self.active.as_mut().ok_or(DispatchError::Stale)?;
-        if call.thread_id != self.thread
-            || call.turn_id != turn.id
-            || !valid_id(&call.call_id)
-            || turn.terminal
-            || turn.calls.contains(&call.call_id)
-        {
-            return Err(DispatchError::Stale);
-        }
+    fn admit(&mut self, call: &ToolCall) -> Result<(String, String), DispatchError> {
         // Reserve even refused/cancelled requests, so they cannot be replayed.
-        turn.calls.insert(call.call_id.clone());
+        let key = self.turns.reserve(&call.thread_id, &call.turn_id, &call.call_id)?;
         if call.namespace.is_some() || !call.arguments.is_object() {
             return Err(DispatchError::Refused);
         }
-        self.catalog
-            .resolve(&call.tool)
-            .map(str::to_owned)
-            .ok_or(DispatchError::Refused)
+        let name = self.catalog.resolve(&call.tool).ok_or(DispatchError::Refused)?;
+        Ok((name.to_owned(), key))
     }
 }
 

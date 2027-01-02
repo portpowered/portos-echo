@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 11
+last modified: 2027, january, 2
 status: proposed
 ---
 
@@ -19,7 +19,7 @@ is not Echo-specific moves to a separate workspace, `portos-rs`, which Echo depe
 
 ## Decision
 
-Echo depends on eight `portos-rs` crates:
+Echo depends on nine `portos-rs` crates:
 
 - `portos-types`: secrets, clocks, the reducer contract (`Reducer`, `Broken`) and endpoint wire types,
   including the route interfaces and the reminders-provider messages.
@@ -37,6 +37,8 @@ Echo depends on eight `portos-rs` crates:
   in-process IO. The envelope dialect is a type parameter, and Echo uses `Codex`.
 - `portos-codex`: the Codex app-server wire types, thread settings, MCP connection and `ChatGPT` connector
   entries, and the supervisor of one private Codex home and its generations.
+- `portos-inference` checks the active thread, turn and call IDs for dynamic tools. Echo enables no
+  optional features and retains its catalog, budgets, authorization, tool execution and Codex IO.
 
 `echo-contracts`, `echo-core-api`, `echo-mcp-auth` and `echo-svc-cron` re-export the moved items under their
 existing paths. `echo-sub-session`, `echo-sub-delegation` and `echo-sub-timers` stay as World's adapters: each
@@ -50,9 +52,9 @@ is `echo-codex-embed`, built from the `codex.release` source pin. portos-rs pins
 
 Echo takes the crates as git dependencies on `https://github.com/portpowered/portos-rs`, pinned by `rev` to
 one `portos-rs` commit in the root `Cargo.toml`; `deny.toml` allows that git source. Moving to a newer
-`portos-rs` commit is a reviewed change to the eight revs and `Cargo.lock`. The crates add no third-party
+`portos-rs` commit is a reviewed change to the nine revs and `Cargo.lock`. The crates add no third-party
 packages: every dependency they use is already in Echo's lock.
 
 ## Packages covered
 
-portos-types, portos-auth, portos-device, portos-session, portos-timers, portos-cron, portos-jsonrpc, portos-codex
+portos-types, portos-auth, portos-device, portos-session, portos-timers, portos-cron, portos-jsonrpc, portos-codex, portos-inference

@@ -9,6 +9,7 @@ publish = false
 workspace = true
 
 [dependencies]
+portos-inference.workspace = true
 echo-agent-api = { path = "../echo-agent-api", version = "0.1.0" }
 echo-codex = { path = "../echo-codex", version = "0.1.0" }
 serde_json = "1"
