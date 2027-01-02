@@ -176,7 +176,7 @@ async fn playback_changed(playback: &mut Option<watch::Receiver<Playback>>) {
             *playback = None;
         }
     } else {
-        std::future::pending().await
+        std::future::pending::<()>().await;
     }
 }
 
