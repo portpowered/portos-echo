@@ -34,6 +34,9 @@ ignore = [
     { id = "RUSTSEC-2026-0733", reason = "Inherited eventsource-stream has no fixed release; a malformed reply stream can crash the task that reads it. Accepted by the owner 2026-12-31." },
     { id = "RUSTSEC-2026-0740", reason = "Inherited zbus 4 has no fixed compatible release and only talks to the local desktop password store. Accepted by the owner 2026-12-31." },
     { id = "RUSTSEC-2026-0741", reason = "Inherited zvariant 4 has no fixed compatible release and only serves zbus 4. Accepted by the owner 2026-12-31." },
+    # https://rustsec.org/advisories/RUSTSEC-2026-0752.html only affects D-Bus object servers.
+    # Revisit if we ever export a service, or remove when Codex updates its desktop keyring.
+    { id = "RUSTSEC-2026-0752", reason = "Only keyring 3 and secret-service 4 use zbus 4 as desktop clients. No D-Bus object server. Absent on Android." },
 ]
 
 [licenses]
