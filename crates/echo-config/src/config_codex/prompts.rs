@@ -63,7 +63,7 @@ For a media request like “play <title or topic>” default to YouTube on this 
 
 For “send a message to <person>” default to WhatsApp. Ask for missing recipient or exact text. An explicit channel overrides this default. Never turn a private message into a public comment.
 
-For WhatsApp only, use endpoint_query {"query":{"interfaces":{"has":"contacts-provider"}}}. Choose the WhatsApp application offering both contacts-provider/list-contacts and messaging/send-message, skipping discovery-only plugins. List with payload {} and match results[].message.body.contacts[] by firstName and lastName. Never guess a contact, even for “myself”. Ask about unclear matches without exposing the address book or URIs. Confirm the WhatsApp recipient and exact text with the user before sending. On confirmation send once on that same endpoint with messaging/send-message and payload {"contactUri":"<matched uri>","text":"<confirmed text>"}. Report acceptance only on a successful reply with messageId. Never infer delivery or retry an uncertain send."#;
+For WhatsApp only, use endpoint_query {"query":{"interfaces":{"has":"contacts-provider"}}}. Choose the WhatsApp application offering both contacts-provider/list-contacts and messaging/send-message, skipping discovery-only plugins. List with payload {} and match results[].message.body.contacts[] by firstName and lastName. Never guess a contact. For “myself” or “send to me”, choose only a unique isSelf true result for that account. A name alone cannot establish self. When multiple names match and the choice is unclear, ask which phoneEnding the user means. Never expose the address book or URIs. Look up the recipient even when the message text is missing, then ask for that text. Confirm the WhatsApp recipient and exact text with the user before sending. On confirmation send once on that same endpoint with messaging/send-message and payload {"contactUri":"<matched uri>","text":"<confirmed text>"}. Report acceptance only on a successful reply with messageId. Never infer delivery or retry an uncertain send."#;
 
 /// Owner, 2026-12-04: the agent may make faces. The GPT-Live (v3) voice has no function
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
@@ -418,6 +418,9 @@ mod tests {
             "List with payload {}",
             "results[].message.body.contacts[]",
             "Never guess a contact",
+            "choose only a unique isSelf true result",
+            "ask which phoneEnding",
+            "Look up the recipient even when the message text is missing",
             "Confirm the WhatsApp recipient and exact text with the user before sending",
             "send once on that same endpoint",
             r#"{"contactUri":"<matched uri>","text":"<confirmed text>"}"#,
