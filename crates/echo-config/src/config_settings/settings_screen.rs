@@ -1,6 +1,6 @@
 //! The `[screen]` leaves the Settings overlay may carry: the captions and the
 //! clock.
-use crate::{CaptionReadings, ConfigError, ScreenConfig, config_decode::Fields};
+use crate::{CaptionReadings, ConfigError, ScreenConfig};
 use std::collections::BTreeMap;
 
 const SECTION: &str = "screen";
@@ -14,23 +14,16 @@ pub struct SettingsScreen {
     pub clock: Option<bool>,
 }
 
-impl SettingsScreen {
-    pub(super) fn decode(mut fields: Fields<'_>) -> Result<Self, ConfigError> {
-        // The clock preview stored the same device zone the display uses now.
-        // Accept that one obsolete value so an upgrade keeps the other settings.
-        let zone: Option<String> = fields.compatibility_value("time_zone")?;
-        if zone.is_some_and(|value| value != "device") {
-            return Err(ConfigError::new("screen.time_zone", "invalid type or value"));
-        }
-        let screen = Self {
-            captions: fields.optional("captions")?,
-            caption_readings: fields.optional("caption_readings")?,
-            clock: fields.optional("clock")?,
-        };
-        fields.finish()?;
-        Ok(screen)
+// The clock preview stored the same device zone the display uses now.
+// Accept that one obsolete value so an upgrade keeps the other settings.
+pub(super) fn legacy_clock(zone: Option<String>) -> Result<(), ConfigError> {
+    if zone.is_some_and(|value| value != "device") {
+        return Err(ConfigError::new("screen.time_zone", "invalid type or value"));
     }
+    Ok(())
+}
 
+impl SettingsScreen {
     pub(super) fn apply_to(&self, screen: &mut ScreenConfig) {
         if let Some(captions) = self.captions {
             screen.captions = captions;
