@@ -56,6 +56,7 @@ pub(crate) fn router(state: HttpState) -> Router {
             get(crate::screen_stream::a2ui::settings),
         )
         .route("/_screen/wifi", post(crate::screen_wifi::post))
+        .merge(crate::playback::http::routes())
         .route(stage::PATH, post(stage::post))
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
@@ -69,6 +70,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route(crate::camera::check::PATH, post(crate::camera::check::post))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
         .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
+        .route("/settings/v1/updates", post(settings_http::updates))
         .route(
             "/settings/v2",
             get(settings_http::snapshot_v2).patch(settings_http::save_v2),
@@ -151,7 +153,7 @@ async fn events(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let uri = request.uri();
-    let Some(client) = core.attach_streams(
+    let Some(mut client) = core.attach_streams(
         cancel,
         crate::screen_mouth::wanted(uri),
         crate::caption::wanted(uri),
@@ -159,6 +161,7 @@ async fn events(
     ) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    client.player = crate::playback::http::bind(&core, &request, &state.origin);
     drop(core);
     let frames = stream::unfold(
         (client, state.stop, state.drain),

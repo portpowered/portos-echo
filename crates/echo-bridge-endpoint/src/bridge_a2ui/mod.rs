@@ -7,6 +7,7 @@
 mod camera_stream;
 mod maps;
 mod page;
+mod playback;
 mod route;
 mod skill;
 mod store;
@@ -40,6 +41,7 @@ pub struct A2ui {
 
 struct Inner {
     sender: A2uiSender,
+    player: OnceLock<echo_screen_server::playback::Player>,
     idle: Duration,
     store: AsyncMutex<store::Store>,
     /// A surface is open, for readers that cannot wait on the store.
@@ -101,6 +103,7 @@ impl A2ui {
         Self {
             inner: Arc::new(Inner {
                 sender,
+                player: OnceLock::new(),
                 idle: Duration::from_secs(idle_seconds.into()),
                 store: AsyncMutex::default(),
                 open: AtomicBool::new(false),
@@ -233,6 +236,15 @@ impl A2ui {
             row["placement"] = json!(surface.placement().as_str());
         }
         self.trace("a2ui.surface", row);
+    }
+
+    /// Replace a video or audio surface with the screen's audio player. Check
+    /// under the store lock so a newly displayed card cannot be closed by mistake.
+    pub(crate) async fn close_media(&self) {
+        let mut store = self.inner.store.lock().await;
+        if store.open().is_some_and(store::Surface::plays) {
+            self.delete(&mut store, None, Reason::Tool).await;
+        }
     }
 
     /// Delete the open surface (when it is `id`, if given) and tell the page.

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 19
+last modified: 2027, january, 2
 status: active; the program plan. It wins over the drafts in docs/design/
 ---
 
@@ -16,6 +16,12 @@ rules are in `docs/program/rules.md`. Measured facts are in `docs/program/baseli
 questions are in `docs/program/decisions.md`.
 
 ## 1. What we are building
+
+**2027-01-02, installed Echo.** The A2 release can update from paired Device settings after a signed
+release has provisioned the updater. Keep the computer path for bootstrap and recovery. The linked owner
+can opt in to revision-checked remote prompt and runtime edits. A title defaults to YouTube on the display,
+personal messages to WhatsApp. The media-player route reports observed progress for public MP3 and clear
+HLS audio. See the [user guide](../guide.md) and [configuration reference](../configuration.md).
 
 A rooted Echo Show 8 (2nd gen, `athena`) becomes a voice front end for GPT-Live that can act on the home through
 Port OS:

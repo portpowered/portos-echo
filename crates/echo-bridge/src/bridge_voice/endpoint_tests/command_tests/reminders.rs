@@ -57,7 +57,7 @@ impl Fixture {
         let grant = self.grant.grant.clone();
         let (service, settings) = Settings::configured(home, &self.mock, &self.gateway, Some(false));
         let (ready, inbox) = oneshot::channel();
-        let settings = Settings::serve_with_owner(settings, |stop| {
+        let settings = Settings::serve_with_owner(settings, |stop, _| {
             tokio::spawn(async move {
                 let work = async {
                     let voice = crate::bridge_endpoint::voice::Voice::current().unwrap();

@@ -41,12 +41,47 @@ the bridge cannot read it). Daily caps remain decimal text without JavaScript in
 nonblank UTF-8 text of at most 32 KiB to the fixed voice/runner endpoints.
 Port OS status and bridge version are read-only; Relink sends the existing
 action. Error messages display as inert text and keep the entered values.
-All settings requests have a 10-second bound and no automatic retry. A timed
+Settings requests have a 10-second bound. The page never repeats a change automatically. A timed
 out save can already have committed; reopen Settings to load accepted values
 before retrying. Back and unload cancel outstanding requests and timers.
 The settings panel scrolls independently while Back and status stay visible
 at both 1280x800 and 1280x774. Pages without the capability retain the original
 presentation and full-page snapshots.
+
+When the Settings host advertises `echo-updates` v1, **Device → Software update**
+shows the installed release reported by the local updater. If it cannot identify
+the release, the row labels the bridge version separately. **Check for updates**
+asks for a signed stable release. **Update** shows the version to confirm and
+warns about the restart. Save or discard edits before choosing **Install**.
+An Echo without a compatible updater needs a signed install from a computer.
+
+The paired screen sends a same-origin JSON POST to `/settings/v1/updates` with
+the action `status`, `check` or `install`. Only `install` takes another field,
+`version`, which must be a stable three-part release number. While an operation
+is in progress the page reads status every two seconds, up to 300 polls or
+30 consecutive missed replies. It resumes with a status read when Settings
+reopens. Closing Settings stops the page's requests and leaves an accepted
+install running.
+
+## Paired audio
+
+The `echo-playback` v1 page opts into the paired event stream with
+`playback=1`. One display owns audio at a time. Each `playback` event has a
+new command ID. The display reports the matching ID, sequence, state and
+position to `POST /_screen/playback`. The player waits for the audio clock to
+advance before confirming play. Progress follows about once per second, with
+immediate pause, stop and end reports. A lost stream stops playback. The
+compact player pauses for listening, respects manual pauses and closes when a
+YouTube video opens.
+
+The display only receives a local media path. The bridge handles external
+HTTPS, including redirects, and connects only to public addresses. Media
+requests use the paired URL with a per-track identifier and need no cookie.
+Single byte ranges support seeking. Clear HLS master and media playlists
+are rewritten to local session paths, including audio variants and
+initialization segments. Encrypted playlists, keys and unsupported fetch
+directives are refused. Native HLS support depends on the WebView decoder.
+No stream addresses or query strings belong in diagnostic output.
 
 Settings wears the Port OS look. The page links `tokens.css`, which the screen
 server emits from the vendored `portos-tokens` crate with the dark scheme forced;

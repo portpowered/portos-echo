@@ -99,7 +99,7 @@ pub(super) async fn fixture_with_link(
     let stale = Arc::new(Notify::new());
     let ordered = stale.clone();
     let fixture_home = home.to_path_buf();
-    let settings = Settings::serve_with_owner(send_settings, |stop| {
+    let settings = Settings::serve_with_owner(send_settings, |stop, _| {
         tokio::task::spawn_local(async move {
             let work = async {
                 let result = crate::bridge_voice::endpoint_fixture(

@@ -132,6 +132,9 @@ export class EchoWebVideo extends A2uiLitElement {
         super.updated(changed);
         if (this.frame() && this.started !== this.src) {
             this.started = this.src;
+            this.dispatchEvent(
+                new Event("echo-video-open", { bubbles: true, composed: true }),
+            );
             this.begin();
         }
     }

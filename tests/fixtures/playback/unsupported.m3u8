@@ -1,0 +1,7 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:8
+#EXT-X-KEY:METHOD=SAMPLE-AES,URI="https://example.invalid/unused"
+#EXTINF:8,
+audio-0.ts
+#EXT-X-ENDLIST

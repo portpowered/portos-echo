@@ -13,6 +13,8 @@ pub use portos_types::endpoint::{
 };
 
 pub mod capability;
+pub mod configuration;
+pub mod media;
 pub mod screen;
 pub mod wire;
 /// The assistant-session interface and the assistant state are Port OS's.
@@ -56,6 +58,8 @@ pub struct Report {
     pub sampled_at_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker: Option<SpeakerReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback: Option<media::Playback>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assistant: Option<AssistantReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +118,8 @@ impl AssistantReport {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reply {
+    Instructions(Box<configuration::Instructions>),
+    Configuration(Box<configuration::Configuration>),
     Snapshot(SnapshotReply),
     StartSession(StartSessionReply),
     EndSession(EndSessionReply),

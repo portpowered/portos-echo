@@ -162,7 +162,9 @@ impl Screen {
             .await
             .map_err(|_| Error::Screen)?;
         server.set_clock(config.clock).await;
-        let a2ui = A2ui::new(server.a2ui(), config.surface_idle_seconds).with_camera(streams);
+        let a2ui = A2ui::new(server.a2ui(), config.surface_idle_seconds)
+            .with_camera(streams)
+            .with_player(server.player());
         let screen = Self {
             mute: Arc::default(),
             server: Some(Arc::new(server)),

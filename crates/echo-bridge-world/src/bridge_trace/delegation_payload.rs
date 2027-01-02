@@ -1,5 +1,5 @@
 //! Payload rules apply only to the authored delegation vocabulary. A
-//! connection's tool and `screen_render` leave content-free rows whatever
+//! connection's tool and screen controls leave content-free rows whatever
 //! `trace.payloads` says: their arguments and results can hold a connected
 //! service's content (mail, pages, calendars), so only byte counts remain.
 use crate::Error;
@@ -56,6 +56,9 @@ pub(super) fn prepare(fields: &mut Map<String, Value>, enabled: bool) -> Result<
             && enabled
         {
             redact(&mut value);
+            if matches!(key, "task" | "answer") {
+                redact_links(&mut value);
+            }
             let original_bytes = serde_json::to_vec(&value).map_err(|_| Error::Trace)?.len();
             if original_bytes > CAP {
                 value = json!({"truncated":true,"original_bytes":original_bytes});
@@ -68,6 +71,33 @@ pub(super) fn prepare(fields: &mut Map<String, Value>, enabled: bool) -> Result<
     }
     fields.extend(payloads);
     Ok(())
+}
+
+/// A hand-off or its spoken answer can repeat a signed stream URL outside
+/// the tool call. Keep the surrounding words, never the host, path or query.
+fn redact_links(value: &mut Value) {
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(redact_links),
+        Value::Array(values) => values.iter_mut().for_each(redact_links),
+        Value::String(text) if text.contains("://") => {
+            let mut safe = String::new();
+            for part in text.split_inclusive(char::is_whitespace) {
+                if let Some(at) = part
+                    .as_bytes()
+                    .windows(8)
+                    .position(|prefix| prefix.eq_ignore_ascii_case(b"https://"))
+                {
+                    safe.push_str(&part[..at]);
+                    safe.push_str("[redacted]");
+                    safe.push_str(&part[part.trim_end().len()..]);
+                } else {
+                    safe.push_str(part);
+                }
+            }
+            *text = safe;
+        }
+        _ => {}
+    }
 }
 
 fn sensitive(key: &str) -> bool {
@@ -216,6 +246,18 @@ fn jwt(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_links_in_the_handoff_are_removed_before_any_tool_receipt() {
+        let link = "HTTPS://media.example.com/stream?sig=private"; // lint-rules: allow-literal inert handoff fixture
+        let mut fields = Map::from_iter([
+            ("task".into(), json!({"text":[format!("Play {link} here")]})),
+            ("answer".into(), json!(format!("Opening {link}"))),
+        ]);
+        prepare(&mut fields, true).unwrap();
+        assert_eq!(fields["task"], json!({"text":["Play [redacted] here"]}));
+        assert_eq!(fields["answer"], "Opening [redacted]");
+    }
 
     #[test]
     fn delegation_trace_redacts_recursive_credentials_and_preserves_public_content() {

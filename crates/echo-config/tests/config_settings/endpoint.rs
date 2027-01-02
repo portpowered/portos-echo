@@ -10,6 +10,7 @@ fn endpoint_overlay_keeps_operator_origins_and_sparse_siblings() {
     .unwrap();
     assert_eq!(base.portos_endpoint.enabled, None);
     assert!(!base.portos_endpoint.remote_mic);
+    assert!(!base.portos_endpoint.remote_configuration);
     assert_eq!(base.portos_endpoint.device_name, "Echo Show");
 
     let saved = overlay("[portos_endpoint]\ndevice_name='Hall Echo'\n[voice]\nsession_listen_enabled=false\n");
@@ -95,6 +96,14 @@ fn endpoint_origin_configuration_refuses_unsafe_and_noneditable_values() {
             "portos_endpoint: unknown field"
         );
     }
+}
+
+#[test]
+fn remote_configuration_requires_operator_opt_in() {
+    let section = "[portos_endpoint]\nremote_configuration=true";
+    let base = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n{section}")).unwrap();
+    assert!(base.portos_endpoint.remote_configuration);
+    assert!(SettingsOverlay::from_toml_str(section).is_err());
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! T3 component witnesses: real loopback HTTP with synthetic state/action boundaries.
 mod packs;
+mod playback;
 mod screen_settings;
 mod stage;
 mod support;

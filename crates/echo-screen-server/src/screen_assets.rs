@@ -44,7 +44,12 @@ pub(crate) fn startup_bundle() -> Vec<u8> {
 
 pub(crate) fn index_with_settings(settings: bool, wifi: bool, build: &str) -> Response {
     let capabilities = if settings {
-        "\n    <meta name=\"echo-settings\" content=\"v1\" />\n    <meta name=\"echo-packs\" content=\"v1\" />"
+        concat!(
+            "\n    <meta name=\"echo-settings\" content=\"v1\" />",
+            "\n    <meta name=\"echo-packs\" content=\"v1\" />",
+            "\n    <meta name=\"echo-updates\" content=\"v1\" />",
+            "\n    <meta name=\"echo-playback\" content=\"v1\" />",
+        )
     } else {
         ""
     };
@@ -174,7 +179,7 @@ mod tests {
         assert_ne!(build_id(b"bundle two"), build);
         assert_ne!(build_id(b""), build);
         assert_eq!(build_id(&startup_bundle()), build_id(&startup_bundle()));
-        for (settings, metas) in [(false, 1), (true, 3)] {
+        for (settings, metas) in [(false, 1), (true, 5)] {
             let body = to_bytes(index_with_settings(settings, false, &build).into_body(), 4096)
                 .await
                 .unwrap();

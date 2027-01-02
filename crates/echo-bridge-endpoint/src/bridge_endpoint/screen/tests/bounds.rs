@@ -7,13 +7,14 @@ use super::*;
 /// stops registering at all. Pinned from portos-backend
 /// `integrations/portos-plugins/devices/portos-device/plugin.manifest.yaml`;
 /// add an interface here only once Port OS's manifest declares it.
-const DEVICE_PROFILE: [&str; 10] = [
+const DEVICE_PROFILE: [&str; 11] = [
     "speaker",
     "media-player",
     "snapshot",
     "printer",
     "rtc-session",
     "assistant-session",
+    "assistant-configuration",
     "generative-ui",
     "facial-expression",
     "reminders-provider",
@@ -23,7 +24,14 @@ const DEVICE_PROFILE: [&str; 10] = [
 #[tokio::test]
 async fn the_declaration_names_only_interfaces_the_port_os_device_profile_admits() {
     let world = world().await;
-    let capabilities = commands::capabilities(&world.screen).await;
+    let endpoint = echo_config::PortosEndpoint {
+        remote_configuration: true,
+        ..echo_config::PortosEndpoint::default()
+    };
+    let (settings, _owner) = crate::bridge_endpoint::settings_service::remote::channel(&endpoint);
+    let capabilities = commands::capabilities(&world.screen, settings.as_ref()).await;
+    assert!(capabilities.contains(&RouteInterface::new("assistant-configuration", None)));
+    assert!(capabilities.contains(&media::interface()));
     for capability in &capabilities {
         let short = capability.name.strip_prefix(CAPABILITY_PREFIX).unwrap();
         assert!(DEVICE_PROFILE.contains(&short), "{short} is outside the device profile");
@@ -34,7 +42,9 @@ async fn the_declaration_names_only_interfaces_the_port_os_device_profile_admits
         device_name: "Hall Echo",
         model: echo_contracts::endpoint::ECHO_MODEL,
     };
-    let sent = serde_json::to_value(wire::declaration(identity, &capabilities)).unwrap();
+    let declaration = wire::declaration(identity, &capabilities);
+    assert!(wire::declaration_within_bounds(&declaration, &capabilities));
+    let sent = serde_json::to_value(declaration).unwrap();
     let route = &sent["payload"]["routes"][0];
     assert_eq!(
         (&route["pluginProfileId"], &route["ontologicalTypes"]),

@@ -1,5 +1,5 @@
 //! Paired projection of the latest release, with same-origin preview delivery.
-mod fetch;
+pub(crate) mod fetch;
 mod index;
 mod install;
 pub(crate) use install::{install, receipt};
@@ -34,8 +34,8 @@ struct Snapshot {
     release: index::Release,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Fault {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
     Missing,
     Offline,
     Invalid,

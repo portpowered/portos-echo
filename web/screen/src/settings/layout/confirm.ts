@@ -3,7 +3,7 @@ import { element } from "../forms";
 // A destructive action asks first, in place: what will happen, Cancel, and a
 // button named for the action. Cancel takes the focus, so a second tap never
 // confirms by accident; Cancel and Escape return it to the action.
-export function confirmStrip(verb: string) {
+export function confirmStrip(verb: string, onDismiss?: () => void) {
     const strip = element("div");
     strip.className = "settings-account-confirm";
     strip.hidden = true;
@@ -18,6 +18,7 @@ export function confirmStrip(verb: string) {
         if (strip.hidden) return;
         strip.hidden = true;
         action = undefined;
+        onDismiss?.();
         if (origin?.isConnected) origin.focus();
     }
     cancel.addEventListener("click", dismiss);

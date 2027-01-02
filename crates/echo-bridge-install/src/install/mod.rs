@@ -12,6 +12,8 @@ mod files;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod host;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) mod ota;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod payload;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod policy;

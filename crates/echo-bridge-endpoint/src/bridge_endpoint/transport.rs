@@ -1,7 +1,7 @@
 //! The Echo on the shared Port OS device link (`portos-device`): one generic
 //! Port OS Device route, this Echo's `deviceId`. Each connection declares the
 //! route (when the declaration changed), then reports its attributes as the
-//! voice changes; commands go to the session, speaker, snapshot and screen
+//! voice or player changes; commands go to the session, speaker, snapshot and screen
 //! owners. Every message is encoded by `echo_contracts::endpoint::wire`.
 #[path = "transport/declaration.rs"]
 mod declaration;
@@ -10,11 +10,16 @@ mod uplink;
 use super::{
     Status, commands, note,
     screen::ScreenCommands,
+    settings_service::remote,
     snapshot::Camera,
     voice::{Ended as SessionEnded, Voice},
 };
 pub(super) use declaration::Declared;
-use echo_contracts::endpoint::{Report, wire};
+use echo_contracts::endpoint::{
+    Report,
+    media::{Playback, State as PlayerState},
+    wire,
+};
 use echo_mcp_auth::EndpointTokenSource;
 use futures_util::StreamExt;
 pub(super) use portos_device::REQUEST_TIMEOUT;
@@ -32,13 +37,25 @@ use tokio::{
 /// A connected bridge resends its full state at least this often.
 pub const REPORT_REFRESH: Duration = Duration::from_secs(600);
 
+// The player is push-only. Port OS marks its samples stale after 30 s.
+// An advancing decoder already supplies samples. Never use this timer to
+// represent a stalled playback clock as fresh progress.
+fn refresh_interval(player: Option<&Playback>) -> Duration {
+    match player.map(|value| value.state) {
+        Some(PlayerState::Stopped | PlayerState::Paused | PlayerState::Error) => Duration::from_secs(20),
+        _ => REPORT_REFRESH,
+    }
+}
+
 pub(super) struct Transport {
     link: Gateway,
     pub(super) camera: Camera,
-    /// The screen's generative-ui and facial-expression owners.
+    /// The screen's A2UI, face and audio owners.
     pub(super) screen: ScreenCommands,
+    /// Bound only for the lifetime of an opted-in Settings owner.
+    pub(super) settings: Option<remote::Port>,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
-    /// Bumped when route discovery finds this device's route.
+    /// Bumped on route discovery and after replacing a live declaration.
     routes: watch::Sender<()>,
 }
 
@@ -50,6 +67,7 @@ impl Transport {
             link: Gateway::new(gateway, api, loopback, ca_pem)?,
             camera: Camera::default(),
             screen: ScreenCommands::default(),
+            settings: None,
             trace: None,
             routes: watch::channel(()).0,
         })
@@ -104,18 +122,22 @@ struct Served<'a> {
 
 impl Served<'_> {
     /// Declare the route's interfaces as they are now, unless Port OS has this one.
-    async fn declare(&self, outbox: &Outbox<'_>) {
-        let interfaces = commands::capabilities(&self.transport.screen).await;
+    async fn declare(&self, outbox: &Outbox<'_>) -> bool {
+        let interfaces = commands::capabilities(&self.transport.screen, self.transport.settings.as_ref()).await;
         self.declared
             .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
-            .await;
+            .await
     }
 
     /// Declare again on each change of the faces the screen draws; never ends.
     async fn redeclare(&self, changes: Option<echo_screen_server::EmoteChanges>, outbox: &Outbox<'_>) {
         if let Some(mut changes) = changes {
             while changes.changed().await.is_ok() {
-                self.declare(outbox).await;
+                // A replacement can invalidate every cached attribute, including
+                // the idle assistant, speaker and player. Publish a new sample.
+                if self.declare(outbox).await {
+                    self.transport.route_found();
+                }
             }
         }
         std::future::pending::<()>().await;
@@ -135,11 +157,14 @@ impl Served<'_> {
     async fn report_state(&self, outbox: &Outbox<'_>) {
         let voice = Voice::current().unwrap_or_default();
         let mut states = voice.subscribe();
+        let mut playback = self.transport.screen.playback();
         let mut routes = self.transport.routes.subscribe();
         let mut sent: Option<Report> = None;
         let mut reported = Instant::now();
         loop {
-            let report = states.borrow_and_update().report();
+            let mut report = states.borrow_and_update().report();
+            report.playback = playback.as_mut().map(|player| player.borrow_and_update().clone());
+            let interval = refresh_interval(report.playback.as_ref());
             if sent.as_ref() != Some(&report) {
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
@@ -154,11 +179,23 @@ impl Served<'_> {
             // refreshes its full state even if the route read-back never succeeds.
             tokio::select! {
                 changed = states.changed() => if changed.is_err() { return },
+                () = playback_changed(&mut playback) => {}
                 Ok(()) = routes.changed() => sent = None,
-                () = tokio::time::sleep_until(reported + REPORT_REFRESH) => sent = None,
+                () = tokio::time::sleep_until(reported + interval) => sent = None,
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+}
+
+/// A headless bridge reports only the existing voice and speaker attributes.
+async fn playback_changed(playback: &mut Option<watch::Receiver<Playback>>) {
+    if let Some(player) = playback {
+        if player.changed().await.is_err() {
+            *playback = None;
+        }
+    } else {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -211,6 +248,14 @@ impl CommandHandler for Served<'_> {
         Box::pin(async move {
             let deadline = command.deadline;
             let trace = self.transport.trace.as_ref();
+            if let Some(port) = &self.transport.settings
+                && let Some(name) = remote::name(&command.header)
+            {
+                let (report, restart) = port.reply(command, name, trace).await;
+                outbox.send(self.report(&report), deadline).await;
+                drop(restart);
+                return;
+            }
             let body = commands::reply(
                 command,
                 &self.transport.camera,

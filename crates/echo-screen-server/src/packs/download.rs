@@ -27,26 +27,34 @@ pub(super) fn url(value: &str) -> Result<Url, Error> {
 
 pub(super) async fn client(ca: Option<&Path>) -> Result<Client, Error> {
     let ca = ca.ok_or(Error::Ca)?;
-    let file = tokio::fs::File::open(ca).await.map_err(|_| Error::Ca)?;
+    trusted_builder(ca)
+        .await
+        .ok_or(Error::Ca)?
+        .build()
+        .map_err(|_| Error::Ca)
+}
+
+pub(crate) async fn trusted_builder(ca: &Path) -> Option<reqwest::ClientBuilder> {
+    let file = tokio::fs::File::open(ca).await.ok()?;
     let mut pem = Vec::new();
     tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::AsyncReadExt::take(file, 1_048_577), &mut pem)
         .await
-        .map_err(|_| Error::Ca)?;
+        .ok()?;
     if pem.len() > 1_048_576 {
-        return Err(Error::Ca);
+        return None;
     }
-    let roots = reqwest::Certificate::from_pem_bundle(&pem).map_err(|_| Error::Ca)?;
+    let roots = reqwest::Certificate::from_pem_bundle(&pem).ok()?;
     if roots.is_empty() {
-        return Err(Error::Ca);
+        return None;
     }
     let mut builder = client_builder().tls_built_in_root_certs(false);
     for root in roots {
         builder = builder.add_root_certificate(root);
     }
-    builder.build().map_err(|_| Error::Ca)
+    Some(builder)
 }
 
-pub(super) fn client_builder() -> reqwest::ClientBuilder {
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .no_proxy()
         .https_only(true)

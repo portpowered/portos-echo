@@ -1,6 +1,6 @@
-//! The screen's Port OS interfaces, `generative-ui` 1.0 and
-//! `facial-expression` 1.0 (wire names in `echo_contracts::endpoint::screen`).
-//! Every command runs the voice agent's own path: A2UI goes through
+//! The screen's Port OS interfaces, `media-player`, `generative-ui` and
+//! `facial-expression`. Playback goes through the screen's audio player.
+//! Other commands run the voice agent's own path: A2UI goes through
 //! `screen_render` and `screen_close` (`A2ui::call_tool`), a face through
 //! `show_emotion` (`Faces::call`), so a command leaves the trace rows and page
 //! messages a voice turn would. A surface command is answered by
@@ -19,6 +19,7 @@ use echo_bridge_world::faces::Faces;
 use echo_contracts::endpoint::{
     FrameHeader, Reply, Report,
     capability::{Configuration, RouteInterface},
+    media,
     screen::{
         self, CATALOG_VERSION, CloseSurface, ComponentDescriptor, Components, ECHO_DISPLAY, Expression,
         ExpressionState, FACIAL_EXPRESSION, FacialExpressionConfiguration, GENERATIVE_UI, GetSurface,
@@ -57,6 +58,7 @@ enum Answer {
     Surface(Surface),
     Components(Components),
     Expression(Expression),
+    Playback(media::Playback),
 }
 
 impl ScreenCommands {
@@ -70,6 +72,10 @@ impl ScreenCommands {
         }
     }
 
+    pub(super) fn playback(&self) -> Option<watch::Receiver<media::Playback>> {
+        self.a2ui.as_ref()?.playback()
+    }
+
     /// The command's name, when it is one of these interfaces' commands.
     pub(super) fn name(header: &FrameHeader) -> Option<&'static str> {
         match (header.interface(), header.name.as_str()) {
@@ -79,6 +85,7 @@ impl ScreenCommands {
             (Some(GENERATIVE_UI), screen::GET_SURFACE) => Some(screen::GET_SURFACE),
             (Some(GENERATIVE_UI), screen::GET_COMPONENTS) => Some(screen::GET_COMPONENTS),
             (Some(FACIAL_EXPRESSION), screen::SHOW_EXPRESSION) => Some(screen::SHOW_EXPRESSION),
+            (Some(media::INTERFACE), name) => media::COMMANDS.into_iter().find(|command| *command == name),
             _ => None,
         }
     }
@@ -92,6 +99,10 @@ impl ScreenCommands {
             screen::GET_SURFACE => self.get(&body).await,
             screen::GET_COMPONENTS => self.components(&body),
             screen::SHOW_EXPRESSION => self.expression(&body).await,
+            name if media::COMMANDS.contains(&name) => match &self.a2ui {
+                Some(screen) => screen.audio_command(name, body).await.map(Answer::Playback),
+                None => Err(refusal("NOT_READY")),
+            },
             _ => Err(refusal("UNSUPPORTED_COMMAND")),
         };
         match answer {
@@ -104,6 +115,15 @@ impl ScreenCommands {
                     sampled_at_ms: super::transport::wall_ms(),
                     request_id: Some(request_id.into()),
                     expression: Some(ExpressionState { value }),
+                    ..Report::default()
+                };
+                (report, "OK")
+            }
+            Ok(Answer::Playback(playback)) => {
+                let report = Report {
+                    sampled_at_ms: super::transport::wall_ms(),
+                    request_id: Some(request_id.into()),
+                    playback: Some(playback),
                     ..Report::default()
                 };
                 (report, "OK")
@@ -136,7 +156,8 @@ impl ScreenCommands {
                 Configuration::FacialExpression(FacialExpressionConfiguration { supported_expressions });
             faces = Some(RouteInterface::new(FACIAL_EXPRESSION, Some(configuration)));
         }
-        ui.into_iter().chain(faces).collect()
+        let player = self.a2ui.as_ref().is_some_and(A2ui::has_player).then(media::interface);
+        ui.into_iter().chain(faces).chain(player).collect()
     }
 
     /// Wakes each time the faces the screen draws change, so the route

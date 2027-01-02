@@ -93,6 +93,10 @@ fn run(mode: Mode) -> echo_boot::Result<()> {
             return Ok(());
         }
         let _firewall_lock = layout_io::lock_firewall()?;
+        // Only the installed writer of the current release owns the socket.
+        // An updater failure must never stop network enforcement.
+        #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+        crate::install::ota::start();
         return execute(mode, &mut host);
     }
     execute(mode, &mut host)

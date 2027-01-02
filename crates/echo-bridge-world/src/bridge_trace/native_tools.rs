@@ -1,16 +1,14 @@
 //! Observed pinned item shapes; wrapper items never imply nested effects.
-//! Connection tools, screen rendering and uploads keep structure only.
+//! Connection tools, screen rendering, player controls and uploads keep structure only.
 use super::delegation_payload::{content_free, is_connection_namespace};
 use crate::Error;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tokio::time::Instant;
 
-/// The runner tool whose arguments can carry a connected service's content.
-const SCREEN_RENDER: &str = "screen_render";
-
 pub(super) fn content_free_local(name: &str) -> bool {
-    matches!(name, SCREEN_RENDER | super::UPLOAD_NAME) || super::CRON_NAMES.contains(&name)
+    // A direct audio URL can include a signed query string.
+    matches!(name, "screen_render" | "screen_control" | super::UPLOAD_NAME) || super::CRON_NAMES.contains(&name)
 }
 
 #[derive(Default)]

@@ -4,6 +4,9 @@ import { endpoints, Events, postAction, watchBuild } from "./transport";
 import { renderLinkCode } from "./setup/link-code";
 import { renderSetup } from "./setup";
 import { mountSettings } from "./settings/view";
+import { element as text } from "./settings/forms";
+import { mountPlayback } from "./playback/player";
+import { playbackEvents } from "./playback/wire";
 import { mountPacks } from "./packs/view";
 import { mouthEvents } from "./packs/mouth";
 import { captionEvents } from "./captions/captions";
@@ -23,12 +26,6 @@ const CARD_LABELS: Record<string, string> = {
     open_ai_signin: "ChatGPT sign-in",
     link_code: "Link Port OS",
 };
-
-function text(tag: string, value: string): HTMLElement {
-    const node = document.createElement(tag);
-    node.textContent = value;
-    return node;
-}
 
 export function startPage(root: HTMLElement, href: string): () => void {
     const content = document.createElement("section");
@@ -54,6 +51,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let stopExpiry: (() => void) | undefined;
     let stopConnect: (() => void) | undefined;
     let settings: ReturnType<typeof mountSettings> | undefined;
+    let playback: ReturnType<typeof mountPlayback>;
     let packs: ReturnType<typeof mountPacks> | undefined;
     let captions: ReturnType<typeof mountCaptions> | undefined;
     let a2ui: ReturnType<typeof mountA2ui> | undefined;
@@ -152,6 +150,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     }
     function render(frame: ScreenFrame): void {
         settings?.update(frame.state);
+        playback?.turn(frame.state.state);
         cancelPending?.();
         clearTimeout(clockTimer);
         stopExpiry?.();
@@ -374,14 +373,14 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const packed = !!document.querySelector(
             'meta[name="echo-packs"][content="v1"]',
         );
-        // Only the bridge's own (packed) page asks for lip sync and A2UI;
-        // every page asks for captions.
+        urls.events = playbackEvents(urls.events);
         stream = new Events(
             captionEvents(
                 packed ? a2uiEvents(mouthEvents(urls.events)) : urls.events,
             ),
         );
         if (packed) a2ui = mountA2ui(content, urls.actions, stream);
+        playback = mountPlayback(root, urls.actions, stream);
         if (packed)
             packs = mountPacks(content, urls.actions, stream, () => {
                 if (presentation.current) render(presentation.current);
@@ -413,6 +412,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         build.setLive(enabled && !document.hidden);
     });
     function offline(): void {
+        playback?.offline();
         chrome.wait();
         // A sign-in code is never left up without the bridge behind it.
         const shown = presentation.current?.state.state;
@@ -482,6 +482,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         stopConnect?.();
         watch.disconnect();
         settings?.dispose();
+        playback?.dispose();
         packs?.dispose();
         captions?.dispose();
         a2ui?.dispose();

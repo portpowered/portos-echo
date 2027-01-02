@@ -9,6 +9,7 @@ tokio::task_local! {
 
 /// One owner per runtime generation; multiple durable saves coalesce.
 /// A fresh owner starts clear, including after loading a saved overlay.
+#[derive(Clone)]
 pub struct Restart {
     requested: watch::Sender<bool>,
 }

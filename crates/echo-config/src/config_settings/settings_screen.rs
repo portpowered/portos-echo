@@ -1,6 +1,6 @@
 //! The `[screen]` leaves the Settings overlay may carry: the captions and the
 //! clock.
-use crate::{CaptionReadings, ScreenConfig};
+use crate::{CaptionReadings, ConfigError, ScreenConfig};
 use std::collections::BTreeMap;
 
 const SECTION: &str = "screen";
@@ -12,6 +12,15 @@ pub struct SettingsScreen {
     pub captions: Option<bool>,
     pub caption_readings: Option<CaptionReadings>,
     pub clock: Option<bool>,
+}
+
+// The clock preview stored the same device zone the display uses now.
+// Accept that one obsolete value so an upgrade keeps the other settings.
+pub(super) fn legacy_clock(zone: Option<String>) -> Result<(), ConfigError> {
+    if zone.is_some_and(|value| value != "device") {
+        return Err(ConfigError::new("screen.time_zone", "invalid type or value"));
+    }
+    Ok(())
 }
 
 impl SettingsScreen {

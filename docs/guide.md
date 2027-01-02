@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 20
+last modified: 2027, january, 2
 status: active; the full user guide the README links to
 ---
 
@@ -135,6 +135,7 @@ The [advanced quickstart](quickstart.md) documents the fork's configuration and 
 | `default-<version>.screenpack.tar.gz`, `companion-0.2.3.screenpack.tar.gz` | Character packs |
 | `screenpacks.json`, `<pack>-<version>.screenpack.tar.gz`, `<pack>-<version>.preview.png` | The screen-pack gallery index with the archives and previews it lists |
 | `SHA256SUMS` | Release digests |
+| `echo-update.json` | Signed version, byte count and digest of the stable ARMv7 archive |
 
 With a format 2 release the installer owns the whole Echo setup under `/data/local/echo`: no separate hassmic
 install or configuration is needed. At boot, `echo-bridge` supervises itself: one role keeps the firewall, one
@@ -151,6 +152,18 @@ that does not answer in time. `doctor --json` gives the same fields under the ch
 `echo-setup update --version VERSION` to install a compatible release, `echo-setup rollback` to restore a
 verified previous slot, and `echo-setup uninstall` to remove the runtime. Add `--purge` to delete private data
 during uninstall. The [installer ADR](adr/0041-a2-rooted-install.md) describes compatibility and recovery.
+
+### Update from the Echo
+
+On a paired display, open **Settings → Device → Software update**. Save or discard any pending changes.
+Tap **Check for updates**. Review the offered stable release and download size, then tap **Update** and
+confirm the exact version. Keep the Echo powered. The assistant pauses briefly during installation.
+The screen shows the installed version once the new release is stable. If startup fails repeatedly, the
+Echo returns to the retained release. Use `echo-setup status` to inspect the selected slot.
+
+An older installation needs one computer-assisted update to a release with the updater and the pinned
+signing key. Developer builds without that key show the computer-assisted option. A change to the shared
+CA bundle or an incompatible screen signer also requires a computer. No background installation occurs.
 
 Releases sign the screen app with one persistent release key. `update` and `rollback` refuse a release whose screen
 app is signed with a different key than the installed one, and leave the Echo unchanged. An Echo that runs a screen
@@ -258,6 +271,30 @@ the Echo as a device.
 
 Details: [Port OS endpoint](configuration.md#port-os-endpoint),
 [camera snapshots](configuration.md#camera-snapshots) and [troubleshooting](quickstart.md#troubleshooting).
+
+### Play a video or send a message
+
+With the matching services linked, say “Play a video about the northern lights” or “Play northern
+lights time lapse.” A title request defaults to YouTube. The assistant searches for a video and opens
+it on this Echo. Say “Send a message to Alex” to use WhatsApp. The assistant looks up the contact and
+asks for the message or a choice between matching contacts when needed. Name a different service to
+override the default. The voice assistant needs the Port OS tools and access to those endpoints.
+
+The owner can also [enable remote assistant settings](configuration.md#port-os-endpoint) to edit voice
+and delegated task instructions or change selected runtime options through Port OS.
+
+### Play audio from a URL
+
+Use `endpoint_query` to find this Echo's `media-player` interface. With a paired display, the player
+accepts public HTTPS MP3 audio and clear HLS audio playlists. Send `play-uri` with, for example,
+`{"uri":"https://example.org/radio.m3u8","sourceType":"LIVE_STREAM","title":"Radio"}`, replacing the
+example address with your own. Use `FILE` for a recording. A web page or a music service's catalog link
+is not an audio stream. The player rejects private network destinations and encrypted HLS playlists.
+Widevine and other license-based playback are unsupported.
+
+Read `playback-state` and `now-playing` to check progress. The playhead must move before the player
+reports `PLAYING`. Use `pause`, `play` to resume or `stop`. Opening a YouTube video stops the audio
+player. Audio URLs stay out of the endpoint's reported state.
 
 ## Known limits
 

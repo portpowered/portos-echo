@@ -437,7 +437,8 @@ def build(args):
                                              env={**env, "ECHO_CODEX_ARMV7_WORK_DIR": str(dirs.codex_armv7)}).strip()
         target = dirs.bridge_target
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT, check=True,
-                       env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config,
+                       env={**env, "ECHO_RELEASE_VERSION": args.version,
+                            "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config,
                             "CARGO_TARGET_DIR": str(target), "ECHO_CARGO_PROFILE": "dist"})
         codex_commit = codex_inputs(work / "codex-out", env)
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()

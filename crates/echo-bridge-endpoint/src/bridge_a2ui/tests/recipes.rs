@@ -30,6 +30,52 @@ async fn every_recipe_renders_as_written() {
     assert!(body.contains("### Top items") && body.contains("### Email list") && body.contains("### Agenda"));
 }
 
+/// A title may replace an open surface. Exercise the two JSON blocks in the
+/// same skill the runner reads, including the raw video id on page replay.
+#[tokio::test]
+async fn the_youtube_recipe_searches_for_video_and_opens_a_controllable_player() {
+    let world = world(300).await;
+    world.render(gallery("pandas")).await;
+    let skill = world.a2ui.call_skill().await;
+    assert!(
+        skill
+            .runner
+            .contains("A request to play a title or topic starts new media")
+    );
+    assert!(skill.voice.contains("bare play and resume are about the screen"));
+    let video = skill.body.split_once("## WebVideo\n").unwrap().1;
+    let mut blocks = video
+        .split("```json\n")
+        .skip(1)
+        .map(|block| serde_json::from_str::<Value>(block.split_once("\n```").unwrap().0).unwrap());
+    assert!(video.contains(r#"{"query":{"interfaces":{"has":"media-search"}}}"#));
+    assert!(video.contains("media-search/search-media"));
+    assert!(video.contains("results[].message.body.tracks[]"));
+    assert_eq!(
+        blocks.next().unwrap(),
+        json!({"query":"<title or topic>","type":"video","maxResults":3})
+    );
+    let rendered = world.render(blocks.next().unwrap()).await;
+    assert_eq!(rendered, (json!({"surface_id":"clip"}), false));
+    let replay = world.replay().await;
+    assert_eq!(replay.len(), 1);
+    let player = &replay[0]["createSurface"]["components"][0];
+    assert_eq!(player["component"], "WebVideo");
+    assert_eq!(player["provider"], "youtube");
+    assert_eq!(player["videoId"], "synthetic01");
+    assert_eq!(player["autoplay"], true);
+    for (action, state) in [("pause", "paused"), ("play", "playing")] {
+        let result = world
+            .a2ui
+            .call_tool(tools::CONTROL, &json!({"action":action}))
+            .await
+            .unwrap();
+        assert!(!result.is_error);
+        assert_eq!(result.content["surface_id"], "clip");
+        assert_eq!(result.content["media"], state);
+    }
+}
+
 /// A short list asks for the side slot (owner 2026-12-05); the whole-screen
 /// recipes ask for the whole screen, and the bridge traces what each asked.
 #[tokio::test]

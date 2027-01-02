@@ -183,6 +183,7 @@ impl SettingsOverlay {
             endpoint.finish()?;
         }
         if let Some(mut screen) = fields.section("screen")? {
+            settings_screen::legacy_clock(screen.compatibility_value("time_zone")?)?;
             result.screen.captions = screen.optional("captions")?;
             result.screen.caption_readings = screen.optional("caption_readings")?;
             result.screen.clock = screen.optional("clock")?;

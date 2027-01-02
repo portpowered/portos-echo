@@ -105,6 +105,7 @@ allow_tools = ["control", "endpoint_query", "endpoint_show", "endpoint_manage", 
 # the link; false keeps it off (docs/configuration.md, "Port OS endpoint").
 # [portos_endpoint]
 # enabled = false
+# remote_configuration = false  # opt in only on a compatible gateway
 # device_name = "Echo Show"
 
 # The screen app on the same device loads the page from loopback; nothing on the LAN reaches it.

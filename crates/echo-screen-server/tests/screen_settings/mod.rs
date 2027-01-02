@@ -1,4 +1,5 @@
 //! T3 real HTTP; the host is a controlled transaction observer, not a file store.
+mod updates;
 use super::support::{Result, TOKEN, request};
 use echo_contracts::secret::Secret;
 use echo_screen_contract::settings_v1::{SaveResultV1, SettingsVersionV1};
@@ -195,10 +196,14 @@ async fn t3_settings_snapshot_and_safe_host_errors_have_exact_wire() -> Result {
 
 #[tokio::test]
 async fn t3_settings_rechecks_pairing_after_a_held_body() -> Result {
+    revoke_while_reading("/settings/v1", PATCH).await
+}
+
+async fn revoke_while_reading(path: &str, body: &str) -> Result {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (mut server, _states, mut inbox) = mounted().await?;
     let mut socket = tokio::net::TcpStream::connect(server.bound_addr).await?;
-    socket.write_all(format!("POST /settings/v1?token={TOKEN} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{JSON}Content-Length: {}\r\nExpect: 100-continue\r\n\r\n", PATCH.len()).as_bytes()).await?;
+    socket.write_all(format!("POST {path}?token={TOKEN} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://{}\r\nConnection: close\r\n{JSON}Content-Length: {}\r\nExpect: 100-continue\r\n\r\n", server.bound_addr, body.len()).as_bytes()).await?; // lint-rules: allow-literal loopback request fixture
     let mut socket = BufReader::new(socket);
     let mut line = String::new();
     socket.read_line(&mut line).await?;
@@ -207,7 +212,7 @@ async fn t3_settings_rechecks_pairing_after_a_held_body() -> Result {
     socket.read_line(&mut line).await?;
     assert_eq!(line, "\r\n");
     server.revoke_pairing().await?;
-    socket.get_mut().write_all(PATCH.as_bytes()).await?;
+    socket.get_mut().write_all(body.as_bytes()).await?;
     let mut tail = String::new();
     socket.read_to_string(&mut tail).await?;
     assert!(tail.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
@@ -243,7 +248,7 @@ async fn t3_settings_absent_closed_host_and_capability_are_explicit() -> Result 
         enabled.1,
         document.replacen(
             "<head>",
-            &format!("<head>\n    <meta name=\"echo-build\" content=\"{build}\" />\n    <meta name=\"echo-settings\" content=\"v1\" />\n    <meta name=\"echo-packs\" content=\"v1\" />"),
+            &format!("<head>\n    <meta name=\"echo-build\" content=\"{build}\" />\n    <meta name=\"echo-settings\" content=\"v1\" />\n    <meta name=\"echo-packs\" content=\"v1\" />\n    <meta name=\"echo-updates\" content=\"v1\" />\n    <meta name=\"echo-playback\" content=\"v1\" />"),
             1
         )
     );

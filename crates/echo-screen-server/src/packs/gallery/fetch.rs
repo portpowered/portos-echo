@@ -7,7 +7,7 @@ use tokio::sync::OnceCell;
 pub(super) const RELEASES: &str = "/portpowered/portos-echo/releases/";
 pub(super) const LATEST: &str = "https://github.com/portpowered/portos-echo/releases/latest/download/screenpacks.json";
 
-pub(super) struct Transport {
+pub(crate) struct Transport {
     pub ca: Option<PathBuf>,
     pub peer: Option<SocketAddr>,
     pub client: OnceCell<Client>,
@@ -44,7 +44,7 @@ impl Transport {
         Ok((release, read(response, limit).await?))
     }
 
-    pub async fn archive(
+    pub(super) async fn archive(
         &self,
         target: Url,
         destination: &std::path::Path,
@@ -63,7 +63,7 @@ impl Transport {
         download::body(response, destination, progress).await
     }
 
-    async fn response(&self, mut target: Url, file: &str) -> Result<(Option<String>, Response), Fault> {
+    pub(crate) async fn response(&self, mut target: Url, file: &str) -> Result<(Option<String>, Response), Fault> {
         let client = self.client().await?;
         let mut release = None;
         for hop in 0..=3 {
@@ -104,7 +104,7 @@ fn check_hop(url: &Url, file: &str, release: &mut Option<String>, hop: usize) ->
     if !release_destination(url) {
         return Err(Fault::Invalid);
     }
-    if hop == 0 && url.as_str() == LATEST {
+    if hop == 0 && (url.as_str() == LATEST || url.as_str() == crate::ota::INDEX) {
         return Ok(());
     }
     if url.host_str() == Some("github.com") {

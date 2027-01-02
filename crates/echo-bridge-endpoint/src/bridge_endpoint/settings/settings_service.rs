@@ -1,4 +1,7 @@
 //! Runtime-owned dispatch: no detached transactions survive the voice owner.
+#[path = "remote.rs"]
+pub(super) mod remote;
+
 use crate::bridge_settings::account_voice::{self, AccountVoice};
 use crate::bridge_settings::openai_account::Account;
 use crate::bridge_settings::{
@@ -217,7 +220,7 @@ impl SettingsService {
         link_status: impl Fn() -> LinkStatusV1,
         current_grant: impl Fn() -> Option<Arc<Grant>>,
     ) -> (T, SettingsCompletion) {
-        let (runtime, control) = self.endpoint.take().unzip();
+        let (mut runtime, control) = self.endpoint.take().unzip();
         if runtime.is_none()
             && let Some((reason, trace)) = self.unconfigured.zip(self.trace.as_mut())
             && self
@@ -229,8 +232,12 @@ impl SettingsService {
             let _ = trace.record("endpoint.unconfigured", None, serde_json::json!({ "reason": reason }));
         }
         let trace = runtime.as_ref().and(self.trace.clone());
+        let (send, requests) = remote::channel(&self.host.effective().portos_endpoint);
+        if let Some(runtime) = &mut runtime {
+            runtime.transport.settings = send;
+        }
         // One boxed settings future for both owners keeps it off the stack.
-        let settings = Box::pin(self.serve_inbox(work, link_status, &current_grant, control.as_ref()));
+        let settings = Box::pin(self.serve_inbox(work, link_status, &current_grant, control.as_ref(), requests));
         match runtime {
             Some(runtime) => Box::pin(runtime.scope(settings, &current_grant, trace)).await,
             // With no endpoint a local voice owner still lets a screen action start a session.
@@ -244,6 +251,7 @@ impl SettingsService {
         link_status: impl Fn() -> LinkStatusV1,
         current_grant: &impl Fn() -> Option<Arc<Grant>>,
         endpoint: Option<&bridge_endpoint::Control>,
+        mut requests: mpsc::Receiver<remote::Request>,
     ) -> (T, SettingsCompletion) {
         let Self {
             mut host,
@@ -288,6 +296,9 @@ impl SettingsService {
                                 result = &mut work => return result,
                                 () = handle => {}
                             }
+                        }
+                        Some(request) = requests.recv() => {
+                            request.commit(&mut host, &restart, trace.as_mut(), link_status());
                         }
                     }
                 }

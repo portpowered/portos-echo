@@ -37,7 +37,13 @@ pub const MAX_DECLARATION_BYTES: usize = 65_536;
 /// Port OS rejects a dispatch error without a non-empty `message` as an
 /// invalid provider response, so every code carries a fixed one; it never
 /// holds user content. A code missing here is reported as [`UNKNOWN_ERROR`].
-pub const ERRORS: [(&str, &str, &str, &str); 14] = [
+pub const ERRORS: [(&str, &str, &str, &str); 15] = [
+    (
+        "STALE_CONFIGURATION",
+        "INVALID_VALUE",
+        "REQUEST_INVALID",
+        "The assistant settings have changed. Read the latest revision and retry.",
+    ),
     (
         "BUSY",
         "ENDPOINT_BUSY",
@@ -213,6 +219,8 @@ pub fn message(route: &str, report: &Report) -> Message {
 
 fn reply_message(route: &str, token: Option<&str>, reply: &Reply, sampled: Option<&str>) -> Message {
     let (interface, name, payload) = match reply {
+        Reply::Instructions(value) => (super::configuration::INTERFACE, "instructions", json!(value)),
+        Reply::Configuration(value) => (super::configuration::INTERFACE, "configuration", json!(value)),
         Reply::Snapshot(snapshot) => (SNAPSHOT, "get-snapshot-response", snapshot_response(snapshot, sampled)),
         Reply::StartSession(start) => (ASSISTANT_SESSION, "start-session-response", json!(start)),
         Reply::EndSession(end) => (ASSISTANT_SESSION, "end-session-response", json!(end)),
@@ -293,6 +301,18 @@ fn item(route: &str, report: &Report, sampled: Option<&str>) -> Value {
     }
     if let Some(ExpressionState { value }) = report.expression {
         push(FACIAL_EXPRESSION, "expression", json!(value));
+    }
+    if let Some(playback) = &report.playback {
+        let namespace = super::media::INTERFACE;
+        push(namespace, "playback-state", json!(playback.state));
+        let mut now = json!({
+            "namespace": format!("{CAPABILITY_PREFIX}{namespace}"), "name": "now-playing",
+            "version": VERSION, "value": playback.now_playing(),
+        });
+        if let Some(sample) = sampled {
+            now["sampledAt"] = json!(sample);
+        }
+        attributes.push(now);
     }
     let mut item = Map::new();
     item.insert("associatedPluginRouteId".into(), json!(route));

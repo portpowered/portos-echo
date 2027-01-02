@@ -34,7 +34,7 @@ struct World {
     a2ui: A2ui,
     log: Trace,
     trace: std::path::PathBuf,
-    _server: echo_screen_server::ScreenServer,
+    server: echo_screen_server::ScreenServer,
     _states: mpsc::Sender<UiState>,
     _faces: mpsc::Receiver<UiState>,
     _root: tempfile::TempDir,
@@ -50,7 +50,7 @@ async fn world() -> World {
     )
     .await
     .unwrap();
-    let a2ui = A2ui::new(server.a2ui(), 300);
+    let a2ui = A2ui::new(server.a2ui(), 300).with_player(server.player());
     let root = tempfile::tempdir().unwrap();
     let trace = root.path().join("trace");
     let log = Trace::open(&trace, "api_key").unwrap();
@@ -62,7 +62,7 @@ async fn world() -> World {
         a2ui,
         log,
         trace,
-        _server: server,
+        server,
         _states: states,
         _faces: faces,
         _root: root,
@@ -324,6 +324,7 @@ async fn a_headless_bridge_refuses_and_declares_nothing() {
         (GENERATIVE_UI, "get-surface", json!({})),
         (GENERATIVE_UI, "get-components", json!({})),
         (FACIAL_EXPRESSION, "show-expression", json!({"expression":"HAPPY"})),
+        (media::INTERFACE, media::PLAY, json!({})),
     ] {
         assert_eq!(
             reply(&headless, None, interface, name, body).await,
@@ -380,17 +381,18 @@ async fn get_components_answers_every_descriptor_from_the_catalogs() {
 
 #[path = "tests/bounds.rs"]
 mod bounds;
+#[path = "tests/playback.rs"]
+mod playback;
 #[path = "tests/refusals.rs"]
 mod refusals;
 
 #[tokio::test]
 async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
     let world = world().await;
-    let capabilities = commands::capabilities(&world.screen).await;
+    let capabilities = commands::capabilities(&world.screen, None).await;
     assert!(capability::within_bounds(&capabilities));
     let capabilities = serde_json::to_value(capabilities).unwrap();
-    let interfaces =
-        "speaker snapshot assistant-session generative-ui facial-expression reminders-provider connectivity";
+    let interfaces = "speaker snapshot assistant-session generative-ui facial-expression media-player reminders-provider connectivity";
     let interfaces: Vec<_> = interfaces.split(' ').collect();
     assert_eq!(capabilities.as_array().unwrap().len(), interfaces.len());
     for (capability, name) in capabilities.as_array().unwrap().iter().zip(&interfaces) {
@@ -399,7 +401,7 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
     let speaker = json!({"name":format!("{CAPABILITY_PREFIX}speaker"),"version":"1.0"});
     assert_eq!(capabilities[0], speaker, "no configuration");
     assert_eq!(
-        capabilities[5],
+        capabilities[6],
         json!({"name":format!("{CAPABILITY_PREFIX}reminders-provider"),"version":"1.0"})
     );
     let ui = &capabilities[3]["configuration"];
@@ -423,5 +425,13 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
         capabilities[4]["configuration"],
         json!({"supportedExpressions":["HAPPY","NEUTRAL"]}),
         "only the faces the pack draws, and NEUTRAL"
+    );
+    assert_eq!(
+        capabilities[5]["configuration"],
+        json!({
+            "supportsPlayURI":true,"supportedURISourceTypes":["FILE","LIVE_STREAM"],
+            "supportedMediaTypes":["AUDIO"],"supportedFormats":["MP3","HLS"],
+            "supportedPlaybackStates":["PLAYING","PAUSED","STOPPED","LOADING","ERROR"]
+        })
     );
 }
