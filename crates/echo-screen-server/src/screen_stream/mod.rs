@@ -13,6 +13,8 @@ pub(crate) enum Publication {
     Caption(Slot),
     /// One A2UI server message, for streams that asked with `a2ui=1`.
     A2ui(Arc<str>),
+    /// A command for the single paired audio player. Never replayed.
+    Playback(Arc<str>),
 }
 
 impl Publication {
@@ -24,6 +26,7 @@ impl Publication {
             Self::Mouth(samples) => event.event("mouth").data(samples.json()),
             Self::Caption(slot) => slot.event(event),
             Self::A2ui(data) => event.event(echo_screen_contract::a2ui::EVENT).data(&*data),
+            Self::Playback(data) => event.event("playback").data(&*data),
         }
     }
 
@@ -35,6 +38,7 @@ impl Publication {
             Self::Mouth(_) => Some("mouth"),
             Self::Caption(_) => Some("caption"),
             Self::A2ui(_) => Some(echo_screen_contract::a2ui::EVENT),
+            Self::Playback(_) => Some("playback"),
         }
     }
 
@@ -44,7 +48,7 @@ impl Publication {
             Self::Frame(data) | Self::PackReload(data) => data.clone(),
             Self::Mouth(samples) => samples.json(),
             Self::Caption(slot) => slot.data(),
-            Self::A2ui(data) => data.to_string(),
+            Self::A2ui(data) | Self::Playback(data) => data.to_string(),
         }
     }
 }

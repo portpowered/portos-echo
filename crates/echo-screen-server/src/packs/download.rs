@@ -27,6 +27,18 @@ pub(super) fn url(value: &str) -> Result<Url, Error> {
 
 pub(super) async fn client(ca: Option<&Path>) -> Result<Client, Error> {
     let ca = ca.ok_or(Error::Ca)?;
+    trusted_builder(ca)
+        .await
+        .ok_or(Error::Ca)?
+        .build()
+        .map_err(|_| Error::Ca)
+}
+
+pub(crate) async fn trusted_builder(ca: &Path) -> Option<reqwest::ClientBuilder> {
+    trusted_roots(ca).await.ok()
+}
+
+async fn trusted_roots(ca: &Path) -> Result<reqwest::ClientBuilder, Error> {
     let file = tokio::fs::File::open(ca).await.map_err(|_| Error::Ca)?;
     let mut pem = Vec::new();
     tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::AsyncReadExt::take(file, 1_048_577), &mut pem)
@@ -43,10 +55,10 @@ pub(super) async fn client(ca: Option<&Path>) -> Result<Client, Error> {
     for root in roots {
         builder = builder.add_root_certificate(root);
     }
-    builder.build().map_err(|_| Error::Ca)
+    Ok(builder)
 }
 
-pub(super) fn client_builder() -> reqwest::ClientBuilder {
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .no_proxy()
         .https_only(true)

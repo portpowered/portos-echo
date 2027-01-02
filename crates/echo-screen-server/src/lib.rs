@@ -7,6 +7,7 @@ mod emotes;
 pub mod media;
 pub mod ota;
 mod packs;
+pub mod playback;
 mod screen_assets;
 mod screen_core;
 mod screen_http;
@@ -68,11 +69,9 @@ pub enum ScreenServerError {
 pub struct ScreenServer {
     pub bound_addr: SocketAddr,
     pub actions: mpsc::Receiver<UiAction>,
-    /// The page's A2UI messages from `/a2ui/actions` (ADR 0044). Unread, they
-    /// fill a bounded queue and the page is answered 503.
+    /// A2UI messages from `/a2ui/actions` (ADR 0044). A full queue answers 503.
     pub a2ui_messages: mpsc::Receiver<echo_screen_contract::a2ui::ClientMessage>,
-    /// What the page says its pack stage did, from `/_screen/stage`. Unread,
-    /// they fill a bounded queue and the page is answered 503.
+    /// Pack reports from `/_screen/stage`. A full queue answers 503.
     pub stage_reports: mpsc::Receiver<StageReport>,
     publication_requests: mpsc::Sender<tokio::sync::oneshot::Sender<()>>,
     core: Arc<Mutex<Core>>,
@@ -83,6 +82,7 @@ pub struct ScreenServer {
     downloads_started: bool,
     pack_files: Arc<packs::Files>,
     media: Arc<std::sync::OnceLock<media::Providers>>,
+    player: playback::Player,
     camera: Option<Camera>,
     emotes: emotes::Shelf,
 }
@@ -106,10 +106,7 @@ impl ScreenServer {
         self.camera.clone()
     }
 
-    /// Route gallery HTTPS requests to the local release peer in the T3 fixture.
-    ///
-    /// Set this before starting pack downloads. The peer uses the configured
-    /// CA bundle and must be loopback.
+    /// Set a loopback T3 release peer before downloads. It uses the configured CA bundle.
     #[doc(hidden)]
     pub fn set_pack_gallery_test_peer(&mut self, peer: SocketAddr) -> bool {
         !self.downloads_started && peer.ip().is_loopback() && self.pack_files.gallery_peer.set(peer).is_ok()
@@ -148,8 +145,7 @@ impl ScreenServer {
         receive
     }
 
-    /// Offers lip-sync batches to subscribed streams without waiting.
-    /// After shutdown it sends to nobody.
+    /// Offers lip-sync batches to subscribed streams without waiting, until shutdown.
     #[must_use]
     pub fn mouth(&self) -> MouthSender {
         MouthSender::new(self.core.clone())
@@ -353,7 +349,9 @@ pub async fn serve_with_camera_streams(
     camera_streams: Option<Arc<dyn CameraStreams>>,
 ) -> Result<ScreenServer, ScreenServerError> {
     admit(bind, &pairing_token)?;
-    let core = Arc::new(Mutex::new(Core::new(&pairing_token)));
+    let core = Core::new(&pairing_token);
+    let player = core.player.clone();
+    let core = Arc::new(Mutex::new(core));
     drop(pairing_token);
     let listener = TcpListener::bind(bind).await.map_err(|_| ScreenServerError::Bind)?;
     let bound_addr = listener.local_addr().map_err(|_| ScreenServerError::Bind)?;
@@ -402,6 +400,7 @@ pub async fn serve_with_camera_streams(
         tasks: vec![state_task],
         downloads_started: false,
         pack_files,
+        player,
         media,
         camera,
         emotes,
@@ -441,6 +440,7 @@ mod tests {
                 downloads_started: false,
                 pack_files: Arc::default(),
                 media: Arc::default(),
+                player: playback::Player::new(),
                 camera: None,
                 emotes: emotes::Shelf::default(),
             },

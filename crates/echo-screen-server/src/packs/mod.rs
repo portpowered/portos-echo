@@ -4,7 +4,7 @@
 mod archive;
 mod catalog;
 mod css;
-mod download;
+pub(crate) mod download;
 pub(crate) mod gallery;
 pub(crate) mod http;
 mod manifest;

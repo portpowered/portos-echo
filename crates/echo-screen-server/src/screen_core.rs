@@ -11,6 +11,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 pub(crate) struct Client {
     pub frames: mpsc::Receiver<Publication>,
     pub cancelled: watch::Receiver<bool>,
+    pub player: Option<crate::playback::Binding>,
 }
 
 pub(crate) struct Writer {
@@ -34,6 +35,7 @@ pub(crate) enum PackObservation {
 }
 
 pub(crate) struct Core {
+    pub player: crate::playback::Player,
     digest: Secret<[u8; 32]>,
     revoked: watch::Sender<bool>,
     draining: bool,
@@ -60,6 +62,7 @@ pub(crate) struct Core {
 impl Core {
     pub fn new(token: &Secret<String>) -> Self {
         Self {
+            player: crate::playback::Player::new(),
             digest: Secret::new(Sha256::digest(token.expose().as_bytes()).into()),
             revoked: watch::channel(false).0,
             draining: false,
@@ -98,6 +101,7 @@ impl Core {
     }
 
     pub fn revoke(&mut self) {
+        self.player.disconnect();
         self.revoked.send_replace(true);
         self.close_clients();
     }
@@ -111,6 +115,7 @@ impl Core {
     }
 
     pub fn drain(&mut self) {
+        self.player.disconnect();
         self.draining = true;
     }
 
@@ -163,7 +168,11 @@ impl Core {
             captions: captions.then(CaptionQueue::default),
             a2ui,
         });
-        Some(Client { frames, cancelled })
+        Some(Client {
+            frames,
+            cancelled,
+            player: None,
+        })
     }
 
     pub fn publish(&mut self, state: UiState) -> bool {
