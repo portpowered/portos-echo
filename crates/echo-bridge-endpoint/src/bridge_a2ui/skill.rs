@@ -15,17 +15,20 @@ pub use echo_bridge_host::runner_skills::ScreenSkill;
 /// only `no_surface` turns them into the end of the call.
 pub(super) const RUNNER_RULE: &str = "The Echo's screen keeps showing what you put on it after the call ends, so \
 the user's short commands are often about the screen. When the user says stop, close it, turn it off, enough, \
-go away, pause or play, and the screen may show something (see Screen at call start, or something you showed \
+go away, pause, bare play or resume, and the screen may show something (see Screen at call start, or something you showed \
 in this call), call screen_control first: close for stop, close it, turn it off, enough or go away; pause for \
 pause; play for play, go on or resume. Do not call end_session or extend_session for those words. Only when \
 screen_control answers no_surface do they mean the call, as above. A question, such as what time is it, is \
 never a request to end the call: answer it, whatever the screen shows. After screen_control, finish with an \
-empty reply: the voice has already acknowledged it. When your answer is a short list of about five items or fewer, such as emails, events, tasks or results, also show it on the screen without being asked: a side list card, as the echo-screen skill's Top items recipe draws it. A longer list, or show me all, goes full screen.";
+empty reply: the voice has already acknowledged it. A request to play a title or topic starts new media even \
+if a video is open. For YouTube on this Echo read echo-screen and render WebVideo. Keep contact matches private. \
+When your answer is a short list of about five items or fewer, such as emails, events, tasks or results, also show it on the screen without being asked: a side list card, as the echo-screen skill's Top items recipe draws it. A longer list, or show me all, goes full screen.";
 
 /// The voice's half: delegate screen commands without a goodbye.
 pub(super) const VOICE_RULE: &str = "While the screen shows something, such as a video, pictures or a map, stop, \
-close it, turn it off, enough, pause and play are about the screen, not the call: delegate them to the \
-background agent with the user's exact words, then say only a brief okay, never goodbye. A question asked \
+close it, turn it off, enough, pause, bare play and resume are about the screen, not the call: delegate them to the \
+background agent with the user's exact words, then say only a brief okay, never goodbye. For a new title or topic, \
+delegate the whole request and wait silently for the result. A question asked \
 while the screen shows something is an ordinary question.";
 
 /// What the screen shows, for a model: the main component and, for media,
@@ -72,8 +75,8 @@ up (`show_emotion`); the card stays.
 
 When the spoken answer is a short list of about five items or fewer (emails, events, tasks,
 results), also render it as a side list card with the Top items recipe below, even when the
-user did not ask for the screen. Say the answer aloud as well. A longer list, or \"show me
-all\", goes full screen.
+user did not ask for the screen. Never display private contact matches. Say the answer aloud
+as well. A longer list, or \"show me all\", goes full screen.
 
 ## Frame first
 
@@ -173,9 +176,34 @@ scrolls, so keep it on the side however long. The whole surface:
 
 ## WebVideo
 
-A YouTube video in its embed player: `{\"component\":\"WebVideo\",\"provider\":\"youtube\",
-\"videoId\":\"<id>\",\"start\":<seconds>?}`. The id is the `v=` value of a watch URL or the last
-path segment of a `youtu.be` link. The video pauses while the user talks and resumes once the
+For YouTube playback on this Echo use the requested watch URL's `v=` value, a `youtu.be`
+link's last path segment, or the selected search result's video ID. Otherwise search by
+title or topic with Port OS MCP. Call `endpoint_query` with
+`{\"query\":{\"interfaces\":{\"has\":\"media-search\"}}}`. Choose YouTube, even if another provider
+also offers search. Call `control` on its id with `media-search/search-media`,
+`waitForResult` true, a new `idempotencyKey` and this payload.
+
+```json
+{\"query\":\"<title or topic>\",\"type\":\"video\",\"maxResults\":3}
+```
+
+Pick the best clear match from `results[].message.body.tracks[]` by `name` and channel
+(`artists[].name`). If unclear ask which one. If none match, say so. Take the final segment
+of its `id` (`m/youtube/video/video/<id>` or
+`portos-media://portoperatingsystem.com/youtube/video/video/<id>`). Use only that raw ID
+(1–32 letters A-Z or a-z, digits, hyphens or underscores). Never invent one. Replace
+`synthetic01` below and pass the array as `screen_render`'s `messages`, skipping any list or
+loading frame. For a requested offset add `start` in seconds.
+
+```json
+[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"clip\",
+  \"catalogId\":\"urn:portos:echo:a2ui:catalog:v1\",
+  \"components\":[{\"id\":\"root\",\"component\":\"WebVideo\",\"provider\":\"youtube\",
+    \"videoId\":\"synthetic01\",\"autoplay\":true}]}}]
+```
+
+After rendering say you are opening the video. Only a playing state confirms playback.
+The video pauses while the user talks and resumes once the
 Echo has answered. It plays once: when it ends, the screen closes a few seconds later.
 `screen_control` `pause` and `play` control it, and `close` stops it. If the owner of the video refused embedding,
 the screen says so and you receive an `EMBED_REFUSED` note: tell the user and offer another
@@ -389,7 +417,7 @@ impl A2ui {
     pub fn skill(&self) -> ScreenSkill {
         let maps = self.maps_offered();
         let camera = self.camera_offered();
-        let mut parts = String::from("layout, Gallery, WebVideo");
+        let mut parts = String::from("layout, Gallery, YouTube search and WebVideo");
         if maps {
             parts.push_str(", Map");
         }
