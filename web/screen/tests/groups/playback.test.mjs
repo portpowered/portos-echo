@@ -204,6 +204,9 @@ test("playback: live HLS support is explicit and encrypted, malformed and unpair
         window.handles[0].dispatchEvent(new Event("encrypted")),
     );
     assert.equal((await reports(page)).at(-1).error, "NOT_SUPPORTED");
+    await button(page, "Dismiss audio error").waitFor();
+    await command(page, 5, { action: "stop" });
+    assert.equal(await panel(page).count(), 0);
     await page.evaluate(() => {
         window.noHls = true;
     });

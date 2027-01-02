@@ -207,6 +207,11 @@ impl Player {
             };
             track.receipt = Some(reply);
         } else {
+            // An error releases its source immediately, but the display keeps
+            // the explanation until the user dismisses it or a stop arrives.
+            if self.state.borrow().state == State::Error {
+                permit.send(Publication::Playback(wire.into()));
+            }
             let _ = reply.send(Ok(Playback::default()));
             self.publish(Playback::default());
             return Ok(Pending(self.clone(), id));

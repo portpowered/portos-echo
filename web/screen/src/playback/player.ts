@@ -221,6 +221,7 @@ export function mountPlayback(
             return;
         }
         if (!current) {
+            if (command.action === "stop") release();
             void wire.post(id, 1, "STOPPED", 0);
             return;
         }

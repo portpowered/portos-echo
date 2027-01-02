@@ -77,4 +77,9 @@ async fn timeout_cancels_the_track_and_its_late_report() {
     assert_eq!(player.subscribe().borrow().state, State::Error);
     assert_eq!(player.command(Command::Play).await, Err("NOT_READY"));
     assert_eq!(player.command(Command::Stop).await, Ok(Playback::default()));
+    let clear: Value = serde_json::from_str(&rx.try_recv().unwrap().data()).unwrap();
+    assert_eq!(clear["command"]["action"], "stop");
+    assert_eq!(player.subscribe().borrow().state, State::Stopped);
+    assert_eq!(player.command(Command::Stop).await, Ok(Playback::default()));
+    assert!(rx.try_recv().is_err());
 }

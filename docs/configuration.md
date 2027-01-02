@@ -188,7 +188,9 @@ rings for, by voice on this Echo, so the bridge opens device capture through the
 Live run with a loop armed opens capture the same way.
 
 The bridge reports full state on every gateway connection, after it finds its route, and at least
-every ten minutes while connected. It posts no state report while the gateway is disconnected:
+every ten minutes while connected. A paused, stopped or failed player refreshes every 20 seconds
+because Port OS cannot poll it and marks its samples stale after 30 seconds. During playback the
+display reports progress as the decoder advances. It posts no state report while the gateway is disconnected:
 Port OS marks the device `DISCONNECTED` 30 s after its socket is gone and `CONNECTED` when it
 returns, and a `4000` (CYCLE) close reconnects at once. A state report that Port OS answers `NOT_FOUND`, before the
 route exists, is sent again once the route is found. Each route read-back is traced as

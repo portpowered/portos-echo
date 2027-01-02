@@ -54,10 +54,34 @@ async fn t3_endpoint_republishes_the_idle_player_after_a_pack_load() {
         let sample = |name: &str| &attributes.iter().find(|attr| attr["name"] == name).unwrap()["value"];
         assert_eq!(sample("playback-state"), &json!({"value":"STOPPED"}));
         assert_eq!(sample("now-playing"), &json!({"active":false}));
+        check_idle_refresh(&mock).await;
         settings.close().await;
         grant.close().await;
     })
     .await;
+}
+
+// A quiet Show has no progress events, and Port OS cannot pull a fresh
+// sample. Verify that a push reaches it within the 30 s freshness window.
+async fn check_idle_refresh(mock: &Mock) {
+    let count = || {
+        let state = mock.state.lock().unwrap();
+        state
+            .requests
+            .iter()
+            .filter_map(|request| request.json.as_ref())
+            .filter(|body| body["header"]["name"] == "attribute-report" && body["context"].is_null())
+            .count()
+    };
+    let start = count();
+    // The test clock is paused but the loopback socket still needs to
+    // deliver the previous acknowledgement and the next report.
+    let until = Instant::now() + Duration::from_secs(28);
+    while count() == start {
+        assert!(Instant::now() < until, "idle player sample expired");
+        advance(Duration::from_millis(10)).await;
+    }
+    assert_eq!(count(), start + 1);
 }
 
 async fn select_pack(settings: &mut Settings, home: std::path::PathBuf) {

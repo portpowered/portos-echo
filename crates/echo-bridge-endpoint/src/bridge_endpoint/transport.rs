@@ -15,7 +15,11 @@ use super::{
     voice::{Ended as SessionEnded, Voice},
 };
 pub(super) use declaration::Declared;
-use echo_contracts::endpoint::{Report, media::Playback, wire};
+use echo_contracts::endpoint::{
+    Report,
+    media::{Playback, State as PlayerState},
+    wire,
+};
 use echo_mcp_auth::EndpointTokenSource;
 use futures_util::StreamExt;
 pub(super) use portos_device::REQUEST_TIMEOUT;
@@ -32,6 +36,16 @@ use tokio::{
 
 /// A connected bridge resends its full state at least this often.
 pub const REPORT_REFRESH: Duration = Duration::from_secs(600);
+
+// The player is push-only. Port OS marks its samples stale after 30 s.
+// An advancing decoder already supplies samples. Never use this timer to
+// represent a stalled playback clock as fresh progress.
+fn refresh_interval(player: Option<&Playback>) -> Duration {
+    match player.map(|value| value.state) {
+        Some(PlayerState::Stopped | PlayerState::Paused | PlayerState::Error) => Duration::from_secs(20),
+        _ => REPORT_REFRESH,
+    }
+}
 
 pub(super) struct Transport {
     link: Gateway,
@@ -150,6 +164,7 @@ impl Served<'_> {
         loop {
             let mut report = states.borrow_and_update().report();
             report.playback = playback.as_mut().map(|player| player.borrow_and_update().clone());
+            let interval = refresh_interval(report.playback.as_ref());
             if sent.as_ref() != Some(&report) {
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
@@ -166,7 +181,7 @@ impl Served<'_> {
                 changed = states.changed() => if changed.is_err() { return },
                 () = playback_changed(&mut playback) => {}
                 Ok(()) = routes.changed() => sent = None,
-                () = tokio::time::sleep_until(reported + REPORT_REFRESH) => sent = None,
+                () = tokio::time::sleep_until(reported + interval) => sent = None,
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
