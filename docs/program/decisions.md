@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 23
+last modified: 2027, january, 2
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,13 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2027-01-02 the owner asked to share agent inference across Desktop, hosted runs and Echo.
+The coordinator chose the dependency-free part of `portos-inference` for Echo's Codex calls
+([ADR 0046](../adr/0046-shared-portos-rs-crates.md)). A guard per process generation rejects stale
+turns and repeated calls before local or MCP effects and preserves Echo's idempotency keys. Echo
+still chooses its tools and budgets, authorizes effects and owns audio and the Codex session.
+This change enables no new provider or network access on the device.
 
 On 2026-12-23 the owner asked the coordinator to fix every finding of a read-only audit of the slowest board, the Echo
 Show 5 (about 1 GB RAM, swap mostly full, cold boot about 60 s): "fix all of them, find any other bugs". One finding

@@ -136,6 +136,33 @@ async fn foreign_unknown_namespace_and_stale_requests_have_no_effect() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn local_refusal_and_mcp_dispatch_share_replay_protection() {
+    let host = Host::default();
+    let mut owner = dispatcher(host.clone());
+    let refused = owner
+        .dispatch_local(call(0), "another.tool", |_| async {
+            ToolResult {
+                content_items: Vec::new(),
+                success: true,
+            }
+        })
+        .await;
+    assert!(!refused.success);
+    assert!(!owner.dispatch(&call(0)).await.success);
+    assert!(host.calls.lock().unwrap().is_empty());
+
+    owner.finish_turn("thread-1", "turn-1").unwrap();
+    owner.start_turn("thread-1", "turn-2").unwrap();
+    let mut next = call(0);
+    next.turn_id = "turn-2".into();
+    assert!(owner.dispatch(&next).await.success);
+    assert_eq!(
+        *host.calls.lock().unwrap(),
+        vec![("test.echo".into(), next.arguments, "8:thread-16:turn-26:call-0".into())]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn twelve_unique_calls_succeed_over_sixty_seconds() {
     let host = Host::default();
     let mut dispatcher = dispatcher(host.clone());
