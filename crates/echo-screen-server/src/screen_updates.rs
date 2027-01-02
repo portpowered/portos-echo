@@ -37,7 +37,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Command> {
     }
 }
 
-fn stable(version: &str) -> bool {
+pub(crate) fn stable(version: &str) -> bool {
     let mut parts = version.split('.');
     (0..3).all(|_| {
         parts.next().is_some_and(|part| {

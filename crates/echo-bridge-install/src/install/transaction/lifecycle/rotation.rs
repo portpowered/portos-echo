@@ -22,6 +22,7 @@ pub(super) fn update(
     p: &Paths,
     active: &Receipt,
     stage: &str,
+    approved: Option<&str>,
 ) -> Result<Outcome> {
     let stage = files.path(stage);
     let candidate = stage.join("bin/echo-bridge");
@@ -29,6 +30,14 @@ pub(super) fn update(
     let digest = files::digest(files.trusted_file(&candidate)?)?;
     let current = slot(files, p, layout::CURRENT)?;
     let selected = selection(files, &current)?;
+    if let Some(version) = approved {
+        if version != release.version || !release.native {
+            return Err("incompatible");
+        }
+        if selected != Some((Slot::Current, true)) {
+            return Err("busy");
+        }
+    }
     check_assets(files, p, &stage, &release)?;
     if active.current_release.as_deref() == Some(&release.version) {
         return if digest == current && selected == Some((Slot::Current, true)) {
@@ -71,7 +80,9 @@ pub(super) fn update(
         let _ = launch::adopt_notes(&p.root, exec_owners(files));
     }
     // Last, so the restarted supervisor reads the config written above.
-    let _ = super::restart_boot_services(ops);
+    if approved.is_none() {
+        let _ = super::restart_boot_services(ops);
+    }
     super::warm_releases(ops, p);
     Ok(outcome)
 }

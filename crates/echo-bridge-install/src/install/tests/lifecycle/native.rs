@@ -7,6 +7,8 @@ use std::{
 use super::*;
 use tokio::io::AsyncReadExt;
 
+mod ota;
+
 pub(super) fn apk_signer_fixture(certificate_id: u8, content: &[u8]) -> Vec<u8> {
     fn prefix(bytes: &[u8]) -> Vec<u8> {
         [u32::try_from(bytes.len()).unwrap().to_le_bytes().as_slice(), bytes].concat()

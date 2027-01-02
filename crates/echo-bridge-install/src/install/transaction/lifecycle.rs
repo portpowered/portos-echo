@@ -106,13 +106,62 @@ fn apply(
 ) -> Result<Outcome> {
     let receipt = read_active(files, paths)?;
     match action {
-        Action::Update(stage) => rotation::update(files, ops, paths, &receipt, stage),
+        Action::Update(stage) => rotation::update(files, ops, paths, &receipt, stage, None),
         Action::Rollback if receipt.previous_release.is_some() => rotation::rollback(files, ops, paths, &receipt),
         Action::Rollback if receipt.fork.hook_present => retire::run(files, ops, paths, &receipt, true, false, public),
         Action::Rollback => Err("no verified rollback target"),
         Action::Uninstall { purge } => retire::run(files, ops, paths, &receipt, false, purge, public),
         Action::FinishRetirement => Err("invalid installer lifecycle"),
     }
+}
+
+/// The screen runs in the core role. Its installer runs alongside the current
+/// firewall writer and must not restart that writer while the slots are parked.
+pub(in crate::install) fn from_screen(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    stage: &str,
+    signed: &echo_screen_server::ota::Release,
+) -> Result<()> {
+    let lock = files.protected(&files.path("/data/local"))?;
+    lock.try_lock().map_err(|_| "busy")?;
+    let paths = Paths::new(files);
+    let active = read_active(files, &paths)?;
+    let current = active.current_release.as_deref().ok_or("incompatible")?;
+    if !signed.newer_than(current)? {
+        return Err("version_changed");
+    }
+    let outcome = rotation::update(files, ops, &paths, &active, stage, Some(&signed.version))?;
+    if !matches!(outcome, Outcome::Rotated(_)) {
+        return Err("version_changed");
+    }
+    // The previous supervisor can run the new core even if init refuses
+    // a refresh. Always release the park after a committed rotation.
+    let _ = ops.restart_service(SUPERVISOR_SERVICE);
+    ops.resume(files).map_err(|_| "restart")
+}
+
+/// No binary hashing on a status poll. The writer fully verifies both slots
+/// under the exclusive installer lock before a rotation.
+pub(in crate::install) fn screen_status(files: &Files<'_>) -> Result<echo_screen_server::screen_updates::Status> {
+    let paths = Paths::new(files);
+    let receipt = receipt::read(files, &paths)?;
+    let current = files::read_text(files.trusted_file(&paths.work.join("current.sha256"))?, 64)?;
+    let (slot, ready) = selection(files, &current)?.unwrap_or((Slot::Current, false));
+    let (running, _) = receipt.versions(slot);
+    let phase = match (slot, ready, receipt.operation) {
+        (Slot::Previous, _, _) => "rolled_back",
+        (_, false, _) => "restarting",
+        (_, true, Operation::Update) => "updated",
+        _ => "idle",
+    };
+    Ok(echo_screen_server::screen_updates::Status {
+        phase: phase.into(),
+        installed: Some(running.ok_or("incompatible")?.into()),
+        available: None,
+        bytes: None,
+        error: None,
+    })
 }
 
 fn finish_public_retirement(

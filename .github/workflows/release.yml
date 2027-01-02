@@ -83,6 +83,10 @@ jobs:
           unset SCREEN_RELEASE_KEYSTORE
           export ECHO_SCREEN_KEYSTORE
           make build-echo-screen
+          java scripts/SignEchoUpdate.java public > "$RUNNER_TEMP/echo-public.der"
+          openssl rsa -pubin -inform DER -in "$RUNNER_TEMP/echo-public.der" \
+            -RSAPublicKey_out -outform DER -out "$RUNNER_TEMP/echo-ota.der"
+          printf 'ECHO_OTA_PUBLIC_KEY=%s\n' "$(od -An -v -tx1 "$RUNNER_TEMP/echo-ota.der" | tr -d ' \n')" >> "$GITHUB_ENV"
       - name: Grow swap for the fat-LTO link
         run: sh scripts/ci-grow-swap.sh
       - name: Build and verify
@@ -103,6 +107,26 @@ jobs:
           trap 'kill "$mem"' EXIT
           ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk" make dist DIST_VERSION="$RELEASE_VERSION"
           python3 tests/test_release_kit.py --assets dist
+      - name: Sign the stable Echo update manifest
+        shell: sh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_EVENT: ${{ github.event_name }}
+          SCREEN_RELEASE_KEYSTORE: ${{ secrets.ECHO_SCREEN_RELEASE_KEYSTORE_BASE64 }}
+          ECHO_SCREEN_KEYSTORE_PASSWORD: ${{ secrets.ECHO_SCREEN_RELEASE_KEYSTORE_PASSWORD }}
+          ECHO_SCREEN_SIGNER_SHA256: ${{ vars.ECHO_SCREEN_RELEASE_SIGNER_SHA256 }}
+        run: |
+          set -eu
+          if [ "$RELEASE_EVENT" = push ]; then RELEASE_VERSION=${RELEASE_REF_NAME#v}; fi
+          case "$RELEASE_VERSION" in *-*) exit 0;; esac
+          umask 077
+          ECHO_SCREEN_KEYSTORE=$(mktemp "$RUNNER_TEMP/echo-sign.XXXXXXXX")
+          trap 'rm -f -- "$ECHO_SCREEN_KEYSTORE"' EXIT
+          printf '%s' "$SCREEN_RELEASE_KEYSTORE" | base64 --decode > "$ECHO_SCREEN_KEYSTORE"
+          unset SCREEN_RELEASE_KEYSTORE
+          export ECHO_SCREEN_KEYSTORE
+          java scripts/SignEchoUpdate.java sign "$RELEASE_VERSION"
       - name: Generate and validate the screen-pack release index
         shell: sh
         env:
@@ -125,6 +149,7 @@ jobs:
           name: echo-release-${{ github.sha }}
           path: |
             dist/echo-*-armv7.tar.gz
+            dist/echo-update.json
             dist/default-*.screenpack.tar.gz
             dist/companion-0.2.3.screenpack.tar.gz
             dist/echo-setup-*-linux-x86_64
@@ -155,12 +180,19 @@ jobs:
           name: echo-release-${{ github.sha }}
           path: dist
       - name: Tag release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$RELEASE_TAG" dist/echo-*-armv7.tar.gz dist/default-*.screenpack.tar.gz \
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            ota=(--prerelease)
+          else
+            test -s dist/echo-update.json
+            ota=(dist/echo-update.json)
+          fi
+          gh release create "$RELEASE_TAG" "${ota[@]}" dist/echo-*-armv7.tar.gz dist/default-*.screenpack.tar.gz \
             dist/companion-0.2.3.screenpack.tar.gz \
             dist/echo-setup-*-linux-x86_64 dist/echo-setup-*-windows-x86_64.exe \
             dist/install.sh dist/install.ps1 dist/quickstart.ps1 dist/SHA256SUMS \
