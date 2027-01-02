@@ -18,6 +18,7 @@ pub type RouteInterface = portos_types::endpoint::RouteInterface<Configuration>;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Configuration {
+    MediaPlayer(super::media::PlayerConfiguration),
     GenerativeUi(GenerativeUiConfiguration),
     FacialExpression(FacialExpressionConfiguration),
 }
@@ -25,6 +26,7 @@ pub enum Configuration {
 impl InterfaceConfiguration for Configuration {
     fn within_bounds(&self) -> bool {
         match self {
+            Self::MediaPlayer(_) => true,
             Self::GenerativeUi(ui) => ui.within_bounds(),
             Self::FacialExpression(faces) => faces.within_bounds(),
         }

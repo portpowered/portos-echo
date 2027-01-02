@@ -302,6 +302,18 @@ fn item(route: &str, report: &Report, sampled: Option<&str>) -> Value {
     if let Some(ExpressionState { value }) = report.expression {
         push(FACIAL_EXPRESSION, "expression", json!(value));
     }
+    if let Some(playback) = &report.playback {
+        let namespace = super::media::INTERFACE;
+        push(namespace, "playback-state", json!(playback.state));
+        let mut now = json!({
+            "namespace": format!("{CAPABILITY_PREFIX}{namespace}"), "name": "now-playing",
+            "version": VERSION, "value": playback.now_playing(),
+        });
+        if let Some(sample) = sampled {
+            now["sampledAt"] = json!(sample);
+        }
+        attributes.push(now);
+    }
     let mut item = Map::new();
     item.insert("associatedPluginRouteId".into(), json!(route));
     item.insert("attributes".into(), Value::Array(attributes));
