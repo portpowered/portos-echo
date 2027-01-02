@@ -64,8 +64,10 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
 - Port OS endpoint Settings stores `portos_endpoint.enabled` and `portos_endpoint.device_name`.
 - Muse Settings stores nothing; it shows the link, tests it and unpairs it.
 - The root `screen_pack` selects installed screen packs.
-- Captions Settings stores `screen.captions` and `screen.caption_readings`; Clock Settings stores `screen.clock`.
-  No other `[screen]` key is accepted.
+- Captions Settings stores `screen.captions` and `screen.caption_readings`. Clock Settings stores `screen.clock`.
+  An upgrade accepts the earlier `screen.time_zone = "device"` setting so other saved preferences still load.
+  The display already follows the device clock. The next save drops this obsolete setting.
+  Other `[screen]` keys are rejected.
 
 Missing leaves retain base values. The Port OS server identity and URL are read-only in the panel.
 Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link either account, open the displayed

@@ -29,6 +29,8 @@ mod command_tests;
 mod gateway_test_peer;
 #[path = "pairing/relink_witness.rs"]
 mod relink_tests;
+#[path = "pairing/route_refresh.rs"]
+mod route_refresh;
 #[path = "setup_tests.rs"]
 mod setup_tests;
 #[path = "snapshot/witness.rs"]
@@ -154,7 +156,7 @@ impl Settings {
         send: mpsc::Sender<echo_screen_server::SettingsRequest>,
         grant: Arc<Grant>,
     ) -> Self {
-        Self::serve_with_owner(send, |done| {
+        Self::serve_with_owner(send, |done, _| {
             tokio::spawn(async move {
                 let work = async {
                     let _ = done.await;
@@ -169,10 +171,9 @@ impl Settings {
 
     async fn serve_with_owner(
         send: mpsc::Sender<echo_screen_server::SettingsRequest>,
-        start: impl FnOnce(oneshot::Receiver<()>) -> JoinHandle<()>,
+        start: impl FnOnce(oneshot::Receiver<()>, &echo_screen_server::ScreenServer) -> JoinHandle<()>,
     ) -> Self {
         let (stop, done) = oneshot::channel();
-        let owner = start(done);
         let (states, input) = mpsc::channel(8);
         let server = echo_screen_server::serve_with_settings(
             ([127, 0, 0, 1], 0).into(),
@@ -182,6 +183,7 @@ impl Settings {
         )
         .await
         .unwrap();
+        let owner = start(done, &server);
         let actions = format!(
             "http://127.0.0.1:{}/settings/v2?token={SETTINGS_TOKEN}", // lint-rules: allow-literal port interpolated from the loopback Settings listener
             server.bound_addr.port()
