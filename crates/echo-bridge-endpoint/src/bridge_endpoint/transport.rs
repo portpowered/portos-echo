@@ -41,7 +41,7 @@ pub(super) struct Transport {
     /// Bound only for the lifetime of an opted-in Settings owner.
     pub(super) settings: Option<remote::Port>,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
-    /// Bumped when route discovery finds this device's route.
+    /// Bumped on route discovery and after replacing a live declaration.
     routes: watch::Sender<()>,
 }
 
@@ -108,18 +108,22 @@ struct Served<'a> {
 
 impl Served<'_> {
     /// Declare the route's interfaces as they are now, unless Port OS has this one.
-    async fn declare(&self, outbox: &Outbox<'_>) {
+    async fn declare(&self, outbox: &Outbox<'_>) -> bool {
         let interfaces = commands::capabilities(&self.transport.screen, self.transport.settings.as_ref()).await;
         self.declared
             .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
-            .await;
+            .await
     }
 
     /// Declare again on each change of the faces the screen draws; never ends.
     async fn redeclare(&self, changes: Option<echo_screen_server::EmoteChanges>, outbox: &Outbox<'_>) {
         if let Some(mut changes) = changes {
             while changes.changed().await.is_ok() {
-                self.declare(outbox).await;
+                // A replacement can invalidate every cached attribute, including
+                // the idle assistant, speaker and player. Publish a new sample.
+                if self.declare(outbox).await {
+                    self.transport.route_found();
+                }
             }
         }
         std::future::pending::<()>().await;

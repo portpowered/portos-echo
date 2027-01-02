@@ -46,6 +46,8 @@ async fn only_observed_audio_advancement_completes_a_play_request() {
     assert!(!player.report(&report(id, 1, State::Playing, 1300)));
     assert!(!player.report(&report(id, 2, State::Playing, 1200)));
     assert!(!player.report(&report("stale", 2, State::Playing, 1450)));
+    tokio::time::advance(Duration::from_secs(7)).await;
+    assert!(!command.is_finished());
     assert_eq!(observed.borrow().state, State::Loading);
     assert!(player.report(&report(id, 2, State::Playing, 1500)));
     let playback = command.await.unwrap().unwrap();
@@ -66,7 +68,7 @@ async fn timeout_cancels_the_track_and_its_late_report() {
     let _binding = player.bind(tx.downgrade()).unwrap();
     let clock = tokio::time::Instant::now();
     assert_eq!(player.command(play()).await, Err("TIMEOUT"));
-    assert_eq!(clock.elapsed(), Duration::from_millis(5500));
+    assert_eq!(clock.elapsed(), Duration::from_millis(8500));
     let wire: Value = serde_json::from_str(&rx.recv().await.unwrap().data()).unwrap();
     let cancel: Value = serde_json::from_str(&rx.recv().await.unwrap().data()).unwrap();
     assert_eq!(cancel["command"]["action"], "cancel");

@@ -157,8 +157,16 @@ impl Player {
     /// unsupported media, a lost screen or a missing acknowledgement.
     pub async fn command(&self, command: Command) -> Result<Playback> {
         let (reply, answer) = oneshot::channel();
+        // The Show's native HLS player can buffer several segments before
+        // the first time update. Leave room within the 10 s gateway window
+        // for both the display's 8 s timeout and the reply to Port OS.
+        let limit = if matches!(command, Command::PlayUri { .. } | Command::Play) {
+            Duration::from_millis(8500)
+        } else {
+            Duration::from_millis(5500)
+        };
         let _pending = self.dispatch(command, reply)?;
-        tokio::time::timeout(Duration::from_millis(5500), answer)
+        tokio::time::timeout(limit, answer)
             .await
             .map_err(|_| "TIMEOUT")?
             .map_err(|_| "NOT_READY")?

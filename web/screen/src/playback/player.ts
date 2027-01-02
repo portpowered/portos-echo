@@ -170,7 +170,9 @@ export function mountPlayback(
         session.advancedFrom = position(session);
         audio.volume = quiet() ? 0.15 : 1;
         view.render(track, session.phase, session.advancedFrom);
-        arm(session, 5000);
+        // On the Show, the native HLS decoder buffers multiple segments.
+        // Report any startup timeout before the bridge releases its request.
+        arm(session, 8000);
         // Some native WebViews delegate HLS even when canPlayType says
         // nothing. A native failure is definitive, a hint is not.
         void audio.play().catch((error: unknown) => {

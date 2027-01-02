@@ -223,7 +223,7 @@ test("playback: live HLS support is explicit and encrypted, malformed and unpair
 test("playback: stale handles, buffering deadline, natural end and stream loss", async (t) => {
     const page = await open(t);
     await command(page, 1, track);
-    await page.clock.runFor(4999);
+    await page.clock.runFor(7999);
     assert.deepEqual(await reports(page), []);
     await page.clock.runFor(1);
     assert.equal((await reports(page)).at(-1).error, "TIMEOUT");

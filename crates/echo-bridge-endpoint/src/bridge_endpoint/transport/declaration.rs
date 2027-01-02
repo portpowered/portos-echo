@@ -25,13 +25,15 @@ impl Declared<'_> {
     /// Send the declaration unless Port OS already accepted this one. Only an
     /// answered post records it; anything else, a refusal included (traced
     /// with its HTTP status and [`refusal`]), is sent again on the next connection.
+    /// Return whether the gateway accepted a new declaration, even if saving
+    /// its local fingerprint failed.
     pub(in crate::bridge_endpoint) async fn declare(
         &self,
         device_id: &str,
         interfaces: &[RouteInterface],
         outbox: &Outbox<'_>,
         trace: Option<&crate::bridge_trace::Trace>,
-    ) {
+    ) -> bool {
         let identity = RouteIdentity {
             device_id,
             device_name: self.device_name,
@@ -43,6 +45,7 @@ impl Declared<'_> {
             .filter(|_| wire::declaration_within_bounds(&message, interfaces));
         let mut http_status = None;
         let mut why = None;
+        let mut accepted = false;
         let outcome = match encoded {
             None => "refused",
             Some(bytes) => {
@@ -53,6 +56,7 @@ impl Declared<'_> {
                     let (delivery, body) = outbox
                         .deliver_explained(Some(bytes), Instant::now() + REPLY_WINDOW)
                         .await;
+                    accepted = matches!(delivery, Delivery::Answered);
                     match delivery {
                         Delivery::Answered => match self.record.accept(hash) {
                             Ok(()) => "accepted",
@@ -74,6 +78,7 @@ impl Declared<'_> {
             fields["refusal"] = why;
         }
         note(trace, "endpoint.declared", fields);
+        accepted
     }
 }
 
