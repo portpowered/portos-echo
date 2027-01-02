@@ -1,7 +1,7 @@
 //! The Echo on the shared Port OS device link (`portos-device`): one generic
 //! Port OS Device route, this Echo's `deviceId`. Each connection declares the
 //! route (when the declaration changed), then reports its attributes as the
-//! voice changes; commands go to the session, speaker, snapshot and screen
+//! voice or player changes; commands go to the session, speaker, snapshot and screen
 //! owners. Every message is encoded by `echo_contracts::endpoint::wire`.
 #[path = "transport/declaration.rs"]
 mod declaration;
@@ -15,7 +15,7 @@ use super::{
     voice::{Ended as SessionEnded, Voice},
 };
 pub(super) use declaration::Declared;
-use echo_contracts::endpoint::{Report, wire};
+use echo_contracts::endpoint::{Report, media::Playback, wire};
 use echo_mcp_auth::EndpointTokenSource;
 use futures_util::StreamExt;
 pub(super) use portos_device::REQUEST_TIMEOUT;
@@ -36,7 +36,7 @@ pub const REPORT_REFRESH: Duration = Duration::from_secs(600);
 pub(super) struct Transport {
     link: Gateway,
     pub(super) camera: Camera,
-    /// The screen's generative-ui and facial-expression owners.
+    /// The screen's A2UI, face and audio owners.
     pub(super) screen: ScreenCommands,
     /// Bound only for the lifetime of an opted-in Settings owner.
     pub(super) settings: Option<remote::Port>,
@@ -139,11 +139,13 @@ impl Served<'_> {
     async fn report_state(&self, outbox: &Outbox<'_>) {
         let voice = Voice::current().unwrap_or_default();
         let mut states = voice.subscribe();
+        let mut playback = self.transport.screen.playback();
         let mut routes = self.transport.routes.subscribe();
         let mut sent: Option<Report> = None;
         let mut reported = Instant::now();
         loop {
-            let report = states.borrow_and_update().report();
+            let mut report = states.borrow_and_update().report();
+            report.playback = playback.as_mut().map(|player| player.borrow_and_update().clone());
             if sent.as_ref() != Some(&report) {
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
@@ -158,11 +160,23 @@ impl Served<'_> {
             // refreshes its full state even if the route read-back never succeeds.
             tokio::select! {
                 changed = states.changed() => if changed.is_err() { return },
+                () = playback_changed(&mut playback) => {}
                 Ok(()) = routes.changed() => sent = None,
                 () = tokio::time::sleep_until(reported + REPORT_REFRESH) => sent = None,
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+}
+
+/// A headless bridge reports only the existing voice and speaker attributes.
+async fn playback_changed(playback: &mut Option<watch::Receiver<Playback>>) {
+    if let Some(player) = playback {
+        if player.changed().await.is_err() {
+            *playback = None;
+        }
+    } else {
+        std::future::pending().await
     }
 }
 

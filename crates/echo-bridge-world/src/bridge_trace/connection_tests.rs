@@ -1,6 +1,6 @@
 //! Connector content stays out of traces (MCP connections plan, Task 13):
-//! a connection's tool and `screen_render` leave content-free rows with
-//! `trace.payloads` on; every other tool keeps its payloads.
+//! a connection's tool, screen rendering and playback controls leave
+//! content-free rows even with `trace.payloads` on.
 use super::Seen;
 use super::{ToolTrace, Trace, delegation_payload::is_connection_namespace};
 use echo_agent_api::ToolSpec;
@@ -19,11 +19,8 @@ fn catalog() -> Catalog {
         description: "Fixture".into(),
         input_schema: json!({"type":"object"}),
     };
-    Catalog::new(
-        vec![spec("test.echo"), spec("screen_render"), spec("update_wake")],
-        &["test.echo".into(), "screen_render".into(), "update_wake".into()],
-    )
-    .unwrap()
+    let names = ["test.echo", "screen_render", "screen_control", "update_wake"];
+    Catalog::new(names.into_iter().map(spec).collect(), &names.map(str::to_owned)).unwrap()
 }
 
 /// A tool observer inside one open delegation on `thread`/`turn`.
@@ -129,13 +126,21 @@ fn receipt(row: &Value) -> Value {
 }
 
 #[test]
-fn screen_render_payloads_are_not_traced() {
+fn screen_render_and_playback_payloads_are_not_traced() {
+    let card = json!({"messages":[{"version":"1.0","createSurface":{"surfaceId":"mail",
+        "catalogId":"basic","dataModel":{"body":SENTINEL}}}]});
+    screen_receipt("screen_render", &card);
+    screen_receipt(
+        "screen_control",
+        &json!({"action":"play_uri","uri":format!("{PIXEL}&sig={SENTINEL}")}),
+    );
+}
+
+fn screen_receipt(tool: &str, arguments: &Value) {
     let root = tempfile::tempdir().unwrap();
     let (mut receipts, path) = observer(root.path());
-    let arguments = json!({"messages":[{"version":"1.0","createSurface":{"surfaceId":"mail",
-        "catalogId":"basic","dataModel":{"body":SENTINEL}}}]});
     let call: ToolCall = serde_json::from_value(json!({"threadId":"thread","turnId":"turn","callId":"call-screen",
-        "tool":"screen_render","arguments":arguments}))
+        "tool":tool,"arguments":arguments}))
     .unwrap();
     receipts.request(&RequestId::Number(4), &call).unwrap();
     let answer = ToolResult {
@@ -150,10 +155,10 @@ fn screen_render_payloads_are_not_traced() {
     assert!(!text.contains(SENTINEL), "{text}");
     assert_eq!(rows.len(), 1, "{text}");
     let row = &rows[0];
-    assert_eq!((&row["kind"], &row["name"]), (&json!("home"), &json!("screen_render")));
+    assert_eq!((&row["kind"], &row["name"]), (&json!("home"), &json!(tool)));
     assert_eq!(row["status"], "completed");
     assert_eq!(row["content_free"], true);
-    assert_eq!(row["arguments_bytes"], size(&arguments));
+    assert_eq!(row["arguments_bytes"], size(arguments));
     assert_eq!(
         row["result_bytes"],
         size(&serde_json::to_value(&answer.content_items).unwrap())

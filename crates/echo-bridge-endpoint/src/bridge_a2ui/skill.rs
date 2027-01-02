@@ -14,18 +14,19 @@ pub use echo_bridge_host::runner_skills::ScreenSkill;
 /// shows outlives the call, so stop-like words go to `screen_control` first;
 /// only `no_surface` turns them into the end of the call.
 pub(super) const RUNNER_RULE: &str = "The Echo's screen keeps showing what you put on it after the call ends, so \
-the user's short commands are often about the screen. When the user says stop, close it, turn it off, enough, \
+the user's short commands are often about the screen. For native audio, use screen_control with stop, pause or \
+play to stop, pause or resume it, even with a card open. Otherwise, when the user says stop, close it, turn it off, enough, \
 go away, pause, bare play or resume, and the screen may show something (see Screen at call start, or something you showed \
 in this call), call screen_control first: close for stop, close it, turn it off, enough or go away; pause for \
 pause; play for play, go on or resume. Do not call end_session or extend_session for those words. Only when \
 screen_control answers no_surface do they mean the call, as above. A question, such as what time is it, is \
 never a request to end the call: answer it, whatever the screen shows. After screen_control, finish with an \
-empty reply: the voice has already acknowledged it. A request to play a title or topic starts new media even \
+empty reply after a successful short control. Report a failure or the result of a new request. A request to play a title or topic starts new media even \
 if a video is open. For YouTube on this Echo read echo-screen and render WebVideo. Keep contact matches private. \
 When your answer is a short list of about five items or fewer, such as emails, events, tasks or results, also show it on the screen without being asked: a side list card, as the echo-screen skill's Top items recipe draws it. A longer list, or show me all, goes full screen.";
 
 /// The voice's half: delegate screen commands without a goodbye.
-pub(super) const VOICE_RULE: &str = "While the screen shows something, such as a video, pictures or a map, stop, \
+pub(super) const VOICE_RULE: &str = "While native audio is playing or paused or the screen shows something, stop, \
 close it, turn it off, enough, pause, bare play and resume are about the screen, not the call: delegate them to the \
 background agent with the user's exact words, then say only a brief okay, never goodbye. For a new title or topic, \
 delegate the whole request and wait silently for the result. A question asked \
@@ -464,6 +465,12 @@ impl A2ui {
 
     /// What the screen shows now, as `describe` says it.
     pub async fn screen_now(&self) -> String {
-        describe(self.inner.store.lock().await.open())
+        let store = self.inner.store.lock().await;
+        let surface = store.open();
+        match self.active_audio() {
+            Some(state) if surface.is_none() => format!("native audio ({state})"),
+            Some(state) => format!("{} and native audio ({state})", describe(surface)),
+            None => describe(surface),
+        }
     }
 }

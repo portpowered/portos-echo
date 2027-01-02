@@ -44,6 +44,25 @@ impl Refusal {
 }
 
 impl A2ui {
+    fn control_actions(&self) -> Vec<&'static str> {
+        let mut actions = ACTIONS.to_vec();
+        if self.has_player() {
+            actions.extend(["play_uri", "stop"]);
+        }
+        actions
+    }
+
+    fn control_schema(&self) -> Value {
+        let mut properties = json!({"action":{"type":"string","enum":self.control_actions()}});
+        if self.has_player() {
+            properties["uri"] = json!({"type":"string","maxLength":8192});
+            properties["title"] = json!({"type":"string","maxLength":256});
+            properties["sourceType"] = json!({"type":"string","enum":["FILE","LIVE_STREAM"]});
+            properties["offsetInMilliseconds"] = json!({"type":"integer","minimum":0,"maximum":i32::MAX});
+        }
+        json!({"type":"object","properties":properties,"required":["action"],"additionalProperties":false})
+    }
+
     /// The screen tools, and `maps_route` while a Maps key is configured.
     #[must_use]
     pub fn specs(&self) -> Vec<ToolSpec> {
@@ -78,9 +97,10 @@ impl A2ui {
                     Gallery; scroll_down and scroll_up move a long page by one screen (scroll down, \
                     next page, keep reading; scroll up, go back up). Returns the open surface's component and media state, or no_surface when nothing \
                     is open."
-                    .into(),
-                input_schema: json!({"type":"object","properties":{"action":{"type":"string","enum":ACTIONS}},
-                    "required":["action"],"additionalProperties":false}),
+                    .to_owned() + if self.has_player() {
+                        " For native audio use play_uri with a direct public HTTPS uri (MP3 or clear HLS), optional title and sourceType (FILE or LIVE_STREAM). Only files accept an offsetInMilliseconds. Use pause, play or stop without a URI to control it."
+                    } else { "" },
+                input_schema: self.control_schema(),
             },
         ];
         specs.extend(self.maps_offered().then(super::maps::spec));
@@ -194,12 +214,28 @@ impl A2ui {
     }
 
     async fn control(&self, args: &Value) -> Result<Value, Refusal> {
+        let actions = self.control_actions();
         let action = args
             .get("action")
             .and_then(Value::as_str)
-            .and_then(|action| ACTIONS.iter().copied().find(|known| *known == action))
-            .ok_or_else(|| Refusal::new("arguments", "action", format!("one of {}", ACTIONS.join(", "))))?;
+            .filter(|action| actions.contains(action))
+            .ok_or_else(|| Refusal::new("arguments", "action", format!("one of {}", actions.join(", "))))?;
+        if action != "play_uri" && args.as_object().is_some_and(|fields| fields.len() != 1) {
+            return Err(Refusal::new(
+                "arguments",
+                "action",
+                "Only play_uri accepts extra fields.",
+            ));
+        }
         self.trace("screen_control", json!({ "action": action }));
+        if let Some(result) = self.control_audio(action, args).await {
+            return result;
+        }
+        self.surface_control(action).await
+    }
+
+    async fn surface_control(&self, action: &str) -> Result<Value, Refusal> {
+        let action = if action == "stop" { "close" } else { action };
         let mut store = self.inner.store.lock().await;
         let open = store
             .open_mut()

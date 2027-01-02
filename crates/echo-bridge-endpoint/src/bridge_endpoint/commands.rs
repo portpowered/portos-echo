@@ -5,7 +5,7 @@
 //! report whose `requestId` is that id, sent as one message correlated by it
 //! (`wire::message`). A speaker command's ack is an attribute report of the
 //! resulting `speaker` state, or an `error-dispatch` instead. A screen command
-//! (`generative-ui`, `facial-expression`) is answered by `super::screen`.
+//! (`generative-ui`, `facial-expression`, `media-player`) is answered by `super::screen`.
 pub(super) use crate::bridge_wake::admission::reminder_owner;
 
 use super::{screen::ScreenCommands, settings_service::remote, snapshot::Camera};
