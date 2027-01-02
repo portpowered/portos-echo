@@ -2,6 +2,19 @@ use super::{BridgeConfig, MINIMAL, overlay};
 use echo_config::{CaptionReadings, SettingsOverlay, SettingsScreen};
 
 #[test]
+fn an_upgrade_from_the_device_clock_keeps_pack_and_endpoint_choices() {
+    let current = "screen_pack='sample'\n[portos_endpoint]\nenabled=true\n[screen]\nclock=false";
+    let legacy = overlay(&format!("{current}\ntime_zone='device'"));
+    let expected = overlay(current);
+    assert_eq!(legacy, expected);
+    assert_eq!(legacy.to_toml_string().unwrap(), expected.to_toml_string().unwrap());
+    for zone in ["'SYNTHETIC_VALUE'", "true"] {
+        let error = SettingsOverlay::from_toml_str(&format!("{current}\ntime_zone={zone}")).unwrap_err();
+        assert_eq!(error.to_string(), "screen.time_zone: invalid type or value");
+    }
+}
+
+#[test]
 fn screen_settings_captions_override_the_base_and_merge_sparsely() {
     let base = MINIMAL.replace("[screen]\n", "[screen]\ncaptions=false\ncaption_readings='off'\n");
     let base = BridgeConfig::from_toml_str(&base).unwrap();

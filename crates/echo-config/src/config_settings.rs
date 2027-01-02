@@ -182,11 +182,8 @@ impl SettingsOverlay {
             result.endpoint.device_name = endpoint.optional("device_name")?;
             endpoint.finish()?;
         }
-        if let Some(mut screen) = fields.section("screen")? {
-            result.screen.captions = screen.optional("captions")?;
-            result.screen.caption_readings = screen.optional("caption_readings")?;
-            result.screen.clock = screen.optional("clock")?;
-            screen.finish()?;
+        if let Some(screen) = fields.section("screen")? {
+            result.screen = SettingsScreen::decode(screen)?;
         }
         result.connections = fields.optional("connections")?;
         fields.finish()?;
