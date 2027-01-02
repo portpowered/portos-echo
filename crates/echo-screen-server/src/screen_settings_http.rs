@@ -1,6 +1,7 @@
 use super::{HttpState, SettingsOperation, authorized};
 use crate::{PromptKind, cancelled};
 use axum::{
+    Json,
     body::to_bytes,
     extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode, Uri},
@@ -10,6 +11,7 @@ use echo_screen_contract::{
     settings_v1::{PromptSaveV1, SettingsPatchV1},
     settings_v2::{MuseProbeRequestV2, OpenAiApiKeyRequestV2, PortosOperationV2, SettingsPatchV2},
 };
+use std::time::Duration;
 
 async fn guard(state: &HttpState, uri: &Uri, headers: &HeaderMap) -> Result<(), StatusCode> {
     let core = state.core.lock().await;
@@ -62,6 +64,43 @@ fn json_media(request: &Request) -> bool {
 
 pub(super) async fn save(State(state): State<HttpState>, request: Request) -> Response {
     submit(state, request, 65_536, decode_v1).await
+}
+
+/// Software installation requires a live, paired Settings host and the
+/// screen's own Origin, including when a client holds back part of the body.
+pub(super) async fn updates(
+    State(state): State<HttpState>,
+    request: Request,
+) -> Result<Json<crate::screen_updates::Status>, StatusCode> {
+    guard(&state, request.uri(), request.headers()).await?;
+    if request.headers().get_all("origin").iter().count() != 1 {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !json_media(&request) || request.headers().get_all("content-type").iter().count() != 1 {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let (parts, body) = request.into_parts();
+    let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(&parts.uri).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if pairs.len() != 1 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let bytes = tokio::select! {
+        biased;
+        () = cancelled(state.stop.clone()) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        () = crate::draining(state.drain.clone()) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        result = tokio::time::timeout(Duration::from_secs(2), to_bytes(body, 256)) => result
+            .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?,
+    };
+    let command = crate::screen_updates::decode(&bytes).ok_or(StatusCode::BAD_REQUEST)?;
+    guard(&state, &parts.uri, &parts.headers).await?;
+    if state.settings.as_ref().is_none_or(tokio::sync::mpsc::Sender::is_closed) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    tokio::time::timeout(Duration::from_secs(8), crate::ota::exchange(command))
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)
 }
 
 pub(super) async fn save_v2(State(state): State<HttpState>, request: Request) -> Response {

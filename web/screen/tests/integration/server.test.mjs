@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { startScreenFixture } from "../support/server-fixture.mjs";
 import { verifyWifiPrompt } from "../settings/wifi/integration.mjs";
+import { settingsBody } from "../render-snapshots/settings.mjs";
+import { openSection } from "../support/settings-nav.mjs";
 
 // One prebuilt process/browser for this integration file, isolated page contexts.
 const { origin, pairedUrl, command, next, output, stop } =
@@ -19,6 +21,42 @@ after(async () => {
 
 test("paired Wi-Fi opens at 30 seconds and accepts keyboard input", (t) =>
     verifyWifiPrompt(t, browser));
+
+test("paired Device reads update status through the real screen handler", async (t) => {
+    const fixture = await startScreenFixture(true);
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    t.after(async () => {
+        await context.close();
+        await fixture.stop();
+    });
+    // Supply an editable Settings snapshot for the Wi-Fi-only fixture.
+    // The update request itself goes to the paired loopback listener.
+    const data = settingsBody("linked");
+    await context.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== fixture.origin) return route.abort();
+        if (url.pathname === "/settings/v2")
+            return route.fulfill({ json: data.body });
+        if (url.pathname === "/settings/v2/openai")
+            return route.fulfill({ json: data.openAI });
+        return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    fixture.command({ state: { state: "ready", message: "Ready" } });
+    await page.goto(fixture.pairedUrl);
+    const status = page.waitForResponse(
+        (response) =>
+            new URL(response.url()).pathname === "/settings/v1/updates",
+    );
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const response = await status;
+    assert.equal(response.status(), 200);
+    assert.deepEqual(response.request().postDataJSON(), { action: "status" });
+    await page.locator('.settings-fields[aria-busy="false"]').waitFor();
+    await openSection(page, "Software update");
+    await page.getByText(/use a computer to install a signed/).waitFor();
+});
 
 function chromeState(page, state) {
     return page.locator(`.screen-band.band-${state}`);

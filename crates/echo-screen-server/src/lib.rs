@@ -5,6 +5,7 @@ mod camera_stream;
 mod caption;
 mod emotes;
 pub mod media;
+pub mod ota;
 mod packs;
 mod screen_assets;
 mod screen_core;
@@ -13,6 +14,7 @@ mod screen_listener;
 mod screen_mouth;
 mod screen_settings;
 mod screen_stream;
+pub mod screen_updates;
 mod screen_url;
 mod screen_wifi;
 
@@ -146,17 +148,15 @@ impl ScreenServer {
         receive
     }
 
-    /// A handle that offers lip-sync batches to the streams that asked for
-    /// them. It never waits and outlives no stream: after shutdown it sends
-    /// to nobody.
+    /// Offers lip-sync batches to subscribed streams without waiting.
+    /// After shutdown it sends to nobody.
     #[must_use]
     pub fn mouth(&self) -> MouthSender {
         MouthSender::new(self.core.clone())
     }
 
-    /// A handle that offers captions to the streams that asked for them. It
-    /// waits for the server's lock, never for a stream, and sends to nobody
-    /// after shutdown.
+    /// Offers captions to subscribed streams, waiting only for the server lock.
+    /// After shutdown it sends to nobody.
     #[must_use]
     pub fn captions(&self) -> CaptionSender {
         CaptionSender::new(self.core.clone())

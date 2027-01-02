@@ -42,6 +42,7 @@ import {
 } from "./layout/rows";
 import { mountWifi, wifiExchange } from "./wifi/read";
 import { watchWifi } from "./wifi/offline";
+import { softwareUpdate } from "./updates/view";
 
 const RESULT_MS = 4000;
 
@@ -94,7 +95,7 @@ export function mountSettings(
         ? wifiExchange(actions)
         : undefined;
     let wifi: ReturnType<typeof mountWifi> | undefined;
-    let packView = new AbortController();
+    let lifetime = new AbortController();
     let pending: AbortController | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
@@ -139,7 +140,7 @@ export function mountSettings(
         gear.hidden = false;
         gear.setAttribute("aria-expanded", "false");
         pending?.abort();
-        packView.abort();
+        lifetime.abort();
         wifi?.stop();
         wifi = undefined;
         portos?.stop();
@@ -260,7 +261,7 @@ export function mountSettings(
         tabs.trim();
         refreshSummaries(fields);
     }
-    // The instruction texts close the page, and About closes Device.
+    // The instruction texts close the page, and updates close Device.
     function renderShared(data: Snapshot | SnapshotV2) {
         for (const kind of ["voice", "runner"] as const) {
             const form = promptForm(
@@ -275,7 +276,12 @@ export function mountSettings(
             tabs.panels.instructions.append(instructionRow(kind, form, data));
         }
         tabs.panels.device.append(
-            element("p", "Version: " + data.bridge_version),
+            softwareUpdate(
+                actions,
+                data.bridge_version,
+                lifetime.signal,
+                () => !!pending || sections.some((section) => section.dirty()),
+            ),
         );
     }
     function renderV2(data: SnapshotV2) {
@@ -403,7 +409,7 @@ export function mountSettings(
             actions,
             perform,
             track,
-            packView.signal,
+            lifetime.signal,
             wifi ? () => openWifi(true) : undefined,
         );
     }
@@ -422,7 +428,7 @@ export function mountSettings(
         gear.setAttribute("aria-expanded", "true");
         tabs.reset();
         notices.replaceChildren();
-        packView = new AbortController();
+        lifetime = new AbortController();
         if (exchangeWifi) {
             wifi = mountWifi(exchangeWifi);
             tabs.panels.device.append(wifi.element);
@@ -473,7 +479,7 @@ export function mountSettings(
             disposed = true;
             stopWatching?.();
             pending?.abort();
-            packView.abort();
+            lifetime.abort();
             wifi?.stop();
             portos?.stop();
             openai?.stop();

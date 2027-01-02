@@ -69,6 +69,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route(crate::camera::check::PATH, post(crate::camera::check::post))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
         .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
+        .route("/settings/v1/updates", post(settings_http::updates))
         .route(
             "/settings/v2",
             get(settings_http::snapshot_v2).patch(settings_http::save_v2),
