@@ -88,6 +88,63 @@ fn extract(files: &Files<'_>, stage: &Path, archive: File) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::{Compression, write::GzEncoder};
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tar::{Builder, EntryType, Header};
+
+    fn fixture(extra: &str, kind: EntryType, count: usize) -> File {
+        let mut archive = Builder::new(GzEncoder::new(tempfile::tempfile().unwrap(), Compression::fast()));
+        let files = MEMBERS
+            .iter()
+            .take(count)
+            .map(|(name, _, _)| (*name, EntryType::Regular));
+        for (name, entry_type) in files.chain([(extra, kind)]) {
+            let mut header = Header::new_ustar();
+            header.set_size(4);
+            header.set_mode(0o777);
+            header.set_entry_type(entry_type);
+            if entry_type == EntryType::Symlink {
+                header.set_link_name("../bin/echo-bridge").unwrap();
+            }
+            archive.append_data(&mut header, name, b"test".as_slice()).unwrap();
+        }
+        let mut file = archive.into_inner().unwrap().finish().unwrap();
+        file.rewind().unwrap();
+        file
+    }
+
+    fn unpack(root: &Path, archive: File) -> Result<()> {
+        let files = Files {
+            root,
+            root_uid: rustix::process::getuid().as_raw(),
+            set_owner: |_, _| Ok(()),
+        };
+        extract(&files, root, archive)
+    }
+
+    #[test]
+    fn a_complete_release_stages_only_the_four_fixed_paths_with_local_modes() {
+        let root = tempfile::tempdir().unwrap();
+        unpack(root.path(), fixture("extra", EntryType::Regular, 4)).unwrap();
+        assert!(!root.path().join("extra").exists());
+        for (name, _, mode) in MEMBERS {
+            let path = root.path().join(name);
+            assert_eq!(fs::read(&path).unwrap(), b"test");
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, mode);
+        }
+    }
+
+    #[test]
+    fn a_partial_release_duplicate_or_link_cannot_be_installed() {
+        for (name, kind, count) in [
+            ("other", EntryType::Regular, 3),
+            ("MANIFEST", EntryType::Regular, 4),
+            ("extra", EntryType::Symlink, 4),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            assert_eq!(unpack(root.path(), fixture(name, kind, count)), Err("incompatible"));
+        }
+    }
 
     #[test]
     fn signed_length_hash_and_explicit_end_marker_all_must_match() {
@@ -98,5 +155,7 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(copy_verified(b"demo\x01".as_slice(), &mut out, 4, &digest), Ok(()));
         assert_eq!(out, b"demo");
+        let input = b"demo\x01".as_slice();
+        assert_eq!(copy_verified(input, &mut [0; 2][..], 4, &digest), Err("no_space"));
     }
 }

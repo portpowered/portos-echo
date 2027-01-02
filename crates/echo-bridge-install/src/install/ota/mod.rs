@@ -69,7 +69,9 @@ fn handle(files: &Files<'_>, socket: &mut UnixStream) -> Result<()> {
         .write_all(&size.to_be_bytes())
         .and_then(|()| socket.write_all(&info))
         .map_err(|_| "install")?;
-    let Some(release) = request(&mut *socket)? else { return Ok(()) };
+    let Some(release) = request(&mut *socket)? else {
+        return Ok(());
+    };
     if matches!(status.phase.as_str(), "restarting" | "rolled_back") {
         return Err("busy");
     }
