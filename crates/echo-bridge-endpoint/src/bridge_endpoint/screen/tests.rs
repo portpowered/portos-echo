@@ -386,7 +386,7 @@ mod refusals;
 #[tokio::test]
 async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
     let world = world().await;
-    let capabilities = commands::capabilities(&world.screen).await;
+    let capabilities = commands::capabilities(&world.screen, None).await;
     assert!(capability::within_bounds(&capabilities));
     let capabilities = serde_json::to_value(capabilities).unwrap();
     let interfaces =

@@ -10,6 +10,7 @@ mod uplink;
 use super::{
     Status, commands, note,
     screen::ScreenCommands,
+    settings_service::remote,
     snapshot::Camera,
     voice::{Ended as SessionEnded, Voice},
 };
@@ -37,6 +38,8 @@ pub(super) struct Transport {
     pub(super) camera: Camera,
     /// The screen's generative-ui and facial-expression owners.
     pub(super) screen: ScreenCommands,
+    /// Bound only for the lifetime of an opted-in Settings owner.
+    pub(super) settings: Option<remote::Port>,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
     /// Bumped when route discovery finds this device's route.
     routes: watch::Sender<()>,
@@ -50,6 +53,7 @@ impl Transport {
             link: Gateway::new(gateway, api, loopback, ca_pem)?,
             camera: Camera::default(),
             screen: ScreenCommands::default(),
+            settings: None,
             trace: None,
             routes: watch::channel(()).0,
         })
@@ -105,7 +109,7 @@ struct Served<'a> {
 impl Served<'_> {
     /// Declare the route's interfaces as they are now, unless Port OS has this one.
     async fn declare(&self, outbox: &Outbox<'_>) {
-        let interfaces = commands::capabilities(&self.transport.screen).await;
+        let interfaces = commands::capabilities(&self.transport.screen, self.transport.settings.as_ref()).await;
         self.declared
             .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
             .await;
@@ -211,6 +215,14 @@ impl CommandHandler for Served<'_> {
         Box::pin(async move {
             let deadline = command.deadline;
             let trace = self.transport.trace.as_ref();
+            if let Some(port) = &self.transport.settings
+                && let Some(name) = remote::name(&command.header)
+            {
+                let (report, restart) = port.reply(command, name, trace).await;
+                outbox.send(self.report(&report), deadline).await;
+                drop(restart);
+                return;
+            }
             let body = commands::reply(
                 command,
                 &self.transport.camera,

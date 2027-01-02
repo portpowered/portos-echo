@@ -51,11 +51,15 @@ pub(super) fn validate(text: &str) -> Result<()> {
 }
 
 pub(super) fn read(home: &Path, kind: Kind) -> Result<Option<String>> {
+    inspect(home, kind, std::convert::identity)
+}
+
+pub(super) fn inspect<T>(home: &Path, kind: Kind, action: impl FnOnce(Option<String>) -> T) -> Result<T> {
     let _guard = WRITER.lock().map_err(|_| "io")?;
     let Some(dir) = files::root_named(home, "prompts", false)? else {
-        return Ok(None);
+        return Ok(action(None));
     };
-    read_current(&dir, kind)
+    read_current(&dir, kind).map(action)
 }
 
 fn read_current(dir: &impl AsFd, kind: Kind) -> Result<Option<String>> {

@@ -42,6 +42,11 @@ impl SettingsHost {
     }
 
     #[must_use]
+    pub fn restart_pending(&self) -> bool {
+        self.restart_pending
+    }
+
+    #[must_use]
     pub fn prompts(&self) -> PromptTextsV1 {
         self.prompts.clone()
     }

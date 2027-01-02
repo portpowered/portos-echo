@@ -232,10 +232,21 @@ fn read(path: &Path) -> Result<Option<String>, &'static str> {
 /// # Errors
 /// A fixed reason for an unknown prompt or an unreadable file.
 pub fn read_base(home: &Path, which: &str) -> Result<String, &'static str> {
+    with_base(home, which, std::convert::identity)
+}
+
+/// Inspect the current base under the tool writer lock. Settings can compare
+/// a revision and commit through its own atomic writer before releasing it.
+/// The action must not call back into the prompt tool store.
+///
+/// # Errors
+/// A fixed reason for an unknown prompt or an unreadable file.
+pub fn with_base<T>(home: &Path, which: &str, action: impl FnOnce(String) -> T) -> Result<T, &'static str> {
     let kind = storage::Kind::parse(which)?;
-    storage::read(home, kind)
-        .map(|text| text.unwrap_or_else(|| Prompt::default_text(which).into()))
-        .map_err(prompt_error)
+    storage::inspect(home, kind, |text| {
+        action(text.unwrap_or_else(|| Prompt::default_text(which).into()))
+    })
+    .map_err(prompt_error)
 }
 
 /// The shared tool/settings mutation path. No active snapshot is modified.

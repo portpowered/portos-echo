@@ -8,7 +8,7 @@
 //! (`generative-ui`, `facial-expression`) is answered by `super::screen`.
 pub(super) use crate::bridge_wake::admission::reminder_owner;
 
-use super::{screen::ScreenCommands, snapshot::Camera};
+use super::{screen::ScreenCommands, settings_service::remote, snapshot::Camera};
 use crate::{bridge_trace::Trace, bridge_wake::cron::reminders};
 use echo_contracts::endpoint::{
     EndSession, FrameHeader, Reply, Report, StartSession,
@@ -44,13 +44,14 @@ pub(super) struct Snapshot<T> {
 ///
 /// Port OS refuses the whole declaration (400) when one interface is outside
 /// the Port OS Device plugin's `device` profile, so only those are declared.
-pub async fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface> {
+pub(super) async fn capabilities(screen: &ScreenCommands, settings: Option<&remote::Port>) -> Vec<RouteInterface> {
     let screen = screen.capabilities().await;
     [SPEAKER, SNAPSHOT, ASSISTANT_SESSION]
         .into_iter()
         .map(|interface| RouteInterface::new(interface, None))
         .chain(screen)
         .chain([REMINDERS_PROVIDER, CONNECTIVITY].map(|interface| RouteInterface::new(interface, None)))
+        .chain(settings.and_then(remote::Port::interface))
         .collect()
 }
 
