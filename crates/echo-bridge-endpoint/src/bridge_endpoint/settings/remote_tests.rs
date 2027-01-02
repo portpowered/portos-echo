@@ -33,8 +33,7 @@ async fn serve(root: &Path, exercise: impl AsyncFnOnce(&Port)) -> SettingsComple
     let port = send.unwrap();
     let (owner, _screen) = SettingsService::resume(Box::new(host));
     let owner = owner.with_trace(Trace::open(&root.join("trace"), "chatgpt").unwrap());
-    owner
-        .serve_inbox(exercise(&port), || LinkStatusV1::Linked, &|| None, None, requests)
+    Box::pin(owner.serve_inbox(exercise(&port), || LinkStatusV1::Linked, &|| None, None, requests))
         .await
         .1
 }
