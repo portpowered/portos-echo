@@ -13,6 +13,7 @@ pub use portos_types::endpoint::{
 };
 
 pub mod capability;
+pub mod configuration;
 pub mod screen;
 pub mod wire;
 /// The assistant-session interface and the assistant state are Port OS's.
@@ -114,6 +115,8 @@ impl AssistantReport {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reply {
+    Instructions(Box<configuration::Instructions>),
+    Configuration(Box<configuration::Configuration>),
     Snapshot(SnapshotReply),
     StartSession(StartSessionReply),
     EndSession(EndSessionReply),

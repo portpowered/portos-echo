@@ -122,7 +122,14 @@ fn schema_field(path: &str, key: &str) -> bool {
         ],
         "agent" => &["max_tool_calls", "task_deadline_seconds", "daily_request_cap", "model"],
         "muse" => &["state_dir", "ca_file", "url", "credential_file"],
-        "portos_endpoint" => &["enabled", "device_name", "gateway_url", "api_base", "remote_mic"],
+        "portos_endpoint" => &[
+            "enabled",
+            "device_name",
+            "gateway_url",
+            "api_base",
+            "remote_mic",
+            "remote_configuration",
+        ],
         "camera" => &["enabled", "id"],
         "vision" => crate::config_camera::vision::KEYS,
         "mcp" => &[

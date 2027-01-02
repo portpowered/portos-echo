@@ -16,6 +16,8 @@ pub struct PortosEndpoint {
     /// a Port OS grant is linked (owner, 2026-12-19). A set value wins.
     pub enabled: Option<bool>,
     pub remote_mic: bool,
+    /// Opt in to remote prompt and runtime administration on a compatible gateway.
+    pub remote_configuration: bool,
     pub device_name: String,
     pub gateway_url: Option<String>,
     pub api_base: Option<String>,
@@ -26,6 +28,7 @@ impl Default for PortosEndpoint {
         Self {
             enabled: None,
             remote_mic: false,
+            remote_configuration: false,
             device_name: "Echo Show".into(),
             gateway_url: None,
             api_base: None,
@@ -92,6 +95,7 @@ pub(super) fn decode(value: toml::de::DeValue<'_>) -> Result<PortosEndpoint, Con
     let values = PortosEndpoint {
         enabled: fields.optional("enabled")?,
         remote_mic: fields.optional("remote_mic")?.unwrap_or(false),
+        remote_configuration: fields.optional("remote_configuration")?.unwrap_or(false),
         device_name: fields
             .optional("device_name")?
             .unwrap_or_else(|| PortosEndpoint::default().device_name),
